@@ -5,6 +5,8 @@
 //! construct raw bytes only; no native record type crosses in here.
 
 use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::test_support::encoded_xmt;
+use cadmpeg_parasolid::test_support::transmit::transmit_prefix;
 use std::io::Write;
 
 use flate2::write::ZlibEncoder;
@@ -34,15 +36,7 @@ pub(crate) fn with_byte(bytes: &[u8], offset: usize, value: u8) -> Vec<u8> {
 
 /// Build the counted description and schema fields of a transmit header.
 pub(crate) fn transmit_preamble(description: &str, schema: &str) -> Vec<u8> {
-    let mut bytes = b"PS".to_vec();
-    for field in [description, schema] {
-        bytes.extend_from_slice(
-            &u32::try_from(field.len())
-                .expect("fixture field fits u32")
-                .to_be_bytes(),
-        );
-        bytes.extend_from_slice(field.as_bytes());
-    }
+    let mut bytes = transmit_prefix(description.as_bytes(), schema.as_bytes());
     bytes.push(0);
     bytes
 }
@@ -98,66 +92,6 @@ pub(crate) fn attach_test_body_surface(
     });
 }
 
-fn be_f64(v: f64) -> [u8; 8] {
-    v.to_be_bytes()
-}
-
-/// Write three big-endian doubles into `rec` starting at `at`.
-pub(crate) fn put_vec3(rec: &mut [u8], at: usize, xyz: [f64; 3]) {
-    for (i, v) in xyz.iter().enumerate() {
-        rec[at + 8 * i..at + 8 * i + 8].copy_from_slice(&be_f64(*v));
-    }
-}
-
-pub(crate) fn put_f64(rec: &mut [u8], at: usize, v: f64) {
-    rec[at..at + 8].copy_from_slice(&be_f64(v));
-}
-
-pub(crate) fn put_ref(rec: &mut [u8], at: usize, value: u16) {
-    rec[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-/// A `FACE` record whose pointers are
-/// `[next, previous, first loop, shell, surface]`, with sense `+`.
-pub(crate) fn face_record(xmt: u16, tolerance: f64, pointers: [u16; 5]) -> Vec<u8> {
-    let mut face = record(14, 39);
-    put_ref(&mut face, 2, xmt);
-    put_f64(&mut face, 10, tolerance);
-    for (offset, pointer) in [18, 20, 22, 24, 26].into_iter().zip(pointers) {
-        put_ref(&mut face, offset, pointer);
-    }
-    face[28] = b'+';
-    face
-}
-
-/// A `LOOP` record whose pointers are `[first fin, face, next loop]`.
-pub(crate) fn loop_record(xmt: u16, pointers: [u16; 3]) -> Vec<u8> {
-    let mut loop_ = record(15, 16);
-    put_ref(&mut loop_, 2, xmt);
-    for (offset, pointer) in [10, 12, 14].into_iter().zip(pointers) {
-        put_ref(&mut loop_, offset, pointer);
-    }
-    loop_
-}
-
-/// A `FIN` record whose pointers are
-/// `[loop, forward, backward, vertex, other, edge, curve]`.
-pub(crate) fn fin_record(xmt: u16, pointers: [u16; 7], sense: u8) -> Vec<u8> {
-    let mut fin = record(17, 23);
-    put_ref(&mut fin, 2, xmt);
-    for (offset, pointer) in [6, 8, 10, 12, 14, 16, 18].into_iter().zip(pointers) {
-        put_ref(&mut fin, offset, pointer);
-    }
-    fin[22] = sense;
-    fin
-}
-
-pub(crate) fn encoded_xmt(value: u32) -> Vec<u8> {
-    let mut out = Vec::new();
-    cadmpeg_parasolid::pointer::write(&mut out, value).expect("fixture pointer is in range");
-    out
-}
-
 /// The fields every base-schema record starts with: the type `code`, the XMT,
 /// the node id, then `references`.
 pub(crate) fn base_record(code: u8, xmt: u32, node_id: u32, references: &[u32]) -> Vec<u8> {
@@ -183,15 +117,6 @@ pub(crate) fn rewrite_cells(stream: &mut Vec<u8>, sites: &[(usize, u32)]) {
 /// The offset of the fixed record with type `tag` and two-byte identity `xmt`.
 pub(crate) fn record_offset(stream: &[u8], tag: u8, xmt: u8) -> usize {
     find(stream, &[0, tag, 0, xmt]).expect("fixed record")
-}
-
-/// One fixed-length analytic record: a `00 <tag>` header then zeroed payload the
-/// caller fills at the documented offsets.
-pub(crate) fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut r = vec![0u8; len];
-    r[0] = 0x00;
-    r[1] = tag;
-    r
 }
 
 pub(crate) fn zlib_compress(raw: &[u8]) -> Vec<u8> {

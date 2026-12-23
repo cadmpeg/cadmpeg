@@ -1,3 +1,4 @@
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 
 use crate::carchive::reader::{Ptr, Res, Stop};
@@ -5,14 +6,6 @@ use crate::carchive::rules::feature::M12345;
 
 /// The version of the file the object is read in: a unit component writes 20 bytes after its `ff` bytes.
 const VERSION: u32 = 16000;
-
-/// A class declaration of `name`.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend(u16::try_from(name.len()).expect("length").to_le_bytes());
-    bytes.extend(name.as_bytes());
-    bytes
-}
 
 /// A `moCompReferenceCurve_c` with feature number `feature`: its unit component, a handle block, f64 `1`, `flag`,
 /// `body` and the eight `ff` bytes and six zero bytes that end it.

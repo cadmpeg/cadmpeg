@@ -1340,15 +1340,8 @@ fn ten_reference_coil_scope_uses_the_compact_discriminator_lanes() {
         bytes.extend_from_slice(b"261");
         bytes.extend_from_slice(&331u32.to_le_bytes());
         assert_eq!(bytes.len(), frame_length + 11);
-        parse_parameter_scope(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            331,
-            &crate::records::references::DesignClassTag::try_from("399".to_owned()).unwrap(),
-            0,
-        )
-        .unwrap()
-        .expect("ten-reference Coil scope")
+        crate::design::test_support::parse_scope_record(&bytes, 331, "399", 0)
+            .expect("ten-reference Coil scope")
     };
     let scope = |form_constant: u32, operation: u32, second_reference: u32, flagged: bool| {
         let flag_bytes = if flagged { [0, 1] } else { [1, 0] };
@@ -1450,15 +1443,7 @@ fn short_compact_coil_bytes() -> Vec<u8> {
 fn short_compact_coil_retains_discriminators_and_reference_table() {
     let bytes = short_compact_coil_bytes();
     assert_eq!(bytes.len(), 465);
-    let scope = parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        331,
-        &"399".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
-    .unwrap();
+    let scope = crate::design::test_support::parse_scope_record(&bytes, 331, "399", 0).unwrap();
     assert_eq!(scope.frame_length(), 454);
     assert_eq!(scope.reference_count_offset(), 228);
     assert_eq!(

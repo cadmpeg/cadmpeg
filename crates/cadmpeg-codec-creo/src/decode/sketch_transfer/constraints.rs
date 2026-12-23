@@ -2102,18 +2102,12 @@ mod tests {
             .first_mut()
             .expect("reference")
             .item_id = Some(item);
-        definition.order_table = Some(FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![FeatureOrderRow {
-                internal_id: 7,
-                external_id: 42,
-                bitmask: 0,
-                offset: 0,
-            }],
+        definition.order_table = Some(crate::test_support::order_table(vec![FeatureOrderRow {
+            internal_id: 7,
+            external_id: 42,
+            bitmask: 0,
             offset: 0,
-        });
+        }]));
         definition.saved_section = Some(FeatureSavedSection {
             entities: vec![FeatureSavedEntity::Line(FeatureSavedLine {
                 entity_id: 7,
@@ -2125,28 +2119,18 @@ mod tests {
             })],
             offset: 0,
         });
-        definition.segments = Some(FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: [crate::feature::segment_rows::SegmentRow::Ordinary(
-                FeatureSegment {
-                    kind: FeatureSegmentKind::Line([10, 11]),
-                    directions: [None; 3],
-                    center_id: None,
-                    arc_orientation: None,
-                    vertical_horizontal: None,
-                    radius_ref: None,
-                    radius2_ref: None,
-                    external_id: 42,
-                    body: vec![],
-                    offset: 0,
-                },
-            )]
-            .into_iter()
-            .collect(),
+        definition.segments = Some(crate::test_support::segment_table(vec![FeatureSegment {
+            kind: FeatureSegmentKind::Line([10, 11]),
+            directions: [None; 3],
+            center_id: None,
+            arc_orientation: None,
+            vertical_horizontal: None,
+            radius_ref: None,
+            radius2_ref: None,
+            external_id: 42,
+            body: vec![],
             offset: 0,
-        });
+        }]));
         definition.variables = Some(FeatureVariableTable {
             declared_count: 4,
             entity_ref: None,
@@ -2306,13 +2290,8 @@ mod tests {
         };
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 1,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: [crate::feature::segment_rows::SegmentRow::Ordinary(segment)]
-                    .into_iter()
-                    .collect(),
                 offset: 38,
+                ..crate::test_support::segment_table(vec![segment])
             }),
             ..blank_definition(5, None)
         };
@@ -2343,28 +2322,20 @@ mod tests {
     #[test]
     fn segment_radius_constraints_emit_without_emitted_entities() {
         let definition = crate::feature::definitions::FeatureDefinition {
-            segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 1,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: [crate::feature::segment_rows::SegmentRow::Ordinary(
-                    crate::feature::definitions::FeatureSegment {
-                        kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                        directions: [None; 3],
-                        center_id: None,
-                        arc_orientation: None,
-                        vertical_horizontal: None,
-                        radius_ref: Some(0),
-                        radius2_ref: None,
-                        external_id: 7,
-                        body: Vec::new(),
-                        offset: 0,
-                    },
-                )]
-                .into_iter()
-                .collect(),
-                offset: 0,
-            }),
+            segments: Some(crate::test_support::segment_table(vec![
+                crate::feature::definitions::FeatureSegment {
+                    kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                    directions: [None; 3],
+                    center_id: None,
+                    arc_orientation: None,
+                    vertical_horizontal: None,
+                    radius_ref: Some(0),
+                    radius2_ref: None,
+                    external_id: 7,
+                    body: Vec::new(),
+                    offset: 0,
+                },
+            ])),
             ..blank_definition(1, None)
         };
         let sketch = SketchId::mint("creo:model:sketch#1").expect("valid sketch identity");

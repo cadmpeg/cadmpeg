@@ -5,7 +5,6 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::om::journal_group::JournalGroup;
 use crate::om::state_journal::JournalRow;
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -22,11 +21,7 @@ struct JournalRows<'a>(&'a JournalGroup);
 
 impl Serialize for JournalRows<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut rows = serializer.serialize_seq(Some(self.0.rows().len()))?;
-        for row in self.0.rows().iter() {
-            rows.serialize_element(row)?;
-        }
-        rows.end()
+        serializer.collect_seq(self.0.rows().iter())
     }
 }
 

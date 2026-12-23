@@ -5,6 +5,7 @@
 //! an expression tree. A count parameter is an integer only when a count
 //! dimension binds it and no real dimension does.
 
+use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -257,7 +258,7 @@ fn explicit_body_names(record: &Value) -> Vec<String> {
 
 fn counted_body_number(name: &str) -> Option<u64> {
     let rest = name.strip_prefix("Body")?;
-    if rest.is_empty() || !rest.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !is_decimal_digits(rest) {
         return None;
     }
     rest.parse().ok()

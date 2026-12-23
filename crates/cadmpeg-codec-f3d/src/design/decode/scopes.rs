@@ -15,7 +15,7 @@ mod boundary_fill;
 pub(crate) mod chamfer_set;
 mod coil;
 mod combine;
-mod component_constructions;
+pub(crate) mod component_constructions;
 mod contour;
 mod copy_paste_bodies;
 mod derived_instance;

@@ -65,13 +65,15 @@ fn history_at(source: &str, previous: Option<i64>) -> AsmHistory {
         .chain(previous.map(|previous| (previous, 0, None, false)))
         .map(|(state_id, node_index, next_ref, extra)| {
             (
-                delta_state(
-                    format!("f3d:BREP.{source}:asm-delta-state#{state_id}"),
-                    &history_id,
-                    state_id,
-                    node_index,
+                AsmDeltaState {
                     next_ref,
-                ),
+                    node_index,
+                    ..delta_state(
+                        format!("f3d:BREP.{source}:asm-delta-state#{state_id}"),
+                        &history_id,
+                        state_id,
+                    )
+                },
                 Some(topology(extra)),
                 Vec::new(),
             )
@@ -326,13 +328,15 @@ fn three_state_history(middle_changes: bool) -> AsmHistory {
     .into_iter()
     .map(|(state_id, node_index, next_ref, extra)| {
         (
-            delta_state(
-                format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
-                &history_id,
-                state_id,
-                node_index,
+            AsmDeltaState {
                 next_ref,
-            ),
+                node_index,
+                ..delta_state(
+                    format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
+                    &history_id,
+                    state_id,
+                )
+            },
             Some(topology(extra)),
             Vec::new(),
         )

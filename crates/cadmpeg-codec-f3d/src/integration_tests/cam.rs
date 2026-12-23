@@ -23,11 +23,34 @@ fn with_cam(bytes: Vec<u8>, name: &str, xml: &[u8]) -> Vec<u8> {
 const XML: &[u8] = br#"<document><model><tool id="t1"/><object id="s" displayName="Synthetic" strategy="setup"/><object id="o" parent="s" strategy="face" toolId="t1" valid="true"/></model></document>"#;
 const MEMBER: &str = "Toolpath/Iron.Document/synthetic.irondoc";
 
+/// The full decode of a generated document whose CAM member holds `xml`.
+fn decode_cam(xml: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
+    crate::test_support::native_fixture::decode_full(&part)
+}
+
+/// Whether `result` reports the tool unit as assumed and as unread.
+#[track_caller]
+fn assert_tool_unit_losses(result: &cadmpeg_ir::codec::DecodeResult, assumed: bool, unread: bool) {
+    for (code, expected) in [
+        (crate::loss::F3dLossCode::CamToolUnitAssumed, assumed),
+        (crate::loss::F3dLossCode::CamToolUnitUnread, unread),
+    ] {
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind()),
+            expected
+        );
+    }
+}
+
 #[test]
 fn cam_tool_overall_length_comes_from_overall_length_not_body_length() {
     let xml = br#"<document><model><tool id="t1" type="flat end mill" unit="millimeters"><body diameter="6" flute-length="15" body-length="25" overall-length="50"/></tool><object id="s" displayName="Setup11" strategy="setup"><Parameters/></object></model></document>"#;
-    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
-    let result = crate::test_support::native_fixture::decode_full(&part);
+    let result = decode_cam(xml);
     let projected = crate::cam::project::projection(result.ir());
     let cutter = cadmpeg_core::serde_erase::json::to_value(&projected.tools[0]["cutter"]).unwrap();
     assert_eq!(cutter["overall_length"]["value"], 50.0);
@@ -115,8 +138,7 @@ fn cam_bracketed_workspace_reads_flat_objects_and_attribute_tools() {
 
 #[test]
 fn cam_object_structure_emits_assumption() {
-    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, XML);
-    let result = crate::test_support::native_fixture::decode_full(&part);
+    let result = decode_cam(XML);
     let manufacturing = &manufacturing(result.ir());
     assert_eq!(manufacturing.setups.len(), 1);
     assert_eq!(manufacturing.operations.len(), 1);
@@ -138,8 +160,7 @@ fn cam_object_structure_emits_assumption() {
 #[test]
 fn cam_repeated_tool_reference_selects_last_tool_and_emits_assumption() {
     let xml = br#"<document><model><tool id="t1"><nc number="1"/></tool><tool id="t1"><nc number="2"/></tool><object id="s" strategy="setup"/><object parent="s" strategy="face" toolId="t1"/></model></document>"#;
-    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
-    let result = crate::test_support::native_fixture::decode_full(&part);
+    let result = decode_cam(xml);
     let manufacturing = &manufacturing(result.ir());
     assert_eq!(manufacturing.tools.len(), 2);
     assert_eq!(manufacturing.operations.len(), 1);
@@ -302,8 +323,7 @@ fn cam_face_strategy_wire_round_trip() {
 #[test]
 fn cam_manufacturing_wire_keeps_exact_parameter_text() {
     let xml = br#"<document><tool id="t1" type="flat end mill"><Parameters><Parameter name="tool_diameter" value="6.000" expression="6mm"/></Parameters></tool></document>"#;
-    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
-    let result = crate::test_support::native_fixture::decode_full(&part);
+    let result = decode_cam(xml);
     let ir = result.ir();
     let encoded = serde_json::to_string(ir).unwrap();
     let decoded: cadmpeg_ir::CadIr = serde_json::from_str(&encoded).unwrap();
@@ -335,8 +355,7 @@ fn cam_empty_section_preserves_existing_wire() {
 
 #[test]
 fn cam_dangling_setup_is_a_reference_finding() {
-    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, XML);
-    let result = crate::test_support::native_fixture::decode_full(&part);
+    let result = decode_cam(XML);
     let mut ir = result.into_parts().0;
     let mut cam = manufacturing(&ir);
     let operation = cam.operations[0].id.to_string();
@@ -361,8 +380,7 @@ fn cam_dangling_setup_is_a_reference_finding() {
 #[test]
 fn cam_process_uses_setup_order_tool_references_and_canonical_rates() {
     let xml = br#"<document><model><tool id="t1" type="flat end mill"><body diameter="8.000"/></tool><object id="s" strategy="setup"><Parameters><Parameter name="wcs_orientation_mode" value="modelOrientation"/></Parameters></object><object id="op" parent="s" strategy="face" toolId="t1"><Parameters><Parameter name="tool_feedCutting" value="600" expression="600mmpm"/><Parameter name="tool_spindleSpeed" value="60" expression="60rpm"/></Parameters></object></model></document>"#;
-    let part = with_cam(f3d_with_smbh(&synthetic_geometry_smbh()), MEMBER, xml);
-    let result = crate::test_support::native_fixture::decode_full(&part);
+    let result = decode_cam(xml);
     let projected = crate::cam::project::projection(result.ir());
     assert_eq!(projected.setups.len(), 1);
     assert_eq!(projected.operations.len(), 1);
@@ -440,8 +458,6 @@ fn cam_f3z_keeps_source_operation_order() {
 
 #[test]
 fn cam_cutter_units_keep_dimensions_and_report_assumptions() {
-    use crate::loss::F3dLossCode;
-
     for (unit, scale, assumed, unread) in [
         ("", 1.0, true, false),
         (r#" unit="millimeters""#, 1.0, false, false),
@@ -455,12 +471,7 @@ fn cam_cutter_units_keep_dimensions_and_report_assumptions() {
         let xml = format!(
             r#"<document><model><tool id="t1" type="flat end mill"{unit}><body diameter="8.000" corner-radius="1" flute-length="10" overall-length="20"/></tool></model></document>"#
         );
-        let part = with_cam(
-            f3d_with_smbh(&synthetic_geometry_smbh()),
-            MEMBER,
-            xml.as_bytes(),
-        );
-        let result = crate::test_support::native_fixture::decode_full(&part);
+        let result = decode_cam(xml.as_bytes());
         let projected = crate::cam::project::projection(result.ir());
         for (field, value) in [
             ("diameter", 8.0),
@@ -475,19 +486,7 @@ fn cam_cutter_units_keep_dimensions_and_report_assumptions() {
                 assert_eq!(dimension["value"], value * scale);
             }
         }
-        for (code, expected) in [
-            (F3dLossCode::CamToolUnitAssumed, assumed),
-            (F3dLossCode::CamToolUnitUnread, unread),
-        ] {
-            assert_eq!(
-                result
-                    .report()
-                    .losses
-                    .iter()
-                    .any(|loss| loss.code == code.kind()),
-                expected
-            );
-        }
+        assert_tool_unit_losses(&result, assumed, unread);
     }
 }
 
@@ -505,12 +504,7 @@ fn cam_named_cutter_dimensions_use_canonical_millimeters() {
         let xml = format!(
             r#"<document><model><tool id="t1" type="flat end mill"{unit}><Parameters><Parameter name="tool_diameter" value="6" expression="{expression}"/></Parameters></tool></model></document>"#
         );
-        let part = with_cam(
-            f3d_with_smbh(&synthetic_geometry_smbh()),
-            MEMBER,
-            xml.as_bytes(),
-        );
-        let result = crate::test_support::native_fixture::decode_full(&part);
+        let result = decode_cam(xml.as_bytes());
         let projected = crate::cam::project::projection(result.ir());
         let diameter = &projected.tools[0]["cutter"]["diameter"];
         if unread {
@@ -518,19 +512,7 @@ fn cam_named_cutter_dimensions_use_canonical_millimeters() {
         } else {
             assert_eq!(diameter["value"], 6.0);
         }
-        for (code, expected) in [
-            (F3dLossCode::CamToolUnitAssumed, assumed),
-            (F3dLossCode::CamToolUnitUnread, unread),
-        ] {
-            assert_eq!(
-                result
-                    .report()
-                    .losses
-                    .iter()
-                    .any(|loss| loss.code == code.kind()),
-                expected
-            );
-        }
+        assert_tool_unit_losses(&result, assumed, unread);
     }
     assert_eq!(
         F3dLossCode::CamToolUnitAssumed.kind().local_code(),

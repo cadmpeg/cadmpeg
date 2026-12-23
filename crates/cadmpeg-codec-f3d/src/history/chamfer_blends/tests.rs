@@ -11,6 +11,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::face_edge_transition;
 use crate::test_support::history::history_scope;
 use crate::test_support::history::single_loop_faces;
+use crate::test_support::treatments::historical_slots;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -267,22 +268,12 @@ fn bound(
     (binding, groups[0].edges.clone())
 }
 
-fn slots(selection: &EdgeSelection) -> Vec<String> {
-    let EdgeSelection::Historical { edges, .. } = selection else {
-        panic!("expected a historical selection, found {selection:?}");
-    };
-    edges
-        .iter()
-        .map(|edge| edge.as_str().rsplit(':').next().unwrap().to_owned())
-        .collect()
-}
-
 #[test]
 fn a_group_binds_to_the_edge_its_bevel_replaces() {
     let native = EdgeSelection::Native(GROUP_ID.into());
     let (binding, selection) = bound(native, distance(0.5), &output(0.5, 0.5));
     assert_eq!(binding, GroupBinding::Bound);
-    assert_eq!(slots(&selection), ["17"]);
+    assert_eq!(historical_slots(&selection), ["17"]);
 }
 
 #[test]

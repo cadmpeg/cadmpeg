@@ -5,6 +5,7 @@ use super::{annotations, parse, Archive, FeaturePath};
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::swift::{project, Entity, Reference, ROOT_CLASS};
+use crate::test_support::carchive::declaration;
 use crate::test_support::cstring;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::ids::{FaceId, PmiId};
@@ -18,17 +19,6 @@ const OTHER_FEATURE_REFERENCE_TAG: u16 = 0x8041;
 const MIRROR_TAG: u16 = 0x8050;
 const SCHEMA_VERSION: u32 = 11000;
 const NO_ID: u32 = u32::MAX;
-
-fn declaration(class: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(
-        &u16::try_from(class.len())
-            .expect("class length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(class.as_bytes());
-    bytes
-}
 
 /// A name object (`moNodeName_c` tag and string) followed by the named-object
 /// header with its object ID at +8.
@@ -389,16 +379,7 @@ fn a_feature_path_selects_its_outer_feature_and_admits_member_suffixes() {
         only(&archive.gtols).path,
         FeaturePath::Features(vec![300, 200])
     );
-    let root = root();
-    let (presentations, unresolved) = annotations(
-        &archive,
-        &root,
-        &mut project(&root),
-        &[],
-        None,
-        &mut Vec::new(),
-    )
-    .expect("presentation annotations");
+    let (presentations, unresolved) = presentations(&image);
     assert_eq!(unresolved, 0);
     assert_eq!(
         depicted(only(&presentations)).1,
@@ -442,16 +423,7 @@ fn feature_paths_that_disagree_leave_the_display_unlinked() {
     };
     let archive = parse(&image.bytes());
     assert_eq!(only(&archive.gtols).path, FeaturePath::Inconsistent);
-    let root = root();
-    let (_, unresolved) = annotations(
-        &archive,
-        &root,
-        &mut project(&root),
-        &[],
-        None,
-        &mut Vec::new(),
-    )
-    .expect("presentation annotations");
+    let (_, unresolved) = presentations(&image);
     assert_eq!(unresolved, 1);
 }
 
@@ -486,16 +458,7 @@ fn the_last_display_without_a_following_list_is_unframed() {
     let archive = parse(&image.bytes());
     assert_eq!(archive.gtols.len(), 1);
     assert_eq!(archive.unbounded.len(), 1);
-    let root = root();
-    let (presentations, unresolved) = annotations(
-        &archive,
-        &root,
-        &mut project(&root),
-        &[],
-        None,
-        &mut Vec::new(),
-    )
-    .expect("presentation annotations");
+    let (presentations, unresolved) = presentations(&image);
     assert_eq!(presentations.len(), 1);
     assert_eq!(unresolved, 0);
     assert!(archive.is_unframed());

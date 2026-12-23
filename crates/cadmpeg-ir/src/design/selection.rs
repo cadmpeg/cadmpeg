@@ -210,6 +210,22 @@ pub struct Selection<O: MemberOrder> {
     pub native: Option<NativeSelections>,
 }
 
+impl<O: MemberOrder> Selection<O> {
+    /// A selection of the listed `picks` in the state `at`, with no group
+    /// record.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a list that states a pick twice.
+    pub fn named(at: Anchor, picks: Vec<Picked>) -> Result<Self, &'static str> {
+        Ok(Self {
+            at,
+            picks: Picks::Named(Members::new(picks)?),
+            native: None,
+        })
+    }
+}
+
 /// A selection whose picks keep source order.
 pub type OrderedSelection = Selection<Ordered>;
 

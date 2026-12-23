@@ -817,16 +817,10 @@ mod tests {
             body: Vec::new(),
             offset: usize::try_from(external_id).expect("fixture index fits usize"),
         };
-        definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: [segment(10), segment(11)]
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        });
+        definition.segments = Some(crate::test_support::segment_table(vec![
+            segment(10),
+            segment(11),
+        ]));
         let sketch =
             cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([10, 11]);

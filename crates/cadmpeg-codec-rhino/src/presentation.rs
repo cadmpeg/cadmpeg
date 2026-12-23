@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino appearance, grouping, and lighting presentation records.
 
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -22,7 +23,6 @@ use crate::chunks::{
     FramingError,
 };
 use crate::container::{give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan};
-use crate::instances::hex;
 use crate::loss::RhinoLossCode;
 use crate::objects::{
     apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_class_wrapper,
@@ -2143,8 +2143,8 @@ fn parse_texture(
             referenced_byte_count: value.content_hash.byte_count,
             hash_time: value.content_hash.hash_time,
             content_time: value.content_hash.content_time,
-            name_sha1: hex(&value.content_hash.name_sha1),
-            content_sha1: hex(&value.content_hash.content_sha1),
+            name_sha1: lower_hex(&value.content_hash.name_sha1),
+            content_sha1: lower_hex(&value.content_hash.content_sha1),
             path_status: value.path_status,
             embedded_file_uuid: value.embedded_file_id.map(|id| format!("{id}")),
         })
@@ -3199,7 +3199,7 @@ fn named_child(
     Ok(cadmpeg_core::json!({
         "offset": offset,
         "byte_len": chunk.next_offset() - offset,
-        "sha256": hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
+        "sha256": lower_hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
     }))
 }
 
@@ -3852,7 +3852,7 @@ fn parse_embedded_image(
         uncompressed_byte_len,
         buffer_offset: cadmpeg_core::decode::u64_from_index(buffer_offset),
         buffer_byte_len: cadmpeg_core::decode::u64_from_index(buffer_end - buffer_offset),
-        buffer_sha256: hex(&cadmpeg_ir::hash::sha256(&data[buffer_offset..buffer_end])),
+        buffer_sha256: lower_hex(&cadmpeg_ir::hash::sha256(&data[buffer_offset..buffer_end])),
     })
 }
 
@@ -4000,7 +4000,7 @@ fn parse_windows_bitmap(
         important_colors,
         pixel_buffer_offset: cadmpeg_core::decode::u64_from_index(pixel_buffer_offset),
         pixel_buffer_byte_len: cadmpeg_core::decode::u64_from_index(buffer.len()),
-        pixel_buffer_sha256: hex(&cadmpeg_ir::hash::sha256(buffer)),
+        pixel_buffer_sha256: lower_hex(&cadmpeg_ir::hash::sha256(buffer)),
     })
 }
 

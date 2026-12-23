@@ -105,7 +105,7 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
     for (ordinal, slot) in references.iter_mut().enumerate() {
         let role = text(&mut view)?;
         require(
-            crate::bytes::is_guid_hyphenated(&role),
+            cadmpeg_core::text::is_guid_hyphenated(&role),
             "invalid reference role",
         )?;
         let from = text(&mut view)?;
@@ -176,7 +176,7 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         if form == FORM_DIRECT {
             let asset = field("linkedAssetGUID")?;
             require(
-                crate::bytes::is_guid_hyphenated(asset),
+                cadmpeg_core::text::is_guid_hyphenated(asset),
                 "invalid linked asset GUID",
             )?;
         } else {

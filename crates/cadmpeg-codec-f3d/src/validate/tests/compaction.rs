@@ -4,20 +4,64 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::test_support::native_fixture::f3d_native_mut;
 use crate::F3dCodec;
 
-#[test]
-fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
+/// The sketch-constraint fixture, decoded.
+fn sketch_constraint_fixture() -> (CadIr, SourceFidelity) {
     let source = include_bytes!("../../../tests/golden/fixtures/design_sketch_constraints.f3d");
-    let decoded = F3dCodec
+    let (ir, _, fidelity) = F3dCodec
         .decode(
             &mut Cursor::new(source.as_slice()),
             &DecodeOptions::default(),
         )
-        .expect("default F3D decode");
-    let (mut ir, _, fidelity) = decoded.into_parts();
+        .expect("default F3D decode")
+        .into_parts();
+    (ir, fidelity)
+}
+
+/// `fidelity` with its source image retained as a digest only.
+fn digest_only_source(fidelity: &SourceFidelity) -> SourceFidelity {
+    let mut digest_only = fidelity.clone();
+    let source = digest_only
+        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .expect("source_image");
+    let (sha, len) = (source.sha256(), source.byte_len());
+    digest_only.remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID);
+    digest_only
+        .insert_retained_record(
+            cadmpeg_ir::ids::UnknownId::try_from(crate::ids::FILE_SOURCE_IMAGE_ID.to_owned())
+                .expect("source image id"),
+            cadmpeg_ir::source_fidelity::RetainedSourceRecord::from_bytes(
+                "file:source-image",
+                0,
+                cadmpeg_ir::source_fidelity::RetainedBytes::Digest {
+                    byte_len: len,
+                    sha256: cadmpeg_ir::hash::digest::Sha256Digest::try_from(sha)
+                        .expect("sha256 digest"),
+                },
+            )
+            .expect("digest-only record"),
+        )
+        .expect("insert digest-only record");
+    digest_only
+}
+
+/// The findings of validating `ir` beside the retained source `fidelity`.
+#[track_caller]
+fn source_findings(ir: &CadIr, fidelity: Option<&SourceFidelity>, context: &str) -> Vec<Finding> {
+    crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native_with_source(ctx, F3dCodec.native_token(), ir, fidelity)
+    })
+    .expect(context)
+}
+
+#[test]
+fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
+    let (mut ir, fidelity) = sketch_constraint_fixture();
     assert!(
         fidelity
             .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
@@ -51,15 +95,11 @@ fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
         id
     };
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &ir,
-            Some(&fidelity),
-        )
-        .expect("validate compacted native namespace with retained source image")
-    });
+    let findings = source_findings(
+        &ir,
+        Some(&fidelity),
+        "validate compacted native namespace with retained source image",
+    );
     assert!(
         findings.iter().any(|finding| {
             finding.severity == cadmpeg_ir::report::Severity::Error
@@ -73,14 +113,7 @@ fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
 
 #[test]
 fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
-    let source = include_bytes!("../../../tests/golden/fixtures/design_sketch_constraints.f3d");
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(source.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .expect("default F3D decode");
-    let (ir, _, fidelity) = decoded.into_parts();
+    let (ir, fidelity) = sketch_constraint_fixture();
     let namespace = ir
         .native
         .namespace_any("f3d")
@@ -90,32 +123,7 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
     // None and Digest-only stubs do not grant compaction skips.
     assert!(!crate::validate::has_retained_source_image(None));
     assert!(crate::validate::has_retained_source_image(Some(&fidelity)));
-    let mut digest_only = fidelity.clone();
-    let sha = digest_only
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
-        .expect("source_image")
-        .sha256();
-    let len = digest_only
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
-        .expect("source_image")
-        .byte_len();
-    digest_only.remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID);
-    digest_only
-        .insert_retained_record(
-            cadmpeg_ir::ids::UnknownId::try_from(crate::ids::FILE_SOURCE_IMAGE_ID.to_owned())
-                .expect("source image id"),
-            cadmpeg_ir::source_fidelity::RetainedSourceRecord::from_bytes(
-                "file:source-image",
-                0,
-                cadmpeg_ir::source_fidelity::RetainedBytes::Digest {
-                    byte_len: len,
-                    sha256: cadmpeg_ir::hash::digest::Sha256Digest::try_from(sha)
-                        .expect("sha256 digest"),
-                },
-            )
-            .expect("digest-only record"),
-        )
-        .expect("insert digest-only record");
+    let digest_only = digest_only_source(&fidelity);
     assert!(!crate::validate::has_retained_source_image(Some(
         &digest_only
     )));
@@ -136,33 +144,18 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
     assert!(crate::native::F3dNative::is_namespace_compacted(
         ns_no_source
     ));
-    let findings_no_source = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &without_source,
-            None,
-        )
-        .expect("validate without source image")
-    });
-    let findings_digest_only = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &without_source,
-            Some(&digest_only),
-        )
-        .expect("validate with digest-only source image")
-    });
-    let findings_with_source = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &without_source,
-            Some(&fidelity),
-        )
-        .expect("validate with source image")
-    });
+    let findings_no_source =
+        source_findings(&without_source, None, "validate without source image");
+    let findings_digest_only = source_findings(
+        &without_source,
+        Some(&digest_only),
+        "validate with digest-only source image",
+    );
+    let findings_with_source = source_findings(
+        &without_source,
+        Some(&fidelity),
+        "validate with source image",
+    );
     assert_eq!(findings_no_source, findings_digest_only);
     assert!(
         findings_no_source
@@ -180,14 +173,7 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
 
 #[test]
 fn compacted_validation_with_source_image_still_rejects_invalid_sketch_relations() {
-    let source = include_bytes!("../../../tests/golden/fixtures/design_sketch_constraints.f3d");
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(source.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .expect("default F3D decode");
-    let (mut ir, _, fidelity) = decoded.into_parts();
+    let (mut ir, fidelity) = sketch_constraint_fixture();
     assert!(crate::native::F3dNative::is_namespace_compacted(
         ir.native
             .namespace_any("f3d")
@@ -207,15 +193,11 @@ fn compacted_validation_with_source_image_still_rejects_invalid_sketch_relations
         relation.id.clone()
     };
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &ir,
-            Some(&fidelity),
-        )
-        .expect("validate compacted native namespace with retained source image")
-    });
+    let findings = source_findings(
+        &ir,
+        Some(&fidelity),
+        "validate compacted native namespace with retained source image",
+    );
     assert!(
         findings.iter().any(|finding| {
             finding.severity == cadmpeg_ir::report::Severity::Error
@@ -246,42 +228,10 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
         "default Pipe decode produces a compacted namespace"
     );
 
-    let mut digest_only = fidelity.clone();
-    let sha = digest_only
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
-        .expect("source_image")
-        .sha256();
-    let len = digest_only
-        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
-        .expect("source_image")
-        .byte_len();
-    digest_only.remove_retained_record(crate::ids::FILE_SOURCE_IMAGE_ID);
-    digest_only
-        .insert_retained_record(
-            cadmpeg_ir::ids::UnknownId::try_from(crate::ids::FILE_SOURCE_IMAGE_ID.to_owned())
-                .expect("source image id"),
-            cadmpeg_ir::source_fidelity::RetainedSourceRecord::from_bytes(
-                "file:source-image",
-                0,
-                cadmpeg_ir::source_fidelity::RetainedBytes::Digest {
-                    byte_len: len,
-                    sha256: cadmpeg_ir::hash::digest::Sha256Digest::try_from(sha)
-                        .expect("sha256 digest"),
-                },
-            )
-            .expect("digest-only record"),
-        )
-        .expect("insert digest-only record");
+    let digest_only = digest_only_source(&fidelity);
 
-    let findings_with_source = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &ir,
-            Some(&fidelity),
-        )
-        .expect("validate Pipe with source image")
-    });
+    let findings_with_source =
+        source_findings(&ir, Some(&fidelity), "validate Pipe with source image");
     assert!(
         findings_with_source.iter().all(|f| {
             f.rule.as_str() != "f3d/validate.fusion-native-namespace-does-not-match"
@@ -307,15 +257,8 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
     };
 
     for (label, source_opt) in [("none", None), ("digest-only", Some(&digest_only))] {
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native_with_source(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                &ir,
-                source_opt,
-            )
-            .expect("validate Pipe without inline source image")
-        });
+        let findings =
+            source_findings(&ir, source_opt, "validate Pipe without inline source image");
         assert!(
             findings.iter().all(|f| {
                 f.rule.as_str() != "f3d/validate.fusion-native-namespace-does-not-match"

@@ -2,6 +2,7 @@
 //! Extrusion projection and adjacent-profile binding decode tests.
 
 use super::{classed_part, decode_source, keyword_part};
+use crate::test_support::name_record;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::design::resolved_length;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -685,11 +686,7 @@ fn decode_projects_feature_input_extrusion_operations() {
         } else {
             payload.extend_from_slice(&0x84d8u16.to_le_bytes());
         }
-        payload.extend_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff]);
-        payload.push(u8::try_from(name.encode_utf16().count()).unwrap());
-        for unit in name.encode_utf16() {
-            payload.extend_from_slice(&unit.to_le_bytes());
-        }
+        payload.extend(name_record(name));
         payload.extend_from_slice(&[0; 8]);
         payload.extend_from_slice(&object_id.to_le_bytes());
         payload

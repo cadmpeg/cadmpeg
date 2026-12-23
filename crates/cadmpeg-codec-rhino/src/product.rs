@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent Rhino definition, occurrence, and external-reference graph.
 
+use cadmpeg_core::text::lower_hex;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
@@ -11,7 +12,7 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 use serde::Serialize;
 
 use crate::container::Scan;
-use crate::instances::{hex, DefinitionKind, LinkSource, UnitDetail};
+use crate::instances::{DefinitionKind, LinkSource, UnitDetail};
 use crate::settings::UnitBinding;
 use crate::wire::Uuid;
 
@@ -135,8 +136,8 @@ fn external_record(definition_uuid: Uuid, link: &LinkSource) -> Option<ExternalR
                 byte_count: Some(value.content_hash.byte_count),
                 hash_time: Some(value.content_hash.hash_time),
                 content_time: Some(value.content_hash.content_time),
-                name_sha1: Some(hex(&value.content_hash.name_sha1)),
-                content_sha1: Some(hex(&value.content_hash.content_sha1)),
+                name_sha1: Some(lower_hex(&value.content_hash.name_sha1)),
+                content_sha1: Some(lower_hex(&value.content_hash.content_sha1)),
                 path_status: Some(value.path_status),
                 embedded_file_uuid: value.embedded_file_id.map(|id| format!("{id}")),
                 links,

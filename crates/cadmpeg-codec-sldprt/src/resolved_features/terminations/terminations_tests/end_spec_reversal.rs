@@ -4,6 +4,7 @@ use super::{
     enrich_history_extrusion_terminations, BTreeMap, Feature, FeatureHistory, FeatureInputLane,
     FeatureInputName, FeatureSource, ObjectId,
 };
+use crate::test_support::end_spec::dimensioned_end_spec;
 
 /// Anchor +12 of the end spec reverses the first direction; a mid-plane
 /// extent has no direction to reverse, and a Keywords end condition of
@@ -12,18 +13,8 @@ use super::{
 fn the_end_spec_reversal_flag_reverses_the_first_direction() {
     let anchor = 100;
     let payload = |directions: u8, code: u8, reversed: u8| {
-        let mut payload = vec![0; anchor + 26];
-        payload[anchor..anchor + 2].copy_from_slice(&[0x0c, 0x8e]);
-        payload[anchor + 4] = directions;
-        payload[anchor + 12] = reversed;
-        payload[anchor + 18] = code;
-        payload.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-        let block = payload.len();
-        payload.resize(block + 16, 0);
-        payload[block + 9] = 0x20;
-        payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-        payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-        payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+        let mut payload =
+            dimensioned_end_spec(anchor, &[(4, directions), (12, reversed), (18, code)]);
         payload.resize(anchor + 200, 0);
         payload
     };

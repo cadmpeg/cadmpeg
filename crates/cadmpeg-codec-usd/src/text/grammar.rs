@@ -6,6 +6,7 @@
 //! follow §2.1: inline, single-line, and multiline.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::hex_value;
 use cadmpeg_core::CodecError;
 
 use super::syntax::{
@@ -1684,7 +1685,7 @@ fn unescape(raw: &str) -> Option<String> {
             b'x' => {
                 let mut value = 0_u16;
                 for _ in 0..2 {
-                    match bytes.get(index).and_then(|digit| hex_digit(*digit)) {
+                    match bytes.get(index).and_then(|digit| hex_value(*digit)) {
                         Some(digit) => {
                             value = value * 16 + u16::from(digit);
                             index += 1;
@@ -1717,15 +1718,6 @@ fn unescape(raw: &str) -> Option<String> {
 /// The occurrences of `needle` in `haystack`.
 fn memchr_count(haystack: &[u8], needle: u8) -> usize {
     haystack.split(|byte| *byte == needle).count() - 1
-}
-
-fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

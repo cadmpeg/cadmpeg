@@ -2,6 +2,7 @@
 //! The fallback face of an Extrude bounded-face operand and its recipe lanes.
 
 use crate::test_support::history::referencing_history_scope;
+use crate::test_support::operand_group_frame;
 use std::collections::HashMap;
 
 use cadmpeg_ir::ids::FaceId;
@@ -196,8 +197,7 @@ fn selected_start_group() -> crate::records::topology::construction::DesignConst
 {
     use crate::records::topology::construction::{
         DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-        DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-        DesignConstructionOperandRole,
+        DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
     };
     use crate::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
@@ -214,24 +214,8 @@ fn selected_start_group() -> crate::records::topology::construction::DesignConst
             offset: 1010,
         }],
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 1008,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 1048,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 1052,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1008, 1048))
+            .unwrap(),
         operand_role: DesignConstructionOperandRole::ExtrudeFaces {
             encoding: DesignExtrudeFaceEncoding::SelectedStart,
             usage: DesignExtrudeFaceRole::Start,

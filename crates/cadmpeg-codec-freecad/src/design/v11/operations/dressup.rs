@@ -50,7 +50,7 @@ pub(super) fn fillet(
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: controls(),
+        controls: BlendControls::default(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
@@ -86,7 +86,7 @@ pub(super) fn chamfer(
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Chamfer(Box::new(Chamfer {
         sets: vec![set],
-        controls: controls(),
+        controls: BlendControls::default(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
@@ -256,19 +256,6 @@ pub(super) fn draft(
         source_settings: BTreeMap::new(),
     }));
     (operation, false)
-}
-
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
 }
 
 /// The faces a selection names. A link that names an object and no face of it

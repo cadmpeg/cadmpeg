@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! V5 hatch compatibility-userdata admission and retention contracts.
 
+use crate::test_support::test_dump::versioned_anonymous_chunk;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::fixtures::{assert_hatch_basepoint, retained_hatch};
@@ -21,23 +22,13 @@ fn legacy_v5_hatch_payload() -> Vec<u8> {
     payload
 }
 
-fn anonymous_major(archive: ArchiveVersion, major: i32, body: &[u8]) -> Vec<u8> {
-    let payload = [
-        major.to_le_bytes().as_slice(),
-        0_i32.to_le_bytes().as_slice(),
-        body,
-    ]
-    .concat();
-    crate::test_support::test_dump::crc_chunk(archive, 0x4000_8000, &payload)
-}
-
 fn hatch_extra_payload(archive: ArchiveVersion, major: i32, malformed: bool) -> Vec<u8> {
     let mut body = vec![0; 16];
     body.extend(2.5_f64.to_le_bytes());
     if !malformed {
         body.extend(3.5_f64.to_le_bytes());
     }
-    let mut payload = anonymous_major(archive, major, &body);
+    let mut payload = versioned_anonymous_chunk(archive, major, 0, &body);
     payload.extend([0xde, 0xad]);
     payload
 }

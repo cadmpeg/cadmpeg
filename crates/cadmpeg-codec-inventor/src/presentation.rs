@@ -1109,7 +1109,7 @@ impl<'a> Cursor<'a> {
             "{first:08x}-{second:04x}-{third:04x}-{:02x}{:02x}-{}",
             tail[0],
             tail[1],
-            hex(&tail[2..])
+            cadmpeg_core::text::lower_hex(&tail[2..])
         ))
     }
 
@@ -1132,12 +1132,6 @@ impl<'a> Cursor<'a> {
 fn short_digest_key(bytes: &[u8]) -> cadmpeg_ir::ids::IdentityKey {
     let digest = cadmpeg_ir::hash::sha256(bytes);
     cadmpeg_ir::ids::IdentityKey::hex_byte(digest[0]).with_hex_bytes(&digest[1..8])
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    crate::pmdc::push_hex(&mut text, bytes);
-    text
 }
 
 #[cfg(test)]

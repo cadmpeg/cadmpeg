@@ -3,6 +3,7 @@
 use super::super::{comprefplane, enthandle, pntpntdist, settings_block_length};
 use super::*;
 use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_with_classes;
 
 /// Runs `read` on a reader at `at` of `bytes` for swVersion `version`, with the map counter at 1.
 fn with_reader<T>(
@@ -11,11 +12,10 @@ fn with_reader<T>(
     version: u32,
     read: impl FnOnce(&mut Reader<'_>) -> T,
 ) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, at, HashMap::new(), 1, Some(version));
-    read(&mut reader)
+    read_with_classes(bytes, HashMap::new(), 1, Some(version), |reader| {
+        reader.p = at;
+        read(reader)
+    })
 }
 
 /// Four zero bytes, a settings block of `block` bytes (its head u16 `2` and u16 `1`) and an

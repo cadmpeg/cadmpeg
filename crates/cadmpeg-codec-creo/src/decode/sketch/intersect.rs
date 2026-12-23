@@ -707,16 +707,10 @@ mod tests {
             offset: 0,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 2,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: (vec![segment(42, [1, 2]), segment(43, [3, 4])])
-                    .into_iter()
-                    .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                    .collect(),
-                offset: 0,
-            }),
+            segments: Some(crate::test_support::segment_table(vec![
+                segment(42, [1, 2]),
+                segment(43, [3, 4]),
+            ])),
             trim_entities: Some(crate::feature::definitions::FeatureTrimEntityTable {
                 declared_count: None,
                 entity_ref: None,

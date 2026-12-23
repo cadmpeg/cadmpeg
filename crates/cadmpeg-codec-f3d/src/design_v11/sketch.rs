@@ -49,7 +49,6 @@ use cadmpeg_ir::ids::{Identity, IdentityKeyTail, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
 
 use self::points::Points;
 use self::relations::{Measure, Value};
@@ -902,7 +901,11 @@ fn restate(
                 value: None,
                 reversed: None,
             }],
-            resolved: frame(&record.frame),
+            resolved: FrameValue::from_normal_and_u_axis(
+                record.frame.origin,
+                record.frame.normal,
+                record.frame.u_axis,
+            ),
             after: Vec::new(),
             solution: None,
             mode: None,
@@ -1024,18 +1027,6 @@ pub(crate) fn restate_derivation_sources(
         }
     }
     *losses = updated;
-}
-
-fn frame(stored: &sketches::SketchFrame) -> Option<FrameValue> {
-    let z_axis = UnitVector3::normalized_nonzero(stored.normal)?;
-    let x_axis = UnitVector3::normalized_nonzero(stored.u_axis)?;
-    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
-    Some(FrameValue {
-        origin: stored.origin,
-        x_axis,
-        y_axis,
-        z_axis,
-    })
 }
 
 /// The relation that states `constraint` of the sketch of `owner`, and

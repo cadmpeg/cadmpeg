@@ -7,14 +7,14 @@ use super::{
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{Section, SectionGeometry};
 use crate::test_support::blank_definition;
+use crate::test_support::feature_entity_table;
 use crate::test_support::surface_row;
 use crate::test_support::table_entry;
+use crate::test_support::{model_surface, plane_geometry};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::AnnotationBuilder;
 
 #[test]
@@ -62,7 +62,7 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
             offset: 0,
         });
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             7,
             29,
             vec![
@@ -73,8 +73,6 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
                 table_entry(35, 200, Some(13)),
                 table_entry(36, 200, Some(14)),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([31, 32, 33, 34, 35, 36]),
     );
@@ -88,17 +86,11 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
         offset: usize::try_from(id).expect("fixture index fits usize"),
     };
     scan.surfaces.rows.extend((31..=36).map(row));
-    let plane = |id, z| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("surface identity"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        )),
-        source_object: None,
+    let plane = |id, z| {
+        model_surface(
+            id,
+            plane_geometry([0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        )
     };
     let mut ir = CadIr::empty();
     ir.geometry
@@ -271,28 +263,13 @@ fn ring_copy_preserves_coedge_identity_order() {
 
 fn definition() -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
-        section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
-            offset: 0,
-        }),
+        section_3d: Some(crate::test_support::blank_section()),
         ..blank_definition(7, Some(7))
     }
 }
 
 fn generated_side_table() -> crate::feature::entity::FeatureEntityTable {
-    crate::feature::entity::FeatureEntityTable::new(
-        7,
-        29,
-        vec![table_entry(31, 200, Some(11))],
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([31])
+    feature_entity_table(7, 29, vec![table_entry(31, 200, Some(11))]).with_surface_ids([31])
 }
 
 fn section_of_one_side() -> Section {

@@ -58,10 +58,7 @@ fn surface_trim_carrier(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![801, 804, 808, 811]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     (bytes, scope)

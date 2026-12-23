@@ -154,8 +154,7 @@ fn parameter_native_retained_limit_refuses_before_record_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_parameters",
-        || PARAMETER_CLONE_COUNT.with(|count| count.set(0)),
-        || PARAMETER_CLONE_COUNT.with(std::cell::Cell::get),
+        &PARAMETER_CLONE_COUNT,
     );
 }
 
@@ -216,8 +215,7 @@ fn parameter_owner_native_retained_limit_refuses_before_record_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_parameter_owners",
-        || PARAMETER_OWNER_CLONE_COUNT.with(|count| count.set(0)),
-        || PARAMETER_OWNER_CLONE_COUNT.with(std::cell::Cell::get),
+        &PARAMETER_OWNER_CLONE_COUNT,
     );
 }
 
@@ -238,7 +236,6 @@ fn parameter_companion_native_retained_limit_refuses_before_record_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_parameter_companions",
-        || PARAMETER_COMPANION_CLONE_COUNT.with(|count| count.set(0)),
-        || PARAMETER_COMPANION_CLONE_COUNT.with(std::cell::Cell::get),
+        &PARAMETER_COMPANION_CLONE_COUNT,
     );
 }

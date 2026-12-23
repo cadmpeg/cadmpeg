@@ -5,18 +5,10 @@ use super::super::{
     POLYGON_RELATION_TYPE, POLYGON_TYPE,
 };
 use super::circle_parameter::list_members;
+use super::projection;
 use crate::test_support::located;
 
 use super::*;
-use crate::sketch::SketchProjection as Projected;
-
-fn projection(inventory: &SketchInventory) -> Projected {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
-}
-
 #[test]
 fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
     let (mut inventory, _) = closed_square_inventory();

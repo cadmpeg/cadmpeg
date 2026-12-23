@@ -481,12 +481,7 @@ impl RhinoLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         cadmpeg_ir::report::loss::NamespacedLossKind::new(
-            const {
-                match cadmpeg_ir::report::loss::LossNamespace::new("rhino") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("rhino"),
             self.code(),
             self.shared_taxonomy(),
         )
@@ -510,17 +505,8 @@ impl RhinoLossCode {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        let mut ids = ids.into_iter().map(Into::into).collect::<Vec<String>>();
-        if ids.is_empty() {
-            return None;
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        Some(self.note(format!(
-            "the Rhino write {reason} ({}): {}",
-            ids.len(),
-            ids.join(", ")
-        )))
+        cadmpeg_ir::codec::write::listed_message("Rhino", reason, ids)
+            .map(|message| self.note(message))
     }
 }
 

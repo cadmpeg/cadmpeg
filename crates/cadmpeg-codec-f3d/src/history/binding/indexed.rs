@@ -95,12 +95,7 @@ impl SlotTable {
 
     #[inline]
     fn next_gen(&mut self) -> u32 {
-        if let Some(next) = self.gen.checked_add(1) {
-            self.gen = next;
-        } else {
-            self.marks.fill(0);
-            self.gen = 1;
-        }
+        cadmpeg_core::collections::next_epoch(&mut self.gen, &mut self.marks);
         self.gen
     }
 }

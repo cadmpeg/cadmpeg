@@ -817,6 +817,9 @@ pub(crate) struct AsmHistoricalBodyDesignLink {
     pub(crate) body: i64,
     pub(crate) design_id: String,
     pub(crate) design_reference: i64,
+    /// The group of the link states a length other than that of its Design id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) length_assumed: bool,
 }
 
 /// Stable axis-bearing curve carrier value in one historical B-rep state.
@@ -1773,8 +1776,6 @@ mod tests {
 
     #[test]
     fn history_record_native_retained_limit_refuses_before_raw_bytes_clone() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
         let record = super::AsmHistoryRecord {
             id: "f3d:native:history_record#1".into(),
             parent: "f3d:native:state#1".into(),
@@ -1787,42 +1788,12 @@ mod tests {
             },
             raw_bytes: ([0xab; 4096].to_vec()).into(),
         };
-        let needed = json::to_vec(&record).unwrap().len();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        super::HISTORY_RECORD_CLONE_COUNT.with(|count| count.set(0));
-        let error = namespace
-            .set_arena(
-                &limited,
-                "asm_history_records",
-                std::slice::from_ref(&record),
-            )
-            .unwrap_err();
-        super::HISTORY_RECORD_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        assert!(matches!(
-            cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"
-        ));
-
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(
-                &service,
-                "asm_history_records",
-                std::slice::from_ref(&record),
-            )
-            .unwrap();
-        let stored = &namespace.arenas()["asm_history_records"][0];
-        assert_eq!(
-            json::to_value(stored).unwrap(),
-            json::to_value(&record).unwrap()
+        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+            &record,
+            "asm_history_records",
+            &super::HISTORY_RECORD_CLONE_COUNT,
         );
+        assert_eq!(stored, json::to_value(&record).unwrap());
     }
 
     #[test]
@@ -1850,49 +1821,18 @@ mod tests {
 
     #[test]
     fn entity_change_native_retained_limit_refuses_before_string_clone() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
         let change = super::AsmEntityChange {
             id: "f3d:native:entity_change#1".into(),
             parent: "f3d:native:bulletin#1".into(),
             byte_offset: 12,
             kind: super::AsmEntityChangeKind::Update { old: 8, new: 7 },
         };
-        let needed = json::to_vec(&change).unwrap().len();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        super::ENTITY_CHANGE_CLONE_COUNT.with(|count| count.set(0));
-        let error = namespace
-            .set_arena(
-                &limited,
-                "asm_entity_changes",
-                std::slice::from_ref(&change),
-            )
-            .unwrap_err();
-        super::ENTITY_CHANGE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        assert!(matches!(
-            cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"
-        ));
-
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(
-                &service,
-                "asm_entity_changes",
-                std::slice::from_ref(&change),
-            )
-            .unwrap();
-        assert_eq!(
-            json::to_value(&namespace.arenas()["asm_entity_changes"][0]).unwrap(),
-            json::to_value(&change).unwrap()
+        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+            &change,
+            "asm_entity_changes",
+            &super::ENTITY_CHANGE_CLONE_COUNT,
         );
+        assert_eq!(stored, json::to_value(&change).unwrap());
     }
 
     #[test]
@@ -1904,25 +1844,25 @@ mod tests {
     }
     #[test]
     fn history_record_framing_preserves_wire_and_rejects_opaque_metadata() {
-        let prefix =
-            r#"{"id":"record","parent":"state","revision_id":7,"index":0,"byte_offset":12,"name":"#;
+        let wire = |fields: &str| {
+            format!(
+                r#"{{"id":"record","parent":"state","revision_id":7,"index":0,"byte_offset":12,"name":{fields},"raw_bytes":""}}"#
+            )
+        };
         for fields in [
             r#""edge","entity_references":[7,-1]"#,
             r#""opaque_history_payload","framing_error":"invalid frame""#,
         ] {
-            let wire = format!("{prefix}{fields},\"raw_bytes\":\"\"}}");
-            let record: super::AsmHistoryRecord = serde_json::from_str(&wire).unwrap();
-            assert_eq!(json::to_string(&record).unwrap(), wire);
+            crate::test_support::assert_wire_preserved::<super::AsmHistoryRecord>(&wire(fields));
         }
         for fields in [
             r#""edge","framing_error":"invalid frame""#,
             r#""opaque_history_payload","framing_error":"invalid frame","entity_references":[7]"#,
         ] {
-            let wire = format!("{prefix}{fields},\"raw_bytes\":\"\"}}");
-            let error = serde_json::from_str::<super::AsmHistoryRecord>(&wire)
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains("framing_error"));
+            crate::test_support::assert_wire_refused::<super::AsmHistoryRecord>(
+                &wire(fields),
+                &["framing_error"],
+            );
         }
     }
 }

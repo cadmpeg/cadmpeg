@@ -11,18 +11,25 @@ use crate::container::ContainerScan;
 use crate::curve::CurveTopologyRow;
 use crate::feature::definitions::{
     DefinitionIdentity, DimensionValue, FeatureDefinition, FeatureDimension, FeatureDimensionTable,
-    FeatureRelation, FeatureRelationTable, FeatureSegment, FeatureSegmentKind, FeatureSegmentTable,
-    FeatureTrimEntity, FeatureTrimEntityTable, FeatureVariableRow, ScalarLane, TrimEntityKind,
-    VariableType,
+    FeatureOrderRow, FeatureOrderTable, FeatureRelation, FeatureRelationTable, FeatureSection3d,
+    FeatureSectionOrientation, FeatureSegment, FeatureSegmentKind, FeatureSegmentTable,
+    FeatureTrimEntity, FeatureTrimEntityTable, FeatureVariableRow, ReferencePlanes, ScalarLane,
+    TrimEntityKind, VariableType,
 };
 use crate::feature::dimensions::RoundDimensionRadius;
 use crate::feature::entity::{
     dummy_table_entry, entry_payload, FeatureEntityTable, FeatureEntityTableEntry,
 };
+use crate::feature::rows::{AffectedIdKind, FeatureAffectedIds};
 use crate::feature::rows::{FeatureRow, FeatureRowBody};
 use crate::feature::schema::SchemaClass;
 use crate::feature::segment_rows::SegmentRow;
+use crate::legacy::{
+    IntegerPayload, IntegerRecord, LegacyCode, Persistence, Real, RealPayload, RealRecord,
+    ValueRecord,
+};
 use crate::legacy_feature::LegacyRoundFeature;
+use crate::surface::PositionalCylinderFrame;
 use crate::surface::{
     BoundaryType, InlineSurfaceCarrier, InlineType26MinorRadius, OutlinePlane, PlaneEnvelope,
     PlaneEnvelopeRecord, SurfaceBodyBoundary, SurfaceKind, SurfaceParameterCarrier,
@@ -39,11 +46,10 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -52,7 +58,6 @@ use std::num::NonZeroU32;
 
 /// Assemble a minimal PSB file: the `#UGC:2` header, a TOC, then the given
 /// `(header_name, payload)` sections joined by the `#\n` terminator rule.
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 pub(crate) fn build_prt(version: &str, sections: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let sections = sections
         .iter()
@@ -156,6 +161,144 @@ type Transfer<C, T> = fn(
     &mut AnnotationBuilder,
     &mut C,
 ) -> Result<T, CodecError>;
+
+/// A table entry that carries the stored prefix.
+pub(crate) fn prefixed_table_entry(
+    entity_id: u32,
+    class_id: u32,
+    source_entity_id: Option<u32>,
+) -> FeatureEntityTableEntry {
+    FeatureEntityTableEntry {
+        prefixed: true,
+        ..table_entry(entity_id, class_id, source_entity_id)
+    }
+}
+
+/// An entity table at offset 0 whose entity identities are not restricted.
+pub(crate) fn feature_entity_table(
+    feature_id: u32,
+    table_class_id: u32,
+    entries: Vec<FeatureEntityTableEntry>,
+) -> FeatureEntityTable {
+    FeatureEntityTable::new(
+        feature_id,
+        table_class_id,
+        entries,
+        &std::collections::BTreeSet::new(),
+        0,
+    )
+}
+
+/// A section placement that names no plane, orientation or dimension.
+pub(crate) fn blank_section() -> FeatureSection3d {
+    FeatureSection3d {
+        sketch_plane_entity_id: None,
+        sketch_plane_flip: None,
+        reference_planes: ReferencePlanes::Named(Vec::new()),
+        reference_plane_datum_geometry_id: None,
+        orientation: FeatureSectionOrientation::default(),
+        dimension_ids: Vec::new(),
+        offset: 0,
+    }
+}
+
+/// The persistence of `data` read as one whole segment.
+#[track_caller]
+pub(crate) fn legacy_persistence(data: &[u8]) -> Persistence {
+    crate::legacy::scan(data, std::iter::once(0..data.len()))
+        .expect("the fixture states every scope inside its own bytes")
+}
+
+/// A complete segment table of ordinary rows.
+pub(crate) fn segment_table(segments: Vec<FeatureSegment>) -> FeatureSegmentTable {
+    FeatureSegmentTable {
+        declared_count: u32::try_from(segments.len()).expect("segment count"),
+        has_elided_prototype: false,
+        entity_ref: None,
+        rows: segments.into_iter().map(SegmentRow::Ordinary).collect(),
+        offset: 0,
+    }
+}
+
+/// A complete order table.
+pub(crate) fn order_table(rows: Vec<FeatureOrderRow>) -> FeatureOrderTable {
+    FeatureOrderTable {
+        declared_count: u32::try_from(rows.len()).expect("order row count"),
+        has_prototype: false,
+        entity_ref: None,
+        rows,
+        offset: 0,
+    }
+}
+
+/// A positional cylinder frame from the values a test states.
+#[track_caller]
+pub(crate) fn positional_cylinder_frame(
+    origin: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    radius: f64,
+    length: Option<f64>,
+) -> PositionalCylinderFrame {
+    PositionalCylinderFrame::new(origin, axis, ref_direction, radius, length)
+        .expect("valid positional cylinder frame")
+}
+
+/// A legacy value row under the object at `parent`, outside any attribute scope.
+pub(crate) fn value_record<K: LegacyCode>(
+    parent: usize,
+    name: &str,
+    payload: K::Payload,
+    offset: usize,
+) -> ValueRecord<K> {
+    ValueRecord {
+        name: name.to_string(),
+        attribute_id: 0,
+        scope_offset: 0,
+        parent: Some(parent),
+        depth: 0,
+        payload,
+        offset,
+    }
+}
+
+pub(crate) fn integer_record(parent: &str, name: &str, value: i32, offset: usize) -> IntegerRecord {
+    let payload = IntegerPayload::Scalar { value };
+    value_record(fixture_offset(parent), name, payload, offset)
+}
+
+pub(crate) fn real_record(parent: &str, name: &str, value: f64, offset: usize) -> RealRecord {
+    let value = Real::from_bits(value.to_bits());
+    let payload = RealPayload::Scalar { value };
+    value_record(fixture_offset(parent), name, payload, offset)
+}
+
+/// The geometry identities a feature row names as affected.
+pub(crate) fn geometry_affected_ids(feature_id: u32, ids: Vec<u32>) -> FeatureAffectedIds {
+    FeatureAffectedIds {
+        feature_id,
+        kind: AffectedIdKind::Geometry,
+        ids,
+        offset: 0,
+    }
+}
+
+/// Decodes a synthesized part with the default options.
+#[track_caller]
+pub(crate) fn decode_prt(data: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    cadmpeg_ir::codec::Codec::decode(
+        &crate::CreoCodec,
+        &mut std::io::Cursor::new(data),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .expect("decode")
+}
+
+/// Decodes a part whose only section is `name`.
+#[track_caller]
+pub(crate) fn decode_section(name: &str, payload: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
+    decode_prt(&build_prt("c", &[(name, payload)]))
+}
 
 /// Runs one transfer pass under a service context with fresh sidecars.
 pub(crate) fn run_transfer<C: Default, T>(
@@ -360,30 +503,19 @@ pub(crate) fn axis_line_section_definition() -> FeatureDefinition {
                 },
             ],
         )),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: std::iter::once(SegmentRow::Ordinary(feature_segment(
-                FeatureSegmentKind::Line([1, 2]),
-                99,
-                0,
-            )))
-            .collect(),
-            offset: 0,
-        }),
-        order_table: Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+        segments: Some(segment_table(vec![feature_segment(
+            FeatureSegmentKind::Line([1, 2]),
+            99,
+            0,
+        )])),
+        order_table: Some(crate::test_support::order_table(vec![
+            crate::feature::definitions::FeatureOrderRow {
                 external_id: 7,
                 internal_id: 1,
                 bitmask: 0,
                 offset: 0,
-            }],
-            offset: 0,
-        }),
+            },
+        ])),
         section_3d: Some(crate::feature::definitions::FeatureSection3d {
             sketch_plane_entity_id: None,
             sketch_plane_flip: None,
@@ -656,6 +788,25 @@ pub(crate) fn resolved_surface_parameters(
     }
 }
 
+/// A parameter record of `kind` with no body, whose carrier is not resolved.
+pub(crate) fn unresolved_surface_parameters(
+    surface_id: u32,
+    kind: SurfaceKind,
+) -> SurfaceParameterRecord {
+    SurfaceParameterRecord {
+        surface_id,
+        body: Vec::new(),
+        scalar_tokens: Vec::new(),
+        opaque_spans: Vec::new(),
+        scalar_frames: Vec::new(),
+        carrier: SurfaceParameterCarrier::Unresolved(kind),
+        boundary: SurfaceBodyBoundary::CompoundClose,
+        offset: 0,
+        type26_minor_radius: InlineType26MinorRadius::Absent,
+        body_offset: 0,
+    }
+}
+
 /// The `VisibGeom` surface `id` of a neutral model.
 pub(crate) fn model_surface(id: u32, geometry: SolvedSurfaceGeometry) -> Surface {
     Surface {
@@ -673,6 +824,7 @@ pub(crate) fn xy_plane_surface(id: u32) -> Surface {
     )
 }
 
+/// The plane through `origin` with the unit vectors `normal` and `u_axis`.
 pub(crate) fn plane_geometry(
     origin: [f64; 3],
     normal: [f64; 3],
@@ -842,6 +994,37 @@ pub(crate) fn push_generated_topology_row(
     payload.extend_from_slice(&[0, 0, 0xe3, 0xe1, 0xf5, 0x05, 0xf6, 0xe3]);
 }
 
+/// The `VisibGeom` payload of four planes that six shared edges close into a solid.
+pub(crate) fn closed_plane_visibgeom() -> Vec<u8> {
+    let mut payload = b"srf_array\0\xf8\x04".to_vec();
+    for (surface, reversed, u, v, origin) in [
+        (1, true, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]),
+        (2, false, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        (3, false, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]),
+        (
+            4,
+            false,
+            [-2.0, -1.0, 2.0],
+            [2.0, -2.0, 1.0],
+            [1.0, 0.0, 0.0],
+        ),
+    ] {
+        push_generated_plane_row(&mut payload, surface, reversed, u, v, origin);
+    }
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\x06topol_ref_data\0");
+    for (curve, faces, next) in [
+        (10, [1, 2], [12, 13]),
+        (11, [1, 3], [10, 15]),
+        (12, [1, 4], [11, 14]),
+        (13, [2, 3], [14, 11]),
+        (14, [2, 4], [10, 15]),
+        (15, [3, 4], [13, 12]),
+    ] {
+        push_generated_topology_row(&mut payload, curve, faces, next);
+    }
+    payload
+}
+
 pub(crate) fn push_named_analytic_prototype(
     payload: &mut Vec<u8>,
     family: &str,
@@ -967,13 +1150,19 @@ pub(crate) fn assert_annotation(
     }
 }
 
-pub(crate) fn assert_unknown_visible_surface(surfaces: &[cadmpeg_ir::geometry::Surface], id: u32) {
-    let surface = surfaces
+/// The visible surface `id` of a decoded model.
+#[track_caller]
+pub(crate) fn visible_surface(surfaces: &[Surface], id: u32) -> &Surface {
+    surfaces
         .iter()
         .find(|surface| surface.id.as_str() == format!("creo:visibgeom:surface#{id}"))
-        .expect("retained unresolved visible surface");
+        .unwrap_or_else(|| panic!("no visible surface {id}"))
+}
+
+#[track_caller]
+pub(crate) fn assert_unknown_visible_surface(surfaces: &[cadmpeg_ir::geometry::Surface], id: u32) {
     assert!(matches!(
-        surface.geometry,
+        visible_surface(surfaces, id).geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: Some(_)
         })
@@ -1120,20 +1309,4 @@ pub(crate) fn build_asm_sections(sections: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut assembly = b"#UGC:2 ASSEMBLY 2562 2120".to_vec();
     assembly.extend_from_slice(&part[header_end..]);
     assembly
-}
-
-/// A planar `VisibGeom` surface.
-pub(crate) fn planar_surface(
-    id: impl Into<String>,
-    origin: Point3,
-    normal: Vector3,
-    u_axis: Vector3,
-) -> Surface {
-    Surface {
-        id: SurfaceId::mint(id.into()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(origin, normal, u_axis).expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    }
 }

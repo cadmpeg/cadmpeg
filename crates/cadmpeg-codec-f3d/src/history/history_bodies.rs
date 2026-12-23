@@ -2,8 +2,10 @@
 //! The kinds of the bodies that features result in, read at the history
 //! states of those features.
 
+use cadmpeg_ir::topology::body_reach::BodyIndex;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_core::decode::{work_units, DecodeContext, ResourceLimit, WorkBudget};
@@ -591,127 +593,6 @@ enum Extract {
     NotClosed,
 }
 
-#[derive(Clone, Copy)]
-enum Record<'a> {
-    Body(&'a cadmpeg_ir::topology::Body),
-    Region(&'a cadmpeg_ir::topology::Region),
-    Shell(&'a cadmpeg_ir::topology::Shell),
-    Face(&'a cadmpeg_ir::topology::Face),
-    Loop(&'a cadmpeg_ir::topology::Loop),
-    Coedge(&'a cadmpeg_ir::topology::Coedge),
-    Edge(&'a cadmpeg_ir::topology::Edge),
-    Vertex(&'a cadmpeg_ir::topology::Vertex),
-    Surface,
-    Curve,
-    Pcurve(&'a cadmpeg_ir::geometry::pcurve::Pcurve),
-    Point(&'a cadmpeg_ir::topology::Point),
-}
-impl Record<'_> {
-    fn references(
-        self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        match self {
-            // A carrier names a procedural construction or a source object at
-            // most; the nest keeps its solved geometry only.
-            Self::Surface | Self::Curve => Ok(()),
-            Self::Body(record) => record.visit_references(ctx, visitor),
-            Self::Region(record) => record.visit_references(ctx, visitor),
-            Self::Shell(record) => record.visit_references(ctx, visitor),
-            Self::Face(record) => record.visit_references(ctx, visitor),
-            Self::Loop(record) => record.visit_references(ctx, visitor),
-            Self::Coedge(record) => record.visit_references(ctx, visitor),
-            Self::Edge(record) => record.visit_references(ctx, visitor),
-            Self::Vertex(record) => record.visit_references(ctx, visitor),
-            Self::Pcurve(record) => record.visit_references(ctx, visitor),
-            Self::Point(record) => record.visit_references(ctx, visitor),
-        }
-    }
-}
-
-fn reach<'a>(
-    ctx: &DecodeContext<'_>,
-    geometry: &'a Topology,
-    body: &str,
-) -> Result<(HashSet<&'a str>, usize), CodecError> {
-    let mut table = HashMap::<&str, Record<'_>>::new();
-    macro_rules! index {
-        ($arena:ident, $variant:ident) => {
-            for record in &geometry.$arena {
-                table.insert(record.identity(), Record::$variant(record));
-            }
-        };
-    }
-    index!(bodies, Body);
-    index!(regions, Region);
-    index!(shells, Shell);
-    index!(faces, Face);
-    index!(loops, Loop);
-    index!(coedges, Coedge);
-    index!(edges, Edge);
-    index!(vertices, Vertex);
-    for record in &geometry.surfaces {
-        table.insert(record.identity(), Record::Surface);
-    }
-    for record in &geometry.curves {
-        table.insert(record.identity(), Record::Curve);
-    }
-    index!(pcurves, Pcurve);
-    index!(points, Point);
-    let Some((&start, _)) = table.get_key_value(body) else {
-        return Ok((HashSet::new(), 0));
-    };
-    let mut children = HashMap::<&str, Vec<&str>>::new();
-    for region in &geometry.regions {
-        children
-            .entry(region.body.as_str())
-            .or_default()
-            .push(region.id.as_str());
-    }
-    for shell in &geometry.shells {
-        children
-            .entry(shell.region.as_str())
-            .or_default()
-            .push(shell.id.as_str());
-    }
-    for face in &geometry.faces {
-        children
-            .entry(face.shell.as_str())
-            .or_default()
-            .push(face.id.as_str());
-    }
-    let mut seen = HashSet::from([start]);
-    let mut queue = VecDeque::from([start]);
-    let mut missing = 0;
-    while let Some(id) = queue.pop_front() {
-        for &child in children.get(id).into_iter().flatten() {
-            if seen.insert(child) {
-                queue.push_back(child);
-            }
-        }
-        let Some(record) = table.get(id).copied() else {
-            continue;
-        };
-        let mut targets = Vec::new();
-        record.references(ctx, &mut |target| {
-            targets.push(target.to_owned());
-            Ok(())
-        })?;
-        for target in targets {
-            match table.get_key_value(target.as_str()) {
-                Some((&key, _)) => {
-                    if seen.insert(key) {
-                        queue.push_back(key);
-                    }
-                }
-                None => missing += 1,
-            }
-        }
-    }
-    Ok((seen, missing))
-}
-
 fn retain<T: EntitySchema + Clone>(records: &[T], reached: &HashSet<&str>) -> Vec<T> {
     records
         .iter()
@@ -790,7 +671,7 @@ fn extract(
     geometry: &Topology,
     body: &str,
 ) -> Result<Extract, CodecError> {
-    let (reached, missing) = reach(ctx, geometry, body)?;
+    let (reached, missing) = BodyIndex::new(geometry).reach(ctx, body)?;
     let Some(root) = geometry
         .bodies
         .iter()

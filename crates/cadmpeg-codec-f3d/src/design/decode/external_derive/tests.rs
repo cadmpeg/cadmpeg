@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{guid_text, parse_frame, DesignExternalDerive};
+use super::parse_frame;
+use super::DesignExternalDerive;
 use crate::test_support::occurrence_reference;
+use cadmpeg_core::text::is_guid_hyphenated;
 
 const ASSET: &str = "11111111-2222-3333-4444-555555555555";
 const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -118,8 +120,8 @@ fn derive_record_refuses_a_foreign_index_a_missing_kind_and_truncation() {
 
 #[test]
 fn guid_text_requires_hyphens_and_hex_digits() {
-    assert!(guid_text(ASSET));
-    assert!(!guid_text("11111111-2222-3333-4444-55555555555"));
-    assert!(!guid_text("1111111g-2222-3333-4444-555555555555"));
-    assert!(!guid_text("111111112222333344445555555555555555"));
+    assert!(is_guid_hyphenated(ASSET));
+    assert!(!is_guid_hyphenated("11111111-2222-3333-4444-55555555555"));
+    assert!(!is_guid_hyphenated("1111111g-2222-3333-4444-555555555555"));
+    assert!(!is_guid_hyphenated("111111112222333344445555555555555555"));
 }

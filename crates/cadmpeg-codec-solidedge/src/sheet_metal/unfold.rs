@@ -25,15 +25,13 @@ use crate::extents::{named, slot};
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::unfold_slots;
 use crate::loss::SolidEdgeLossCode;
+use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of an unfold.
 const UNFOLD_FUNCTION: &str = "JMUnfoldFunction";
 /// The function of a refold.
 const REFOLD_FUNCTION: &str = "JMRefoldFunction";
-
-/// The class of a topology proxy.
-const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
 /// The native options the bends proxy of an unfold states. Empty where the
 /// slot does not hold a readable bends proxy.

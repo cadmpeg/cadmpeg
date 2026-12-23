@@ -1,19 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design parameter frames through the full decode.
 
-use std::io::{Cursor, Write};
-
 use super::decode;
-use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::zip_fixture::design_stream_archive;
 
-/// A compact null-owner parameter frame decodes through the full decode as a
-/// parameter without an owner binding, and its set trailer byte 3 reports the
-/// uninterpreted-flag loss.
-#[test]
-fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
+/// A document whose `Design1` stream holds `frame`, which a `CommonData` entry
+/// registers for the record `record_index`.
+pub(super) fn parameter_design_archive(frame: &[u8], record_index: u64) -> Vec<u8> {
     const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
-    let target = 19u32;
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            TAIL_TYPE_GUID,
+            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
+            3,
+            "CommonData",
+            &[record_index],
+        )],
+        &[],
+    );
+    design_stream_archive(
+        "FusionAssetName[Active]/Design1/BulkStream.dat",
+        frame,
+        &metadata,
+    )
+}
+
+/// The compact frame of user parameter `d87`, which names record `target` and no
+/// owner.
+pub(super) fn compact_null_owner_frame(target: u32) -> Vec<u8> {
     let mut frame = Vec::new();
     frame.extend_from_slice(&3u32.to_le_bytes());
     frame.extend_from_slice(b"372");
@@ -30,25 +45,15 @@ fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
     frame.extend_from_slice(&[0, 1]);
     frame.extend_from_slice(&target.to_le_bytes());
     frame.extend_from_slice(&[0; 6]);
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            TAIL_TYPE_GUID,
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[u64::from(target)],
-        )],
-        &[],
-    );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-        zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-            .unwrap();
-        zip.write_all(&payload).unwrap();
-    }
-    let decoded = decode(zip.finish().unwrap().into_inner());
+    frame
+}
+
+/// A compact null-owner parameter frame decodes through the full decode as a
+/// parameter without an owner binding, and its set trailer byte 3 reports the
+/// uninterpreted-flag loss.
+#[test]
+fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
+    let decoded = decode(parameter_design_archive(&compact_null_owner_frame(19), 19));
     let native = f3d_native(decoded.ir());
     let [parameter] = native.design_parameters.as_slice() else {
         panic!("expected the one null-owner parameter");
@@ -71,7 +76,6 @@ fn compact_null_owner_parameter_reports_its_owner_and_trailer_flag() {
 /// the full decode and reports the uninterpreted header flag.
 #[test]
 fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
-    const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let mut frame = crate::design::test_support::parameter_record(
         None,
         "2.50 mm",
@@ -84,25 +88,7 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
     frame[22..26].copy_from_slice(&6u32.to_le_bytes());
     let expression_end = 36 + 4 + 2 * "2.50 mm".len();
     frame.splice(expression_end..expression_end + 9, [0; 10]);
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            TAIL_TYPE_GUID,
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[19],
-        )],
-        &[],
-    );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-        zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-            .unwrap();
-        zip.write_all(&payload).unwrap();
-    }
-    let decoded = decode(zip.finish().unwrap().into_inner());
+    let decoded = decode(parameter_design_archive(&frame, 19));
     let native = f3d_native(decoded.ir());
     let [parameter] = native.design_parameters.as_slice() else {
         panic!("expected the one Thickness parameter");
@@ -126,7 +112,6 @@ fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
     use crate::loss::F3dLossCode::{
         ParameterHeaderFlagUninterpreted as Header, ParameterTrailerFlagUninterpreted as Trailer,
     };
-    const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let first = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
     let fourth = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
     for (kind, owner, header_flag, trailer, code) in [
@@ -141,25 +126,7 @@ fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
         frame.splice(22..22, [0; 4]);
         let expression_end = if owner.is_some() { 50 } else { 40 } + 4 + 2;
         frame.splice(expression_end..expression_end + 9, trailer);
-        let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-            &[(
-                TAIL_TYPE_GUID,
-                "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-                3,
-                "CommonData",
-                &[19],
-            )],
-            &[],
-        );
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        write_synthetic_manifests(&mut zip, stored);
-        for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-            zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-                .unwrap();
-            zip.write_all(&payload).unwrap();
-        }
-        let decoded = decode(zip.finish().unwrap().into_inner());
+        let decoded = decode(parameter_design_archive(&frame, 19));
         let native = f3d_native(decoded.ir());
         let [parameter] = native.design_parameters.as_slice() else {
             panic!("expected the one {kind} parameter");
@@ -187,7 +154,6 @@ fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
 /// driven-flag reading.
 #[test]
 fn ten_byte_trailer_driven_flag_reports_its_reading() {
-    const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
     let mut frame = crate::design::test_support::parameter_record(
         Some(0x5d),
         "1",
@@ -201,25 +167,7 @@ fn ten_byte_trailer_driven_flag_reports_its_reading() {
         expression_end..expression_end + 9,
         [0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
     );
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            TAIL_TYPE_GUID,
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[19],
-        )],
-        &[],
-    );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-        zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-            .unwrap();
-        zip.write_all(&payload).unwrap();
-    }
-    let decoded = decode(zip.finish().unwrap().into_inner());
+    let decoded = decode(parameter_design_archive(&frame, 19));
     let native = f3d_native(decoded.ir());
     let [parameter] = native.design_parameters.as_slice() else {
         panic!("expected the one driven parameter");

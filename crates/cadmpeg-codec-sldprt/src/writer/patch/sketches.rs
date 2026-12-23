@@ -22,14 +22,6 @@ use crate::design_read::spatial_sketches::{
 use crate::resolved_features::sketch_write::patch_line_profile;
 use crate::resolved_features::write_prepare::patch_spatial_sketch;
 
-/// The solved curve of an entity.
-fn curve<S: SketchSpace>(definition: &EntityDefinition<S>) -> Option<&S::Curve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
-}
-
 /// Replaces the solved curve of an entity.
 fn set_curve<S: SketchSpace>(definition: &mut EntityDefinition<S>, value: S::Curve) {
     match definition {
@@ -63,8 +55,8 @@ impl Patcher<'_> {
             let edited = planar_read
                 .get(&before.id)
                 .map(|&i| &read.sketch_entities[i])
-                .and_then(|entity| curve(&entity.definition))
-                .filter(|edited| curve(&before.definition) != Some(*edited));
+                .and_then(|entity| entity.definition.solved_curve())
+                .filter(|edited| before.definition.solved_curve() != Some(*edited));
             if let Some(edited) = edited {
                 planar.entry(&before.sketch).or_default().push((at, edited));
             }
@@ -89,8 +81,8 @@ impl Patcher<'_> {
             let edited = spatial_read
                 .get(&before.id)
                 .map(|&i| &read.spatial_sketch_entities[i])
-                .and_then(|entity| curve(&entity.definition))
-                .filter(|edited| curve(&before.definition) != Some(*edited));
+                .and_then(|entity| entity.definition.solved_curve())
+                .filter(|edited| before.definition.solved_curve() != Some(*edited));
             if let Some(edited) = edited {
                 spatial
                     .entry(&before.sketch)
@@ -203,7 +195,7 @@ impl Patcher<'_> {
                 index
                     .get(&role.of)
                     .map(|&i| &entities[i])
-                    .and_then(|entity| locus(curve(&entity.definition)?, &role.role))
+                    .and_then(|entity| locus(entity.definition.solved_curve()?, &role.role))
                     .is_some_and(|at| near(at, position.get()))
             })
     }

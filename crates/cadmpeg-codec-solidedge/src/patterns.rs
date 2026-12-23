@@ -28,11 +28,19 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::construction;
-use crate::extents::{
-    input_selection, model_point, named, named_of_class, real_at, slot, MM_PER_M, PART_CLASS,
-};
-use crate::features::{feature_id, function_span, Kind, Listed, GROUP_CLASS};
+use crate::extents::input_selection;
+use crate::extents::model_point;
+use crate::extents::named;
+use crate::extents::named_of_class;
+use crate::extents::real_at;
+use crate::extents::slot;
+use crate::extents::MM_PER_M;
+use crate::extents::PART_CLASS;
+use crate::features::feature_id;
+use crate::features::function_span;
+use crate::features::Kind;
+use crate::features::Listed;
+use crate::features::GROUP_CLASS;
 use crate::layout::{arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -186,7 +194,7 @@ fn run_direction(
     .ok_or_else(|| "a pattern line has no direction".to_owned())?;
     Ok(Construction::<kinds::Direction> {
         resolved: Some(resolved),
-        ..construction::empty()
+        ..Construction::default()
     })
 }
 
@@ -350,7 +358,7 @@ pub(crate) fn sketch_layout(
             let layout = PatternLayout::Circular(CircularLayout {
                 axis: Construction::<kinds::Axis> {
                     resolved: Some(axis),
-                    ..construction::empty()
+                    ..Construction::default()
                 },
                 angular: run(instances, Dimension::Literal(step)),
                 radial: None,

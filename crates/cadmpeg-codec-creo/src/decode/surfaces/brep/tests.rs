@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -469,15 +470,9 @@ fn face_admission_diagnostics_record_unresolved_boundary_operands() {
 fn legacy_brep_admission_retains_components_with_eligible_visible_faces() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.layout = crate::test_support::legacy_layout();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 5,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 0,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(5, crate::surface::SurfaceKind::Plane, 0, 0));
     scan.topology.face_components = vec![
         crate::topology::FaceComponent::new_for_test(vec![1], vec![10])
             .expect("valid component fixture"),
@@ -521,26 +516,12 @@ fn legacy_brep_admission_retains_components_with_eligible_visible_faces() {
 fn legacy_brep_admission_excludes_nonvisible_face_references() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.layout = crate::test_support::legacy_layout();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 5,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 0,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(5, crate::surface::SurfaceKind::Plane, 0, 0));
     scan.surfaces
         .nonvisible_rows
-        .push(crate::surface::SurfaceRow {
-            id: 7,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 0,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        });
+        .push(surface_row(7, crate::surface::SurfaceKind::Plane, 0, 0));
 
     let neutral = |scan: &crate::container::ContainerScan, face_id| {
         is_neutral_face_reference(scan, &NativeSurfaceNamespaces::new(scan), face_id)
@@ -869,13 +850,10 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
 
 #[test]
 fn native_parameter_loops_admit_proven_two_edge_circles() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let outer = side_zero_loop([10, 11]);
     let inner = side_zero_loop([20, 21]);
@@ -960,15 +938,9 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
 fn native_brep_rejects_ambiguous_model_carriers() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.declared_body_count = Some(1);
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 5,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 0,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(5, crate::surface::SurfaceKind::Plane, 0, 0));
     scan.planes
         .positional_frames
         .push(crate::surface::OutlinePlane {
@@ -1085,18 +1057,10 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         .collect();
 
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#5".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(model_surface(
+        5,
+        plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
     for (id, origin, direction) in [
         (10, Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
         (11, Point3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
@@ -1176,43 +1140,21 @@ fn native_brep_rejects_ambiguous_model_carriers() {
     assert!(ir.geometry.shells.is_empty());
 
     ir.geometry.curves.clear();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 6,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 0,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(6, crate::surface::SurfaceKind::Plane, 0, 0));
     for pcurve in &mut scan.curves.pcurves {
         pcurve.faces = [5, 6].map(std::num::NonZeroU32::new);
         pcurve.face_1_endpoints = pcurve.face_0_endpoints;
     }
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#5".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#6".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(model_surface(
+        5,
+        plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        6,
+        plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
 
     let counts = crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
@@ -1278,13 +1220,10 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
     let outer = make_loop(&[1, 2, 3, 4]);
     let first_hole = make_loop(&[5, 6]);
     let second_hole = make_loop(&[7, 8]);
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let outer_points: Vec<[f64; 2]> = vec![[-5.0, -3.0], [5.0, -3.0], [5.0, 3.0], [-5.0, 3.0]];
     for (second_center, admitted) in [(2.0, true), (4.0, false), (-1.0, false)] {
@@ -1380,15 +1319,10 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         .expect("native face"),
     );
     let mut source = crate::test_support::empty_container_scan();
-    source.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 1,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    source
+        .surfaces
+        .rows
+        .push(surface_row(1, crate::surface::SurfaceKind::Plane, 4, 0));
     assert!(
         crate::decode::sweep::revolution_carriers::native_solid_contains_feature(
             &source, &native, 4
@@ -1421,13 +1355,10 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
     let outer = make_loop(&[1, 2, 3, 4]);
     let first_hole = make_loop(&[5, 6]);
     let second_hole = make_loop(&[7, 8]);
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let outer_points: Vec<[f64; 2]> = vec![[-5.0, -3.0], [5.0, -3.0], [5.0, 3.0], [-5.0, 3.0]];
     for (second_center, half_turn, complementary, shifted, admitted) in [
@@ -1743,15 +1674,9 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
 fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
     let mut scan = crate::test_support::empty_container_scan();
     for id in [10_u32, 11] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 0,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        });
+        scan.surfaces
+            .rows
+            .push(surface_row(id, crate::surface::SurfaceKind::Cylinder, 0, 0));
     }
     let large = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -1878,13 +1803,10 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
 
 #[test]
 fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let circle_loop = side_zero_loop([10, 11]);
     let square_loop = side_zero_loop([20, 21, 22, 23]);

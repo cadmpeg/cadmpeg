@@ -2,6 +2,7 @@
 //! Content from another format that the semantic writer degrades and names
 //! instead of refusing the write.
 
+use super::{loss, plan_losses};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
@@ -14,22 +15,6 @@ fn foreign_cube() -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     ir.geometry.bodies[0].name = None;
     ir
-}
-
-fn plan_losses(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    SldprtCodec
-        .plan(EncodeInput::new(ir, None))
-        .unwrap()
-        .report()
-        .losses
-        .clone()
-}
-
-fn loss<'a>(
-    losses: &'a [cadmpeg_ir::report::loss::LossNote],
-    code: &str,
-) -> Option<&'a cadmpeg_ir::report::loss::LossNote> {
-    losses.iter().find(|loss| loss.code.local_code() == code)
 }
 
 #[test]

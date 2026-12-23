@@ -8105,7 +8105,11 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
     token_slots(body, count, |cursor| match body[cursor] {
         0x04 => Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1)),
         0x0e => Some((0.5, cursor + 1)),
-        _ => surface_row_token(body, cursor, cache),
+        _ => {
+            let (value, next) = surface_row_token(body, cursor, cache)?;
+            let token = body.get(cursor..next)?;
+            Some((signed_world_coordinate(token).unwrap_or(value), next))
+        }
     })
 }
 
@@ -9252,14 +9256,8 @@ fn complete_plane_compact_scalar_suffix<'a>(
     if frame.offset == 0 || frame.slots.len() != 9 {
         return None;
     }
-    let mut slots =
-        plane_envelope_scalar_slots_with_tokens_and_end(&body[frame.offset..], 9, cache)?;
+    let slots = plane_envelope_scalar_slots_with_tokens_and_end(&body[frame.offset..], 9, cache)?;
     (slots.consumed == body.len() - frame.offset).then_some(())?;
-    for (value, token) in &mut slots.slots[3..] {
-        if let Some(signed) = signed_world_coordinate(token) {
-            *value = Some(signed);
-        }
-    }
     slots
         .slots
         .iter()

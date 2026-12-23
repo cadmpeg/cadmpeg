@@ -87,10 +87,18 @@ pub(in crate::design_v11) fn named(text: &str, within: Option<NativeOwner>) -> P
 pub(in crate::design_v11) fn selection<O: MemberOrder>(
     items: Vec<Picked>,
 ) -> Projected<Selection<O>> {
-    Ok(Selection {
+    Selection::named(Anchor::Input, items)
+}
+
+/// A selection whose members the decoder does not read, kept by the name of
+/// the feature property that states it.
+pub(in crate::design_v11) fn unread_feature(
+    record: &PmDcFeatureProperty,
+) -> Option<OrderedSelection> {
+    Some(Selection {
         at: Anchor::Input,
-        picks: Picks::Named(Members::new(items)?),
-        native: None,
+        picks: Picks::Unread,
+        native: Some(vec![record.id()].try_into().ok()?),
     })
 }
 
@@ -310,7 +318,7 @@ pub(in crate::design_v11) fn profile_selection(
             return Some((selection, true));
         }
     }
-    unread(record).map(|selection| (selection, false))
+    unread_feature(record).map(|selection| (selection, false))
 }
 
 /// The path, guide, or centre-line selection of a partial loft or sweep: the
@@ -326,15 +334,7 @@ pub(in crate::design_v11) fn path_selection(
             return Some((selection, true));
         }
     }
-    unread(record).map(|selection| (selection, false))
-}
-
-fn unread(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: Some(vec![record.id()].try_into().ok()?),
-    })
+    unread_feature(record).map(|selection| (selection, false))
 }
 
 fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {

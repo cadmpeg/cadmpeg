@@ -41,6 +41,18 @@ struct Decoded {
     retained_bytes: u64,
 }
 
+/// A document that holds one geometry BREP beside the given Design streams.
+fn module_document(bulk: &[u8], meta: &[u8]) -> Vec<u8> {
+    f3d_with_breps_and_design(
+        &[(
+            "BREP.module.smbh",
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+        )],
+        bulk,
+        meta,
+    )
+}
+
 fn design() -> Vec<u8> {
     let (bulk, meta) = component_insert_design(&[HISTORY_BOUND, UNBOUND]);
     f3d_with_breps_and_design(
@@ -162,14 +174,7 @@ fn an_allowance_that_skips_history_binding_keeps_the_placements() {
 fn attributed_local_children_repeat_under_each_containing_instance() {
     const TOLERANCE: f64 = 1e-12;
     let (bulk, meta) = crate::test_support::component_design::nested_local_component_design(&[300]);
-    let bytes = f3d_with_breps_and_design(
-        &[(
-            "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        )],
-        &bulk,
-        &meta,
-    );
+    let bytes = module_document(&bulk, &meta);
     let result = super::decode(bytes);
     let model = &result.ir().model;
     let geometry = &result.ir().geometry;
@@ -230,14 +235,7 @@ fn unadmitted_membership_places_the_body_once_at_its_stored_frame() {
     for owners in [&[][..], &[200, 300][..], &[999][..]] {
         let (bulk, meta) =
             crate::test_support::component_design::nested_local_component_design(owners);
-        let bytes = f3d_with_breps_and_design(
-            &[(
-                "BREP.module.smbh",
-                &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-            )],
-            &bulk,
-            &meta,
-        );
+        let bytes = module_document(&bulk, &meta);
         let result = super::decode(bytes);
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         assert_eq!(
@@ -292,14 +290,7 @@ fn unadmitted_membership_places_the_body_once_at_its_stored_frame() {
 fn design_without_occurrences_groups_its_unbound_body_at_its_stored_frame() {
     for owners in [&[][..], &[999][..]] {
         let (bulk, meta) = crate::test_support::component_design::flat_component_design(owners);
-        let bytes = f3d_with_breps_and_design(
-            &[(
-                "BREP.module.smbh",
-                &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-            )],
-            &bulk,
-            &meta,
-        );
+        let bytes = module_document(&bulk, &meta);
         let result = super::decode(bytes);
         let model = &result.ir().model;
         let geometry = &result.ir().geometry;
@@ -328,14 +319,7 @@ fn history_only_body_map_pair_leaves_the_current_model_and_reports_its_loss() {
         (true, Container::Malformed, 1),
     ] {
         let (bulk, meta) = history_only_design("BREP.module.smbh", Some(hidden), container);
-        let bytes = f3d_with_breps_and_design(
-            &[(
-                "BREP.module.smbh",
-                &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-            )],
-            &bulk,
-            &meta,
-        );
+        let bytes = module_document(&bulk, &meta);
         let result = super::decode(bytes);
         assert_eq!(result.ir().geometry.bodies.len(), bodies, "{hidden}");
         assert_eq!(
@@ -436,14 +420,7 @@ fn no_physical_model_requires_every_body_map_pair_to_be_history_only() {
         ),
     ] {
         let (bulk, meta) = history_only_pairs_design(BLOB, pairs, Container::Lists(listed));
-        let bytes = f3d_with_breps_and_design(
-            &[(
-                BLOB,
-                &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-            )],
-            &bulk,
-            &meta,
-        );
+        let bytes = module_document(&bulk, &meta);
         let result = super::decode(bytes);
         assert!(result.ir().geometry.bodies.is_empty(), "{expected}");
         let has = |text: &str| {
@@ -463,14 +440,7 @@ fn admitted_component_membership_wins_over_an_unregistered_owner() {
     for owners in [&[999, 300][..], &[300, 999][..]] {
         let (bulk, meta) =
             crate::test_support::component_design::nested_local_component_design(owners);
-        let bytes = f3d_with_breps_and_design(
-            &[(
-                "BREP.module.smbh",
-                &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-            )],
-            &bulk,
-            &meta,
-        );
+        let bytes = module_document(&bulk, &meta);
         let result = super::decode(bytes);
         assert_eq!(
             result
@@ -494,14 +464,7 @@ fn empty_attribute_local_children_place_identity_matrix_and_nested_occurrences()
         crate::test_support::empty_attribute_occurrences::empty_attribute_local_component_design(
             &[300],
         );
-    let bytes = f3d_with_breps_and_design(
-        &[(
-            "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        )],
-        &bulk,
-        &meta,
-    );
+    let bytes = module_document(&bulk, &meta);
     let result = super::decode(bytes);
     super::assert_valid(&result);
     let model = &result.ir().model;
@@ -541,14 +504,7 @@ fn empty_attribute_local_children_place_identity_matrix_and_nested_occurrences()
 fn later_fixed_identity_occurrence_reports_loss_and_stays_out_of_neutral_structure() {
     let (bulk, meta) =
         crate::test_support::empty_attribute_occurrences::later_identity_local_component_design();
-    let bytes = f3d_with_breps_and_design(
-        &[(
-            "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        )],
-        &bulk,
-        &meta,
-    );
+    let bytes = module_document(&bulk, &meta);
     let result = super::decode(bytes);
     super::assert_valid(&result);
     let losses = result
@@ -580,14 +536,7 @@ fn later_fixed_identity_occurrence_reports_loss_and_stays_out_of_neutral_structu
 fn an_unproven_occurrence_frame_is_given_up_as_a_design_record() {
     let (bulk, meta) =
         crate::test_support::empty_attribute_occurrences::later_identity_local_component_design();
-    let bytes = f3d_with_breps_and_design(
-        &[(
-            "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        )],
-        &bulk,
-        &meta,
-    );
+    let bytes = module_document(&bulk, &meta);
     let result = super::decode(bytes.clone());
     let head =
         "part design-record stream=\"FusionAssetName[Active]/Design1/BulkStream.dat\" offset=";
@@ -637,14 +586,7 @@ fn history_only_hidden_uncontained_body_with_a_bound_cluster_stays_in_model() {
         Container::Lists(&[]),
         true,
     );
-    let bytes = f3d_with_breps_and_design(
-        &[(
-            "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        )],
-        &bulk,
-        &meta,
-    );
+    let bytes = module_document(&bulk, &meta);
     let result = super::decode(bytes);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
@@ -671,14 +613,7 @@ fn a_body_a_consuming_scope_names_leaves_the_model_with_a_bound_cluster() {
         true,
         Some(BodyConsumer::of(REMOVE_BODY_TYPE_GUID)),
     );
-    let bytes = f3d_with_breps_and_design(
-        &[(
-            "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        )],
-        &bulk,
-        &meta,
-    );
+    let bytes = module_document(&bulk, &meta);
     let result = super::decode(bytes);
     assert!(result.ir().geometry.bodies.is_empty());
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
@@ -690,6 +625,72 @@ fn a_body_a_consuming_scope_names_leaves_the_model_with_a_bound_cluster() {
         .iter()
         .any(|loss| loss.code == F3dLossCode::HistoryOnlyBodyOmitted.kind()));
     super::assert_valid(&result);
+}
+
+#[test]
+fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
+    use crate::design::decode::body_consumers::COMBINE_TYPE_GUID;
+    use crate::test_support::component_body_fixture::{
+        history_only_pairs_with_consumer, BodyConsumer, HistoryOnlyContainer as Container,
+        BODY_CONSUMER_NODE, BODY_CONSUMER_SCOPE,
+    };
+    for (container, run, listed, bodies, assumed) in [
+        (Container::Lists(&[]), Some(&[][..]), true, 0, true),
+        // No timeline lists the scope, so it ends the body at no item.
+        (Container::Lists(&[]), Some(&[][..]), false, 0, false),
+        // The run names the body, or does not read.
+        (
+            Container::Lists(&[]),
+            Some(&[BODY_CONSUMER_NODE][..]),
+            true,
+            0,
+            false,
+        ),
+        (Container::Lists(&[]), None, true, 0, false),
+        // A body in the current model ends at no item.
+        (Container::Lists(&[350]), Some(&[][..]), true, 1, false),
+    ] {
+        let (bulk, meta) = history_only_pairs_with_consumer(
+            "BREP.module.smbh",
+            &[(0, 350, None)],
+            container,
+            true,
+            Some(BodyConsumer {
+                consumed_run: run,
+                listed,
+                ..BodyConsumer::of(COMBINE_TYPE_GUID)
+            }),
+        );
+        let bytes = f3d_with_breps_and_design(
+            &[(
+                "BREP.module.smbh",
+                &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+            )],
+            &bulk,
+            &meta,
+        );
+        let result = super::decode(bytes);
+        assert_eq!(result.ir().geometry.bodies.len(), bodies, "{run:?}");
+        let messages = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::ConsumedBodyEndAssumed.kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            messages.len(),
+            usize::from(assumed),
+            "{run:?} {listed} {messages:?}"
+        );
+        for message in messages {
+            assert!(message.contains("Design body 350 "), "{message}");
+            assert!(
+                message.contains(&format!("scope(s) {BODY_CONSUMER_SCOPE} ")),
+                "{message}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -742,14 +743,7 @@ fn history_only_consumed_member_keeps_the_inserted_design_body() {
 fn attributed_version_two_occurrences_keep_definition_ownership_and_nested_world_poses() {
     let (bulk, meta) =
         crate::test_support::empty_attribute_occurrences::attributed_local_component_design();
-    let bytes = f3d_with_breps_and_design(
-        &[(
-            "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-        )],
-        &bulk,
-        &meta,
-    );
+    let bytes = module_document(&bulk, &meta);
     let result = super::decode(bytes);
     super::assert_valid(&result);
     let model = &result.ir().model;

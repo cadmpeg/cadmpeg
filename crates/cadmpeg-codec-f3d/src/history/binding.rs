@@ -2261,22 +2261,6 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
     plan_steps_serial(states, env)
 }
 
-fn advance_versions(versions: &mut cadmpeg_asm::history::SlotVersions, state: &DeltaStateView<'_>) {
-    for change in &state.changes {
-        match *change {
-            cadmpeg_asm::history::EntityChange::Update { old, new } => {
-                versions.insert(new, old);
-            }
-            cadmpeg_asm::history::EntityChange::Insert { new } => {
-                versions.remove(new);
-            }
-            cadmpeg_asm::history::EntityChange::Delete { old } => {
-                versions.insert(old, old);
-            }
-        }
-    }
-}
-
 /// Plans independent segments of a long history chain in parallel and
 /// concatenates their plans in exact ordinal order. Returns `None` to fall
 /// back to [`plan_steps_serial`] if planning fails or exceeds budget.
@@ -2393,7 +2377,7 @@ fn plan_steps_parallel<'a>(
 
         for &ordinal in &ordinals[start_pos..end] {
             let index = newer_index?;
-            advance_versions(&mut versions, &states[index]);
+            versions.apply_undo(&states[index]);
             stats.full_records += versions.len();
             let left = work_left.checked_sub(total_work)?;
             let changed: Slots = states[index]

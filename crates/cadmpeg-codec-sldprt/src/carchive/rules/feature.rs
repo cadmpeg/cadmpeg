@@ -3372,7 +3372,7 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
     if cls == "moSketchBlockDef_c" {
         sketch::planeframe(r, false)?;
         if r.zeros(r.p + 20, 8) && objat(r, r.p + 28) && !r.zeros(r.p, 16) {
-            let guid = super::super::reader::hex(r.slice(r.p, 16));
+            let guid = cadmpeg_core::text::lower_hex(r.slice(r.p, 16));
             n.set("guid", V::from(guid));
             r.skip(28);
         }

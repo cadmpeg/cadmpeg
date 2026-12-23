@@ -2,7 +2,6 @@
 //! Paired field names and value-record identities on the unchanged wire.
 
 use super::ParasolidAttributeFieldNames;
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,21 +26,13 @@ struct Names<'a>(&'a [NamedField]);
 
 impl Serialize for ValueRecords<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut rows = serializer.serialize_seq(Some(self.0.len()))?;
-        for field in self.0 {
-            rows.serialize_element(&field.value_record)?;
-        }
-        rows.end()
+        serializer.collect_seq(self.0.iter().map(|field| &field.value_record))
     }
 }
 
 impl Serialize for Names<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut rows = serializer.serialize_seq(Some(self.0.len()))?;
-        for field in self.0 {
-            rows.serialize_element(&field.name)?;
-        }
-        rows.end()
+        serializer.collect_seq(self.0.iter().map(|field| &field.name))
     }
 }
 

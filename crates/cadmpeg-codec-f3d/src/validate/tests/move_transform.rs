@@ -137,44 +137,34 @@ fn move_face_validator_ignores_the_transform_class_and_checks_its_links() {
 
 #[test]
 fn move_transform_validator_reports_shifted_matrix_location() {
-    crate::test_support::with_decode_context(|decode| {
-        for class in ["330", "452"] {
-            let (scope, header) = fixture(class);
-            let scope_header = DesignRecordHeader {
-                id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
-                record_index: 17,
-                class_tag: scope.class_tag.clone(),
-                byte_offset: scope.byte_offset(),
-            };
-            let mut native = crate::native::F3dNative {
-                design_parameter_scopes: vec![scope],
-                design_record_headers: vec![scope_header, header],
-                ..Default::default()
-            };
-            let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let validate = |native: &crate::native::F3dNative| {
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    native,
-                    decode,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
-                let mut findings = Vec::new();
-                super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings)
-                    .unwrap();
-                findings
-            };
-            assert!(validate(&native).is_empty());
-            let DesignScopePayloadMut::Move(Some(operation)) =
-                native.design_parameter_scopes[0].payload_mut()
-            else {
-                panic!("Move payload");
-            };
-            operation.transform_offset += 1;
-            assert!(validate(&native).iter().any(|finding| finding.message
-                == "Fusion Design parameter scope has an invalid paired frame"));
-        }
-    });
+    for class in ["330", "452"] {
+        let (scope, header) = fixture(class);
+        let scope_header = DesignRecordHeader {
+            id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
+            record_index: 17,
+            class_tag: scope.class_tag.clone(),
+            byte_offset: scope.byte_offset(),
+        };
+        let mut native = crate::native::F3dNative {
+            design_parameter_scopes: vec![scope],
+            design_record_headers: vec![scope_header, header],
+            ..Default::default()
+        };
+        let validate = |native: &crate::native::F3dNative| {
+            super::findings_of(native, |ctx, findings| {
+                super::super::parameter_scopes::validate_parameter_scopes(ctx, findings).unwrap();
+            })
+        };
+        assert!(validate(&native).is_empty());
+        let DesignScopePayloadMut::Move(Some(operation)) =
+            native.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("Move payload");
+        };
+        operation.transform_offset += 1;
+        assert!(validate(&native).iter().any(|finding| finding.message
+            == "Fusion Design parameter scope has an invalid paired frame"));
+    }
 }
 
 #[test]

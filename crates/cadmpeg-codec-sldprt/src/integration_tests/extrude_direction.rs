@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::design;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -65,7 +66,7 @@ fn uncontradicted_travel_preserves_native_and_mirrored_controls() {
             record.properties.get("Direction").map(String::as_str),
             vector.map(|(literal, _)| literal)
         );
-        let feature = design_feature(decoded.ir(), "Extrude");
+        let feature = design::feature(decoded.ir(), "Extrude");
         let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("extrusion definition");
         };
@@ -114,7 +115,7 @@ fn cap_pair(
     Vec<(cadmpeg_ir::report::loss::LossKind, String)>,
 ) {
     let decoded = decode(cap_part(side, operation, attributes));
-    let feature = design_feature(decoded.ir(), "Extrude");
+    let feature = design::feature(decoded.ir(), "Extrude");
     let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
         panic!("extrusion");
     };
@@ -125,17 +126,6 @@ fn normal(reversed: bool) -> DesignDirection {
     DesignDirection::ProfileNormal {
         reversed: reversed.then_some(cadmpeg_ir::design::dimension::Dimension::Literal(true)),
     }
-}
-
-fn design_feature<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::feature::Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .expect("the design feature")
 }
 
 fn has(losses: &[(cadmpeg_ir::report::loss::LossKind, String)], code: SldprtLossCode) -> bool {
@@ -221,7 +211,7 @@ fn committed_cuts_travel_by_their_flag() {
         ("cut_two_dir_unequal", true),
     ] {
         let decoded = decode(std::fs::read(format!("{root}{part}.SLDPRT")).unwrap());
-        let feature = design_feature(decoded.ir(), "Cut-Extrude1");
+        let feature = design::feature(decoded.ir(), "Cut-Extrude1");
         let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("extrusion");
         };
@@ -271,7 +261,7 @@ fn a_cleared_cut_reversal_is_dropped_and_reads_back_reversed() {
 
 fn cut_direction(ir: &cadmpeg_ir::CadIr) -> Option<DesignDirection> {
     let DesignOperation::Extrude(extrude) =
-        &design_feature(ir, "Cut-Extrude1").definition.operation
+        &design::feature(ir, "Cut-Extrude1").definition.operation
     else {
         panic!("extrusion");
     };
@@ -438,7 +428,7 @@ fn extrusion_state(
     Option<DesignDirection>,
     Vec<u8>,
 ) {
-    let feature = design_feature(ir, "Extrude");
+    let feature = design::feature(ir, "Extrude");
     let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
         panic!("Extrude is no extrusion");
     };
@@ -633,7 +623,7 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
 
 /// The direction of `Extrude` in the inactive configuration `Alternate`.
 fn configured_direction(ir: &cadmpeg_ir::CadIr, name: &str) -> Option<DesignDirection> {
-    let feature = design_feature(ir, "Extrude");
+    let feature = design::feature(ir, "Extrude");
     let configuration = ir
         .design
         .configurations

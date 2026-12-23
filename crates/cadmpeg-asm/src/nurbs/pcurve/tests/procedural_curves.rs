@@ -2,6 +2,7 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::pcurve::tests::curve_block;
+use crate::nurbs::pcurve::tests::f64_at;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
 use crate::nurbs::pcurve::tests::push_position;
@@ -42,24 +43,10 @@ fn extrusion_layout_walks_modern_and_legacy_names_at_both_widths() {
                 .unwrap_or_else(|| panic!("extrusion layout {name} at width {int_width}"));
             let interval = layout
                 .parameter_interval
-                .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+                .map(|offset| f64_at(&bytes, offset));
             assert_eq!(interval, [-2.0, 3.0]);
-            assert_eq!(
-                f64::from_le_bytes(
-                    bytes[layout.direction..layout.direction + 8]
-                        .try_into()
-                        .unwrap()
-                ),
-                4.0
-            );
-            assert_eq!(
-                f64::from_le_bytes(
-                    bytes[layout.native_position..layout.native_position + 8]
-                        .try_into()
-                        .unwrap()
-                ),
-                7.0
-            );
+            assert_eq!(f64_at(&bytes, layout.direction), 4.0);
+            assert_eq!(f64_at(&bytes, layout.native_position), 7.0);
         }
     }
 }
@@ -243,30 +230,11 @@ fn helix_layout_walks_optional_range_flags_at_both_widths() {
         .is_some());
         let layout = helix_patch_layout(&bytes, int_width)
             .unwrap_or_else(|| panic!("helix layout at width {int_width}"));
-        let range = layout
-            .angle_range
-            .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+        let range = layout.angle_range.map(|offset| f64_at(&bytes, offset));
         assert_eq!(range, [-1.0, 2.0]);
-        assert_eq!(
-            f64::from_le_bytes(
-                bytes[layout.frame_vectors[0]..layout.frame_vectors[0] + 8]
-                    .try_into()
-                    .unwrap()
-            ),
-            3.0
-        );
-        assert_eq!(
-            f64::from_le_bytes(
-                bytes[layout.apex_factor..layout.apex_factor + 8]
-                    .try_into()
-                    .unwrap()
-            ),
-            15.0
-        );
-        assert_eq!(
-            f64::from_le_bytes(bytes[layout.axis..layout.axis + 8].try_into().unwrap()),
-            16.0
-        );
+        assert_eq!(f64_at(&bytes, layout.frame_vectors[0]), 3.0);
+        assert_eq!(f64_at(&bytes, layout.apex_factor), 15.0);
+        assert_eq!(f64_at(&bytes, layout.axis), 16.0);
     }
 }
 
@@ -366,14 +334,9 @@ fn vector_offset_layout_ignores_outer_vectors_at_both_widths() {
 
         let layout = vector_offset_patch_layout(&bytes, int_width)
             .unwrap_or_else(|| panic!("vector-offset layout at width {int_width}"));
-        let range = layout
-            .parameter_range
-            .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+        let range = layout.parameter_range.map(|offset| f64_at(&bytes, offset));
         assert_eq!(range, [-2.0, 5.0]);
-        assert_eq!(
-            f64::from_le_bytes(bytes[layout.offset..layout.offset + 8].try_into().unwrap()),
-            0.5
-        );
+        assert_eq!(f64_at(&bytes, layout.offset), 0.5);
     }
 }
 
@@ -392,9 +355,7 @@ fn subset_layout_ignores_outer_curve_cache_at_both_widths() {
 
         let layout = subset_patch_layout(&bytes, int_width)
             .unwrap_or_else(|| panic!("subset layout at width {int_width}"));
-        let range = layout
-            .parameter_range
-            .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+        let range = layout.parameter_range.map(|offset| f64_at(&bytes, offset));
         assert_eq!(range, [-1.5, 3.5]);
     }
 }
@@ -426,12 +387,12 @@ fn compound_layout_requires_framed_subtype_at_both_widths() {
         let parameters = layout
             .parameters
             .iter()
-            .map(|offset| f64::from_le_bytes(bytes[*offset..*offset + 8].try_into().unwrap()))
+            .map(|offset| f64_at(&bytes, *offset))
             .collect::<Vec<_>>();
         let component_parameters = layout
             .component_parameters
             .iter()
-            .map(|offset| f64::from_le_bytes(bytes[*offset..*offset + 8].try_into().unwrap()))
+            .map(|offset| f64_at(&bytes, *offset))
             .collect::<Vec<_>>();
         assert_eq!(parameters, [0.0, 0.5, 1.0]);
         assert_eq!(component_parameters, [-2.0, 4.0]);

@@ -12,6 +12,7 @@ use crate::layout::constructed_reference_plane_minimal_frame as minimal_plane;
 use crate::records::{
     Feature, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
+use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::put_f64_fields;
 use crate::test_support::records::history_feature;
@@ -319,10 +320,7 @@ fn plane_name() -> Vec<u8> {
 
 fn plane_lane(id: &str, payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
-        id: id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
             id: format!("{id} name"),
             parent: id.into(),
@@ -331,15 +329,7 @@ fn plane_lane(id: &str, payload: Vec<u8>) -> FeatureInputLane {
             object_id: ObjectId::from_value(2080),
             value: "Plane3".into(),
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane(id)
     }
 }
 

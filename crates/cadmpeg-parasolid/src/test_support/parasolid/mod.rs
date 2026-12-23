@@ -1,8 +1,6 @@
 #![allow(missing_docs)]
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Parasolid stream and B-rep body byte builders for crate tests.
-#![allow(clippy::unwrap_used)]
-
 pub mod construction_curve;
 pub mod wide;
 
@@ -593,28 +591,6 @@ pub fn linear_nurbs_curve_carrier_through(
     bezier_curve_carrier(wrapper_attr, descriptor_attr, 1, 3, 0, &poles)
 }
 
-pub fn rational_linear_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
-    let mut bytes = linear_nurbs_curve_carrier(wrapper_attr, descriptor_attr);
-    let descriptor = bytes
-        .windows(2)
-        .position(|window| window == [0x00, 0x88])
-        .unwrap();
-    bytes[descriptor + 10..descriptor + 12].copy_from_slice(&4u16.to_be_bytes());
-    bytes[descriptor + 19] = 1;
-    let control = bytes
-        .windows(3)
-        .position(|window| window == [0x00, 0x2d, 0x2b])
-        .unwrap();
-    let old_end = control + 9 + 6 * 8;
-    let mut replacement = f64_array(
-        0x2d,
-        descriptor_attr + 1,
-        &[0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0, 0.5],
-    );
-    bytes.splice(control..old_end, replacement.drain(..));
-    bytes
-}
-
 pub fn bounded_curve_wrapper(
     attr: u16,
     source_attr: u16,
@@ -842,25 +818,30 @@ pub fn bridge_owned(attr: u16, loop_attr: u16, surface_attr: u16, owner: u16) ->
 pub const FACE_COLOR_DEFINITION_ID: u16 = 16;
 
 pub fn face_color_definition() -> Vec<u8> {
+    face_color_definition_records().concat()
+}
+
+/// The class record and the instance record of the face colour definition.
+pub fn face_color_definition_records() -> [Vec<u8>; 2] {
     let family = b"SDL/TYSA_COLOUR";
-    let mut b = vec![0x00, 0x4f];
+    let mut key = vec![0x00, 0x4f];
     be32(
-        &mut b,
+        &mut key,
         u32::try_from(family.len()).unwrap_or_else(|error| panic!("length fits u32: {error:?}")),
     );
-    be16(&mut b, 15);
-    b.extend_from_slice(family);
-    b.extend_from_slice(&[0x00, 0x50]);
-    be32(&mut b, 1);
-    be16(&mut b, FACE_COLOR_DEFINITION_ID);
-    be16(&mut b, 1);
-    be16(&mut b, 15);
-    be32(&mut b, 8001);
-    b.extend([0; 8]);
-    be16(&mut b, 1);
-    b.extend([0; 14]);
-    b.push(2);
-    b
+    be16(&mut key, 15);
+    key.extend_from_slice(family);
+    let mut definition = vec![0x00, 0x50];
+    be32(&mut definition, 1);
+    be16(&mut definition, FACE_COLOR_DEFINITION_ID);
+    be16(&mut definition, 1);
+    be16(&mut definition, 15);
+    be32(&mut definition, 8001);
+    definition.extend([0; 8]);
+    be16(&mut definition, 1);
+    definition.extend([0; 14]);
+    definition.push(2);
+    [key, definition]
 }
 
 pub fn entity51(flags: u32, attr: u16, disc: u16, slots: &[u16]) -> Vec<u8> {

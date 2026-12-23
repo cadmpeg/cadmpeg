@@ -297,20 +297,28 @@ mod tests {
         );
     }
 
-    #[test]
-    fn vertex_recipe_native_writer_refuses_retained_limit_before_clone() {
-        let recipe = vertex_recipe();
-        let owned = super::super::DesignVertexRecipeWire::from(recipe.clone());
-        let record = Record {
-            id: "f3d:design:vertex-recipe#1",
-            value: &recipe,
-        };
+    /// The native writer refuses the record of `value` under a short retained
+    /// limit before it clones work geometry.
+    #[track_caller]
+    fn assert_refused_before_clone<T: Serialize, Owned: Serialize>(
+        id: &'static str,
+        value: &T,
+        owned: &Owned,
+    ) {
+        let record = Record { id, value };
         super::super::WORK_GEOMETRY_CLONE_COUNT.with(|count| count.set(0));
         cadmpeg_test_support::native_serialization::assert_native_limit(
             &record,
             cadmpeg_core::json!({"id": record.id, "value": owned}),
         );
         super::super::WORK_GEOMETRY_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    }
+
+    #[test]
+    fn vertex_recipe_native_writer_refuses_retained_limit_before_clone() {
+        let recipe = vertex_recipe();
+        let owned = super::super::DesignVertexRecipeWire::from(recipe.clone());
+        assert_refused_before_clone("f3d:design:vertex-recipe#1", &recipe, &owned);
     }
 
     #[test]
@@ -328,16 +336,7 @@ mod tests {
             json::to_vec(&input).expect("borrowed wire"),
             json::to_vec(&owned).expect("owned wire")
         );
-        let record = Record {
-            id: "f3d:design:work-point-input#1",
-            value: &input,
-        };
-        super::super::WORK_GEOMETRY_CLONE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            cadmpeg_core::json!({"id": record.id, "value": owned}),
-        );
-        super::super::WORK_GEOMETRY_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
+        assert_refused_before_clone("f3d:design:work-point-input#1", &input, &owned);
     }
 
     #[test]
@@ -351,15 +350,6 @@ mod tests {
             json::to_vec(&plane).expect("borrowed wire"),
             json::to_vec(&owned).expect("owned wire")
         );
-        let record = Record {
-            id: "f3d:design:work-plane-construction#1",
-            value: &plane,
-        };
-        super::super::WORK_GEOMETRY_CLONE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            cadmpeg_core::json!({"id": record.id, "value": owned}),
-        );
-        super::super::WORK_GEOMETRY_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
+        assert_refused_before_clone("f3d:design:work-plane-construction#1", &plane, &owned);
     }
 }

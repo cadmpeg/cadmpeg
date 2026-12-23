@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode tests of the v11 design of a part.
 
+use crate::test_support::design;
 use crate::test_support::history::with_history;
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
@@ -89,7 +90,7 @@ fn scene_light_classes_keep_lights_out_of_the_design_timeline() {
     assert!(!names.contains(&"Light A"));
     assert!(!names.contains(&"Light B"));
     assert!(names.contains(&"Unknown"));
-    let FeatureOperation::Extrude(extrude) = &feature_named(&ir, "Boss").definition.operation
+    let FeatureOperation::Extrude(extrude) = &design::feature(&ir, "Boss").definition.operation
     else {
         panic!("expected an extrude")
     };
@@ -141,14 +142,6 @@ fn body_ids(ir: &CadIr) -> Vec<String> {
         .iter()
         .map(|body| body.id.as_str().to_owned())
         .collect()
-}
-
-fn feature_named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
 }
 
 pub(crate) fn assert_no_design_findings(ir: &CadIr) {
@@ -239,36 +232,36 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
         }]
     );
 
-    let family = |name: &str| match &feature_named(&ir, name).definition.operation {
+    let family = |name: &str| match &design::feature(&ir, name).definition.operation {
         FeatureOperation::Unresolved { family, .. } => Some(*family),
         _ => None,
     };
     assert!(matches!(
-        &feature_named(&ir, "Origin").definition.operation,
+        &design::feature(&ir, "Origin").definition.operation,
         FeatureOperation::Datum(datum) if matches!(&datum.element, DatumElement::Points(points) if points.len() == 1)
     ));
     assert_eq!(family("Sketch1"), Some(OperationFamily::Sketch));
     assert!(matches!(
-        feature_named(&ir, "Boss").definition.operation,
+        design::feature(&ir, "Boss").definition.operation,
         FeatureOperation::Extrude(_)
     ));
     assert!(matches!(
-        feature_named(&ir, "Fillet1").definition.operation,
+        design::feature(&ir, "Fillet1").definition.operation,
         FeatureOperation::Fillet(_)
     ));
     assert!(matches!(
-        &feature_named(&ir, "Odd").definition.operation,
+        &design::feature(&ir, "Odd").definition.operation,
         FeatureOperation::Native { kind, .. } if kind.as_str() == "sldprt:CustomOperation"
     ));
     assert_eq!(
-        feature_named(&ir, "Fillet1").suppressed,
+        design::feature(&ir, "Fillet1").suppressed,
         Some(Dimension::Literal(true))
     );
     assert_eq!(
-        feature_named(&ir, "Boss").suppressed,
+        design::feature(&ir, "Boss").suppressed,
         Some(Dimension::Literal(false))
     );
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(
         boss.id,
         crate::history::project::neutral_feature_id(
@@ -512,7 +505,7 @@ fn faces_and_bodies_are_named_by_their_persistent_ids() {
         entries.get(&EntityRef::Face(face.id.clone())),
         Some(&NameEntry {
             name: Some(TopoName::Blend {
-                feature: feature_named(&ir, "Boss").id.clone(),
+                feature: design::feature(&ir, "Boss").id.clone(),
                 between: Vec::new(),
                 index: Some(3),
             }),
@@ -562,7 +555,7 @@ fn face_names_state_the_role_and_index_their_class_stores() {
     let generated = |ir: &CadIr, role: Option<GenerationRole>, index: Option<u32>| {
         Some(TopoName::Generated {
             kind: NameKind::Face,
-            feature: feature_named(ir, "Boss").id.clone(),
+            feature: design::feature(ir, "Boss").id.clone(),
             role,
             generator: None,
             index,
@@ -707,7 +700,7 @@ fn a_configuration_that_is_not_active_has_its_stored_state() {
     assert_eq!(
         evaluation.of,
         Evaluated::State(Position::After(Member::Feature(
-            feature_named(&ir, "Boss").id.clone()
+            design::feature(&ir, "Boss").id.clone()
         )))
     );
     assert_eq!(evaluation.status, EvaluationStatus::Current);
@@ -821,7 +814,8 @@ fn principal_planes_are_datums_on_the_principal_planes() {
         ("Top", PrincipalEntity::XzPlane),
         ("Right", PrincipalEntity::YzPlane),
     ] {
-        let FeatureOperation::Datum(datum) = &feature_named(&ir, name).definition.operation else {
+        let FeatureOperation::Datum(datum) = &design::feature(&ir, name).definition.operation
+        else {
             panic!("{name} is no datum");
         };
         let DatumElement::Plane(plane) = &datum.element else {
@@ -1577,13 +1571,13 @@ fn a_sketch_left_unresolved_is_reported_and_its_extrude_states_an_unread_profile
         "{}",
         note.message
     );
-    let sketch = feature_named(result.ir(), "Sketch1");
+    let sketch = design::feature(result.ir(), "Sketch1");
     assert!(matches!(
         sketch.definition.operation,
         FeatureOperation::Unresolved { .. }
     ));
     assert!(note.message.contains(sketch.id.as_str()));
-    let boss = feature_named(result.ir(), "Boss");
+    let boss = design::feature(result.ir(), "Boss");
     assert!(matches!(&boss.definition.operation,
         FeatureOperation::Extrude(extrude)
             if extrude.profile.picks == cadmpeg_ir::design::selection::Picks::Unread));

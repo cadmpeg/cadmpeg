@@ -10,35 +10,18 @@ fn sole_surface_owner_keeps_a_cache_outside_its_boundary() {
     let mut ir = super::model_with_body();
     let face = super::add_square_face(&mut ir, "bounded", 0.);
     super::set_shell_faces(&mut ir, std::slice::from_ref(&face));
-    ir.model.tessellations.push(
-        cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#outside")
-                .unwrap(),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(10., 10., 0.),
-                    Point3::new(11., 10., 0.),
-                    Point3::new(10., 11., 0.),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap(),
-    );
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert_eq!(
-        super::super::assign_unique_surface_owners(
-            &ctx,
-            &mut ir,
-            &std::collections::HashSet::default(),
-            &mut Vec::new()
-        )
-        .unwrap(),
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#outside",
         vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#outside")
-                .unwrap()
-        ]
+            Point3::new(10., 10., 0.),
+            Point3::new(11., 10., 0.),
+            Point3::new(10., 11., 0.),
+        ],
+        vec![[0, 1, 2]],
+    ));
+    assert_eq!(
+        assign_unique_surface_owners!(&mut ir).unwrap(),
+        vec!["synthetic:test:tessellation#outside"]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert!(ir.model.tessellations[0].of.body().is_some());
@@ -50,30 +33,16 @@ fn boundary_relation_excludes_every_coincident_candidate() {
     let first = super::add_square_face(&mut ir, "first", -4.);
     let second = super::add_square_face(&mut ir, "second", 2.);
     super::set_shell_faces(&mut ir, &[first, second]);
-    ir.model.tessellations.push(
-        cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#between")
-                .unwrap(),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(6., -0.5, 0.),
-                    Point3::new(7., -0.5, 0.),
-                    Point3::new(6., 0.5, 0.),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap(),
-    );
-    assert!(super::super::assign_unique_surface_owners(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut ir,
-        &std::collections::HashSet::default(),
-        &mut Vec::new()
-    )
-    .unwrap()
-    .is_empty());
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#between",
+        vec![
+            Point3::new(6., -0.5, 0.),
+            Point3::new(7., -0.5, 0.),
+            Point3::new(6., 0.5, 0.),
+        ],
+        vec![[0, 1, 2]],
+    ));
+    assert!(assign_unique_surface_owners!(&mut ir).unwrap().is_empty());
     assert!(ir.model.tessellations[0].of.faces().is_empty());
     assert!(ir.model.tessellations[0].of.body().is_none());
 }
@@ -91,49 +60,31 @@ fn a_stored_face_tolerance_extends_no_boundary() {
         .expect("the second test face exists")
         .tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(4.0).expect("a positive stated tolerance"));
-    ir.model.tessellations.push(
-        cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#coarse")
-                .unwrap(),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(6., -0.5, 0.),
-                    Point3::new(7., -0.5, 0.),
-                    Point3::new(6., 0.5, 0.),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap(),
-    );
-    assert!(super::super::assign_unique_surface_owners(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut ir,
-        &std::collections::HashSet::default(),
-        &mut Vec::new()
-    )
-    .unwrap()
-    .is_empty());
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#coarse",
+        vec![
+            Point3::new(6., -0.5, 0.),
+            Point3::new(7., -0.5, 0.),
+            Point3::new(6., 0.5, 0.),
+        ],
+        vec![[0, 1, 2]],
+    ));
+    assert!(assign_unique_surface_owners!(&mut ir).unwrap().is_empty());
     assert!(ir.model.tessellations[0].of.faces().is_empty());
 }
 
 #[test]
 fn owner_work_cap_leaves_tables_unassigned_and_names_the_bound() {
     let mesh = |name: &str| {
-        cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(name).unwrap(),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(0.1, 0.1, 0.),
-                    Point3::new(0.4, 0.1, 0.),
-                    Point3::new(0.1, 0.4, 0.),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
+        super::mesh_from(
+            name,
+            vec![
+                Point3::new(0.1, 0.1, 0.),
+                Point3::new(0.4, 0.1, 0.),
+                Point3::new(0.1, 0.4, 0.),
+            ],
+            vec![[0, 1, 2]],
         )
-        .unwrap()
     };
     let ir = || {
         let mut ir = super::model_with_body();
@@ -214,20 +165,15 @@ fn planar_trim_rejects_a_triangle_spanning_a_concave_outer() {
         holes: Vec::new(),
         boundary_tolerance: 0.,
     };
-    let mesh = cadmpeg_ir::tessellation::Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#concave")
-            .unwrap(),
-        cadmpeg_ir::tessellation::TessellationMesh::List {
-            vertices: vec![
-                Point3::new(0.5, 2.5, 0.),
-                Point3::new(2.5, 2.5, 0.),
-                Point3::new(1.5, 0.5, 0.),
-            ],
-            triangles: vec![[0, 1, 2]],
-        },
-        Vec::new(),
-    )
-    .unwrap();
+    let mesh = super::mesh_from(
+        "synthetic:test:tessellation#concave",
+        vec![
+            Point3::new(0.5, 2.5, 0.),
+            Point3::new(2.5, 2.5, 0.),
+            Point3::new(1.5, 0.5, 0.),
+        ],
+        vec![[0, 1, 2]],
+    );
     assert!(!trim.contains_mesh(
         &crate::tessellation::MeshSamples::of(&mesh),
         cadmpeg_ir::transform::Transform::identity(),

@@ -5,6 +5,7 @@ mod planar_domains;
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::eval::nurbs_domain_knots;
 
 type StandardProcedureOutputs = Result<
     (
@@ -3953,12 +3954,7 @@ pub(super) fn standard_object_evidence_with_selected_faces(
     let mut populations = Vec::new();
     for stream in streams {
         let stream = stream.as_ref();
-        let records = crate::wire::records::consolidated_records_in_sources(
-            stream,
-            std::iter::once(std::iter::once(crate::wire::records::SourceExtent::whole(
-                stream,
-            ))),
-        )?;
+        let records = crate::wire::records::consolidated_records_in_image(stream)?;
         merge_standard_limit_curves_from_records(&mut limit_curves, stream, &records, refusal);
         for population in crate::families::b5::graph::object_stream_populations(stream, refusal) {
             populations.push(population);
@@ -9431,19 +9427,9 @@ fn nurbs_surface_control_bounds(surface: &NurbsSurface) -> Option<[[f64; 2]; 3]>
 }
 
 fn nurbs_surface_parameter_domain(surface: &NurbsSurface) -> Option<[[f64; 2]; 2]> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
     let domains = [
-        [
-            *surface.u_knots().get(u_degree)?,
-            *surface.u_knots().get(u_count)?,
-        ],
-        [
-            *surface.v_knots().get(v_degree)?,
-            *surface.v_knots().get(v_count)?,
-        ],
+        nurbs_domain_knots(surface.u_degree(), surface.u_knots(), surface.u_count())?,
+        nurbs_domain_knots(surface.v_degree(), surface.v_knots(), surface.v_count())?,
     ];
     domains
         .into_iter()

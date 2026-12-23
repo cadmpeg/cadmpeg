@@ -6,43 +6,15 @@ use crate::records::feature::scope::DesignScopePayload;
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
+/// The findings for a new-body loft with two profile groups and no unclosed
+/// section.
 fn loft_findings(section_records: Vec<u32>) -> usize {
-    crate::test_support::with_decode_context(|decode| {
-        let mut native = super::construction_group::native(true, false);
-        native.design_parameter_scopes[0]
-            .try_edit(|draft| {
-                draft.payload = DesignScopePayload::Loft(Some(DesignLoftConstruction {
-                    operation: DesignExtrudeOperation::NewBody,
-                    operation_offset: 25,
-                    reference_target: None,
-                    section_records,
-                    rail_groups: Vec::new(),
-                    closed_flag: None,
-                    solid_flag: None,
-                    merge_flag: None,
-                    first_condition: None,
-                    last_condition: None,
-                }));
-            })
-            .unwrap();
-        let mut second = native.design_construction_operand_groups[0].clone();
-        second.id = "f3d:Design/BulkStream.dat:design-construction-operand-group#102".to_owned();
-        second.record_index = 102;
-        native.design_construction_operand_groups.push(second);
-        for group in &mut native.design_construction_operand_groups {
-            group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
-        }
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
-        findings.len()
-    })
+    loft_findings_with_unclosed(
+        DesignExtrudeOperation::NewBody,
+        section_records,
+        Some(DesignOperandRole::PROFILE),
+        Vec::new(),
+    )
 }
 
 #[test]
@@ -66,46 +38,38 @@ fn loft_findings_with_unclosed(
     second_role: Option<DesignOperandRole>,
     unclosed: Vec<u32>,
 ) -> usize {
-    crate::test_support::with_decode_context(|decode| {
-        let mut native = super::construction_group::native(true, false);
-        native.design_parameter_scopes[0]
-            .try_edit(|draft| {
-                draft.payload = DesignScopePayload::Loft(Some(DesignLoftConstruction {
-                    operation,
-                    operation_offset: 25,
-                    reference_target: None,
-                    section_records,
-                    rail_groups: Vec::new(),
-                    closed_flag: None,
-                    solid_flag: None,
-                    merge_flag: None,
-                    first_condition: None,
-                    last_condition: None,
-                }));
-                draft.unclosed_construction_operand_groups = unclosed;
-            })
-            .unwrap();
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
-        if let Some(role) = second_role {
-            let mut second = native.design_construction_operand_groups[0].clone();
-            second.id =
-                "f3d:Design/BulkStream.dat:design-construction-operand-group#102".to_owned();
-            second.record_index = 102;
-            second.operand_role = DesignConstructionOperandRole::Other(role);
-            native.design_construction_operand_groups.push(second);
-        }
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
-        findings.len()
-    })
+    let mut native = super::construction_group::native(true, false);
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.payload = DesignScopePayload::Loft(Some(DesignLoftConstruction {
+                operation,
+                operation_offset: 25,
+                reference_target: None,
+                section_records,
+                rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
+            }));
+            draft.unclosed_construction_operand_groups = unclosed;
+        })
+        .unwrap();
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    if let Some(role) = second_role {
+        let mut second = native.design_construction_operand_groups[0].clone();
+        second.id = "f3d:Design/BulkStream.dat:design-construction-operand-group#102".to_owned();
+        second.record_index = 102;
+        second.operand_role = DesignConstructionOperandRole::Other(role);
+        native.design_construction_operand_groups.push(second);
+    }
+    super::findings_of(
+        &native,
+        super::super::path_features::validate_path_feature_operand_roles,
+    )
+    .len()
 }
 
 #[test]

@@ -2,19 +2,15 @@
 
 use super::super::PrimaryRecords;
 use crate::records::primary::Node;
+use crate::test_support::transmit::transmit_header_of;
 use crate::test_support::{owned_deltas, with_decode_context};
 
 fn header() -> Vec<u8> {
-    let description = b": TRANSMIT FILE (partition) node contract";
-    let schema = b"SCH_999_999_13006";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema);
-    bytes.extend_from_slice(&250u16.to_be_bytes());
-    bytes.extend_from_slice(&0u32.to_be_bytes());
-    bytes
+    transmit_header_of(
+        b": TRANSMIT FILE (partition) node contract",
+        b"SCH_999_999_13006",
+        Some(250),
+    )
 }
 
 /// A base-schema POINT: `node_id`, four pointers, and `pvec`.

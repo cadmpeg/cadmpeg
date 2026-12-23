@@ -86,6 +86,27 @@ pub(crate) fn rewrite_and_decode(
     decode(regenerated, decode_context)
 }
 
+/// Write `ir` over its retained source and decode the written document with its
+/// source-backed native arenas.
+#[track_caller]
+pub(crate) fn rewrite_and_decode_full(
+    ir: &CadIr,
+    source_fidelity: &SourceFidelity,
+    write_context: &str,
+) -> DecodeResult {
+    let mut regenerated = Vec::new();
+    crate::test_support::plan_inherited_write(ir, source_fidelity, &mut regenerated)
+        .expect(write_context);
+    crate::test_support::native_fixture::decode_full(&regenerated)
+}
+
+/// Decode the generated document that holds `smbh`, with its source-backed
+/// native arenas.
+#[track_caller]
+pub(crate) fn decode_full_smbh(smbh: &[u8]) -> DecodeResult {
+    crate::test_support::native_fixture::decode_full(&f3d_with_smbh(smbh))
+}
+
 /// Replace the geometry of the curve `id` with the line through `[x, y, z]`
 /// along `[dx, dy, dz]`.
 #[track_caller]

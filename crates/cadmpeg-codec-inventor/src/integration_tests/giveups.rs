@@ -9,9 +9,10 @@ use cadmpeg_ir::unknown::part::{record_unreadable_kind, Cause};
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, fixture_with_ufrx, paged_instance, primary_envelope_fixture,
     primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing_tables,
-    primary_envelope_fixture_with_kernel, push_lp, BaseEnvelopeRecords, EnvelopeDeclarations,
+    primary_envelope_fixture_with_kernel, BaseEnvelopeRecords, EnvelopeDeclarations,
 };
 use crate::InventorCodec;
+use cadmpeg_test_support::bytes::push_lp;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 fn charges(losses: &[LossNote]) -> Vec<&str> {

@@ -198,14 +198,7 @@ pub(super) fn stated_kind(curve: &SketchCurve) -> NonBlankString {
 
 /// A class name prefixed `fcstd:`, left unchanged when it already is.
 pub(super) fn codec_kind(name: &str) -> NonBlankString {
-    let codec = cadmpeg_core::nonblank_literal!("fcstd");
-    match name
-        .strip_prefix(codec.as_str())
-        .filter(|tail| tail.starts_with(':'))
-    {
-        Some(tail) => codec.with_suffix(tail),
-        None => codec.with_suffix(&format!(":{name}")),
-    }
+    cadmpeg_core::nonblank_literal!("fcstd").qualify(name)
 }
 
 /// One geometry element as read.

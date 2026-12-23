@@ -179,6 +179,20 @@ fn largest_member(archive: &[u8]) -> u64 {
         .unwrap()
 }
 
+/// Why planning a write of `ir` under `limits` declines the patch.
+#[track_caller]
+fn planned_decline(ir: &CadIr, fidelity: &SourceFidelity, limits: ResourceLimits) -> String {
+    let plan = F3dCodec
+        .plan(EncodeInput::new(ir, Some(fidelity)).with_limits(limits))
+        .unwrap();
+    let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
+        plan.report().synthesis_cause()
+    else {
+        panic!("the patch declines: {:?}", plan.report().write_path());
+    };
+    reason.clone()
+}
+
 /// A member that declares more bytes than one expansion of the session
 /// admits is a member the patch cannot rewrite: the patch declines, and the
 /// session stays open for the synthesis.
@@ -197,15 +211,7 @@ fn a_member_past_the_per_expansion_allowance_declines_the_patch() {
     };
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
 
-    let plan = F3dCodec
-        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
-        .unwrap();
-
-    let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
-        plan.report().synthesis_cause()
-    else {
-        panic!("the patch declines: {:?}", plan.report().write_path());
-    };
+    let reason = planned_decline(&ir, &fidelity, limits);
     assert!(
         reason.contains(&format!("ZIP entry {UNREAD_MEMBER} declares"))
             && reason.contains("-byte per-expansion allowance"),
@@ -224,13 +230,6 @@ fn an_unreadable_zip_directory_payload_declines_the_patch() {
         ..ResourceLimits::default()
     };
     let (ir, fidelity) = renamed_link(decode_within(&source, limits).unwrap());
-    let plan = F3dCodec
-        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
-        .unwrap();
-    let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
-        plan.report().synthesis_cause()
-    else {
-        panic!("the directory payload must be named in the fallback")
-    };
+    let reason = planned_decline(&ir, &fidelity, limits);
     assert!(reason.contains(DIRECTORY), "{reason}");
 }

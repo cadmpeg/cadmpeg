@@ -6,6 +6,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::math::array::cross;
 use serde::{Deserialize, Serialize};
 
 use crate::decode::ModelingGraphScope;
@@ -171,13 +172,6 @@ fn scalar(entity: &CatiaEntityRecord, position: usize) -> Option<f64> {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
-}
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn terminal_references(frame: &CatiaObjectRecord) -> Option<[u32; 14]> {

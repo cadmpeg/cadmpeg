@@ -143,16 +143,13 @@ fn section_solver_linear_dimensions_require_complete_unique_semantics() {
     let mut conflicting_saved_spanning_distance = distance_definition.clone();
     conflicting_saved_spanning_distance.order_table =
         Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 94,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 12,
                 internal_id: 20,
                 bitmask: 1,
                 offset: 95,
-            }],
-            offset: 94,
+            }])
         });
     conflicting_saved_spanning_distance.saved_section =
         Some(crate::feature::definitions::FeatureSavedSection {

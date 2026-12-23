@@ -42,13 +42,7 @@ pub(super) fn pick(target: PickTarget) -> Picked {
 }
 
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Mapping<Selection<O>> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(picks).map_err(|_| "the selection is empty or repeats a pick")?,
-        ),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks).map_err(|_| "the selection is empty or repeats a pick")
 }
 
 pub(in crate::reader::design) fn support(

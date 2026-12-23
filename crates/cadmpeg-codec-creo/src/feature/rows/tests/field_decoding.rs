@@ -2,6 +2,7 @@
 
 use super::super::{FeatureChoice, FeatureFieldValue, FeatureRow};
 use crate::feature::dimensions::{ModelDimension, ANGULAR_DIMENSION_TYPE};
+use crate::test_support::table_entry;
 
 fn row() -> FeatureRow {
     let body = b"\xe0\x01blend_choice\0\x00".to_vec();
@@ -117,7 +118,7 @@ fn affected_row() -> FeatureRow {
 
 #[test]
 fn positional_datum_parents_require_the_owned_named_prototype() {
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::feature::entity::FeatureEntityTable;
     use crate::feature::schema::SchemaClass;
     let row = |feature_id, class, stream_offset, body: Vec<u8>, body_offset| FeatureRow {
         feature_id,
@@ -131,13 +132,7 @@ fn positional_datum_parents_require_the_owned_named_prototype() {
         FeatureEntityTable::new(
             feature_id,
             64,
-            vec![FeatureEntityTableEntry {
-                entity_id: datum,
-                payload: entry_payload(0, None, None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            }],
+            vec![table_entry(datum, 0, None)],
             &if surface {
                 [datum].into_iter().collect()
             } else {

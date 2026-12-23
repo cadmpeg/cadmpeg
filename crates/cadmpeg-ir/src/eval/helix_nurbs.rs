@@ -114,7 +114,7 @@ pub fn helix_surface_nurbs(
                     ]);
                     let turn = sum(&[(direction.x, tangential), (-direction.y, radial)]);
                     Ok(TrackSample {
-                        point: shifted(sample.point, offset, profile),
+                        point: sample.point + offset.scale(profile),
                         tangent: sum(&[(1.0, sample.tangent), (profile, turn)]),
                     })
                 }
@@ -156,11 +156,8 @@ pub fn helix_surface_nurbs(
                         let outward_turn =
                             sum(&[(1.0 / length, tangential), (-along / length, outward)]);
                         Ok(TrackSample {
-                            point: shifted(
-                                sample.point,
-                                sum(&[(-cosine, outward), (sine, axis)]),
-                                radius,
-                            ),
+                            point: sample.point
+                                + sum(&[(-cosine, outward), (sine, axis)]).scale(radius),
                             tangent: sum(&[
                                 (1.0, sample.tangent),
                                 (-cosine * radius, outward_turn),
@@ -371,8 +368,8 @@ fn hermite_poles(breaks: &[f64], ends: &[TrackSample]) -> Result<Vec<Point3>, He
         if poles.is_empty() {
             poles.push(from.point);
         }
-        poles.push(shifted(from.point, from.tangent, third));
-        poles.push(shifted(to.point, to.tangent, -third));
+        poles.push(from.point + from.tangent.scale(third));
+        poles.push(to.point + to.tangent.scale(-third));
         poles.push(to.point);
     }
     Ok(poles)
@@ -420,7 +417,9 @@ fn hermite_knots(breaks: &[f64]) -> Result<Vec<f64>, HelixNurbsError> {
     Ok(knots)
 }
 
-fn bezier_point(poles: &[Point3], fraction: f64) -> Point3 {
+/// The point of the cubic Bezier with control points `poles` at `fraction`.
+#[must_use]
+pub fn bezier_point(poles: &[Point3], fraction: f64) -> Point3 {
     let rest = 1.0 - fraction;
     let weights = [
         rest * rest * rest,
@@ -430,17 +429,9 @@ fn bezier_point(poles: &[Point3], fraction: f64) -> Point3 {
     ];
     let mut point = Point3::new(0.0, 0.0, 0.0);
     for (pole, weight) in poles.iter().zip(weights) {
-        point = shifted(point, Vector3::new(pole.x, pole.y, pole.z), weight);
+        point = point + Vector3::new(pole.x, pole.y, pole.z).scale(weight);
     }
     point
-}
-
-fn shifted(point: Point3, direction: Vector3, scale: f64) -> Point3 {
-    Point3::new(
-        point.x + direction.x * scale,
-        point.y + direction.y * scale,
-        point.z + direction.z * scale,
-    )
 }
 
 fn sum(terms: &[(f64, Vector3)]) -> Vector3 {

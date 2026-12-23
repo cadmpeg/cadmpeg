@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::disallowed_methods)]
 
+use crate::test_support::test_dump::versioned_anonymous_chunk;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::{
     evaluation, parse_value, parse_value_with_warnings, project, HistoryRecord, HistoryValue,
-    RecordType, Value, ANONYMOUS, HISTORY_CLASS,
+    RecordType, Value, HISTORY_CLASS,
 };
 use crate::chunks::TCODE_CRC;
 use crate::chunks::{ArchiveVersion, BoundedReader};
@@ -17,18 +18,6 @@ use crate::test_support::test_dump::{
 use crate::wire::Uuid;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::io::Cursor;
-
-fn versioned_anonymous_chunk(
-    archive: ArchiveVersion,
-    major: i32,
-    minor: i32,
-    body: &[u8],
-) -> Vec<u8> {
-    let mut payload = major.to_le_bytes().to_vec();
-    payload.extend(minor.to_le_bytes());
-    payload.extend(body);
-    crate::test_support::test_dump::crc_chunk(archive, ANONYMOUS, &payload)
-}
 
 fn anonymous_value(minor: i32, body: &[u8]) -> Vec<u8> {
     versioned_anonymous_chunk(ArchiveVersion::V8, 1, minor, body)

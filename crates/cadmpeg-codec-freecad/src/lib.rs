@@ -53,6 +53,7 @@ use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId}
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
     check::{Check, Finding},
     Severity as FindingSeverity,
@@ -838,16 +839,10 @@ impl CodecBackend for FcstdCodec {
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
         let prefix = prefix.window();
         if !prefix.starts_with(b"PK\x03\x04") {
-            if cadmpeg_container::ArchiveSnapshot::has_footer(prefix) {
-                match cadmpeg_container::ArchiveSnapshot::contains_matching_name(
-                    ctx,
-                    cadmpeg_core::decode::View::over_retained(prefix),
-                    |name| name == "Document.xml",
-                ) {
-                    Ok(true) => return Ok(Confidence::Medium),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Ok(false) | Err(_) => {}
-                }
+            if cadmpeg_container::ArchiveSnapshot::footer_lists(ctx, prefix, |name| {
+                name == "Document.xml"
+            })? {
+                return Ok(Confidence::Medium);
             }
             return Ok(Confidence::No);
         }
@@ -937,7 +932,7 @@ impl CodecBackend for FcstdCodec {
         }
         let unreadable_losses_at = scan.losses.len();
         let mut unreadable_drops = std::collections::BTreeMap::new();
-        let keeps_native = ctx.depth() != DecodeDepth::Geometry && ctx.wants_native("fcstd");
+        let keeps_native = native::keeps_native(ctx);
         let mut omitted_history = false;
         let mut omitted_states = false;
         let mut native = cadmpeg_ir::native::NativeNamespace::default();
@@ -1429,7 +1424,7 @@ impl CodecBackend for FcstdCodec {
                         entry.add_reference(owner)?;
                     }
                 }
-                native::set_arena_forked(&mut native, ctx, "entries", &archived, 1)?;
+                native.set_arena_forked(ctx, "entries", &archived, 1)?;
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;
@@ -1455,7 +1450,8 @@ impl CodecBackend for FcstdCodec {
                 // Joint dimensions, sketch records and evaluations can name
                 // individual properties even when the writer reads no archive.
                 let design = &ir.design;
-                let referenced = design
+                let stubs = ir.native_unknowns("fcstd")?;
+                let mut referenced = design
                     .parameters
                     .iter()
                     .filter_map(|v| v.native_ref.as_ref())
@@ -1483,8 +1479,28 @@ impl CodecBackend for FcstdCodec {
                             .iter()
                             .filter_map(|v| v.native_ref.as_ref()),
                     )
+                    .chain(stubs.iter().flat_map(|stub| &stub.links))
                     .map(cadmpeg_ir::ids::Identity::as_str)
+                    .chain(ir.process.toolpaths.iter().filter_map(
+                        |toolpath| match &toolpath.content {
+                            ToolpathContent::Native(record) => Some(record.as_str()),
+                            ToolpathContent::Motions { .. } => None,
+                        },
+                    ))
                     .collect::<HashSet<_>>();
+                // A selection and a source setting hold the identity of their
+                // property as text.
+                let property_ids = graph
+                    .properties
+                    .iter()
+                    .map(|property| property.id.as_str())
+                    .collect::<HashSet<_>>();
+                for feature in &design.features {
+                    native::collect_named(feature, &property_ids, &mut referenced)?;
+                }
+                for entity in &design.sketch_entities {
+                    native::collect_named(&entity.source_settings, &property_ids, &mut referenced)?;
+                }
                 if !referenced.is_empty() {
                     native.set_arena_from(
                         ctx,

@@ -65,6 +65,7 @@
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.
 
+use cadmpeg_ir::topology_arenas;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
 
@@ -115,18 +116,6 @@ use crate::ids::document_prefix;
 
 #[cfg(test)]
 mod tests;
-
-/// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
-macro_rules! topology_arenas {
-    ($apply:ident) => {
-        $apply! {
-            bodies Body, regions Region, shells Shell, faces Face, loops Loop,
-            coedges Coedge, edges Edge, vertices Vertex, points Point,
-            surfaces Surface, curves Curve, subds Subd, pcurves Pcurve,
-            procedural_surfaces ProceduralSurface, procedural_curves ProceduralCurve
-        }
-    };
-}
 
 pub(crate) mod steps;
 

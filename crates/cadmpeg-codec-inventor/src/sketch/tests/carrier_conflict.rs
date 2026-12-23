@@ -2,11 +2,9 @@
 //! Construction lines whose stored carrier and endpoints disagree.
 
 use super::add_relation;
+use super::projection;
 use super::{closed_square_inventory, real};
-use crate::sketch::{project, SketchProjection as Projected};
 use crate::sketch::{PmDcSketchEntityKind, SketchInventory};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
 const CONSTRUCTION_FLAG: u32 = 0x8_0000;
 const PROFILE_FLAG: u32 = 0x40;
 /// Native reference of the first square side.
@@ -29,13 +27,6 @@ fn edit_first_side(inventory: &mut SketchInventory, flags: u32, skew: bool) {
             *direction = [real(1.0), real(1.0)];
         }
     });
-}
-
-fn projection(inventory: &SketchInventory) -> Projected {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
 }
 
 #[test]

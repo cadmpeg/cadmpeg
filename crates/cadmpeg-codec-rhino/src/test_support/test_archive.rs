@@ -564,15 +564,6 @@ fn brep_payload_with_topology(singular_seam: bool, malformed: bool, is_solid: i3
     payload
 }
 
-fn units_record(unit: i32) -> Vec<u8> {
-    let mut body = 100_i32.to_le_bytes().to_vec();
-    body.extend(unit.to_le_bytes());
-    body.extend(0.01_f64.to_le_bytes());
-    body.extend(0.1_f64.to_le_bytes());
-    body.extend(0.001_f64.to_le_bytes());
-    test_dump::crc_chunk(CHUNKS, 0x2000_8031, &body)
-}
-
 pub(crate) fn archive(objects: &[Vec<u8>]) -> Vec<u8> {
     archive_version("50", objects)
 }
@@ -623,7 +614,11 @@ fn archive_version_unit_with_user(
         .map(|value| vec![test_dump::short_chunk(CHUNKS, 0x2000_0026, value)])
         .unwrap_or_default();
     bytes.extend(test_dump::table(CHUNKS, 0x1000_0014, &properties));
-    bytes.extend(test_dump::table(CHUNKS, 0x1000_0015, &[units_record(unit)]));
+    bytes.extend(test_dump::table(
+        CHUNKS,
+        0x1000_0015,
+        &[test_dump::units_record(CHUNKS, unit)],
+    ));
     bytes.extend(test_dump::table(CHUNKS, 0x1000_0013, objects));
     if !user_records.is_empty() {
         bytes.extend(test_dump::table(CHUNKS, 0x1000_0017, user_records));

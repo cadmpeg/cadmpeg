@@ -1,90 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::history::resolved_feature_classes_with_ids;
+use crate::test_support::decode_bytes;
+use crate::test_support::design::assert_native;
+use crate::test_support::design::feature;
+use crate::test_support::design::owned_parameter;
+use crate::test_support::design::parameter;
+use crate::test_support::history::sldprt_with_keyword_classes;
+use crate::test_support::history::sldprt_with_keywords;
+use crate::test_support::history::with_history;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::SldprtCodec;
-
-fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-}
-
-fn owned_parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    owner: &str,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    use cadmpeg_ir::design::parameter::ParameterOwner;
-    let id = &feature(ir, owner).id;
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter.owner.as_ref() == Some(&ParameterOwner::Feature(id.clone()))
-                && parameter
-                    .name
-                    .as_ref()
-                    .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap()
-}
-
-fn assert_native(
-    ir: &cadmpeg_ir::CadIr,
-    name: &str,
-    properties: &[(&str, &str)],
-    dimensions: &[(&str, &str)],
-) {
-    let native = sldprt_native(ir);
-    let record = native
-        .feature_histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .find(|record| record.name == name)
-        .unwrap();
-    assert_eq!(
-        feature(ir, name)
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(record.id.as_str())
-    );
-    for &(key, value) in properties {
-        assert_eq!(record.properties.get(key).map(String::as_str), Some(value));
-    }
-    for &(key, value) in dimensions {
-        assert_eq!(record.parameters.get(key).map(String::as_str), Some(value));
-    }
-}
-
-fn parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap()
-}
+use crate::test_support::write_with_dimension;
 
 fn source_references(
     parameter: &cadmpeg_ir::design::parameter::DesignParameter,
@@ -113,20 +44,10 @@ fn source_references(
 
 #[test]
 fn decode_reads_parameter_dependencies() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Base" EquationId="D1@Equations">2mm</Dimension><Dimension Name="Wall Thickness">4mm</Dimension><Dimension Name="Datum &quot;A&quot;">1mm</Dimension><Dimension Name="Driven" EquationId="D2@Equations">&quot;Wall Thickness&quot; + &quot;Datum &quot;&quot;A&quot;&quot;&quot; + D1@Equations + &quot;Wall Thickness&quot;</Dimension></Feature></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Base" EquationId="D1@Equations">2mm</Dimension><Dimension Name="Wall Thickness">4mm</Dimension><Dimension Name="Datum &quot;A&quot;">1mm</Dimension><Dimension Name="Driven" EquationId="D2@Equations">&quot;Wall Thickness&quot; + &quot;Datum &quot;&quot;A&quot;&quot;&quot; + D1@Equations + &quot;Wall Thickness&quot;</Dimension></Feature></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let ir = decoded.ir();
     assert_eq!(ir.design.parameters.len(), 4);
     assert_eq!(
@@ -143,21 +64,10 @@ fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
     use crate::records::FeatureContent;
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="6"/><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Result">Input + 1</Dimension><Dimension Name="Input">2</Dimension></Feature></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="6"/><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Result">Input + 1</Dimension><Dimension Name="Input">2</Dimension></Feature></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let input = parameter(decoded.ir(), "Input").id.clone();
     let result = parameter(decoded.ir(), "Result").id.clone();
@@ -207,20 +117,10 @@ fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
 #[test]
 fn decode_reads_owner_qualified_parameters() {
     use cadmpeg_ir::design::parameter::ParameterOwner;
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="10"><Dimension Name="D1">2mm</Dimension></Feature><Feature Name="Sketch2" Type="Sketch" id="11"><Dimension Name="D1">3mm</Dimension></Feature><Feature Name="Equations" Type="EquationDriven" id="12"><Dimension Name="Result">D1@Sketch1 * 2</Dimension></Feature></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="10"><Dimension Name="D1">2mm</Dimension></Feature><Feature Name="Sketch2" Type="Sketch" id="11"><Dimension Name="D1">3mm</Dimension></Feature><Feature Name="Equations" Type="EquationDriven" id="12"><Dimension Name="Result">D1@Sketch1 * 2</Dimension></Feature></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let ir = decoded.ir();
     let sketch = ir
         .design
@@ -248,20 +148,10 @@ fn decode_reads_owner_qualified_parameters() {
 
 #[test]
 fn semantic_writer_rewrites_parameter_owners_when_features_are_renamed() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="10"><Dimension Name="Width" EquationId="D1@Sketch1">2mm</Dimension></Feature><Feature Name="Equations" Type="EquationDriven" id="11"><Dimension Name="Result">D1@Sketch1 * 2</Dimension></Feature></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Feature Name="Sketch1" Type="Sketch" id="10"><Dimension Name="Width" EquationId="D1@Sketch1">2mm</Dimension></Feature><Feature Name="Equations" Type="EquationDriven" id="11"><Dimension Name="Result">D1@Sketch1 * 2</Dimension></Feature></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     decoded
         .ir_mut()
@@ -302,30 +192,14 @@ fn semantic_writer_rewrites_parameter_owners_when_features_are_renamed() {
 
 #[test]
 fn semantic_writer_preserves_empty_dimensions() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension><Dimension Name="External" Driven="true"/></Extrusion></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension><Dimension Name="External" Driven="true"/></Extrusion></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let empty = parameter(decoded.ir(), "External");
     assert_eq!(empty.value, None);
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "Depth",
-        20.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    let regenerated = write_with_dimension(&mut decoded, "Depth", 20.0);
     let feature = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
     assert_eq!(feature.parameters["External"], "");
     assert_eq!(feature.dimension_properties["External"]["Driven"], "true");
@@ -333,28 +207,12 @@ fn semantic_writer_preserves_empty_dimensions() {
 
 #[test]
 fn semantic_writer_preserves_keywords_attributes() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords Name="Bracket" Schema="34000" Revision="12"><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords Name="Bracket" Schema="34000" Revision="12"><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "Depth",
-        20.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    let regenerated = write_with_dimension(&mut decoded, "Depth", 20.0);
     let history = &sldprt_native(regenerated.ir()).feature_histories[0];
     assert_eq!(history.part_name.as_deref(), Some("Bracket"));
     assert_eq!(history.properties["Schema"], "34000");
@@ -364,29 +222,12 @@ fn semantic_writer_preserves_keywords_attributes() {
 #[test]
 fn semantic_writer_preserves_keywords_child_order() {
     use crate::records::HistoryContent;
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="First" Type="Custom" id="1"/>between<Configuration Name="Default" SourceIndex="0"/><Extrusion Name="Boss" Type="BossExtrude" id="2"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Feature Name="First" Type="Custom" id="1"/>between<Configuration Name="Default" SourceIndex="0"/><Extrusion Name="Boss" Type="BossExtrude" id="2"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "Depth",
-        20.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    let regenerated = write_with_dimension(&mut decoded, "Depth", 20.0);
     let history = &sldprt_native(regenerated.ir()).feature_histories[0];
     assert!(matches!(
         history.content.as_slice(),
@@ -402,33 +243,16 @@ fn semantic_writer_preserves_keywords_child_order() {
 #[test]
 fn edited_history_write_keeps_the_application_element() {
     use crate::records::HistoryContent;
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Application Name="Simulation"><Keyword Name="Analysis type">Static</Keyword><Keyword Name="Mesh type">Solid Mesh</Keyword></Application><Configuration Name="Default" SourceIndex="0"/><Extrusion Name="Boss" Type="BossExtrude" id="2"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Application Name="Simulation"><Keyword Name="Analysis type">Static</Keyword><Keyword Name="Mesh type">Solid Mesh</Keyword></Application><Configuration Name="Default" SourceIndex="0"/><Extrusion Name="Boss" Type="BossExtrude" id="2"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let application = sldprt_native(decoded.ir()).feature_histories[0].content[0].clone();
     assert!(
         matches!(&application, HistoryContent::Element(element) if element.tag == "Application")
     );
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "Depth",
-        20.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    let regenerated = write_with_dimension(&mut decoded, "Depth", 20.0);
     let history = &sldprt_native(regenerated.ir()).feature_histories[0];
     assert_eq!(history.features[0].parameters["Depth"], "20mm");
     assert!(matches!(
@@ -448,20 +272,12 @@ fn decode_reads_sparse_positional_extrusions() {
         feature::FeatureOperation,
         ops::shared::{Limit, Span},
     };
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords>
+    let source = sldprt_with_keywords(br#"<Keywords>
             <Extrusion Name="Boss-Extrude7" id="9"><Dimension Name="D1">200</Dimension></Extrusion>
             <Extrusion Name="Cortar-Extruir2" id="10"><Dimension Name="D1">3</Dimension></Extrusion>
             <Extrusion Name="Custom operation" id="11"><Dimension Name="D1">4</Dimension></Extrusion>
-        </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+        </Keywords>"#);
+    let decoded = decode_bytes(source);
     let ir = decoded.ir();
     for (name, source) in [
         ("Boss-Extrude7", "200"),
@@ -485,12 +301,7 @@ fn decode_reads_sparse_positional_extrusions() {
 fn decode_reads_feature_output_scope() {
     let body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)]);
     let body = body_nodes.stream_body();
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(sldprt_with_body(&body));
     assert_eq!(base.ir().geometry.bodies.len(), 2);
     let scope = base.ir().geometry.bodies[0].id.as_str().to_owned();
     let mut source = sldprt_with_body(&body);
@@ -502,9 +313,7 @@ fn decode_reads_feature_output_scope() {
         )
         .as_bytes(),
     ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert_native(decoded.ir(), "Scoped", &[("Scope", &scope)], &[]);
     assert_eq!(decoded.ir().geometry.bodies.len(), 2);
 }
@@ -518,16 +327,7 @@ fn decode_reads_all_extrusion_forms() {
         options::{Boolean, BooleanOp},
         selection::{NativeOwner, PickTarget, Picks},
     };
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="30"/><Extrusion Name="Blind" Type="BossExtrude" id="31" Profile="30" EndCondition="Blind" Operation="Join"><Dimension Name="Depth">2mm</Dimension></Extrusion><Extrusion Name="Symmetric" Type="BossExtrude" id="32" Profile="30" EndCondition="Symmetric" Direction="0,0,1" Operation="NewBody"><Dimension Name="Depth">4mm</Dimension><Dimension Name="Draft">5deg</Dimension></Extrusion><Extrusion Name="Two" Type="CutExtrude" id="33" Profile="30" EndCondition="TwoSided" Operation="Cut"><Dimension Name="Depth">3mm</Dimension><Dimension Name="Depth2">7mm</Dimension></Extrusion><Extrusion Name="Through" Type="CutExtrude" id="34" Profile="30" EndCondition="ThroughAll" Direction="0,1,0" Operation="Cut"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="30"/><Extrusion Name="Blind" Type="BossExtrude" id="31" Profile="30" EndCondition="Blind" Operation="Join"><Dimension Name="Depth">2mm</Dimension></Extrusion><Extrusion Name="Symmetric" Type="BossExtrude" id="32" Profile="30" EndCondition="Symmetric" Direction="0,0,1" Operation="NewBody"><Dimension Name="Depth">4mm</Dimension><Dimension Name="Draft">5deg</Dimension></Extrusion><Extrusion Name="Two" Type="CutExtrude" id="33" Profile="30" EndCondition="TwoSided" Operation="Cut"><Dimension Name="Depth">3mm</Dimension><Dimension Name="Depth2">7mm</Dimension></Extrusion><Extrusion Name="Through" Type="CutExtrude" id="34" Profile="30" EndCondition="ThroughAll" Direction="0,1,0" Operation="Cut"/></Keywords>"#));
     let ir = decoded.ir();
     let profile = feature(ir, "Profile");
     for name in ["Blind", "Symmetric", "Two", "Through"] {
@@ -588,16 +388,7 @@ fn decode_reads_extrusion_to_face() {
         ops::shared::{Limit, Span},
         selection::{PickTarget, Picks},
     };
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="30"/><Extrusion Name="UpTo" Type="BossExtrude" id="31" Profile="30" EndCondition="ToFace" Face="face:12" Operation="Join"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Sketch Name="Profile" Type="Sketch" id="30"/><Extrusion Name="UpTo" Type="BossExtrude" id="31" Profile="30" EndCondition="ToFace" Face="face:12" Operation="Join"/></Keywords>"#));
     let ir = decoded.ir();
     let FeatureOperation::Extrude(extrude) = &feature(ir, "UpTo").definition.operation else {
         panic!("extrude")
@@ -621,30 +412,10 @@ fn decode_reads_extrusion_to_face() {
 #[test]
 fn semantic_writer_retains_unresolved_native_edge_treatments() {
     use cadmpeg_ir::design::{feature::FeatureOperation, ops::dressup::FilletSet};
-
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Round" Type="Custom" id="10" Edges="edge:1"><Dimension Name="Radius">NaNmm</Dimension></Feature><Feature Name="Bevel" Type="Custom" id="11" Edges="edge:2"><Dimension Name="Distance">NaNmm</Dimension></Feature></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[
+    let decoded = decode_bytes(sldprt_with_keyword_classes(br#"<Keywords><Feature Name="Round" Type="Custom" id="10" Edges="edge:1"><Dimension Name="Radius">NaNmm</Dimension></Feature><Feature Name="Bevel" Type="Custom" id="11" Edges="edge:2"><Dimension Name="Distance">NaNmm</Dimension></Feature></Keywords>"#, &[
             ("Fillet_c", "Round", 10),
             ("Chamfer_c", "Bevel", 11),
-        ]),
-    ));
-
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+        ]));
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let FeatureOperation::Fillet(fillet) = &feature(decoded.ir(), "Round").definition.operation
     else {
@@ -689,15 +460,7 @@ fn decode_reads_typed_fillet_radius() {
         ops::dressup::{FilletSet, FilletSize},
         parameter::ParameterValue,
     };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Fillet Name="Round" Type="Fillet" id="10" Edges="edge:1,edge:2"><Dimension Name="Radius">2mm</Dimension></Fillet></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Fillet Name="Round" Type="Fillet" id="10" Edges="edge:1,edge:2"><Dimension Name="Radius">2mm</Dimension></Fillet></Keywords>"#));
     let ir = decoded.ir();
     let FeatureOperation::Fillet(fillet) = &feature(ir, "Round").definition.operation else {
         panic!("fillet")
@@ -730,23 +493,12 @@ fn decode_reads_positional_fillet_and_localized_chamfer_dimensions() {
         acute = '\u{00e1}',
         degree = '\u{00b0}',
     );
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
         keywords.as_bytes(),
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[
-            ("Fillet_c", "Round", 10),
-            ("Chamfer_c", "Bevel", 11),
-        ]),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+        &[("Fillet_c", "Round", 10), ("Chamfer_c", "Bevel", 11)],
+    );
+    let decoded = decode_bytes(source);
     let ir = decoded.ir();
     let FeatureOperation::Fillet(fillet) = &feature(ir, "Round").definition.operation else {
         panic!("fillet")
@@ -770,15 +522,7 @@ fn decode_reads_positional_fillet_and_localized_chamfer_dimensions() {
 #[test]
 fn decode_reads_variable_radius_fillet() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Fillet Name="Blend" Type="Fillet" id="61"><Dimension Name="Position0">0</Dimension><Dimension Name="Radius0">2mm</Dimension><Dimension Name="Position1">0.5</Dimension><Dimension Name="Radius1">4mm</Dimension><Dimension Name="Position2">1</Dimension><Dimension Name="Radius2">3mm</Dimension></Fillet></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Fillet Name="Blend" Type="Fillet" id="61"><Dimension Name="Position0">0</Dimension><Dimension Name="Radius0">2mm</Dimension><Dimension Name="Position1">0.5</Dimension><Dimension Name="Radius1">4mm</Dimension><Dimension Name="Position2">1</Dimension><Dimension Name="Radius2">3mm</Dimension></Fillet></Keywords>"#));
     let ir = decoded.ir();
     assert!(matches!(
         &feature(ir, "Blend").definition.operation,
@@ -802,19 +546,11 @@ fn decode_reads_variable_radius_fillet() {
 #[test]
 fn decode_reads_all_typed_chamfer_forms() {
     use cadmpeg_ir::design::{feature::FeatureOperation, ops::dressup::ChamferSize};
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords>
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords>
             <Chamfer Name="Equal" Type="Chamfer" id="11" Edges="edge:1"><Dimension Name="Distance">2mm</Dimension></Chamfer>
             <Chamfer Name="Unequal" Type="Chamfer" id="12" Edges="edge:2"><Dimension Name="Distance1">3mm</Dimension><Dimension Name="Distance2">0.25in</Dimension></Chamfer>
             <Chamfer Name="Angled" Type="Chamfer" id="13" Edges="edge:3"><Dimension Name="Distance">4mm</Dimension><Dimension Name="Angle">45deg</Dimension></Chamfer>
-        </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+        </Keywords>"#));
     let ir = decoded.ir();
     let size = |name: &str| match &feature(ir, name).definition.operation {
         FeatureOperation::Chamfer(chamfer) => &chamfer.sets[0].size,
@@ -847,22 +583,11 @@ fn decode_reads_all_typed_chamfer_forms() {
 #[test]
 fn semantic_writer_retains_partial_native_wall_operations() {
     use cadmpeg_ir::design::{feature::FeatureOperation, options::Thickness};
+    let source = sldprt_with_keywords(br#"<Keywords><Shell Name="Unknown shell" Type="Shell" id="14" RemovedFaces="face:1"><Dimension Name="Thickness">NaNmm</Dimension></Shell><Thicken Name="Unknown thicken" Type="Thicken" id="15" Faces="face:2" BothSides="invalid"><Dimension Name="Thickness">NaNmm</Dimension></Thicken></Keywords>"#);
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Shell Name="Unknown shell" Type="Shell" id="14" RemovedFaces="face:1"><Dimension Name="Thickness">NaNmm</Dimension></Shell><Thicken Name="Unknown thicken" Type="Thicken" id="15" Faces="face:2" BothSides="invalid"><Dimension Name="Thickness">NaNmm</Dimension></Thicken></Keywords>"#,
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let FeatureOperation::Shell(shell) =
         &feature(decoded.ir(), "Unknown shell").definition.operation

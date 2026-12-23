@@ -14,6 +14,7 @@ use crate::records::topology::construction::{
 use crate::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
+use crate::test_support::operand_group_frame;
 use cadmpeg_ir::ids::FaceId;
 
 pub(super) const SCOPE: u32 = 80;
@@ -42,22 +43,11 @@ pub(super) fn group(role: DesignConstructionOperandRole) -> DesignConstructionOp
         lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(
             DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 921,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
                 trailing_records: vec![crate::records::identity::Located {
                     value: 200,
                     offset: 943,
                 }],
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 971,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 975,
-                variant: false,
-                closing_flag: false,
+                ..operand_group_frame(921, 971)
             },
         )
         .unwrap(),

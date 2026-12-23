@@ -16,6 +16,7 @@ impl<T> StateSlots<T> {
         Ok(Self(slots))
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }

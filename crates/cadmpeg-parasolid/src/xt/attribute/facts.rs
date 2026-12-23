@@ -177,6 +177,56 @@ pub enum AttributeUnresolved {
     },
 }
 
+impl AttributeUnresolved {
+    /// The loss message that states this relation and what it leaves out.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::DefinitionRefused { offset } => format!(
+                "type-80 attribute declaration at stream byte {offset} resolves no class; its \
+                 attributes are not transferred"
+            ),
+            Self::InstanceRefused { offset, .. } => format!(
+                "type-81 attribute record at stream byte {offset} resolves no instance; its \
+                 attribute row is not transferred"
+            ),
+            Self::ClassUnresolved {
+                instance_offset,
+                definition_xmt,
+            } => format!(
+                "type-81 attribute record at stream byte {instance_offset} names definition XMT \
+                 {definition_xmt}, which no unique type-80 declaration states; the attribute row \
+                 is not transferred"
+            ),
+            Self::ValueUnresolved {
+                instance_offset,
+                field_ordinal,
+                reference,
+            } => format!(
+                "type-81 attribute record at stream byte {instance_offset} field {field_ordinal} \
+                 names value reference {reference}, which no unique declared-family value record \
+                 states; the field is not transferred"
+            ),
+            Self::FieldNamesUnresolved {
+                definition_offset,
+                field_names_xmt,
+            } => format!(
+                "type-80 attribute declaration at stream byte {definition_offset} field-name list \
+                 {field_names_xmt} does not resolve; its declared field names are not transferred"
+            ),
+            Self::ListUnresolved { offset, list_xmt } => format!(
+                "topology attribute list {list_xmt} at stream byte {offset} reaches a type-81 \
+                 record that did not decode or has no resolved class; the list's attributes are \
+                 not all transferred"
+            ),
+            Self::OwnerFlagExtentUnresolved { offset } => format!(
+                "type-80 attribute declaration at stream byte {offset} states no owner-flag extent \
+                 that its instances support; the declaration keeps the extended layout"
+            ),
+        }
+    }
+}
+
 /// Build the owned attribute facts of one stream.
 ///
 /// # Errors

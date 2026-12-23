@@ -73,7 +73,7 @@ impl<'a> Cursor<'a> {
     ///
     /// A lead byte with `lead % 4 == 1` encodes `(lead - 1) / 4` in one byte.
     /// A nonzero lead with `lead % 4 == 0` encodes a `lead / 4`-byte
-    /// little-endian value (width at most four). See `wire::tokens::compact_uint`.
+    /// little-endian value (width at most four).
     pub(super) fn compact_uint(&mut self) -> Option<u32> {
         let mut view = self.view;
         let lead = view.u8()?;

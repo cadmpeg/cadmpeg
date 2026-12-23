@@ -1499,7 +1499,7 @@ pub(crate) mod tests {
     use super::{
         angular_measurement, apply_userdata, legacy_text_scaling, modern_annotation_type,
         v2_annotation_direct, v2_effective_text, Definition, DimensionFamily, OrdinateAxis,
-        ANGULAR, ANONYMOUS, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
+        ANGULAR, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
         V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE,
         V5_RADIAL,
     };
@@ -1507,7 +1507,7 @@ pub(crate) mod tests {
     use crate::objects::ClassUserdata;
     use crate::objects::UserdataDescriptor;
     use crate::settings::MillimeterScale;
-    use crate::test_support::test_dump::{crc_chunk, utf16_bytes};
+    use crate::test_support::test_dump::{anonymous_chunk, utf16_bytes};
     use crate::test_support::{push_counted_points, v2_annotation_payload};
     use crate::wire::Uuid;
     use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
@@ -1555,20 +1555,6 @@ pub(crate) mod tests {
         assert_eq!(modern_annotation_type(4), 3);
         assert_eq!(modern_annotation_type(5), 4);
         assert_eq!(modern_annotation_type(8), 6);
-    }
-
-    fn anonymous(version: i32, suffix: &[u8]) -> Vec<u8> {
-        let mut body = 1_i32.to_le_bytes().to_vec();
-        body.extend(version.to_le_bytes());
-        body.extend(suffix);
-        crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body)
-    }
-
-    fn anonymous_v4(version: i32, suffix: &[u8]) -> Vec<u8> {
-        let mut body = 1_i32.to_le_bytes().to_vec();
-        body.extend(version.to_le_bytes());
-        body.extend(suffix);
-        crate::test_support::test_dump::crc_chunk(ArchiveVersion::V4, ANONYMOUS, &body)
     }
 
     fn plane() -> Vec<u8> {
@@ -1831,16 +1817,16 @@ pub(crate) mod tests {
         text.extend(1.0_f64.to_le_bytes());
         text.push(0);
 
-        let mut annotation = anonymous(0, &text);
+        let mut annotation = anonymous_chunk(ArchiveVersion::V5, 0, &text);
         annotation.extend(dimstyle_wire);
         annotation.extend(plane);
         annotation.extend(annotation_type.to_le_bytes());
-        annotation.extend(anonymous(1, &[0]));
+        annotation.extend(anonymous_chunk(ArchiveVersion::V5, 1, &[0]));
         annotation.extend(1.0_f64.to_le_bytes());
         annotation.extend(0.0_f64.to_le_bytes());
         annotation.push(1);
 
-        let mut common = anonymous(4, &annotation);
+        let mut common = anonymous_chunk(ArchiveVersion::V5, 4, &annotation);
         common.extend(utf16_bytes(user_text));
         common.extend(0.0_f64.to_le_bytes());
         common.push(u8::from(text_point.is_none()));
@@ -1853,9 +1839,9 @@ pub(crate) mod tests {
         common.extend(2.0_f64.to_le_bytes());
         common.extend(0_i32.to_le_bytes());
 
-        let mut outer = anonymous(1, &common);
+        let mut outer = anonymous_chunk(ArchiveVersion::V5, 1, &common);
         outer.extend(family);
-        anonymous(0, &outer)
+        anonymous_chunk(ArchiveVersion::V5, 0, &outer)
     }
 
     #[test]
@@ -1903,7 +1889,7 @@ pub(crate) mod tests {
         annotation.extend(utf16_bytes("formula"));
         annotation.extend((-1_i32).to_le_bytes());
         annotation.extend(17_i32.to_le_bytes());
-        anonymous(3, &annotation)
+        anonymous_chunk(ArchiveVersion::V5, 3, &annotation)
     }
 
     fn legacy_payload(kind: i32, points: &[[f64; 2]], family: &[f64]) -> Vec<u8> {
@@ -1911,7 +1897,7 @@ pub(crate) mod tests {
         for value in family {
             outer.extend(value.to_le_bytes());
         }
-        anonymous(0, &outer)
+        anonymous_chunk(ArchiveVersion::V5, 0, &outer)
     }
 
     fn direct_legacy_payload(kind: i32, points: &[[f64; 2]], family: &[f64]) -> Vec<u8> {
@@ -2207,11 +2193,11 @@ pub(crate) mod tests {
         ));
 
         let annotation = legacy_annotation_payload(8, &[[4.0, -7.0], [4.0, 2.0]]);
-        let mut wrapped = anonymous(0, &annotation);
+        let mut wrapped = anonymous_chunk(ArchiveVersion::V5, 0, &annotation);
         wrapped.extend((-1_i32).to_le_bytes());
         wrapped.extend(1.25_f64.to_le_bytes());
         wrapped.extend(0.5_f64.to_le_bytes());
-        let ordinate_bytes = anonymous(1, &wrapped);
+        let ordinate_bytes = anonymous_chunk(ArchiveVersion::V5, 1, &wrapped);
         let ordinate = test_decode(
             &ordinate_bytes,
             V5_ORDINATE,
@@ -2239,7 +2225,7 @@ pub(crate) mod tests {
         extension.extend(2.0_f64.to_le_bytes());
         extension.extend([0_u8; 15]);
         extension.push(42);
-        let mut extension = anonymous(2, &extension);
+        let mut extension = anonymous_chunk(ArchiveVersion::V5, 2, &extension);
         extension.extend([0x4d, 0xd4]);
         let descriptor = UserdataDescriptor::Known(ClassUserdata {
             range: 0..extension.len(),
@@ -2295,8 +2281,11 @@ pub(crate) mod tests {
         assert_eq!(wrong_item_radial.distance_scale.get(), 1.0);
         assert!(wrong_item_radial.detail_measured.is_nil());
 
-        let mut angular_extension =
-            anonymous(0, &[2.5_f64.to_le_bytes(), 4.0_f64.to_le_bytes()].concat());
+        let mut angular_extension = anonymous_chunk(
+            ArchiveVersion::V5,
+            0,
+            &[2.5_f64.to_le_bytes(), 4.0_f64.to_le_bytes()].concat(),
+        );
         angular_extension.extend([0x6e, 0xe6]);
         let angular_descriptor = UserdataDescriptor::Known(ClassUserdata {
             range: 0..angular_extension.len(),
@@ -2358,8 +2347,11 @@ pub(crate) mod tests {
             } if first_extension_offset.get() == -1.0 && second_extension_offset.get() == -1.0
         ));
 
-        let second_extension =
-            anonymous(0, &[9.0_f64.to_le_bytes(), 11.0_f64.to_le_bytes()].concat());
+        let second_extension = anonymous_chunk(
+            ArchiveVersion::V5,
+            0,
+            &[9.0_f64.to_le_bytes(), 11.0_f64.to_le_bytes()].concat(),
+        );
         let second_start = angular_extension.len();
         let mut combined = angular_extension.clone();
         combined.extend(second_extension);
@@ -2442,12 +2434,12 @@ pub(crate) mod tests {
         assert_eq!(angular.measurement, std::f64::consts::FRAC_PI_2);
 
         let direct_common = direct_legacy_payload(8, &[[4.0, -7.0], [4.0, 2.0]], &[]);
-        let inner = anonymous_v4(0, &direct_common);
+        let inner = anonymous_chunk(ArchiveVersion::V4, 0, &direct_common);
         let mut ordinate_body = inner;
         ordinate_body.extend((-1_i32).to_le_bytes());
         ordinate_body.extend(1.25_f64.to_le_bytes());
         ordinate_body.extend(0.5_f64.to_le_bytes());
-        let ordinate_outer = anonymous_v4(1, &ordinate_body);
+        let ordinate_outer = anonymous_chunk(ArchiveVersion::V4, 1, &ordinate_body);
         let ordinate = test_decode(
             &ordinate_outer,
             V5_ORDINATE,

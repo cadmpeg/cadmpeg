@@ -2,9 +2,9 @@
 
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-    DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-    DesignConstructionOperandRole,
+    DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
 };
+use crate::test_support::operand_group_frame;
 
 pub(super) fn profile_group(index: u32, ordinal: u32) -> DesignConstructionOperandGroup {
     profile_group_with_members(index, ordinal, 1)
@@ -29,24 +29,8 @@ pub(super) fn profile_group_with_members(
             })
             .collect(),
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 1021,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 1072,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 1076,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1021, 1072))
+            .unwrap(),
         operand_role: DesignConstructionOperandRole::ExtrudeProfile,
         role_offset: 1054,
         paired_class_tag: "259".to_owned().try_into().unwrap(),

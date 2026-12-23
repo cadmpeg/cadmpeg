@@ -66,18 +66,12 @@ fn fixed_extrude(
 }
 
 fn conflicts(native: &crate::native::F3dNative) -> bool {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::extrude_operands::validate_extrude_parameter_operands(&ctx, &mut findings);
-        findings.iter().any(|finding| finding.message == CONFLICT)
-    })
+    super::findings_of(
+        native,
+        super::super::extrude_operands::validate_extrude_parameter_operands,
+    )
+    .iter()
+    .any(|finding| finding.message == CONFLICT)
 }
 
 #[test]
@@ -98,12 +92,7 @@ fn geometry_depth_does_not_require_omitted_extrude_face_groups() {
     crate::test_support::with_decode_context(|decode| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         ir.set_scope(cadmpeg_core::decode::DecodeDepth::Geometry.scope());
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, decode);
         let mut findings = Vec::new();
         super::super::extrude_operands::validate_extrude_parameter_operands(&ctx, &mut findings);
         assert!(!findings.iter().any(|finding| finding.message == CONFLICT));
@@ -454,16 +443,8 @@ fn localized_extrude_scopes_validate_by_canonical_name_frame_length() {
     }
     native.design_parameter_scopes.push(scope);
 
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
-        assert!(findings.is_empty(), "{findings:?}");
+    let findings = super::findings_of(&native, |ctx, findings| {
+        super::super::parameter_scopes::validate_parameter_scopes(ctx, findings).unwrap();
     });
+    assert!(findings.is_empty(), "{findings:?}");
 }

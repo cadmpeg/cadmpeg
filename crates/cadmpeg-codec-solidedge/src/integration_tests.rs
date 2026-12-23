@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod construction_curves;
 mod construction_offsets;
 mod part_copies;
 mod reference_planes;
@@ -10,6 +11,7 @@ mod edges;
 mod body_targets;
 mod family_assemblies;
 
+use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
@@ -30,19 +32,10 @@ const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;
 /// The null real of the kernel's binary encoding.
 const NULL_REAL: f64 = -3.14158e13;
 
-fn detect(bytes: &[u8]) -> Confidence {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
-    let confidence = SolidEdgeCodec.detect(&ctx, root).unwrap();
-    ctx.finish_session().unwrap();
-    confidence
-}
-
 #[test]
 fn family_directory_signature_detects_solid_edge() {
     let bytes = test_support::compound_with("FamilyInfo", "FOAPublishData", test_support::FAMILY);
-    assert_eq!(detect(&bytes), Confidence::High);
+    assert_eq!(confidence(&SolidEdgeCodec, &bytes), Confidence::High);
 }
 
 #[test]
@@ -53,7 +46,11 @@ fn every_document_class_with_its_entries_is_detected() {
         test_support::ASSEMBLY,
     ] {
         let bytes = test_support::compound_with("PSMroots", "JSitesList", class);
-        assert_eq!(detect(&bytes), Confidence::High, "{class:?}");
+        assert_eq!(
+            confidence(&SolidEdgeCodec, &bytes),
+            Confidence::High,
+            "{class:?}"
+        );
     }
 }
 
@@ -61,7 +58,11 @@ fn every_document_class_with_its_entries_is_detected() {
 fn unlisted_root_class_is_rejected_with_solid_edge_entries() {
     for (first, second) in [("PSMroots", "JSitesList"), ("FamilyInfo", "FOAPublishData")] {
         let bytes = test_support::compound_with(first, second, test_support::OTHER);
-        assert_eq!(detect(&bytes), Confidence::No, "{first}");
+        assert_eq!(
+            confidence(&SolidEdgeCodec, &bytes),
+            Confidence::No,
+            "{first}"
+        );
         assert!(SolidEdgeCodec
             .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
             .is_err());
@@ -75,14 +76,14 @@ fn unlisted_root_class_is_rejected_with_solid_edge_entries() {
 fn root_class_of_the_other_form_is_rejected() {
     let document = test_support::compound_with("PSMroots", "JSitesList", test_support::FAMILY);
     let family = test_support::compound_with("FamilyInfo", "FOAPublishData", test_support::PART);
-    assert_eq!(detect(&document), Confidence::No);
-    assert_eq!(detect(&family), Confidence::No);
+    assert_eq!(confidence(&SolidEdgeCodec, &document), Confidence::No);
+    assert_eq!(confidence(&SolidEdgeCodec, &family), Confidence::No);
 }
 
 #[test]
 fn entry_names_compare_without_regard_to_case_through_decode_and_inspect() {
     let bytes = test_support::compound_with("psmROOTS", "jsitesLIST", test_support::ASSEMBLY);
-    assert_eq!(detect(&bytes), Confidence::High);
+    assert_eq!(confidence(&SolidEdgeCodec, &bytes), Confidence::High);
     let summary = SolidEdgeCodec
         .inspect(&mut Cursor::new(bytes.clone()), &InspectOptions::default())
         .unwrap();
@@ -110,7 +111,11 @@ fn incomplete_directory_signatures_are_rejected() {
         ("PSMroots", "FamilyInfo"),
     ] {
         let bytes = test_support::compound_with(pair.0, pair.1, test_support::PART);
-        assert_eq!(detect(&bytes), Confidence::No, "{pair:?}");
+        assert_eq!(
+            confidence(&SolidEdgeCodec, &bytes),
+            Confidence::No,
+            "{pair:?}"
+        );
     }
 }
 
@@ -1311,4 +1316,75 @@ fn a_part_without_body_storage_decodes_with_an_explicit_absence_message() {
             && loss
                 .message
                 .contains("stores no primary body partition stream")));
+}
+
+#[test]
+fn a_construction_partition_supplies_construction_bodies() {
+    use crate::loss::SolidEdgeLossCode::{BodiesPending, BodyConstruction, PrimaryStateAssumed};
+    let key = "MONIKER/BODY_ID_ATTRIB";
+    let streams = [
+        test_support::sphere_partition(),
+        test_support::role_partition(key, "SE 7.0.0.1 Type86"),
+        test_support::role_partition(key, "SE 7.0.0.1 Type96"),
+    ];
+    for partition in streams {
+        let result = test_support::decode(test_support::document(&[(
+            "PARASOLID/CNSTRCT0.P_B",
+            partition,
+        )]));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        assert!(!charged(&result, BodiesPending));
+        assert!(!charged(&result, PrimaryStateAssumed));
+        let notes = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == BodyConstruction.note("").code)
+            .count();
+        assert_eq!(notes, 1);
+        assert_geometry_valid(result.ir());
+    }
+}
+
+#[test]
+fn an_older_entry_states_the_construction_role_in_a_construction_partition() {
+    use crate::loss::SolidEdgeLossCode::BodyConstruction;
+    let notes = |kind: u32| {
+        let partition = test_support::role_partition_with_identifier(
+            "MONIKER/BODY_ID_ATTRIB",
+            "SE 7.0.0.1",
+            Some(7.0),
+        );
+        let result = test_support::decode(test_support::document(&[
+            ("PARASOLID/CNSTRCT0.P_B", partition),
+            (
+                "PartsLiteData",
+                test_support::older_body_entry(0x0800, kind, 7),
+            ),
+        ]));
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == BodyConstruction.note("").code)
+            .map(|loss| loss.message.contains("without the construction role"))
+            .collect::<Vec<_>>()
+    };
+    // The entry states the role of the only body, so the partition needs no note.
+    assert_eq!(notes(2), [false]);
+    assert_eq!(notes(1), [true]);
+}
+
+#[test]
+fn a_construction_partition_does_not_change_the_design_partition() {
+    use crate::loss::SolidEdgeLossCode::{BodyConstruction, PrimaryStateAssumed};
+    let result = test_support::decode(test_support::document(&[
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ("PARASOLID/CNSTRCT0.P_B", test_support::sphere_partition()),
+    ]));
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert!(charged(&result, PrimaryStateAssumed));
+    assert!(charged(&result, BodyConstruction));
+    assert_geometry_valid(result.ir());
 }

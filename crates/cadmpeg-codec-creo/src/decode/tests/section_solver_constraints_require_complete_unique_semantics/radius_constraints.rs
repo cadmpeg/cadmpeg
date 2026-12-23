@@ -107,16 +107,13 @@ fn section_solver_equal_radius_requires_active_agreeing_sources() {
         .rows
         .edit_ordinary(|rows| rows[1].radius_ref = Some(101));
     saved_radius_definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![crate::feature::definitions::FeatureOrderRow {
+        offset: 91,
+        ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
             external_id: 99,
             internal_id: 20,
             bitmask: 1,
             offset: 92,
-        }],
-        offset: 91,
+        }])
     });
     saved_radius_definition.saved_section =
         Some(crate::feature::definitions::FeatureSavedSection {

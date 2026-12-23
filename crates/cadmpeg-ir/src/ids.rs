@@ -13,6 +13,7 @@
 #[doc(hidden)]
 pub mod comparison;
 
+use cadmpeg_core::text::push_lower_hex;
 use serde::Deserialize;
 
 fn deserialize_local_id<'de, D: serde::Deserializer<'de>>(
@@ -25,6 +26,7 @@ fn deserialize_local_id<'de, D: serde::Deserializer<'de>>(
         Ok(value)
     }
 }
+use std::convert::Infallible;
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
@@ -652,6 +654,47 @@ impl IdentityKeyRepr {
     }
 }
 
+/// Pushes `%HH`, with uppercase hexadecimal digits, for one byte.
+fn push_percent_byte<E>(byte: u8, push: &mut impl FnMut(char) -> Result<(), E>) -> Result<(), E> {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    push('%')?;
+    push(char::from(HEX[usize::from(byte >> 4)]))?;
+    push(char::from(HEX[usize::from(byte & 0x0f)]))
+}
+
+/// Pushes `value`, with each character that `escapes` selects as `%HH` per
+/// UTF-8 byte.
+fn push_percent_encoded<E>(
+    value: &str,
+    escapes: impl Fn(char) -> bool,
+    push: &mut impl FnMut(char) -> Result<(), E>,
+) -> Result<(), E> {
+    for character in value.chars() {
+        if escapes(character) {
+            let mut bytes = [0; 4];
+            for byte in character.encode_utf8(&mut bytes).as_bytes() {
+                push_percent_byte(*byte, push)?;
+            }
+        } else {
+            push(character)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether key text escapes `character`.
+fn key_text_escapes(character: char) -> bool {
+    matches!(character, '%' | '#') || character.is_whitespace()
+}
+
+/// The sink of a `String`, which admits every character.
+fn append(text: &mut String) -> impl FnMut(char) -> Result<(), Infallible> + '_ {
+    |character| {
+        text.push(character);
+        Ok(())
+    }
+}
+
 /// The `<key>` component of an entity identity.
 ///
 /// The key grammar is: at least one character, and no `#` or Unicode
@@ -767,7 +810,6 @@ impl IdentityKey {
     /// cannot alias a nonempty source value.
     #[must_use]
     pub fn encode_segment(value: &str) -> Self {
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
         if value.is_empty() {
             return Self(IdentityKeyRepr::Borrowed("%EMPTY"));
         }
@@ -776,12 +818,25 @@ impl IdentityKey {
             if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/') {
                 encoded.push(char::from(byte));
             } else {
-                encoded.push('%');
-                encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-                encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+                let Ok(()) = push_percent_byte(byte, &mut append(&mut encoded));
             }
         }
         Self(IdentityKeyRepr::from_string(encoded))
+    }
+
+    /// Writes the spelling of [`encode_key_text`](Self::encode_key_text) for
+    /// `value` to `out`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `out`.
+    pub fn write_key_text(out: &mut impl fmt::Write, value: &str) -> fmt::Result {
+        if value.is_empty() {
+            return out.write_str("%EMPTY");
+        }
+        push_percent_encoded(value, key_text_escapes, &mut |character| {
+            out.write_char(character)
+        })
     }
 
     /// Encode arbitrary source text as key text, keeping every character the
@@ -796,23 +851,11 @@ impl IdentityKey {
     /// separators.
     #[must_use]
     pub fn encode_key_text(value: &str) -> Self {
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
         if value.is_empty() {
             return Self(IdentityKeyRepr::Borrowed("%EMPTY"));
         }
         let mut encoded = String::with_capacity(value.len());
-        for character in value.chars() {
-            if character == '%' || character == '#' || character.is_whitespace() {
-                let mut buffer = [0u8; 4];
-                for byte in character.encode_utf8(&mut buffer).as_bytes() {
-                    encoded.push('%');
-                    encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-                    encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-                }
-            } else {
-                encoded.push(character);
-            }
-        }
+        let Ok(()) = push_percent_encoded(value, key_text_escapes, &mut append(&mut encoded));
         Self(IdentityKeyRepr::from_string(encoded))
     }
 
@@ -850,7 +893,7 @@ impl IdentityKey {
     #[must_use]
     pub fn with_hex_bytes(self, bytes: &[u8]) -> Self {
         let mut text = self.0.into_owned();
-        append_hex_bytes(&mut text, bytes);
+        push_lower_hex(&mut text, bytes);
         Self(IdentityKeyRepr::from_string(text))
     }
 
@@ -875,14 +918,6 @@ impl IdentityKey {
     #[inline]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-fn append_hex_bytes(text: &mut String, bytes: &[u8]) {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    for byte in bytes {
-        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
     }
 }
 
@@ -1108,19 +1143,7 @@ impl IdentityKeyTail {
     #[inline(never)]
     fn percent_encode_slow(value: &str) -> Self {
         let mut encoded = String::with_capacity(value.len());
-        for character in value.chars() {
-            if Self::escapes(character) {
-                let mut bytes = [0; 4];
-                for byte in character.encode_utf8(&mut bytes).as_bytes() {
-                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                    encoded.push('%');
-                    encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-                    encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-                }
-            } else {
-                encoded.push(character);
-            }
-        }
+        let Ok(()) = push_percent_encoded(value, Self::escapes, &mut append(&mut encoded));
         Self(encoded)
     }
 

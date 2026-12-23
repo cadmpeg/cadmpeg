@@ -7,6 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
+use cadmpeg_test_support::bytes::push_lp;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -83,13 +84,6 @@ pub(crate) fn fixture_with_ufrx(ufrx: &[u8]) -> Vec<u8> {
     }
     file[3 * SECTOR_SIZE..3 * SECTOR_SIZE + ufrx.len()].copy_from_slice(ufrx);
     file
-}
-
-pub(crate) fn push_lp(bytes: &mut Vec<u8>, value: &str) {
-    bytes.extend_from_slice(
-        &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    bytes.extend_from_slice(value.as_bytes());
 }
 
 pub(crate) fn paged_instance(record: &[u8]) -> Vec<u8> {
@@ -954,7 +948,7 @@ fn meta_stream_fixture(
 ) -> Vec<u8> {
     let body = meta_table_body(records, base);
     let mut bytes = Vec::new();
-    push_bytes_vec(&mut bytes, declarations.meta_marker.as_bytes());
+    push_lp(&mut bytes, declarations.meta_marker.as_bytes());
     bytes.extend_from_slice(&declarations.meta_version.to_le_bytes());
     bytes.extend_from_slice(&[1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0]);
     push_utf16(&mut bytes, segment.display_name);
@@ -965,8 +959,8 @@ fn meta_stream_fixture(
             .flat_map(u32::to_le_bytes)
             .collect::<Vec<_>>(),
     );
-    push_bytes_vec(&mut bytes, b"created");
-    push_bytes_vec(&mut bytes, b"modified");
+    push_lp(&mut bytes, b"created");
+    push_lp(&mut bytes, b"modified");
     bytes.push(method);
     bytes.extend_from_slice(&super::rse_compression::encoded(method, &body));
     bytes
@@ -1331,14 +1325,6 @@ fn push_counted_section(bytes: &mut Vec<u8>, values: &[u32], item_size: usize) {
         bytes,
         u32::try_from(4 + values.len() * item_size).expect("fixture value fits u32"),
     );
-}
-
-fn push_bytes_vec(bytes: &mut Vec<u8>, value: &[u8]) {
-    push_u32(
-        bytes,
-        u32::try_from(value.len()).expect("fixture value fits u32"),
-    );
-    bytes.extend_from_slice(value);
 }
 
 /// Append a UTF-16LE string: a `u32` code-unit count, then the units.

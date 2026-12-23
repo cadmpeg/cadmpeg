@@ -36,7 +36,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::construction;
 use crate::extents::{
     dimension_slot, double_slot, is, measure_slot, named, named_of_class, profile_selection,
     real_at, slot, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
@@ -47,7 +46,7 @@ use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, edge_selection, selects_several_edges, vertex_point};
+use crate::proxy::{edge_line, edge_selection, selects_several_edges, vertex_point, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
 
@@ -57,8 +56,6 @@ const HOLE_SIDE_KEY: &str = "solidedge:hole-side";
 
 /// The class of the hole parameters.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
-/// The class of a stored edge or face selection.
-const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
 /// Bytes from the end of a function name to each hole slot (§7.2).
 const HOLE_PROP_AFTER_NAME: usize = hole_slots::PROPERTIES;
@@ -138,19 +135,6 @@ fn unread<O: MemberOrder>() -> Selection<O> {
         at: Anchor::Input,
         picks: Picks::Unread,
         native: None,
-    }
-}
-
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
     }
 }
 
@@ -444,7 +428,7 @@ fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direct
     .ok_or_else(|| "the profile normal is not a unit vector".to_owned())?;
     Ok(Construction::<kinds::Direction> {
         resolved: Some(resolved),
-        ..construction::empty()
+        ..Construction::default()
     })
 }
 
@@ -677,7 +661,7 @@ fn round(
     Ok(Read {
         operation: FeatureOperation::Fillet(Box::new(Fillet {
             sets,
-            controls: controls(),
+            controls: BlendControls::default(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })),
@@ -743,7 +727,7 @@ fn chamfer(
                 flip: None,
                 measure: None,
             }],
-            controls: controls(),
+            controls: BlendControls::default(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })),

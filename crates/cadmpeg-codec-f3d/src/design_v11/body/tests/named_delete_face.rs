@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{group, names, Document};
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
-use crate::design::test_support::indexed_record_offsets_for_test;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -40,15 +38,7 @@ fn named_delete_scope(kind: &str, label: &str) -> Vec<u8> {
 }
 
 fn parsed(bytes: &[u8]) -> DesignParameterScope {
-    let mut scope = parse_parameter_scope(
-        bytes,
-        &indexed_record_offsets_for_test(bytes),
-        77,
-        &"361".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
-    .unwrap();
+    let mut scope = crate::design::test_support::parse_scope_record(bytes, 77, "361", 0).unwrap();
     scope.id = format!("{}:design-parameter-scope#77", super::STREAM);
     scope
 }

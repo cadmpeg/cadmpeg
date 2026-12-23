@@ -1,19 +1,71 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral-binary transmit streams built node by node.
 
+use super::encoded_xmt;
+
+/// The opening of a neutral-binary transmit stream: `PS`, then the description
+/// and the schema token, each after its big-endian `u32` length.
+#[must_use]
+pub fn transmit_prefix(description: &[u8], schema: &[u8]) -> Vec<u8> {
+    let mut stream = b"PS".to_vec();
+    for field in [description, schema] {
+        stream.extend_from_slice(&u32::try_from(field.len()).unwrap().to_be_bytes());
+        stream.extend_from_slice(field);
+    }
+    stream
+}
+
+/// [`transmit_prefix`], the maximum node type that an embedded schema declares,
+/// and the `u32` zero that ends the header.
+#[must_use]
+pub fn transmit_header_of(description: &[u8], schema: &[u8], maximum: Option<u16>) -> Vec<u8> {
+    let mut stream = transmit_prefix(description, schema);
+    if let Some(maximum) = maximum {
+        stream.extend_from_slice(&maximum.to_be_bytes());
+    }
+    stream.extend_from_slice(&0_u32.to_be_bytes());
+    stream
+}
+
 /// A neutral-binary transmit header of schema 13006 with no node data.
 #[must_use]
 pub fn transmit_header() -> Vec<u8> {
-    const DESCRIPTION: &[u8; 27] = b": TRANSMIT FILE (partition)";
-    const SCHEMA: &[u8; 17] = b"SCH_999_999_13006";
-    let mut stream = b"PS".to_vec();
-    stream.extend_from_slice(&27_u32.to_be_bytes());
-    stream.extend_from_slice(DESCRIPTION);
-    stream.extend_from_slice(&17_u32.to_be_bytes());
-    stream.extend_from_slice(SCHEMA);
-    stream.extend_from_slice(&250_u16.to_be_bytes());
-    stream.extend_from_slice(&0_u32.to_be_bytes());
-    stream
+    transmit_header_of(
+        b": TRANSMIT FILE (partition)",
+        b"SCH_999_999_13006",
+        Some(250),
+    )
+}
+
+/// One node with a counted variable field: its kind, the first-use schema
+/// information `program`, `count`, the node index, and `payload`.
+#[must_use]
+pub fn declared_node(kind: u16, program: &[u8], count: u32, index: u32, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = kind.to_be_bytes().to_vec();
+    bytes.extend_from_slice(program);
+    bytes.extend(count.to_be_bytes());
+    bytes.extend(encoded_xmt(index));
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+/// [`declared_node`] of a node whose type is already declared.
+#[must_use]
+pub fn counted_node(kind: u16, count: u32, index: u32, payload: &[u8]) -> Vec<u8> {
+    declared_node(kind, &[], count, index, payload)
+}
+
+/// The fields of an `ATTRIBUTE_DEF` node.
+#[must_use]
+pub fn definition_fields() -> Vec<u8> {
+    let mut fixed = encoded_xmt(1);
+    fixed.extend(encoded_xmt(60));
+    fixed.extend(9u32.to_be_bytes());
+    fixed.extend([0; 8]);
+    fixed.extend(encoded_xmt(1));
+    fixed.extend([1; 14]);
+    fixed.extend([1, 2]);
+    fixed
 }
 
 /// A transmit-file preamble that declares `FORMAT=<format>`, with every line

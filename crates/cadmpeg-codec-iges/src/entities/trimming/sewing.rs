@@ -6,6 +6,7 @@ use super::super::geometry::BoundaryVertexDerivation;
 use crate::directory::DirectoryEntry;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -1344,12 +1345,13 @@ fn match_and_merge_edges(
             if matched[i] {
                 continue;
             }
-            let comp_i = uf_find(&mut face_parent, descs[i].face_idx);
+            let comp_i = disjoint_set::root(&mut face_parent, descs[i].face_idx);
             let same_comp: Vec<(usize, bool)> = adj[i]
                 .iter()
                 .copied()
                 .filter(|(j, _)| {
-                    !matched[*j] && uf_find(&mut face_parent, descs[*j].face_idx) == comp_i
+                    !matched[*j]
+                        && disjoint_set::root(&mut face_parent, descs[*j].face_idx) == comp_i
                 })
                 .collect();
             if same_comp.len() == 1 {
@@ -1405,7 +1407,7 @@ fn match_and_merge_edges(
     // Canonicalize each merged vertex cluster to the centroid of its members and update tolerances.
     let mut cluster_members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for idx in 0..v_ids.len() {
-        let root = uf_find(&mut v_parent, idx);
+        let root = disjoint_set::root(&mut v_parent, idx);
         cluster_members.entry(root).or_default().push(idx);
     }
     let mut vertex_remap: HashMap<VertexId, VertexId> = HashMap::new();
@@ -2200,17 +2202,9 @@ const fn flip_sense(sense: Sense) -> Sense {
     }
 }
 
-fn uf_find(parent: &mut [usize], mut idx: usize) -> usize {
-    while parent[idx] != idx {
-        parent[idx] = parent[parent[idx]];
-        idx = parent[idx];
-    }
-    idx
-}
-
 fn uf_union(parent: &mut [usize], a: usize, b: usize) {
-    let ra = uf_find(parent, a);
-    let rb = uf_find(parent, b);
+    let ra = disjoint_set::root(parent, a);
+    let rb = disjoint_set::root(parent, b);
     if ra != rb {
         parent[rb] = ra;
     }

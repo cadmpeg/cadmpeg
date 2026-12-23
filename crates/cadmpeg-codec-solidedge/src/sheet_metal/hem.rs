@@ -26,13 +26,11 @@ use crate::extents::{double_slot, is, named_of_class, slot};
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{sheet_edges, UNREAD_EDGE_RECORD};
+use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of a hem.
 const FUNCTION: &str = "JMHemAssocFunction";
-/// The class of an edge selection.
-const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
 /// The form code of a single hem.
 const FORM_SINGLE: f64 = 208.0;

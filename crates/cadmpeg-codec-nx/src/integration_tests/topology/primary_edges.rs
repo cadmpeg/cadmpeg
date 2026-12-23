@@ -2,15 +2,17 @@
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology::Graph;
 
 use super::charged_spans;
 use crate::loss::NxLossCode;
-use crate::test_support::test_bytes::{base_record, encoded_xmt};
+use crate::test_support::test_bytes::base_record;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_streams::base_body;
 use crate::test_support::{decode_prt, with_decode_context};
+use cadmpeg_parasolid::test_support::encoded_xmt;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
 const END: [u8; 4] = [0, 1, 0, 1];
@@ -22,16 +24,11 @@ fn header(version: u16, embedded: bool) -> Vec<u8> {
     } else {
         format!("SCH_999_{version}")
     };
-    let mut bytes = b"PS".to_vec();
-    for field in [description, schema.as_str()] {
-        bytes.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
-        bytes.extend(field.as_bytes());
-    }
-    if embedded {
-        bytes.extend(250u16.to_be_bytes());
-    }
-    bytes.extend(0u32.to_be_bytes());
-    bytes
+    transmit_header_of(
+        description.as_bytes(),
+        schema.as_bytes(),
+        embedded.then_some(250),
+    )
 }
 
 fn edge(first: bool, xmt: u32, node_id: u32, tolerance: f64) -> Vec<u8> {

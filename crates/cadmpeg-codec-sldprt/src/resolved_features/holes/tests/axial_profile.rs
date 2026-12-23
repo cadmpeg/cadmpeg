@@ -1,11 +1,12 @@
 //! Axial hole-profile role tests.
 
+use crate::test_support::design::point_entity;
 use cadmpeg_test_support::edit;
 
 use super::{native_history, profile_line};
 
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 
 use crate::resolved_features::hole_profile::{HoleHead, HoleTip};
@@ -252,10 +253,10 @@ fn axial_profile_resolves_counterdrill_roles() {
     .collect();
     let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
     let profile_point = |ordinal: usize, position| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#profile-point-{ordinal}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
+        point_entity(
+            format!("synthetic:test:id#profile-point-{ordinal}"),
+            &sketch,
+            position,
         )
     };
     let entities = [
@@ -453,10 +454,10 @@ fn tapered_profile_reconstructs_missing_edges_from_endpoint_points() {
     let profile = tapered_hole_feature();
     let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
     let point = |ordinal: usize, position| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#profile-point-{ordinal}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
+        point_entity(
+            format!("synthetic:test:id#profile-point-{ordinal}"),
+            &sketch,
+            position,
         )
     };
     let entities = [
@@ -549,10 +550,10 @@ fn axial_profile_resolves_countersink_and_drill_point_roles() {
     .collect();
     let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
     let point = |ordinal: usize, position| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#profile-point-{ordinal}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
+        point_entity(
+            format!("synthetic:test:id#profile-point-{ordinal}"),
+            &sketch,
+            position,
         )
     };
     let entities = [

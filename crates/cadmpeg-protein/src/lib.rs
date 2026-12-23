@@ -883,6 +883,7 @@ fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::bytes::push_lp;
 
     use std::io::{Cursor, Read, Write};
 
@@ -1607,7 +1608,7 @@ mod tests {
             for value in ["SimpleSchema", guid, "Simple", ""] {
                 push_lp(&mut bytes, value);
             }
-            push_lp(&mut bytes, &"x".repeat(160));
+            push_lp(&mut bytes, "x".repeat(160));
             bytes
         };
         let first = record("first-guid");
@@ -1962,15 +1963,6 @@ mod tests {
         let mut only = schema_archive(&[("Schemas/SimpleSchema.xml", SCHEMA)]);
         mark_entry_method_unsupported(&mut only, "Schemas/SimpleSchema.xml");
         assert!(super::has_schemas(&only));
-    }
-
-    fn push_lp(bytes: &mut Vec<u8>, value: &str) {
-        bytes.extend_from_slice(
-            &u32::try_from(value.len())
-                .expect("test value fits u32")
-                .to_le_bytes(),
-        );
-        bytes.extend_from_slice(value.as_bytes());
     }
 
     fn push_connections(bytes: &mut Vec<u8>, values: &[&str]) {

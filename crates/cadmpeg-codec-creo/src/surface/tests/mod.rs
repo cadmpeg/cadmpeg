@@ -28,9 +28,12 @@ fn named_prototype_records(
     payload: &[u8],
     refusals: &mut crate::lane_refusal::LaneRefusals,
 ) -> Vec<super::SurfacePrototypeRecord> {
-    with_decode_ctx(payload, |ctx| {
-        super::named_prototype_records(ctx, payload, refusals)
-    })
+    cadmpeg_core::decode::test_support::with_decode_context(
+        payload,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        |ctx| super::named_prototype_records(ctx, payload, refusals),
+    )
+    .expect("read the named prototype records")
 }
 
 fn named_surface_value(

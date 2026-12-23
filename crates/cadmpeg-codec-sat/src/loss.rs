@@ -17,10 +17,7 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("sat") {
-    Ok(namespace) => namespace,
-    Err(_) => panic!("reserved codec namespace"),
-};
+const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("sat");
 
 cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one SAT/ASM transfer loss.

@@ -10,6 +10,7 @@ use super::{
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::curves::GeometryError;
 use crate::settings::MillimeterScale;
+use crate::test_support::test_dump::anonymous_chunk;
 use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -292,13 +293,6 @@ fn revolution_prefix(version: u8) -> Vec<u8> {
     bytes
 }
 
-fn anonymous(minor: i32, body: &[u8]) -> Vec<u8> {
-    let mut payload = 1_i32.to_le_bytes().to_vec();
-    payload.extend(minor.to_le_bytes());
-    payload.extend(body);
-    crc_chunk(ArchiveVersion::V5, 0x4000_8000, &payload)
-}
-
 pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     let carrier = crc_chunk(
         ArchiveVersion::V5,
@@ -311,7 +305,7 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     clipping.push(1);
     let mut viewports = 1_i32.to_le_bytes().to_vec();
     viewports.extend([0x33; 16]);
-    clipping.extend(anonymous(0, &viewports));
+    clipping.extend(anonymous_chunk(ArchiveVersion::V5, 0, &viewports));
     clipping.extend(2.5_f64.to_le_bytes());
     clipping.push(1);
     clipping.push(if item_order_valid { 10 } else { 13 });
@@ -332,7 +326,7 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     }
     clipping.push(0);
     clipping.extend([0xaa, 0xbb]);
-    let clipping = anonymous(5, &clipping);
+    let clipping = anonymous_chunk(ArchiveVersion::V5, 5, &clipping);
     let mut outer = 1_i32.to_le_bytes().to_vec();
     outer.extend(2_i32.to_le_bytes());
     outer.extend(carrier);

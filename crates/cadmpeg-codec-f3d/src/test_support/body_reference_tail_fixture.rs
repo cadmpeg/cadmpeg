@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{lp_ascii, lp_utf16};
 use crate::metastream::PrimaryRecordFrame;
-use cadmpeg_core::decode::u64_from_index;
-use std::io::{Cursor, Write};
+use crate::test_support::zip_fixture::manifest_archive;
 
 fn local(bytes: &mut Vec<u8>, target: u64, inline: bool) {
     bytes.push(1);
@@ -84,53 +83,22 @@ pub(crate) fn metadata(frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
 
 /// A type table that registers `frame` as a record of the type `guid`.
 pub(crate) fn metadata_of(guid: &str, frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "Design");
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    lp_utf16(&mut bytes, "11111111-2222-3333-4444-555555555555");
-    for value in [1234u32, 0, 0, 0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    lp_ascii(&mut bytes, "Design");
-    lp_ascii(&mut bytes, "");
-    bytes.extend_from_slice(&0u64.to_le_bytes());
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    lp_ascii(&mut bytes, guid);
-    lp_ascii(&mut bytes, "6144EA59-3ACA-4172-9F14-A6531E94D69B");
-    bytes.extend_from_slice(&version.to_le_bytes());
-    lp_ascii(&mut bytes, "Fusion");
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&frame.entity_id.to_le_bytes());
-    lp_ascii(&mut bytes, "6144EA59-3ACA-4172-9F14-A6531E94D69B");
-    lp_ascii(&mut bytes, "");
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    lp_ascii(&mut bytes, "Fusion");
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    for offset in [frame.start, frame.member_end] {
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&frame.entity_id.to_le_bytes());
-        bytes.extend_from_slice(&u64_from_index(offset).to_le_bytes());
-    }
-    bytes
+    super::placement_construction::metadata(
+        frame,
+        version,
+        guid,
+        "6144EA59-3ACA-4172-9F14-A6531E94D69B",
+        true,
+    )
 }
 
 pub(crate) fn archive(bytes: &[u8], meta: &[u8]) -> Vec<u8> {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
-        .unwrap();
-    zip.write_all(bytes).unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", options)
-        .unwrap();
-    zip.write_all(meta).unwrap();
-    zip.start_file(
-        "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
-        options,
-    )
-    .unwrap();
-    zip.write_all(&super::smbh_geometry_fixture::synthetic_geometry_smbh())
-        .unwrap();
-    zip.finish().unwrap().into_inner()
+    manifest_archive(&[
+        ("FusionAssetName[Active]/Design1/BulkStream.dat", bytes),
+        ("FusionAssetName[Active]/Design1/MetaStream.dat", meta),
+        (
+            "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+            &super::smbh_geometry_fixture::synthetic_geometry_smbh(),
+        ),
+    ])
 }

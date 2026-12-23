@@ -95,8 +95,10 @@ fn assert_unbound(bodies: &SetSelection, losses: &[LossNote]) {
         .any(|loss| loss.code == F3dLossCode::FeatureBodyTailUnbound.kind()));
 }
 
-#[test]
-fn history_only_pair_binds_multi_body_insertion_via_head_consumed() {
+/// With `two_histories`, a second history stores states of the same
+/// identities, no scope is bound to a history, and the blob name of the
+/// history-only pair selects the history.
+fn history_only_multi_body_insertion(two_histories: bool) {
     let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
     let consumer = with_states(scope_at(DesignFeatureKind::RemoveBody, SCOPE), 2, 1);
     let mut document = tail_document(&consumer, &creator, &[(31, 7)]);
@@ -105,10 +107,17 @@ fn history_only_pair_binds_multi_body_insertion_via_head_consumed() {
     let (mut ir, scope_def) = removal_ir(&creator, &consumer, operation);
     let mut records = document.records;
     records.histories.push(history(&[], &[5, 6]));
-    let scope_histories = HashMap::from([
-        (creator.id.clone(), HISTORY.to_owned()),
-        (consumer.id.clone(), HISTORY.to_owned()),
-    ]);
+    let scope_histories = if two_histories {
+        let mut other = history(&[], &[7]);
+        other.id = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#1".to_owned();
+        records.histories.push(other);
+        HashMap::new()
+    } else {
+        HashMap::from([
+            (creator.id.clone(), HISTORY.to_owned()),
+            (consumer.id.clone(), HISTORY.to_owned()),
+        ])
+    };
     let head_consumed = BTreeMap::from([(
         ("BREP.a.smbh".to_owned(), 42),
         BodyId::mint("f3d:brep:entity#6").unwrap(),
@@ -123,6 +132,16 @@ fn history_only_pair_binds_multi_body_insertion_via_head_consumed() {
     );
     let bodies = delete_bodies(ir.design.features.last().unwrap());
     assert_bound(bodies, body_ref(6), &marks, &losses);
+}
+
+#[test]
+fn history_only_pair_binds_multi_body_insertion_via_head_consumed() {
+    history_only_multi_body_insertion(false);
+}
+
+#[test]
+fn the_blob_of_a_history_only_pair_selects_one_of_two_histories_with_equal_states() {
+    history_only_multi_body_insertion(true);
 }
 
 #[test]

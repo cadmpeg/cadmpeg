@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::design;
 use crate::test_support::history::{authored_temporary_axis, component_face};
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, AxisValue, Construction, ConstructionKind, CurveValue, InputReference,
@@ -21,8 +22,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::{
-    assert_no_design_findings, feature_named, objects, part_with_history, timeline_feature,
-    typed_timeline_with,
+    assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
 };
 use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity};
 use crate::carchive::PatternSeeds as SeedList;
@@ -645,7 +645,7 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
             ("moCirPattern_c", "Pattern1", 30),
         ],
     );
-    let FeatureOperation::Pattern(pattern) = &feature_named(&ir, "Pattern1").definition.operation
+    let FeatureOperation::Pattern(pattern) = &design::feature(&ir, "Pattern1").definition.operation
     else {
         panic!("expected pattern")
     };

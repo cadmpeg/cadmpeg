@@ -11,11 +11,11 @@ use crate::decode::sketch_transfer::profiles::{
     SectionEntityIncidenceFamily,
 };
 use crate::decode::sketch_transfer::skamp_constraints::sketch_constraint_loci_compatible;
+use crate::test_support::surface_row;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -25,15 +25,7 @@ use std::collections::BTreeMap;
 #[test]
 // These checked constructors must accept the explicit test fixtures.
 fn surface_coverage_separates_transferred_unique_rows_from_ambiguous_ids() {
-    let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, kind: crate::surface::SurfaceKind| surface_row(id, kind, 17, 0);
     let rows = vec![
         row(41, crate::surface::SurfaceKind::Plane),
         row(42, crate::surface::SurfaceKind::Cylinder),
@@ -46,13 +38,10 @@ fn surface_coverage_separates_transferred_unique_rows_from_ambiguous_ids() {
     ];
     let plane = |id: &str, native_id: u32| Surface {
         id: SurfaceId::mint(format!("test:model:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
+        geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
         )),
         source_object: Some(SourceObjectAssociation {
             geometry_role: None,

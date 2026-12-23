@@ -2693,11 +2693,13 @@ pub(super) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{run_eval, solidcraft_cli, with_expr};
     use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
     use cadmpeg_ir::design::ops::body::Combine;
     use cadmpeg_ir::design::ops::shared::ToolDisposition;
     use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions};
     use cadmpeg_ir::design::refs::{EntityRef, Evaluated, RecordRef};
+    use cadmpeg_test_support::solidcraft::feature;
     use std::collections::BTreeMap;
 
     use cadmpeg_ir::design::construction::{
@@ -3603,15 +3605,6 @@ mod tests {
         ir
     }
 
-    fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-        document["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|feature| feature["name"] == name)
-            .unwrap()
-    }
-
     #[test]
     fn split_face_names_the_selected_piece() {
         let ir = split_plate(
@@ -3786,34 +3779,45 @@ mod tests {
         use cadmpeg_ir::design::ops::body::{
             Pattern, PatternInstances, PatternMethod, PatternSeeds,
         };
-        use cadmpeg_ir::design::ops::shared::{
-            LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
-        };
         FeatureOperation::Pattern(Box::new(Pattern {
             seeds: PatternSeeds::Features {
                 features: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
                 method: Some(PatternMethod::Identical),
             },
-            layout: PatternLayout::Linear(LinearLayout {
-                first: LinearRun {
-                    direction: along(UnitVector3::X_AXIS),
-                    run: PatternRun {
-                        spacing: Spacing::Pitch {
-                            count: Some(count),
-                            pitch: Some(Dimension::Literal(Length::new(pitch).expect("pitch"))),
-                        },
-                        sides: None,
-                        seed: None,
-                        increments: Vec::new(),
-                    },
-                },
-                second: None,
-                seed_only: None,
-            }),
+            layout: x_layout(
+                count,
+                Dimension::Literal(Length::new(pitch).expect("pitch")),
+            ),
             instances: PatternInstances::Implicit(Vec::new()),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         }))
+    }
+
+    /// A one-run linear layout along X with `count` instances at `pitch`.
+    fn x_layout(
+        count: Dimension<u32>,
+        pitch: Dimension<Length>,
+    ) -> cadmpeg_ir::design::ops::shared::PatternLayout {
+        use cadmpeg_ir::design::ops::shared::{
+            LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
+        };
+        PatternLayout::Linear(LinearLayout {
+            first: LinearRun {
+                direction: along(UnitVector3::X_AXIS),
+                run: PatternRun {
+                    spacing: Spacing::Pitch {
+                        count: Some(count),
+                        pitch: Some(pitch),
+                    },
+                    sides: None,
+                    seed: None,
+                    increments: Vec::new(),
+                },
+            },
+            second: None,
+            seed_only: None,
+        })
     }
 
     fn translate(seed: &str) -> FeatureOperation {
@@ -3889,45 +3893,14 @@ mod tests {
         assert!(features.iter().all(|feature| feature["type"] != "import"));
     }
 
-    fn solidcraft_cli_path() -> Option<std::path::PathBuf> {
-        if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
-            let path = std::path::PathBuf::from(explicit);
-            assert!(
-                path.is_file(),
-                "SOLIDCRAFT_CLI not found: {}",
-                path.display()
-            );
-            return Some(path);
-        }
-        std::env::var_os("HOME")
-            .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-            .filter(|path| path.is_file())
+    fn eval_cli(name: &str, document: &Value) -> Option<Value> {
+        eval_bytes(name, &serde_json::to_vec(document).unwrap())
     }
 
-    fn eval_cli(name: &str, document: &Value) -> Option<Value> {
-        let cli = solidcraft_cli_path()?;
-        let path =
-            std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
-        let report =
-            std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
-        std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
-        let output = std::process::Command::new(cli)
-            .args([
-                "eval",
-                &path.to_string_lossy(),
-                "--json-out",
-                &report.to_string_lossy(),
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{name} eval failed {}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let parsed: Value =
-            cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    fn eval_bytes(name: &str, bytes: &[u8]) -> Option<Value> {
+        let cli = solidcraft_cli()?;
+        let (report, _) = run_eval(&cli, name, bytes);
+        let parsed: Value = cadmpeg_core::serde_erase::json::from_slice(&report).unwrap();
         for item in parsed["timeline"].as_array().expect("timeline") {
             assert!(item["error"].is_null(), "{item}");
             assert_eq!(item["rolled_back"], false, "{item}");

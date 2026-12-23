@@ -20,7 +20,7 @@ use crate::design::selection::{NativeOwner, OccurrencePath, PickTarget, StepRef}
 use crate::ids::ProductDefinitionId;
 
 use super::names::mentioned_features;
-use super::records::{entering_at, members, DesignRecords, MemberKey, PositionKey};
+use super::records::{entering_at, DesignRecords, MemberKey, PositionKey};
 use super::{Held, Holder};
 
 /// A state whose dependencies a rule reads.
@@ -71,7 +71,7 @@ impl<'a> DesignIndex<'a> {
         let design = &records.ir.design;
         let mut places = BTreeMap::new();
         for container in &design.containers {
-            for (index, member) in members(container).into_iter().enumerate() {
+            for (index, member) in container.members().into_iter().enumerate() {
                 places
                     .entry(MemberKey::of(member))
                     .or_insert((container, index));

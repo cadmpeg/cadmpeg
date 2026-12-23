@@ -5,6 +5,7 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -1955,7 +1956,7 @@ impl<'b> Reader<'b> {
         if !self.eq(self.p, bytes) {
             return Err(bad(format!(
                 "expected {} {what} at +{}",
-                hex(bytes),
+                lower_hex(bytes),
                 self.p
             )));
         }
@@ -2720,17 +2721,6 @@ fn retained_value_bytes(value: &V) -> Res<u64> {
         V::None | V::Bool(_) | V::Int(_) | V::F(_) | V::Str(_) => {}
     }
     Ok(total)
-}
-
-/// Lower-case hex of `bytes`.
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0xf)]));
-    }
-    out
 }
 
 #[cfg(test)]

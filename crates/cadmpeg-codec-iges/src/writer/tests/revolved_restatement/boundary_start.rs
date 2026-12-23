@@ -9,6 +9,7 @@ use cadmpeg_ir::ids::CoedgeId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{LoopBoundaryRole, Sense};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::{push_edge, push_vertex};
 
 use super::{boundary, charged, id, origin, parameter_line, written_under, z_axis, Sheet, UNMOVED};
 
@@ -39,7 +40,7 @@ fn square(sides: [SideLines; 4]) -> CadIr {
         ("d", [0.0, SIDE]),
     ];
     for (key, [x, y]) in corners {
-        sheet.vertex(key, Point3::new(x, y, 0.0));
+        push_vertex(&mut sheet.ir, key, Point3::new(x, y, 0.0));
     }
     let edges = [
         ("s0", [1.0, 0.0]),
@@ -49,7 +50,8 @@ fn square(sides: [SideLines; 4]) -> CadIr {
     ];
     for (from, (key, [dx, dy])) in edges.into_iter().enumerate() {
         let [x, y] = corners[from].1;
-        sheet.edge(
+        push_edge(
+            &mut sheet.ir,
             key,
             SolvedCurveGeometry::Line(
                 LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(dx, dy, 0.0))

@@ -20,19 +20,6 @@ pub(super) fn plane() -> Vec<u8> {
     .collect()
 }
 
-/// Wrap `body` in an anonymous chunk carrying a major and a minor version.
-pub(super) fn anonymous_major(
-    archive: ArchiveVersion,
-    major: i32,
-    minor: i32,
-    body: &[u8],
-) -> Vec<u8> {
-    let mut payload = major.to_le_bytes().to_vec();
-    payload.extend(minor.to_le_bytes());
-    payload.extend(body);
-    crate::test_support::test_dump::crc_chunk(archive, 0x4000_8000, &payload)
-}
-
 /// The feature of the one hatch object in `result`, with its loop curves and
 /// its fill loss.
 pub(super) fn retained_hatch(

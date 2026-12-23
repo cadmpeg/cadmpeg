@@ -3,15 +3,14 @@
 
 use crate::test_support::decode_prt;
 use crate::test_support::test_streams::{
-    prt_with_ext11_intersection,
-    two_support_charted_intersection_curve_stream_with_second_plane_axis,
-    two_support_ext11_charted_intersection_curve_stream,
+    prt_with_ext11_intersection, two_support_ext11_charted_intersection_curve_stream,
 };
 use cadmpeg_ir::geometry::{
     pcurve::PcurveGeometry, procedural_curves::ProceduralCurveDefinition, ProceduralCurve,
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_parasolid::xt::carrier::support_uv::{complete_support_uv, SerializedSupportUv};
 use cadmpeg_test_support::EditableDecodeResult;

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::records::entity_head;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
-use cadmpeg_asm::test_support::carrier::{put_int, put_name};
+use cadmpeg_asm::test_support::carrier::{put_int, put_name, put_state, INT, REF};
 use cadmpeg_asm::test_support::sab::record;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -18,19 +19,8 @@ use crate::record_identity::{Located, RecordTypeId};
 const FAMILY_TAG: &str =
     "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
 
-/// The five common attribute fields.
-fn common() -> Vec<Token> {
-    vec![
-        Token::Ref(-1),
-        Token::Long(-1),
-        Token::Ref(-1),
-        Token::Ref(-1),
-        Token::Ref(1),
-    ]
-}
-
 fn tagged(name: &str, rest: &[Token]) -> Record {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.extend_from_slice(rest);
     record(0, name, tokens)
 }
@@ -73,11 +63,11 @@ fn naming_tag_refuses_forms_outside_the_pair_layout() {
     assert_eq!(naming_sources(&short), None);
     let negative_source = tagged(FAMILY_TAG, &longs(&[38, 1, -2, -1]));
     assert_eq!(naming_sources(&negative_source), None);
-    let mut reference_name = common();
+    let mut reference_name = entity_head(1);
     reference_name.extend(longs(&[38, 1, 24]));
     reference_name.push(Token::Ref(3));
     assert_eq!(naming_sources(&record(0, FAMILY_TAG, reference_name)), None);
-    let mut no_schema = common();
+    let mut no_schema = entity_head(1);
     no_schema.push(Token::Ref(3));
     assert_eq!(naming_sources(&record(0, FAMILY_TAG, no_schema)), None);
 }
@@ -142,7 +132,7 @@ fn schema_44_tag_refuses_other_families_and_forms() {
         naming_sources(&custom("INV_NMX_GEN_TAG", &[1, 44, 1, 60])),
         None
     );
-    let mut numeric_family = common();
+    let mut numeric_family = entity_head(1);
     numeric_family.extend(longs(&[7, 1, 44, 1, 60, -1]));
     assert_eq!(
         naming_sources(&record(0, "ATTRIB_CUSTOM-attrib", numeric_family)),
@@ -195,8 +185,8 @@ fn put_record(out: &mut Vec<u8>, width: RefWidth, name: &str, tokens: &[Token]) 
     put_name(out, name);
     for token in tokens {
         match token {
-            Token::Long(value) => put_int(out, width, 0x04, *value),
-            Token::Ref(value) => put_int(out, width, 0x0c, *value),
+            Token::Long(value) => put_int(out, width, INT, *value),
+            Token::Ref(value) => put_int(out, width, REF, *value),
             Token::Str(text) => {
                 out.push(0x07);
                 out.push(u8::try_from(text.len()).expect("fixture string fits a byte"));
@@ -208,45 +198,14 @@ fn put_record(out: &mut Vec<u8>, width: RefWidth, name: &str, tokens: &[Token]) 
     out.push(0x11);
 }
 
-/// A `delta_state` record with one board of `(old, new)` changes.
-fn put_state(
-    out: &mut Vec<u8>,
-    width: RefWidth,
-    id: i64,
-    previous: i64,
-    next: i64,
-    node: i64,
-    changes: &[(i64, i64)],
-) {
-    put_name(out, "delta_state");
-    for value in [id, 1, 0] {
-        put_int(out, width, 0x04, value);
-    }
-    for value in [previous, next, node, -1, -1] {
-        put_int(out, width, 0x0c, value);
-    }
-    out.push(0x0b);
-    put_int(out, width, 0x04, 1);
-    put_int(out, width, 0x0c, node);
-    put_int(out, width, 0x04, 1);
-    for &(old, new) in changes {
-        put_int(out, width, 0x04, 1);
-        put_int(out, width, 0x0c, old);
-        put_int(out, width, 0x0c, new);
-    }
-    put_int(out, width, 0x04, 0);
-    put_int(out, width, 0x04, 0);
-    out.push(0x11);
-}
-
 fn tag_5_tokens() -> Vec<Token> {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.extend(longs(&[38, 1, 5, -1, 0]));
     tokens
 }
 
 fn tag_6_tokens() -> Vec<Token> {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.push(Token::Str("INV_NMX_GEN_TAG".to_owned()));
     tokens.extend(longs(&[1, 44, 1, 6, -1, 2]));
     tokens
@@ -267,12 +226,12 @@ fn carrier(width: RefWidth, flaw: Break) -> Vec<u8> {
     put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(7)]);
     put_record(&mut out, width, FAMILY_TAG, &tag_5_tokens());
     put_record(&mut out, width, "ATTRIB_CUSTOM-attrib", &tag_6_tokens());
-    put_state(&mut out, width, 13, -1, 1, 0, &[(-1, 3)]);
+    put_state(&mut out, width, (13, -1, 1, 0), &[(-1, 3)]);
     let middle = out.len();
-    put_state(&mut out, width, 12, 0, 2, 1, &[(4, 1), (-1, 2)]);
+    put_state(&mut out, width, (12, 0, 2, 1), &[(4, 1), (-1, 2)]);
     put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(9)]);
     let oldest: &[(i64, i64)] = if flaw.open_chain { &[] } else { &[(-1, 1)] };
-    put_state(&mut out, width, 11, 1, -1, 2, oldest);
+    put_state(&mut out, width, (11, 1, -1, 2), oldest);
     if flaw.bad_header {
         // The identifier name of the record is 13 bytes; the tag of the first
         // header integer follows it.
@@ -330,11 +289,11 @@ fn returning_tag_carrier(width: RefWidth) -> Vec<u8> {
     put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(7)]);
     put_record(&mut out, width, FAMILY_TAG, &tag_5_tokens());
     put_record(&mut out, width, "ATTRIB_CUSTOM-attrib", &tag_6_tokens());
-    put_state(&mut out, width, 13, -1, 1, 0, &[(-1, 3)]);
-    put_state(&mut out, width, 12, 0, 2, 1, &[(4, 1), (-1, 2), (5, -1)]);
+    put_state(&mut out, width, (13, -1, 1, 0), &[(-1, 3)]);
+    put_state(&mut out, width, (12, 0, 2, 1), &[(4, 1), (-1, 2), (5, -1)]);
     put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(9)]);
     put_record(&mut out, width, "ATTRIB_CUSTOM-attrib", &tag_6_tokens());
-    put_state(&mut out, width, 11, 1, -1, 2, &[(-1, 1), (-1, 5)]);
+    put_state(&mut out, width, (11, 1, -1, 2), &[(-1, 1), (-1, 5)]);
     out
 }
 

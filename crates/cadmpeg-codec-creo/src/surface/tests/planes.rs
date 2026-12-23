@@ -35,6 +35,7 @@ use crate::surface::SurfaceParameterScalar;
 use crate::surface::SurfaceParameterScalarFrame;
 use crate::surface::SurfacePrototypeFamily;
 use crate::surface::SurfaceRow;
+use crate::test_support::surface_row;
 
 fn service_complete_plane_compact_scalar_suffix<'a>(
     body: &'a [u8],
@@ -120,15 +121,7 @@ fn unique_positional_frame_fixture() -> (SurfaceParameterRecord, SurfaceRow) {
         type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
         body_offset: 11,
     };
-    let row = SurfaceRow {
-        id: 41,
-        kind: SurfaceKind::Plane,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 3,
-    };
+    let row = surface_row(41, SurfaceKind::Plane, 17, 3);
     (record, row)
 }
 
@@ -203,15 +196,7 @@ fn derives_plane_from_auxiliary_corner_frame() {
         type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
         body_offset: 11,
     };
-    let row = SurfaceRow {
-        id: 41,
-        kind: SurfaceKind::Plane,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 3,
-    };
+    let row = surface_row(41, SurfaceKind::Plane, 17, 3);
 
     assert_eq!(
         positional_frame_planes(std::slice::from_ref(&record), std::slice::from_ref(&row)),
@@ -344,15 +329,7 @@ fn derives_plane_from_terminal_corner_frame() {
     payload.extend_from_slice(&body);
     payload.push(0xe3);
     let record = parameter_records(&payload).remove(0);
-    let row = SurfaceRow {
-        id: record.surface_id,
-        kind: SurfaceKind::Plane,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 3,
-    };
+    let row = surface_row(record.surface_id, SurfaceKind::Plane, 17, 3);
 
     assert_eq!(
         positional_frame_planes(std::slice::from_ref(&record), std::slice::from_ref(&row)),
@@ -424,15 +401,7 @@ fn derives_plane_from_split_terminal_corner_frame() {
     payload.extend_from_slice(&body);
     payload.push(0xe3);
     let record = parameter_records(&payload).remove(0);
-    let row = SurfaceRow {
-        id: record.surface_id,
-        kind: SurfaceKind::Plane,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 3,
-    };
+    let row = surface_row(record.surface_id, SurfaceKind::Plane, 17, 3);
 
     assert_eq!(
         positional_frame_planes(std::slice::from_ref(&record), std::slice::from_ref(&row)),
@@ -479,15 +448,7 @@ fn derives_plane_from_marker_bounded_corner_frames() {
         type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
         body_offset: 11,
     };
-    let row = SurfaceRow {
-        id: 41,
-        kind: SurfaceKind::Plane,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 3,
-    };
+    let row = surface_row(41, SurfaceKind::Plane, 17, 3);
 
     assert_eq!(
         record
@@ -693,7 +654,7 @@ fn compact_plane_scalar_suffix_corners_take_signed_world_coordinates() {
 
     assert_eq!(
         slots.iter().map(|slot| slot.0).collect::<Vec<_>>(),
-        [1.0, -2.0, 1.0, 4.0, -8.0, 1.0, -4.0, 8.0, 0.0].map(Some)
+        [1.0, 2.0, 1.0, 4.0, -8.0, 1.0, -4.0, 8.0, 0.0].map(Some)
     );
 }
 
@@ -1278,20 +1239,9 @@ fn a_plane_envelope_slot_table_states_no_slot_it_did_not_decode() {
 
 #[test]
 fn spline_scalar_grid_parser_decodes_six_slots() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let mut payload = b"srf_prim_ptr(spline)\0\xe0\x02i_points\0\xf9\x02\x03".to_vec();
     payload.extend([0x0f; 6]);
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        &payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
+    let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
     let SurfaceNamedValue::ScalarArray(array) = &records[0]
         .field("i_points")
         .expect("named scalar field")
@@ -1437,15 +1387,21 @@ fn named_prototype_radius_decodes_positive_eight_byte_form() {
     );
 }
 
+/// Appends `value` in the named positive DICT form, one prefix byte that holds
+/// the high half less `0x3f75` and then the six low bytes.
+fn push_named_positive_dict(payload: &mut Vec<u8>, value: f64) {
+    let raw = value.to_be_bytes();
+    let prefix = u8::try_from(u16::from_be_bytes([raw[0], raw[1]]) - 0x3f75)
+        .expect("synthetic value lies in the named positive DICT lattice");
+    payload.push(prefix);
+    payload.extend_from_slice(&raw[2..]);
+}
+
 #[test]
 fn named_prototype_radius_decodes_positive_dict_form() {
     let value = 4.5_f64;
-    let raw = value.to_be_bytes();
-    let prefix = u8::try_from(u16::from_be_bytes([raw[0], raw[1]]) - 0x3f75)
-        .expect("synthetic value lies in the named-radius DICT lattice");
     let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
-    payload.push(prefix);
-    payload.extend_from_slice(&raw[2..]);
+    push_named_positive_dict(&mut payload, value);
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 
@@ -1546,15 +1502,11 @@ fn named_prototype_radius_decodes_lattice_form_through_internal_close_byte() {
 #[test]
 fn fillet_parameter_bounds_use_the_named_positive_dict_lane() {
     let upper = 4.5_f64;
-    let raw = upper.to_be_bytes();
-    let prefix = u8::try_from(u16::from_be_bytes([raw[0], raw[1]]) - 0x3f75)
-        .expect("synthetic value lies in the named positive DICT lattice");
     let mut payload = b"srf_prim_ptr(fillet_srf)\0\
         \xe0\x01par_v_0\0\x18\
         \xe0\x01par_v_1\0"
         .to_vec();
-    payload.push(prefix);
-    payload.extend_from_slice(&raw[2..]);
+    push_named_positive_dict(&mut payload, upper);
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 

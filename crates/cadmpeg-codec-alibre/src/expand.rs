@@ -8,6 +8,8 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
+use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
@@ -1056,19 +1058,6 @@ struct Operand {
     world: Option<([f64; 3], [f64; 3])>,
 }
 
-/// Whether `text` has the shape of a GUID: 36 characters, hyphens at 8, 13,
-/// 18, and 23, and hexadecimal digits elsewhere.
-fn is_guid(text: &str) -> bool {
-    text.len() == 36
-        && text.bytes().enumerate().all(|(at, byte)| {
-            if matches!(at, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-}
-
 fn norm(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
 }
@@ -1157,7 +1146,7 @@ fn operand(
     };
     let signature = &target.signature;
     // A datum is named by its GUID and a face by its face record.
-    let key = if is_guid(signature) {
+    let key = if is_guid_hyphenated(signature) {
         signature.to_ascii_uppercase()
     } else if let Some(record) = FaceRecord::from_signature(signature) {
         record.signature()
@@ -1172,7 +1161,7 @@ fn operand(
         ));
     };
     let Some(datum) = datums.get(&key) else {
-        return Err(if is_guid(signature) {
+        return Err(if is_guid_hyphenated(signature) {
             format!("the GUID {signature} names no datum of {file}")
         } else if build
             .split
@@ -1202,7 +1191,13 @@ fn operand(
         .and_then(|placement| transform(placement).ok())
         .map(|placement| world(&placement, &frame));
     Ok(Operand {
-        connector: connector(occurrence, signature, datum, &frame, is_guid(signature)),
+        connector: connector(
+            occurrence,
+            signature,
+            datum,
+            &frame,
+            is_guid_hyphenated(signature),
+        ),
         world: in_assembly,
     })
 }
@@ -1685,14 +1680,6 @@ fn near(a: f64, b: f64) -> bool {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 /// The placement as a rigid transform, in millimetres. The operator maps a

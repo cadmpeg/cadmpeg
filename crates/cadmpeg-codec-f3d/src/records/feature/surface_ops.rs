@@ -780,8 +780,7 @@ mod tests {
         crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &operation,
             "design_surface_trim_operations",
-            || SURFACE_TRIM_OPERATION_CLONE_COUNT.with(|count| count.set(0)),
-            || SURFACE_TRIM_OPERATION_CLONE_COUNT.with(std::cell::Cell::get),
+            &SURFACE_TRIM_OPERATION_CLONE_COUNT,
         );
     }
 }

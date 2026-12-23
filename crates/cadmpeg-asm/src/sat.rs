@@ -2414,23 +2414,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
             .expect("test stream fits the service input limit");
-        match super::parse(&ctx, bytes) {
-            Ok(stream) => Ok(stream),
-            Err(
-                StreamFailure::Parse(error)
-                | StreamFailure::Malformed(error)
-                | StreamFailure::NotImplemented(error),
-            ) => Err(error),
-            Err(StreamFailure::Operation(error)) => {
-                panic!("test context operation failed: {error}")
-            }
-            Err(StreamFailure::Resource(error)) => {
-                panic!(
-                    "test stream exhausted a resource: {}",
-                    StreamFailure::Resource(error)
-                )
-            }
-        }
+        crate::test_support::stream_outcome(super::parse(&ctx, bytes))
     }
 
     fn approx(a: f64, b: f64) -> bool {

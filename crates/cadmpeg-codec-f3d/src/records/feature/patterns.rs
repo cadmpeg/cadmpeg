@@ -1181,12 +1181,6 @@ mod tests {
 
     use std::num::NonZeroU32;
 
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a, T: serde::Serialize> {
-        id: &'static str,
-        value: &'a T,
-    }
-
     fn frame(index: u32) -> DesignPatternInstance {
         DesignPatternInstance {
             record_index: index,
@@ -1287,15 +1281,11 @@ mod tests {
     #[test]
     fn circular_pattern_axis_native_retained_limit_refuses_before_clone() {
         let axis = circular_axis(true);
-        let record = NestedRecord {
-            id: "f3d:native:circular-pattern-axis#0",
-            value: &axis,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:circular-pattern-axis#0",
+            &axis,
             "design_parameter_scopes",
-            || CIRCULAR_PATTERN_AXIS_CLONE_COUNT.with(|count| count.set(0)),
-            || CIRCULAR_PATTERN_AXIS_CLONE_COUNT.with(std::cell::Cell::get),
+            &CIRCULAR_PATTERN_AXIS_CLONE_COUNT,
         );
     }
 
@@ -1316,15 +1306,11 @@ mod tests {
     #[test]
     fn rectangular_pattern_instances_native_retained_limit_refuses_before_clone() {
         let instances = components();
-        let record = NestedRecord {
-            id: "f3d:native:pattern-instances#0",
-            value: &instances,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:pattern-instances#0",
+            &instances,
             "design_parameter_scopes",
-            || RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT.with(|count| count.set(0)),
-            || RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT.with(std::cell::Cell::get),
+            &RECTANGULAR_PATTERN_INSTANCES_CLONE_COUNT,
         );
     }
 
@@ -1342,15 +1328,11 @@ mod tests {
     #[test]
     fn rectangular_pattern_construction_native_retained_limit_refuses_before_clone() {
         let construction = construction(Some(components()));
-        let record = NestedRecord {
-            id: "f3d:native:pattern-construction#0",
-            value: &construction,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:pattern-construction#0",
+            &construction,
             "design_parameter_scopes",
-            || RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT.with(|count| count.set(0)),
-            || RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT.with(std::cell::Cell::get),
+            &RECTANGULAR_PATTERN_CONSTRUCTION_CLONE_COUNT,
         );
     }
 

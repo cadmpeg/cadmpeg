@@ -19,8 +19,11 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point2, Point3};
 
-use self::fixtures::{bspline_partition_stream, extended_bspline_surface_stream, FIXTURE_LAYOUT};
+use self::fixtures::FIXTURE_LAYOUT;
 use crate::test_support::fixed_record::{put_f64, put_ref, record};
+use crate::test_support::fixed_streams::{
+    bspline_partition_stream, extended_bspline_surface_stream,
+};
 
 use super::{CarrierRefusal, Curve, Pcurve, Surface};
 

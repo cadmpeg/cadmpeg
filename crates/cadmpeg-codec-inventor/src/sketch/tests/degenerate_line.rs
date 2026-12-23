@@ -2,10 +2,11 @@
 //! Lines whose endpoints share one position.
 
 use super::add_relation;
+use super::projection;
 use super::{block_inventory, closed_square_inventory, real};
 use crate::pmdc::PmDcReferenceList;
+use crate::sketch::project;
 use crate::sketch::{degenerate_line, degenerate_line_loss, PmDcSketchEntityKind, SketchInventory};
-use crate::sketch::{project, SketchProjection as Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Native reference of the first square side.
@@ -32,13 +33,6 @@ fn collapse_first_side(inventory: &mut SketchInventory) {
         *points =
             PmDcReferenceList::new(marker, metadata, references).expect("collapsed point list");
     });
-}
-
-fn projection(inventory: &SketchInventory) -> Projected {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
 }
 
 #[test]

@@ -181,7 +181,7 @@ impl<'a> Cursor<'a> {
                 && raw
                     .get(after_target + std::mem::size_of::<u32>()..envelope)
                     .is_some_and(|guid| {
-                        !std::str::from_utf8(guid).is_ok_and(crate::bytes::is_guid_hyphenated)
+                        !std::str::from_utf8(guid).is_ok_and(cadmpeg_core::text::is_guid_hyphenated)
                     });
             let invalid = raw.first().is_some_and(|byte| *byte > 1)
                 || invalid_type

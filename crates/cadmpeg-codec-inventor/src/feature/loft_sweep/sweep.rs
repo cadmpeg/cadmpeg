@@ -300,12 +300,9 @@ pub(super) fn project(
         source,
         |r| crate::feature::resolve_property(token, r.index(), index),
         |r| {
-            let raw = index
-                .parameters
-                .get(&(token, r.record_ordinal()?))?
-                .as_ref()?;
+            let raw = index.parameter(token, r.record_ordinal()?)?;
             let value = index.parameter_values.get(raw.id().as_str())?;
-            Some((*raw, value))
+            Some((raw, value))
         },
         |r| {
             index

@@ -32,7 +32,6 @@ fn construction_recipe_native_retained_limit_refuses_before_record_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "construction_recipes",
-        || CONSTRUCTION_RECIPE_CLONE_COUNT.with(|count| count.set(0)),
-        || CONSTRUCTION_RECIPE_CLONE_COUNT.with(std::cell::Cell::get),
+        &CONSTRUCTION_RECIPE_CLONE_COUNT,
     );
 }

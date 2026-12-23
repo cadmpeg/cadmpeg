@@ -213,7 +213,7 @@ fn parse_surface_descriptor_at(bytes: &[u8], payload: usize) -> Option<SurfaceDe
     let _surface_form = *bytes.get(p + surf_desc::SURFACE_FORM)?;
     let dimension = View::u16_be_at(bytes, p + surf_desc::VERTEX_DIM).map(usize::from)?;
     let mut refs_end = p + surf_desc::ARRAY_REFS;
-    let refs = crate::xt::emitted::topology::native_refs::<5>(bytes, &mut refs_end)?;
+    let refs = crate::xt::framing::read_sequence_at::<5>(bytes, &mut refs_end)?;
 
     if attr <= 1
         || u_degree == 0
@@ -277,7 +277,7 @@ fn wrapper_fields(bytes: &[u8], p: usize) -> Option<(u32, u32, usize)> {
     let attr = crate::pointer::read_at(bytes, &mut at)?;
     View::u32_be_at(bytes, at)?;
     at += 4;
-    crate::xt::emitted::topology::native_refs::<5>(bytes, &mut at)?;
+    crate::xt::framing::read_sequence_at::<5>(bytes, &mut at)?;
     matches!(bytes.get(at), Some(0x2b | 0x2d)).then_some(())?;
     at += b_curve::NURBS - b_curve::SENSE;
     let descriptor = crate::pointer::read_at(bytes, &mut at)?;

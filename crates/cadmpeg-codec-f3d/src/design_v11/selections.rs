@@ -3,7 +3,7 @@
 
 use crate::history_records::{AsmHistoricalFaceSample, HistoricalFaceSurface};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
+    Anchor, MemberOrder, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::geometry::InlineSurface;
 
@@ -22,11 +22,7 @@ pub(super) fn picked(target: PickTarget) -> Picked {
 }
 
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Projected<Selection<O>> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks)?),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks)
 }
 
 pub(super) fn unread<O: MemberOrder>() -> Selection<O> {

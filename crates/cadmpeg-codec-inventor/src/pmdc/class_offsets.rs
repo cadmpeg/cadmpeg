@@ -518,7 +518,7 @@ fn layout_type_ids() -> Vec<(String, &'static [u8])> {
         .iter()
         .map(|layout| {
             let mut text = String::new();
-            super::push_hex(&mut text, &layout.type_id);
+            cadmpeg_core::text::push_lower_hex(&mut text, &layout.type_id);
             (text, layout.versions)
         })
         .collect()

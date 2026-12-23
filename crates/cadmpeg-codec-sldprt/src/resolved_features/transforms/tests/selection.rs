@@ -25,6 +25,8 @@ use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::Sign;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::SKETCH_MARKER;
+use crate::test_support::design::front_sketch;
+use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -66,13 +68,10 @@ fn relation_point_materializes_under_one_proven_marker_transform() {
         .into_iter()
         .enumerate()
         .map(|(index, (u, v))| {
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#point-{index}")).unwrap(),
-                sketch.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(u, v),
-                })
-                .unwrap(),
+            point_entity(
+                format!("synthetic:test:id#point-{index}"),
+                &sketch,
+                Point2::new(u, v),
             )
         })
         .collect::<Vec<_>>();
@@ -481,13 +480,10 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
         .into_iter()
         .enumerate()
         .map(|(index, (u, v))| {
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#anchor-{index}")).unwrap(),
-                sketch.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(u, v),
-                })
-                .unwrap(),
+            point_entity(
+                format!("synthetic:test:id#anchor-{index}"),
+                &sketch,
+                Point2::new(u, v),
             )
         })
         .collect::<Vec<_>>();
@@ -633,19 +629,7 @@ fn relation_point_coexists_with_nonpoint_native_carrier() {
 fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
-    let sketch_record = Sketch {
-        id: sketch.clone(),
-        name: None,
-        configuration: None,
-        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
+    let sketch_record = front_sketch(sketch.clone());
     let mut first_marker = marker("first-point", Some([-0.005, 0.002]));
     first_marker = first_marker.with_test_position(first_marker.ordinal(), 1);
     let mut second_marker = marker("second-point", Some([0.005, 0.002]));
@@ -730,19 +714,7 @@ fn relation_point_uses_resolved_sketch_frame_when_marker_transform_is_ambiguous(
 fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
-    let sketch_record = Sketch {
-        id: sketch.clone(),
-        name: None,
-        configuration: None,
-        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
+    let sketch_record = front_sketch(sketch.clone());
     let project = |stored: SketchInputKind| {
         let mut first = marker("first-point", Some([-0.005, 0.002]));
         first = first.with_test_position(first.ordinal(), 1);

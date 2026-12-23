@@ -11,6 +11,7 @@ use crate::layout::{
 use crate::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 
 use super::meta::metadata_for_bulk_stream;
@@ -34,8 +35,6 @@ const KIND_UNITS: u32 = 15;
 const HEADER_LEN: usize = 11;
 /// Largest distance from the end of the result run to the source asset GUID.
 const ASSET_SEARCH: usize = 16;
-/// Characters of a GUID text.
-const GUID_CHARS: usize = 36;
 /// Bytes between the kind string and the derived name.
 const NAME_GAP: usize = 8;
 
@@ -143,7 +142,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
     let asset_end = at.checked_add(ASSET_SEARCH)?;
     let (source_asset_guid, after_asset) = (at..asset_end).find_map(|start| {
         let (text, end) = lp_utf16(frame, start)?;
-        guid_text(&text).then_some((text, end))
+        is_guid_hyphenated(&text).then_some((text, end))
     })?;
     let (_, after_root) = external_element(frame, after_asset)?;
     if *frame.get(after_root)? != 0 {
@@ -219,19 +218,8 @@ fn external_element(frame: &[u8], at: usize) -> Option<((u64, u64, String), usiz
     let target = View::u64_le_at(frame, at.checked_add(element::TARGET)?)?;
     let key = View::u64_le_at(frame, at.checked_add(element::DOCUMENT_KEY)?)?;
     let (type_guid, end) = lp_ascii(frame, at.checked_add(element::TYPE_GUID_LENGTH)?)?;
-    (target != 0 && guid_text(type_guid) && end.checked_sub(at)? == element::LEN)
+    (target != 0 && is_guid_hyphenated(type_guid) && end.checked_sub(at)? == element::LEN)
         .then(|| ((target, key, type_guid.to_owned()), end))
-}
-
-fn guid_text(text: &str) -> bool {
-    text.len() == GUID_CHARS
-        && text.bytes().enumerate().all(|(position, byte)| {
-            if matches!(position, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
 }
 
 /// A u32-length-prefixed printable ASCII string at `at`, and the offset after it.

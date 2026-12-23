@@ -7,6 +7,7 @@
 //! identity and fidelity resolution: a backend cannot report a format, a
 //! target, or a fidelity state other than the one it was given.
 
+use crate::topology::{Edge, EdgeEnds};
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -58,7 +59,7 @@ pub use loss::{
     carried_source_losses, definition_placed, dependency_cycle_broken, edit_dropped,
     edit_dropped_note, edit_unverified, evaluation_missing, evaluation_stale, face_partial,
     feature_lowered, fit_dropped, fit_restated, general_tolerance_dropped, link_unwritten,
-    native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
+    listed_message, native_records_omitted, output_empty, parameter_flattened, parameter_renamed,
     partial_topology_omitted, record_invalid, record_residual_unavailable, rule_invalid,
     solid_partial, value_quantized, value_unwritable,
 };
@@ -931,6 +932,17 @@ fn merge_output(
         }
     }
     Ok(())
+}
+
+/// The end vertices of `edge`, for a writer that does not encode an edge with
+/// no vertex. `writer` names the writer in the refusal.
+pub fn required_edge_ends<'a>(writer: &str, edge: &'a Edge) -> Result<&'a EdgeEnds, CodecError> {
+    edge.ends.as_ref().ok_or_else(|| {
+        CodecError::NotImplemented(format!(
+            "{writer} writer does not encode edge {} with no vertex",
+            edge.id
+        ))
+    })
 }
 
 /// `export:evaluation.stale` naming each current state of `ir` whose status

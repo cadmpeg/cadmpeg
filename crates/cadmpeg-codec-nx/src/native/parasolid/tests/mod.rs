@@ -2,10 +2,10 @@
 
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
-use crate::test_support::test_bytes::put_ref;
 use crate::test_support::test_prt::prt_with_partition;
-use crate::test_support::test_streams::topology_partition_stream;
 use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 use crate::parasolid::Stream;
 

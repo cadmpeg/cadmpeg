@@ -35,55 +35,48 @@ fn edited_loft_findings(
     listed: bool,
     edit: impl FnOnce(&mut DesignLoftConstruction, u64),
 ) -> usize {
-    crate::test_support::with_decode_context(|decode| {
-        let mut native = super::construction_group::native(true, false);
-        let mut second = native.design_construction_operand_groups[0].clone();
-        second.id = "f3d:Design/BulkStream.dat:design-construction-operand-group#102".to_owned();
-        second.record_index = 102;
-        native.design_construction_operand_groups.push(second);
-        let sections = native
-            .design_construction_operand_groups
-            .iter()
-            .map(|group| group.record_index - 1)
-            .collect::<Vec<_>>();
-        let start = native.design_parameter_scopes[0].byte_offset();
-        native.design_parameter_scopes[0]
-            .try_edit(|draft| {
-                draft.reference_count_offset = draft.byte_offset + BODY;
-                draft.layout_fixture_references();
-                draft.frame_length = FRAME;
-                draft.paired_byte_offset = draft.byte_offset + FRAME;
-                let mut loft = DesignLoftConstruction {
-                    operation: DesignExtrudeOperation::NewBody,
-                    operation_offset: start + operation,
-                    reference_target: None,
-                    section_records: if listed { sections } else { Vec::new() },
-                    rail_groups: Vec::new(),
-                    closed_flag: None,
-                    solid_flag: None,
-                    merge_flag: None,
-                    first_condition: None,
-                    last_condition: None,
-                };
-                edit(&mut loft, start);
-                draft.payload = DesignScopePayload::Loft(Some(loft));
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        for group in &mut native.design_construction_operand_groups {
-            group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
-        }
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
-        findings.len()
-    })
+    let mut native = super::construction_group::native(true, false);
+    let mut second = native.design_construction_operand_groups[0].clone();
+    second.id = "f3d:Design/BulkStream.dat:design-construction-operand-group#102".to_owned();
+    second.record_index = 102;
+    native.design_construction_operand_groups.push(second);
+    let sections = native
+        .design_construction_operand_groups
+        .iter()
+        .map(|group| group.record_index - 1)
+        .collect::<Vec<_>>();
+    let start = native.design_parameter_scopes[0].byte_offset();
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.reference_count_offset = draft.byte_offset + BODY;
+            draft.layout_fixture_references();
+            draft.frame_length = FRAME;
+            draft.paired_byte_offset = draft.byte_offset + FRAME;
+            let mut loft = DesignLoftConstruction {
+                operation: DesignExtrudeOperation::NewBody,
+                operation_offset: start + operation,
+                reference_target: None,
+                section_records: if listed { sections } else { Vec::new() },
+                rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
+            };
+            edit(&mut loft, start);
+            draft.payload = DesignScopePayload::Loft(Some(loft));
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    for group in &mut native.design_construction_operand_groups {
+        group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    }
+    super::findings_of(
+        &native,
+        super::super::path_features::validate_path_feature_operand_roles,
+    )
+    .len()
 }
 
 #[test]
@@ -172,62 +165,55 @@ fn sweep_findings_with(
     orientation: Option<(u32, u64)>,
     profile_scaling: Option<DesignSweepProfileScaling>,
 ) -> usize {
-    crate::test_support::with_decode_context(|decode| {
-        let mut native = super::construction_group::native(true, false);
-        let start = native.design_parameter_scopes[0].byte_offset();
-        native.design_parameter_scopes[0]
-            .try_edit(|draft| {
-                draft.reference_count_offset = draft.byte_offset + BODY;
-                draft.layout_fixture_references();
-                draft.frame_length = FRAME;
-                draft.paired_byte_offset = draft.byte_offset + FRAME;
-                draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
-                    construction: Some(DesignSweepConstruction {
-                        profile_scaling,
-                        operation: DesignExtrudeOperation::Join,
-                        operation_offset: start + operation,
-                        values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0])[..lanes]
-                            .to_vec(),
-                        record_indexes: vec![211, 223, 227, 229, 233, 239][..lanes].to_vec(),
-                        value_offsets: vec![311, 323, 327, 329, 333, 339][..lanes].to_vec(),
-                        orientation: orientation.map(|(value, delta)| DesignSweepOrientation {
-                            value,
-                            offset: start + operation + delta,
-                        }),
-                        solid_flag: solid.map(|delta| flag(start + operation + delta)),
+    let mut native = super::construction_group::native(true, false);
+    let start = native.design_parameter_scopes[0].byte_offset();
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.reference_count_offset = draft.byte_offset + BODY;
+            draft.layout_fixture_references();
+            draft.frame_length = FRAME;
+            draft.paired_byte_offset = draft.byte_offset + FRAME;
+            draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
+                construction: Some(DesignSweepConstruction {
+                    profile_scaling,
+                    operation: DesignExtrudeOperation::Join,
+                    operation_offset: start + operation,
+                    values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0])[..lanes]
+                        .to_vec(),
+                    record_indexes: vec![211, 223, 227, 229, 233, 239][..lanes].to_vec(),
+                    value_offsets: vec![311, 323, 327, 329, 333, 339][..lanes].to_vec(),
+                    orientation: orientation.map(|(value, delta)| DesignSweepOrientation {
+                        value,
+                        offset: start + operation + delta,
                     }),
-                    sweep_profile: None,
-                }));
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        native.design_construction_operand_groups[0].operand_role =
-            DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A);
-        let template = native.design_construction_operand_groups[0].clone();
-        for (index, role) in [DesignOperandRole::PROFILE, DesignOperandRole::ROLE_0X5]
-            .into_iter()
-            .enumerate()
-        {
-            let mut group = template.clone();
-            group.id = format!(
-                "f3d:Design/BulkStream.dat:design-construction-operand-group#{}",
-                317 + index
-            );
-            group.record_index = 317 + u32::try_from(index).unwrap();
-            group.operand_role = DesignConstructionOperandRole::Other(role);
-            native.design_construction_operand_groups.push(group);
-        }
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                    solid_flag: solid.map(|delta| flag(start + operation + delta)),
+                }),
+                sweep_profile: None,
+            }));
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A);
+    let template = native.design_construction_operand_groups[0].clone();
+    for (index, role) in [DesignOperandRole::PROFILE, DesignOperandRole::ROLE_0X5]
+        .into_iter()
+        .enumerate()
+    {
+        let mut group = template.clone();
+        group.id = format!(
+            "f3d:Design/BulkStream.dat:design-construction-operand-group#{}",
+            317 + index
         );
-        let mut findings = Vec::new();
-        super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
-        findings.len()
-    })
+        group.record_index = 317 + u32::try_from(index).unwrap();
+        group.operand_role = DesignConstructionOperandRole::Other(role);
+        native.design_construction_operand_groups.push(group);
+    }
+    super::findings_of(
+        &native,
+        super::super::path_features::validate_path_feature_operand_roles,
+    )
+    .len()
 }
 
 #[test]

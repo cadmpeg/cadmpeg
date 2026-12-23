@@ -25,15 +25,8 @@ fn sketch_frame(model: &Model) -> Value {
 }
 
 fn with_sketch_matrix(bytes: Vec<u8>, matrix: &Value) -> Vec<u8> {
-    let mut zip = zip::ZipWriter::new_append(Cursor::new(bytes)).unwrap();
-    zip.start_file(
-        "partstudios/studio/sketches.json",
-        zip::write::SimpleFileOptions::default(),
-    )
-    .unwrap();
     let response = json!({"sketches":[{"featureId":"side-sketch","sketchMatrix":matrix}]});
-    zip.write_all(&json::to_vec(&response).unwrap()).unwrap();
-    zip.finish().unwrap().into_inner()
+    with_sketches_bytes(bytes, &json::to_vec(&response).unwrap())
 }
 
 // The face plane is z = 0.005 m. Matrix columns are the x axis, y axis, normal and origin.

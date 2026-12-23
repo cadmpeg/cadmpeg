@@ -5,8 +5,10 @@ use crate::decode::holes::sweep::extrusion_extent_and_direction;
 use crate::decode::operation::ExtrudeExtent;
 use crate::decode::tests::service_feature_plane_equations;
 use crate::test_support::cylinder_geometry;
+use crate::test_support::feature_entity_table;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
+use crate::test_support::positional_cylinder_frame;
 use crate::test_support::resolved_surface_parameters;
 use crate::test_support::surface_row;
 use crate::test_support::table_entry;
@@ -48,7 +50,7 @@ fn cylinder_surface(id: u32, origin: [f64; 3], axis: [f64; 3]) -> Surface {
 fn generated_table_cap_classes_use_placed_cap_planes() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             7,
             29,
             vec![
@@ -56,8 +58,6 @@ fn generated_table_cap_classes_use_placed_cap_planes() {
                 table_entry(32, 203, None),
                 table_entry(33, 200, Some(11)),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([31, 32, 33]),
     );
@@ -225,25 +225,17 @@ fn feature_plane_extent_rejects_ambiguous_or_non_plane_carriers() {
 #[test]
 fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     let entry = table_entry(33, 200, Some(11));
-    let frame = crate::surface::PositionalCylinderFrame::new(
+    let frame = positional_cylinder_frame(
         [0.0, 4.0, 0.0],
         [0.0, 1.0, 0.0],
         [1.0, 0.0, 0.0],
         0.75,
         Some(34.0),
-    )
-    .expect("valid positional cylinder frame");
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            7,
-            29,
-            vec![entry],
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([33]),
     );
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features
+        .entity_tables
+        .push(feature_entity_table(7, 29, vec![entry]).with_surface_ids([33]));
     scan.surfaces.rows.push(surface_row(
         33,
         crate::surface::SurfaceKind::Cylinder,
@@ -267,11 +259,8 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         parameter_frames: Vec::new(),
         outlines: Vec::new(),
         variables: None,
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
+        segments: Some(crate::test_support::segment_table(vec![
+            crate::feature::definitions::FeatureSegment {
                 kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                 directions: [None; 3],
                 center_id: Some(3),
@@ -282,12 +271,8 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
                 external_id: 11,
                 body: Vec::new(),
                 offset: 0,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 0,
-        }),
+            },
+        ])),
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
@@ -405,14 +390,9 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     )
     .is_none());
 
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 4.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(
+        crate::test_support::plane_geometry([0.0, 4.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+    );
     assert!(super::generated_arc_cylinder_extent(
         &scan,
         &ir,
@@ -450,7 +430,6 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
 
 #[test]
 fn trimmed_perpendicular_sides_prove_only_travel_direction() {
-    use crate::feature::entity::FeatureEntityTable;
     use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind};
     let row = |id| surface_row(id, SurfaceKind::Plane, 7, 0);
     let envelope = |id, corners, equal| PlaneEnvelopeRecord {
@@ -466,7 +445,7 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         offset: 0,
     };
     let mut scan = crate::test_support::empty_container_scan();
-    scan.features.entity_tables.push(FeatureEntityTable::new(
+    scan.features.entity_tables.push(feature_entity_table(
         7,
         29,
         vec![
@@ -475,8 +454,6 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
             table_entry(33, 200, Some(4)),
             table_entry(34, 200, Some(5)),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     ));
     scan.surfaces.nonvisible_rows.extend([row(31), row(32)]);
     scan.surfaces.rows.extend([row(33), row(34)]);

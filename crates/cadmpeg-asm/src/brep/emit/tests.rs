@@ -162,27 +162,18 @@ fn face_sidedness_retains_the_decode_time_carrier_flip() {
     }
 }
 
-#[test]
-fn tolerant_coedge_source_refuses_nonfinite_interval() {
+/// Emits the tolerant coedge record with `tokens` of a stream that states
+/// `save_format_major`.
+fn emit_one_tcoedge(
+    out: &mut AsmBrep,
+    tokens: Vec<Token>,
+    save_format_major: u32,
+    format: crate::ids::IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
     let records = [Record {
         index: 0,
         name: "tcoedge".into(),
-        tokens: vec![
-            Token::Ref(-1),
-            Token::Long(-1),
-            Token::Ref(-1),
-            Token::Ref(0),
-            Token::Ref(0),
-            Token::Ref(-1),
-            Token::Ref(1),
-            Token::False,
-            Token::Ref(2),
-            Token::Long(0),
-            Token::Ref(-1),
-            Token::Double(f64::INFINITY),
-            Token::Double(1.0),
-        ]
-        .into(),
+        tokens: tokens.into(),
         offset: 0,
         len: 0,
     }];
@@ -193,19 +184,38 @@ fn tolerant_coedge_source_refuses_nonfinite_interval() {
         loops: FastSet::from_iter([2]),
         ..Reachable::default()
     };
-    let mut out = AsmBrep::default();
-    let error = emit_coedges(
-        &mut out,
+    emit_coedges(
+        out,
         &records,
         CoedgeDecodeInputs {
             token_table: &table,
-            save_format_major: Some(214),
+            save_format_major: Some(save_format_major),
         },
         &Carriers::default(),
         &reach,
-        crate::asm_format!("f3d"),
+        format,
     )
-    .unwrap_err();
+}
+
+#[test]
+fn tolerant_coedge_source_refuses_nonfinite_interval() {
+    let tokens = vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::Ref(0),
+        Token::Ref(0),
+        Token::Ref(-1),
+        Token::Ref(1),
+        Token::False,
+        Token::Ref(2),
+        Token::Long(0),
+        Token::Ref(-1),
+        Token::Double(f64::INFINITY),
+        Token::Double(1.0),
+    ];
+    let mut out = AsmBrep::default();
+    let error = emit_one_tcoedge(&mut out, tokens, 214, crate::asm_format!("f3d")).unwrap_err();
     assert!(error
         .to_string()
         .contains("tolerant coedge parameter interval must be finite"));
@@ -626,8 +636,9 @@ fn evaluated_and_absent_vertex_slots_have_distinct_native_tail_wires() {
     );
 }
 
-#[test]
-fn invalid_cache_first_context_keeps_the_decoded_curve() {
+/// Decodes an `f3d` body with one face whose one edge runs on the intcurve
+/// `curve_tokens`.
+fn decode_one_edge(curve_tokens: Vec<Token>) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let record = |index, name: &str, tokens: Vec<Token>| Record {
         index,
         name: name.into(),
@@ -635,6 +646,38 @@ fn invalid_cache_first_context_keeps_the_decoded_curve() {
         offset: 0,
         len: 0,
     };
+    let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
+    let records = [
+        record(0, "face", refs(&[-1, -1, -1, -1, 1, 6, -1, 5])),
+        record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
+        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
+        record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
+        record(4, "intcurve", curve_tokens),
+        record(5, "unknown-surface", vec![]),
+        record(6, "shell", refs(&[-1, -1, -1, -1, -1, 0, -1, 7])),
+        record(7, "lump", refs(&[-1, -1, -1, -1, 6, 8])),
+        record(8, "body", refs(&[-1, -1, -1, 7])),
+    ];
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("empty source is within the service limit");
+    super::super::decode_with_header(
+        &ctx,
+        &records,
+        &[],
+        None,
+        "context",
+        crate::asm_format!("f3d"),
+        super::super::DecodePurpose::Model,
+    )
+}
+
+#[test]
+fn invalid_cache_first_context_keeps_the_decoded_curve() {
     let mut curve_tokens = vec![
         Token::Ref(-1),
         Token::Long(-1),
@@ -671,35 +714,7 @@ fn invalid_cache_first_context_keeps_the_decoded_curve() {
         Token::Enum(4),
         Token::SubtypeClose,
     ]);
-    let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
-    let records = [
-        record(0, "face", refs(&[-1, -1, -1, -1, 1, 6, -1, 5])),
-        record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
-        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
-        record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
-        record(4, "intcurve", curve_tokens),
-        record(5, "unknown-surface", vec![]),
-        record(6, "shell", refs(&[-1, -1, -1, -1, -1, 0, -1, 7])),
-        record(7, "lump", refs(&[-1, -1, -1, -1, 6, 8])),
-        record(8, "body", refs(&[-1, -1, -1, 7])),
-    ];
-
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("empty source is within the service limit");
-    let result = super::super::decode_with_header(
-        &ctx,
-        &records,
-        &[],
-        None,
-        "context",
-        crate::asm_format!("f3d"),
-        super::super::DecodePurpose::Model,
-    );
+    let result = decode_one_edge(curve_tokens);
     let out = result.expect("invalid construction must retain its cache");
     assert!(out
         .curves
@@ -1034,33 +1049,8 @@ fn tolerant_coedge_parameters_follow_the_stored_base_layout() {
             tokens.push(Token::Long(0));
         }
         tokens.extend([Token::Ref(-1), Token::Double(2.0), Token::Double(9.0)]);
-        let records = [Record {
-            index: 0,
-            name: "tcoedge".into(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }];
-        let table = subtype_table(&records);
-        let reach = Reachable {
-            coedges: FastSet::from_iter([0]),
-            edges: FastSet::from_iter([1]),
-            loops: FastSet::from_iter([2]),
-            ..Reachable::default()
-        };
         let mut out = AsmBrep::default();
-        emit_coedges(
-            &mut out,
-            &records,
-            CoedgeDecodeInputs {
-                token_table: &table,
-                save_format_major: Some(6),
-            },
-            &Carriers::default(),
-            &reach,
-            crate::asm_format!("sat"),
-        )
-        .unwrap();
+        emit_one_tcoedge(&mut out, tokens, 6, crate::asm_format!("sat")).unwrap();
         assert_eq!(out.coedges.len(), 1);
         assert_eq!(out.tolerant_coedge_parameters.len(), 1);
         assert_eq!(
@@ -1543,13 +1533,6 @@ fn a_cached_helix_with_a_zero_axis_counts_the_assumed_axis_when_it_is_emitted() 
 
 #[test]
 fn a_decode_counts_one_zero_axis_helix_record_once() {
-    let record = |index, name: &str, tokens: Vec<Token>| Record {
-        index,
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    };
     let curve_tokens = vec![
         Token::Ref(-1),
         Token::Long(-1),
@@ -1570,35 +1553,7 @@ fn a_decode_counts_one_zero_axis_helix_record_once() {
         Token::Vector3([0.0, 0.0, 0.0]),
         Token::SubtypeClose,
     ];
-    let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
-    let records = [
-        record(0, "face", refs(&[-1, -1, -1, -1, 1, 6, -1, 5])),
-        record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
-        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
-        record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
-        record(4, "intcurve", curve_tokens),
-        record(5, "unknown-surface", vec![]),
-        record(6, "shell", refs(&[-1, -1, -1, -1, -1, 0, -1, 7])),
-        record(7, "lump", refs(&[-1, -1, -1, -1, 6, 8])),
-        record(8, "body", refs(&[-1, -1, -1, 7])),
-    ];
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("empty source is within the service limit");
-    let out = super::super::decode_with_header(
-        &ctx,
-        &records,
-        &[],
-        None,
-        "context",
-        crate::asm_format!("f3d"),
-        super::super::DecodePurpose::Model,
-    )
-    .expect("one helix edge decodes");
+    let out = decode_one_edge(curve_tokens).expect("one helix edge decodes");
     assert_eq!(out.procedural_curves.len(), 1);
     assert_eq!(out.stats.helix_axes_assumed, 1);
     assert!(out.stats.procedural_curve_kinds.is_empty());

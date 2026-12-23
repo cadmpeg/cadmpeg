@@ -707,14 +707,8 @@ pub(crate) mod tests {
     }
 
     fn archive(with_image: bool) -> Vec<u8> {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        if with_image {
-            zip.start_file(ENTRY, stored).unwrap();
-            zip.write_all(b"PNG").unwrap();
-        }
-        zip.finish().unwrap().into_inner()
+        let entries: &[(&str, &[u8])] = if with_image { &[(ENTRY, b"PNG")] } else { &[] };
+        crate::test_support::zip_fixture::manifest_archive(entries)
     }
 
     fn project(archive: &[u8], image: &DesignDecalImage) -> (Vec<Asset>, Vec<LossNote>) {

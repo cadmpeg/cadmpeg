@@ -14,6 +14,7 @@ use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
 use crate::test_support::sphere_geometry;
+use crate::test_support::surface_row;
 use crate::test_support::torus_geometry;
 use crate::test_support::xy_plane_surface;
 use cadmpeg_ir::document::CadIr;
@@ -29,24 +30,8 @@ use std::collections::BTreeSet;
 #[test]
 fn legacy_spline_topology_filter_is_layout_scoped() {
     let rows = vec![
-        crate::surface::SurfaceRow {
-            id: 7,
-            kind: crate::surface::SurfaceKind::Spline,
-            feature_id: 0,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        },
-        crate::surface::SurfaceRow {
-            id: 8,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 0,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        },
+        surface_row(7, crate::surface::SurfaceKind::Spline, 0, 0),
+        surface_row(8, crate::surface::SurfaceKind::Plane, 0, 0),
     ];
 
     let mut scan = crate::test_support::empty_container_scan();

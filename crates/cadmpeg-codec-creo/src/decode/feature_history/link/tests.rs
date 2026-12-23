@@ -2,6 +2,8 @@
 
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::Operation;
+use crate::test_support::feature_entity_table;
+use crate::test_support::surface_row;
 use crate::test_support::table_entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,13 +30,8 @@ fn section_scan() -> crate::container::ContainerScan<'static> {
             trim_vertices: None,
             order_table: None,
             section_3d: Some(crate::feature::definitions::FeatureSection3d {
-                sketch_plane_entity_id: None,
-                sketch_plane_flip: None,
-                reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-                reference_plane_datum_geometry_id: None,
-                orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-                dimension_ids: Vec::new(),
                 offset: 20,
+                ..crate::test_support::blank_section()
             }),
             dimensions: None,
             relations: None,
@@ -105,7 +102,7 @@ fn rowless_profile_fixture() -> (
     crate::feature::entity::FeatureEntityTable,
     [crate::surface::SurfaceRow; 3],
 ) {
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         7,
         29,
         vec![
@@ -114,8 +111,6 @@ fn rowless_profile_fixture() -> (
             table_entry(31, 200, Some(11)),
             table_entry(32, 200, Some(13)),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([29, 30, 32]);
     let rows = [29, 30, 32]
@@ -174,7 +169,7 @@ fn two_cap_circular_profile_fixture() -> (
     crate::feature::entity::FeatureEntityTable,
     [crate::surface::SurfaceRow; 3],
 ) {
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         7,
         29,
         vec![
@@ -183,19 +178,9 @@ fn two_cap_circular_profile_fixture() -> (
             table_entry(31, 200, Some(11)),
             table_entry(32, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([29, 30, 32]);
-    let row = |id, kind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, kind| surface_row(id, kind, 7, 0);
     (
         table,
         [
@@ -294,14 +279,8 @@ fn ordered_binding_fixture() -> (
     crate::feature::definitions::FeatureOrderTable,
     [crate::surface::SurfaceRow; 1],
 ) {
-    let table = crate::feature::entity::FeatureEntityTable::new(
-        17,
-        100,
-        vec![table_entry(43, 200, Some(9))],
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([43]);
+    let table =
+        feature_entity_table(17, 100, vec![table_entry(43, 200, Some(9))]).with_surface_ids([43]);
     let order = crate::feature::definitions::FeatureOrderTable {
         declared_count: 1,
         has_prototype: false,
@@ -314,15 +293,12 @@ fn ordered_binding_fixture() -> (
         }],
         offset: 0,
     };
-    let rows = [crate::surface::SurfaceRow {
-        id: 43,
-        kind: crate::surface::SurfaceKind::TorusOrSphere,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }];
+    let rows = [surface_row(
+        43,
+        crate::surface::SurfaceKind::TorusOrSphere,
+        17,
+        0,
+    )];
     (table, order, rows)
 }
 

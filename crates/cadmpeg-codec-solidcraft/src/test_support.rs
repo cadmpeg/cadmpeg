@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Code-built `SolidCraft` designs for the unit, integration, and golden tests.
 
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;
 
 pub(crate) fn encoder() -> crate::SolidcraftEncoder {
@@ -57,6 +65,62 @@ pub(crate) fn import_document(step_blob: &str) -> Value {
             "step_blob": step_blob
         }]
     })
+}
+
+/// The editable document that a design-depth decode of `document` gives.
+pub(crate) fn design_ir(document: &Value) -> CadIr {
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = crate::SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(document).unwrap()),
+            &options,
+        )
+        .unwrap();
+    EditableDecodeResult::from(decoded).ir().clone()
+}
+
+/// The `solidcraft-cli` that `SOLIDCRAFT_CLI` names, or else the installed one.
+pub(crate) fn solidcraft_cli() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
+        let path = PathBuf::from(explicit);
+        assert!(
+            path.is_file(),
+            "SOLIDCRAFT_CLI not found: {}",
+            path.display()
+        );
+        return Some(path);
+    }
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/bin/solidcraft-cli"))
+        .filter(|path| path.is_file())
+}
+
+/// Runs `cli eval` on `design` and returns the JSON report and the standard error.
+#[track_caller]
+pub(crate) fn run_eval(cli: &Path, name: &str, design: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
+    let report =
+        std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
+    std::fs::write(&path, design).unwrap();
+    let output = Command::new(cli)
+        .args([
+            "eval",
+            &path.to_string_lossy(),
+            "--json-out",
+            &report.to_string_lossy(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{name} eval failed {}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (std::fs::read(&report).unwrap(), output.stderr)
 }
 
 /// A version 1 container with `document` and the extra members.
@@ -144,4 +208,17 @@ pub(crate) fn cached_design_editing(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         ("document.json", &document),
         ("cache/model.json", &manifest),
     ])
+}
+
+/// `document` with the parameter `name` stating `expr`.
+pub(crate) fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
+    let mut document = document.clone();
+    let parameter = document["params"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|parameter| parameter["name"] == name)
+        .unwrap();
+    parameter["expr"] = json!(expr);
+    document
 }

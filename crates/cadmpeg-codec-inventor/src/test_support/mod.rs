@@ -51,7 +51,7 @@ pub(crate) fn origin_plane_sketch(
     normal: cadmpeg_ir::math::Vector3,
     u_axis: cadmpeg_ir::math::Vector3,
 ) -> crate::sketch::read::ReadSketch {
-    use crate::sketch::read::{frame_value, ReadSketch, SketchAxes};
+    use crate::sketch::read::{ReadSketch, SketchAxes};
 
     let axes = SketchAxes::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0), normal, u_axis)
         .expect("sketch plane");
@@ -59,7 +59,11 @@ pub(crate) fn origin_plane_sketch(
         id,
         owner: cadmpeg_ir::design::ids::FeatureId::mint(owner).expect("sketch owner"),
         name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+            axes.origin,
+            axes.normal,
+            axes.u_axis,
+        ),
         axes,
         profiles: Vec::new(),
         native_ref: None,
@@ -195,4 +199,18 @@ pub(crate) fn read_entity(
         native_ref: None,
         endpoint_refs: Vec::new(),
     }
+}
+
+/// A service-policy context over no input that lives for the whole test.
+pub(crate) fn context() -> cadmpeg_core::decode::DecodeContext<'static> {
+    // The arena outlives every test context.
+    let arena: &'static cadmpeg_core::decode::DecodeArena =
+        Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
+    cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("context")
+    .0
 }

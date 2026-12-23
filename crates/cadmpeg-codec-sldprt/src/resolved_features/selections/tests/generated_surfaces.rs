@@ -2,15 +2,16 @@
 
 use super::super::generated_surface_identities;
 use crate::records::{FeatureInputClass, FeatureInputLane};
+use crate::test_support::carchive::declaration;
+use crate::test_support::records::feature_lane;
+use crate::test_support::records::input_class;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 #[test]
 fn generated_surface_identity_path_keeps_absent_source_component() {
     let class_name = "moWzdHoleSurfIdRep_c";
     let prefix = [0xc3, 0x80, 0xc5, 0x00];
-    let mut payload = [0xff, 0xff, 0x01, 0x00].to_vec();
-    payload.extend(u16::try_from(class_name.len()).unwrap().to_le_bytes());
-    payload.extend(class_name.as_bytes());
+    let mut payload = declaration(class_name);
     payload.extend([0, 0]);
     let offset = payload.len();
     payload.extend(prefix);
@@ -23,26 +24,8 @@ fn generated_surface_identity_path_keeps_absent_source_component() {
     payload.extend(2u32.to_le_bytes());
     payload.extend(3u32.to_le_bytes());
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            name: class_name.into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        classes: vec![input_class("class", "lane", 0, class_name)],
+        ..feature_lane("lane", payload)
     };
     let identities = generated_surface_identities(&lane).unwrap();
     assert_eq!(identities.len(), 1);
@@ -65,9 +48,7 @@ fn generated_surface_identity_path_keeps_absent_source_component() {
 fn generated_surface_identity_duplicates_use_the_component_index() {
     let class_name = "moWzdHoleSurfIdRep_c";
     let prefix = [0xc3, 0x80, 0xc5, 0x00];
-    let mut payload = [0xff, 0xff, 0x01, 0x00].to_vec();
-    payload.extend(u16::try_from(class_name.len()).unwrap().to_le_bytes());
-    payload.extend(class_name.as_bytes());
+    let mut payload = declaration(class_name);
     payload.extend([0, 0]);
     let first = payload.len();
     for _ in 0..2 {
@@ -79,26 +60,8 @@ fn generated_surface_identity_duplicates_use_the_component_index() {
         }
     }
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            name: class_name.into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        classes: vec![input_class("class", "lane", 0, class_name)],
+        ..feature_lane("lane", payload)
     };
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -126,9 +89,7 @@ fn split_surface_queries_reuse_one_scoped_identity_parse() {
 
     let class_name = "moPLineSurfIdRep_c";
     let prefix = [0xc3, 0x80, 0xc5, 0x00];
-    let mut payload = [0xff, 0xff, 0x01, 0x00].to_vec();
-    payload.extend(u16::try_from(class_name.len()).unwrap().to_le_bytes());
-    payload.extend(class_name.as_bytes());
+    let mut payload = declaration(class_name);
     payload.extend([0, 0]);
     payload.extend(prefix);
     payload.extend(711u32.to_le_bytes());
@@ -141,35 +102,14 @@ fn split_surface_queries_reuse_one_scoped_identity_parse() {
     payload.extend(3u32.to_le_bytes());
     payload.resize(4096, 0x22);
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
         classes: vec![
+            input_class("surface-class", "lane", 0, class_name),
             FeatureInputClass {
-                id: "surface-class".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: 0,
-                name: class_name.into(),
-            },
-            FeatureInputClass {
-                id: "projection-class".into(),
-                parent: "lane".into(),
                 ordinal: 1,
-                offset: 4096,
-                name: "moPLineProjIdRep_c".into(),
+                ..input_class("projection-class", "lane", 4096, "moPLineProjIdRep_c")
             },
         ],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload)
     };
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();

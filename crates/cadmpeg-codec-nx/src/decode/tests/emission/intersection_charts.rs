@@ -1,6 +1,5 @@
 use crate::decode::tests::emission::EPS_TOPOLOGY_TOLERANCE;
 use crate::decode::tests::emission::TOLERANT_INTERSECTION_FIT;
-use crate::test_support::test_bytes::put_ref;
 use crate::test_support::test_deltas::partnered_trimmed_topology_partition_stream;
 use cadmpeg_core::bytes::find;
 use cadmpeg_ir::geometry::blends::BlendCrossSection;
@@ -15,6 +14,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
 use cadmpeg_parasolid::xt::carrier::pcurves::attach_tolerant_edge_intersections;
 use cadmpeg_parasolid::xt::identity::XtIdScope;
 

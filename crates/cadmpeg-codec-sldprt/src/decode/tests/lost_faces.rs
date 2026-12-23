@@ -9,11 +9,10 @@ use cadmpeg_ir::topology::{BodyKind, RegionUnstated, Unstated};
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::container::{make_block, outer_header};
+use crate::test_support::parasolid::sequence::loopless_nodes;
 use crate::test_support::parasolid::sequence::node_fields;
-use crate::test_support::parasolid::sequence::{
-    face_fields, loopless_nodes, sequence_of, F, NULL_REAL,
-};
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::sequence::{face_fields, sequence_of, F, NULL_REAL};
 
 type Nodes = Vec<(u16, u16, Vec<F>)>;
 

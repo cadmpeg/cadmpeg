@@ -6,10 +6,10 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::parasolid::loop_head;
 use crate::test_support::parasolid::nurbs_sketch_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::parasolid::loop_head;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 #[test]

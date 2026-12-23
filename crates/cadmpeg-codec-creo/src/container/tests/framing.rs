@@ -84,11 +84,7 @@ fn scan_decodes_length_prefixed_native_model_name() {
         scan.framing.model_name.as_ref().map(|model| model.offset),
         Some(model_name_offset)
     );
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     assert_eq!(
         result
             .ir()
@@ -153,9 +149,7 @@ fn scan_decodes_binary_model_name_field_without_cmnm_header() {
         Some(model_name_offset)
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     assert_eq!(
         result
             .ir()
@@ -202,11 +196,7 @@ fn binary_model_name_precedes_the_cmnm_common_name() {
         Some("WIDGET BRACKET 40 MM")
     );
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let attributes = &result.ir().source.as_ref().expect("source").attributes;
     assert_eq!(
         attributes.get("model_name").map(String::as_str),
@@ -601,12 +591,7 @@ fn visible_geometry_namespace_excludes_invisible_and_depdb_rows() {
     );
     assert_eq!(scan.topology.half_edges.len(), 2);
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(scan.framing.data.clone()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&scan.framing.data);
     let rows =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["nonvisible_surface_rows"];
     assert_eq!(rows.len(), 1);

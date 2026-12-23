@@ -404,8 +404,9 @@ mod tests {
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::curves::GeometryError;
     use crate::settings::MillimeterScale;
+    use crate::test_support::test_dump::versioned_anonymous_chunk;
     use crate::test_support::test_dump::{
-        crc_chunk, object_record_with_payload, scan_with_objects, set_test_units,
+        object_record_with_payload, scan_with_objects, set_test_units,
     };
     use crate::test_support::{
         cage_payload, integer_option, length_option, native_feature, native_option, option_picks,
@@ -424,15 +425,6 @@ mod tests {
         )]);
         set_test_units(&mut scan, 10.0);
         crate::decode::decode_for_test(&scan)
-    }
-
-    const ANONYMOUS: u32 = 0x4000_8000;
-
-    fn anonymous(major: i32, minor: i32, suffix: &[u8]) -> Vec<u8> {
-        let mut body = major.to_le_bytes().to_vec();
-        body.extend(minor.to_le_bytes());
-        body.extend(suffix);
-        crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body)
     }
 
     fn curve(end: f64) -> Vec<u8> {
@@ -466,15 +458,35 @@ mod tests {
             .to_vec();
         captive_body.extend(captives.concat());
         let mut content = 3_i32.to_le_bytes().to_vec();
-        content.extend(anonymous(1, 0, &transform));
-        content.extend(anonymous(1, 0, &cage_payload()));
-        content.extend(anonymous(1, 0, &captive_body));
-        content.extend(anonymous(1, 0, &0_i32.to_le_bytes()));
+        content.extend(versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            1,
+            0,
+            &transform,
+        ));
+        content.extend(versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            1,
+            0,
+            &cage_payload(),
+        ));
+        content.extend(versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            1,
+            0,
+            &captive_body,
+        ));
+        content.extend(versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            1,
+            0,
+            &0_i32.to_le_bytes(),
+        ));
         if minor >= 1 {
             content.extend(0.01_f64.to_le_bytes());
             content.extend([1, 0]);
         }
-        anonymous(2, minor, &content)
+        versioned_anonymous_chunk(ArchiveVersion::V5, 2, minor, &content)
     }
 
     #[test]
@@ -545,7 +557,9 @@ mod tests {
     /// A morph of the variant `code` between two children, with one localizer
     /// that stores a curve and a surface.
     fn variant_morph(code: i32, start: &[u8], end: &[u8]) -> Vec<u8> {
-        let optional = |payload: &[u8]| anonymous(1, 0, &[&[1], payload].concat());
+        let optional = |payload: &[u8]| {
+            versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &[&[1], payload].concat())
+        };
         let mut localizer = 6_i32.to_le_bytes().to_vec();
         for value in [1.0_f64, 2.0, 3.0, 0.0, 0.0, 1.0, 4.0, 5.0] {
             localizer.extend(value.to_le_bytes());
@@ -553,13 +567,28 @@ mod tests {
         localizer.extend(optional(&curve(3.0)));
         localizer.extend(optional(&surface_payload(4.0)));
         let mut localizers = 1_i32.to_le_bytes().to_vec();
-        localizers.extend(anonymous(1, 0, &localizer));
+        localizers.extend(versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            1,
+            0,
+            &localizer,
+        ));
         let mut content = code.to_le_bytes().to_vec();
-        content.extend(anonymous(1, 0, start));
-        content.extend(anonymous(1, 0, end));
-        content.extend(anonymous(1, 0, &0_i32.to_le_bytes()));
-        content.extend(anonymous(1, 0, &localizers));
-        anonymous(2, 0, &content)
+        content.extend(versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, start));
+        content.extend(versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, end));
+        content.extend(versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            1,
+            0,
+            &0_i32.to_le_bytes(),
+        ));
+        content.extend(versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            1,
+            0,
+            &localizers,
+        ));
+        versioned_anonymous_chunk(ArchiveVersion::V5, 2, 0, &content)
     }
 
     #[test]
@@ -689,12 +718,12 @@ mod tests {
         ] {
             transform.extend(value.to_le_bytes());
         }
-        let start = anonymous(1, 0, &transform);
-        let end = anonymous(1, 0, &cage_payload());
+        let start = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &transform);
+        let end = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &cage_payload());
         let mut captives = 1_i32.to_le_bytes().to_vec();
         captives.extend([0; 16]);
-        let captives = anonymous(1, 0, &captives);
-        let localizers = anonymous(1, 0, &0_i32.to_le_bytes());
+        let captives = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &captives);
+        let localizers = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &0_i32.to_le_bytes());
         let mut content = 3_i32.to_le_bytes().to_vec();
         content.extend(start);
         content.extend(end);
@@ -703,7 +732,7 @@ mod tests {
         content.extend(0.01_f64.to_le_bytes());
         content.extend([1, 0]);
         content.extend(0x1234_5678_i32.to_le_bytes());
-        let bytes = anonymous(2, 2, &content);
+        let bytes = versioned_anonymous_chunk(ArchiveVersion::V5, 2, 2, &content);
 
         let morph = crate::decode::with_expand_bytes(&bytes, |expand| {
             decode(
@@ -734,7 +763,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_morph_control_major() {
-        let bytes = anonymous(3, 0, &[]);
+        let bytes = versioned_anonymous_chunk(ArchiveVersion::V5, 3, 0, &[]);
         let result = crate::decode::with_expand_bytes(&bytes, |expand| {
             decode(
                 expand,
@@ -751,19 +780,19 @@ mod tests {
 
     #[test]
     fn decodes_curve_morph_and_distance_localizer() {
-        let start = anonymous(1, 0, &curve(1.0));
-        let end = anonymous(1, 0, &curve(2.0));
-        let captives = anonymous(1, 0, &0_i32.to_le_bytes());
+        let start = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &curve(1.0));
+        let end = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &curve(2.0));
+        let captives = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &0_i32.to_le_bytes());
         let mut localizer = 6_i32.to_le_bytes().to_vec();
         for value in [1.0_f64, 2.0, 3.0, 0.0, 0.0, 1.0, 4.0, 5.0] {
             localizer.extend(value.to_le_bytes());
         }
-        localizer.extend(anonymous(1, 0, &[0]));
-        localizer.extend(anonymous(1, 0, &[0]));
-        let localizer = anonymous(1, 0, &localizer);
+        localizer.extend(versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &[0]));
+        localizer.extend(versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &[0]));
+        let localizer = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &localizer);
         let mut localizers = 1_i32.to_le_bytes().to_vec();
         localizers.extend(localizer);
-        let localizers = anonymous(1, 0, &localizers);
+        let localizers = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &localizers);
         let mut content = 1_i32.to_le_bytes().to_vec();
         content.extend(start);
         content.extend(end);
@@ -771,7 +800,7 @@ mod tests {
         content.extend(localizers);
         content.extend(0.0_f64.to_le_bytes());
         content.extend([0, 1]);
-        let bytes = anonymous(2, 1, &content);
+        let bytes = versioned_anonymous_chunk(ArchiveVersion::V5, 2, 1, &content);
 
         let morph = crate::decode::with_expand_bytes(&bytes, |expand| {
             decode(
@@ -833,9 +862,19 @@ mod tests {
             for value in [0.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0] {
                 payload.extend(value.to_le_bytes());
             }
-            payload.extend(anonymous(1, 0, &curve_payload));
-            payload.extend(anonymous(1, 0, &surface_payload));
-            let bytes = anonymous(1, 0, &payload);
+            payload.extend(versioned_anonymous_chunk(
+                ArchiveVersion::V5,
+                1,
+                0,
+                &curve_payload,
+            ));
+            payload.extend(versioned_anonymous_chunk(
+                ArchiveVersion::V5,
+                1,
+                0,
+                &surface_payload,
+            ));
+            let bytes = versioned_anonymous_chunk(ArchiveVersion::V5, 1, 0, &payload);
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("localizer bounds");
             let value = localizer(
                 &bytes,

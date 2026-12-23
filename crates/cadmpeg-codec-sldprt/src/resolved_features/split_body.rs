@@ -375,7 +375,7 @@ pub(crate) fn enrich(
                 ),
                 (
                     cadmpeg_core::nonblank_literal!("SplitBodyHeadState"),
-                    crate::carchive::reader::hex(&state),
+                    cadmpeg_core::text::lower_hex(&state),
                 ),
             ]);
         }

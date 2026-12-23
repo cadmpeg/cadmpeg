@@ -18,6 +18,9 @@ use crate::test_support::legacy_occurrence_record;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
+use crate::test_support::repeated_target_placement::{
+    repeated_target_occurrence_record, repeated_target_occurrence_record_with_path_role,
+};
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{cross_document_reference, local_reference, lp_utf16};
 use crate::F3dCodec;
@@ -435,62 +438,6 @@ fn document_with_streams(role: &str, meta: &[u8], bulk: &[u8]) -> Vec<u8> {
         .unwrap();
     zip.write_all(bulk).unwrap();
     zip.finish().unwrap().into_inner()
-}
-
-fn repeated_target_occurrence_record(
-    role: &str,
-    entity_id: u64,
-    envelope_discriminator: u32,
-    transform: Option<[[f64; 4]; 4]>,
-) -> Vec<u8> {
-    repeated_target_occurrence_record_with_path_role(
-        role,
-        role,
-        entity_id,
-        envelope_discriminator,
-        transform,
-    )
-}
-
-fn repeated_target_occurrence_record_with_path_role(
-    path_role: &str,
-    role: &str,
-    entity_id: u64,
-    envelope_discriminator: u32,
-    transform: Option<[[f64; 4]; 4]>,
-) -> Vec<u8> {
-    let metadata_guid_a = "66666666-7777-8888-9999-aaaaaaaaaaaa";
-    let metadata_guid_b = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
-    let mut bytes = occurrence_record(path_role, entity_id, &[1], None);
-    let path_end = super::occurrence_path(&bytes).unwrap().1;
-    bytes.truncate(path_end);
-    bytes.extend_from_slice(&envelope_discriminator.to_le_bytes());
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes(metadata_guid_a)
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes(metadata_guid_b)
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.push(0);
-    bytes.extend(cross_document_reference(100, path_role));
-    match transform {
-        Some(transform) => {
-            bytes.push(0);
-            for value in transform.into_iter().flatten() {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        None => bytes.push(1),
-    }
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes(role).expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.push(0);
-    bytes.extend(local_reference(3));
-    bytes
 }
 
 #[test]
@@ -1400,24 +1347,11 @@ fn tagged_placement_tail_requires_the_modern_serializer_magic() {
     );
 }
 
-#[test]
-fn paired_design_metastream_selects_the_tagged_placement_form() {
-    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+/// An assembly archive whose design segment holds `placement`, tagged `256`, as
+/// the typed placement record of `part.f3d` under `role`.
+fn paired_design_archive(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
     let properties =
         br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
-    let placement = occurrence_record_with_serializer_magic(
-        role,
-        10,
-        &[1],
-        Some([
-            [1.0, 0.0, 0.0, 7.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]),
-        Some(crate::metastream::MODERN_SERIALIZER_MAGIC),
-    );
-    let mut placement = placement;
     placement[4..7].copy_from_slice(b"256");
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
@@ -1447,7 +1381,25 @@ fn paired_design_metastream_selects_the_tagged_placement_form() {
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
         .unwrap();
     zip.write_all(&placement).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn paired_design_metastream_selects_the_tagged_placement_form() {
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let placement = occurrence_record_with_serializer_magic(
+        role,
+        10,
+        &[1],
+        Some([
+            [1.0, 0.0, 0.0, 7.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]),
+        Some(crate::metastream::MODERN_SERIALIZER_MAGIC),
+    );
+    let archive = paired_design_archive(role, placement);
 
     let decoded = F3dCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
@@ -1468,8 +1420,6 @@ fn paired_design_metastream_selects_the_tagged_placement_form() {
 #[test]
 fn paired_design_metastream_selects_the_legacy_typed_placement_form() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    let properties =
-        br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let placement = legacy_occurrence_record(
         role,
         10,
@@ -1480,37 +1430,7 @@ fn paired_design_metastream_selects_the_legacy_typed_placement_form() {
             [0.0, 0.0, 0.0, 1.0],
         ]),
     );
-    let mut placement = placement;
-    placement[4..7].copy_from_slice(b"256");
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("Properties.dat", stored).unwrap();
-    zip.write_all(
-        &(u32::try_from(properties.len()).expect("fixture value fits u32")).to_le_bytes(),
-    )
-    .unwrap();
-    zip.write_all(properties).unwrap();
-    zip.start_file("RedirectionsStream.dat", stored).unwrap();
-    zip.write_all(redirections_json("root.f3d", &[("part.f3d", role)]).as_bytes())
-        .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&design_metastream_with_records(
-        &[(
-            super::OCCURRENCE_PLACEMENT_TYPE_GUID,
-            "",
-            2,
-            "Component",
-            &[10],
-        )],
-        &[(10, 0)],
-    ))
-    .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&placement).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = paired_design_archive(role, placement);
 
     let decoded = F3dCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
@@ -1531,8 +1451,6 @@ fn paired_design_metastream_selects_the_legacy_typed_placement_form() {
 #[test]
 fn malformed_typed_role_placement_reports_a_loss() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    let properties =
-        br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut placement = occurrence_record_with_serializer_magic(
         role,
         10,
@@ -1541,37 +1459,8 @@ fn malformed_typed_role_placement_reports_a_loss() {
         Some(crate::metastream::MODERN_SERIALIZER_MAGIC),
     );
     placement.pop();
-    placement[4..7].copy_from_slice(b"256");
 
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("Properties.dat", stored).unwrap();
-    zip.write_all(
-        &(u32::try_from(properties.len()).expect("fixture value fits u32")).to_le_bytes(),
-    )
-    .unwrap();
-    zip.write_all(properties).unwrap();
-    zip.start_file("RedirectionsStream.dat", stored).unwrap();
-    zip.write_all(redirections_json("root.f3d", &[("part.f3d", role)]).as_bytes())
-        .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&design_metastream_with_records(
-        &[(
-            super::OCCURRENCE_PLACEMENT_TYPE_GUID,
-            "",
-            2,
-            "Component",
-            &[10],
-        )],
-        &[(10, 0)],
-    ))
-    .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&placement).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = paired_design_archive(role, placement);
 
     let decoded = F3dCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())

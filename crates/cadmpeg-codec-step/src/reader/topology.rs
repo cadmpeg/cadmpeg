@@ -2,6 +2,7 @@
 //! STEP boundary-representation ownership and orientation decoding.
 
 use crate::ids::{key_word, kind};
+use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1100,13 +1101,7 @@ struct OmittedMembers<'a>(&'a [u64]);
 
 impl std::fmt::Display for OmittedMembers<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, member) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(", ")?;
-            }
-            write!(f, "#{member}")?;
-        }
-        Ok(())
+        write_separated(f, self.0, ", ", |f, member| write!(f, "#{member}"))
     }
 }
 

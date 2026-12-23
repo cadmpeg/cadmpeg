@@ -3,12 +3,12 @@
 
 #![allow(clippy::unwrap_used)]
 
-use crate::test_support::test_bytes::put_ref;
-use crate::test_support::test_streams::{
+use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::{
     charted_intersection_curve_topology_partition_stream, ext11_charted_intersection_curve_stream,
     two_support_charted_intersection_curve_stream,
 };
-use cadmpeg_core::bytes::find;
 use cadmpeg_parasolid::xt::carrier::pcurves::test_support::pcurve_matches_edge;
 use cadmpeg_parasolid::xt::carrier::pcurves::{
     complete_intersection_pcurves_from_coedge_incidence,

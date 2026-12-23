@@ -72,7 +72,7 @@ fn chart_layout_requires_a_recognized_counted_transmit_description() {
 #[test]
 fn unresolved_chart_descriptions_preserve_bytes_without_admitting_hvecs() {
     let original =
-        crate::test_support::test_streams::two_support_charted_intersection_curve_stream();
+        cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream();
     let description_end =
         6 + usize::try_from(cadmpeg_core::decode::View::u32_be_at(&original, 2).unwrap()).unwrap();
     for description in [": MESH FILE created by test", ": UNKNOWN created by test"] {

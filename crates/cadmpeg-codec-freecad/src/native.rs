@@ -19,54 +19,34 @@ use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU64;
 
-/// [`NativeNamespace::set_arena`] of `records`, with chunks of `chunk`
-/// records serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
-/// charges and refusals are those of serializing them in order. Each chunk is
-/// sorted stably by identity; a stable sort of the chunks joined in order
-/// gives the order a stable sort of all records gives. A refused record is
-/// reported at its ordinal among all `records`.
-///
-/// [`NativeNamespace::set_arena`]: cadmpeg_ir::native::NativeNamespace::set_arena
-/// [`DecodeContext::map_ordered`]: cadmpeg_core::decode::DecodeContext::map_ordered
-pub(crate) fn set_arena_forked<T: Serialize + Sync>(
-    namespace: &mut cadmpeg_ir::native::NativeNamespace,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    name: &str,
-    records: &[T],
-    chunk: usize,
-) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
-    use cadmpeg_ir::native::NativeConvertError;
-    let chunks = records.chunks(chunk).collect::<Vec<_>>();
-    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
-        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
-    });
-    let mut arena = Vec::with_capacity(records.len());
-    for (index, converted) in converted.into_iter().enumerate() {
-        let source = match converted {
-            Ok(converted) => {
-                arena.extend(converted);
-                continue;
+/// Whether the decode stores every `fcstd` native record. Otherwise it stores
+/// the document, its objects, and the records that a stored record names.
+pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
+    ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry && ctx.wants_native("fcstd")
+}
+
+/// Adds to `named` each identity of `ids` that a text of `value` equals.
+pub(crate) fn collect_named<'a>(
+    value: &impl Serialize,
+    ids: &HashSet<&'a str>,
+    named: &mut HashSet<&'a str>,
+) -> Result<(), CodecError> {
+    let mut pending = vec![json::to_value(value).map_err(CodecError::malformed)?];
+    while let Some(value) = pending.pop() {
+        match value {
+            serde_json::Value::String(text) => named.extend(ids.get(text.as_str())),
+            serde_json::Value::Array(values) => pending.extend(values),
+            serde_json::Value::Object(fields) => {
+                pending.extend(fields.into_iter().map(|(_, value)| value));
             }
-            Err(source @ NativeConvertError::Resource(CodecError::ResourceLimit(_))) => {
-                return Err(source)
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
             }
-            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
-                NativeConvertError::WriteRecord {
-                    ordinal: index * chunk + ordinal,
-                    source,
-                }
-            }
-            Err(source) => source,
-        };
-        return Err(NativeConvertError::Arena {
-            arena: name.to_owned(),
-            source: Box::new(source),
-        });
+        }
     }
-    namespace.set_arena_records(name, arena)
+    Ok(())
 }
 
 pub(crate) fn native_id(kind: &str, key: impl AsRef<str>) -> String {

@@ -1,12 +1,10 @@
-use super::{
-    dynamic_relation, length_parameter, line_entity, marker, point_entity,
-    typed_relation_definition,
-};
+use super::{dynamic_relation, length_parameter, marker, typed_relation_definition};
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, SketchInputKind, SketchInputLink,
 };
+use crate::test_support::design::{line_entity, point_entity};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;

@@ -51,6 +51,61 @@ pub(crate) mod sketch_text;
 pub(crate) mod split_face;
 pub(crate) mod verification;
 
+/// External reference `ordinal` to `part.f3d`, placed by the carrier record
+/// `carrier_record_index` of `stream`, with no pose.
+pub(crate) fn placed_xref_reference(
+    ordinal: u32,
+    stream: &str,
+    carrier_record_index: u64,
+) -> crate::records::xref::XrefReference {
+    crate::records::xref::XrefReference {
+        id: format!("f3d:xref:reference#{ordinal}-occurrence-0"),
+        ordinal,
+        occurrence_ordinal: 0,
+        placement_source: Some(crate::records::xref::XrefPlacementSource {
+            frame_bytes: Vec::new().into(),
+            occurrence_guid: None,
+            stream: stream.into(),
+            carrier_record_index,
+            owner: None,
+        }),
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: "part.f3d".to_owned().try_into().unwrap(),
+        neutron_role: "role".to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    }
+}
+
+/// A construction operand group frame with its member count at
+/// `member_count_offset`, opaque index 1 at `opaque_index_offset`, opaque scalar
+/// 0.0 in the next four bytes and no auxiliary or trailing lanes.
+pub(crate) fn operand_group_frame(
+    member_count_offset: u64,
+    opaque_index_offset: u64,
+) -> crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+    crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+        member_count_offset,
+        auxiliary_records: Vec::new(),
+        auxiliary_paths: Vec::new(),
+        trailing_records: Vec::new(),
+        trailing_transforms: Vec::new(),
+        trailing_dual_transforms: Vec::new(),
+        trailing_flags: Vec::new(),
+        opaque_index: 1,
+        opaque_index_offset,
+        opaque_scalar: 0.0,
+        opaque_scalar_offset: opaque_index_offset + 4,
+        variant: false,
+        closing_flag: false,
+    }
+}
+
 /// Whether `loss` gives up the external-reference table.
 pub(crate) fn xref_table_given_up(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     cadmpeg_ir::unknown::part::gives_up(&loss.code)
@@ -582,6 +637,7 @@ pub(crate) mod sketch_region_fixture;
 pub(crate) mod smbh_geometry_fixture;
 
 pub(crate) mod smbh_pcurves_fixture;
+pub(crate) mod smbh_records;
 
 pub(crate) mod smbh_curves_fixture;
 
@@ -624,6 +680,8 @@ pub(crate) mod history_stream;
 pub(crate) mod body_map_fixture;
 
 pub(crate) mod component_insert_fixture;
+pub(crate) mod component_insert_frames;
+pub(crate) mod repeated_target_placement;
 
 pub(crate) mod lost_edge_fixture;
 
@@ -645,6 +703,81 @@ pub(crate) mod round_trip;
 pub(crate) mod scan_counts;
 
 pub(crate) mod multiple_profiles;
+
+/// Asserts that `wire` reads as a `T` that writes the same text back.
+#[track_caller]
+pub(crate) fn assert_wire_preserved<T>(wire: &str) -> T
+where
+    T: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let value: T = serde_json::from_str(wire).unwrap_or_else(|error| panic!("{error}: {wire}"));
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_string(&value).expect("the value serializes"),
+        wire
+    );
+    value
+}
+
+/// Asserts that `wire` does not read as a `T` and that the refusal names each
+/// of `fields`.
+#[track_caller]
+pub(crate) fn assert_wire_refused<T: serde::de::DeserializeOwned>(wire: &str, fields: &[&str]) {
+    let Err(error) = serde_json::from_str::<T>(wire) else {
+        panic!("admitted {wire}");
+    };
+    let error = error.to_string();
+    for field in fields {
+        assert!(error.contains(field), "{error:?} names {field:?}: {wire}");
+    }
+}
+
+/// Reading `wire` as a `T` is refused with an error that contains `fragment`.
+#[track_caller]
+pub(crate) fn assert_value_refused<T: serde::de::DeserializeOwned>(
+    wire: serde_json::Value,
+    fragment: &str,
+) {
+    let Err(error) = cadmpeg_core::serde_erase::json::from_value::<T>(wire.clone()) else {
+        panic!("admitted {wire}");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains(fragment),
+        "{error:?} does not contain {fragment:?}: {wire}"
+    );
+}
+
+/// `native` keeps `entry`, its one row under `field`, through its JSON form
+/// and through the native arena of the same name.
+#[track_caller]
+pub(crate) fn assert_native_arena_preserves<Row>(
+    native: &crate::native::F3dNative,
+    field: &str,
+    entry: &str,
+) where
+    Row: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let encoded = cadmpeg_core::serde_erase::json::to_string(native).unwrap();
+    assert!(encoded.contains(&format!(r#""{field}":[{entry}]"#)));
+    let decoded: crate::native::F3dNative = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(&decoded, native);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut namespace = cadmpeg_ir::NativeNamespace::default();
+    native.store(&ctx, &mut namespace).unwrap();
+    let arena: Vec<Row> = namespace.arena_as(field).unwrap();
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_string(&arena).unwrap(),
+        format!("[{entry}]")
+    );
+    assert_eq!(
+        &crate::native::F3dNative::load_inner(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &namespace
+        )
+        .unwrap(),
+        native
+    );
+}
 
 /// The loss codes of `losses`, in order.
 pub(crate) fn loss_codes(
@@ -753,4 +886,38 @@ pub(crate) fn design_type_row(
         },
     )
     .unwrap()
+}
+
+/// Gives an emboss `scope` its nine reference members and the construction that
+/// names them, with `control_words`.
+pub(crate) fn read_emboss_construction(
+    scope: &mut crate::records::feature::scope::DesignParameterScope,
+    control_words: [u32; 2],
+) {
+    let construction = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "control_words": control_words,
+        "native_pair": [17, 23],
+        "depth_owner": {"value": 60, "offset": 29},
+        "auxiliary_group": {"value": 72, "offset": 40},
+        "horizontal_owner": {"value": 63, "offset": 51},
+        "rotation_owner": {"value": 69, "offset": 82},
+        "face_group": {"value": 48, "offset": 93},
+        "vertical_owner": {"value": 66, "offset": 104},
+        "profile_group": {"value": 41, "offset": 119}
+    }))
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 430;
+            draft.paired_byte_offset = 430;
+            draft.reference_count_offset = 235;
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
+                41, 44, 48, 51, 60, 63, 66, 69, 72,
+            ]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+            draft.payload =
+                crate::records::feature::scope::DesignScopePayload::Emboss(Some(construction));
+        })
+        .unwrap();
 }

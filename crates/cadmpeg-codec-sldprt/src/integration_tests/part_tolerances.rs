@@ -155,7 +155,7 @@ fn a_written_part_keeps_the_resolution_its_bodies_store() {
 
 #[test]
 fn a_linear_tolerance_with_no_positive_value_in_metres_writes_the_modeller_default() {
-    let mut ir = crate::test_support::ir::source_less_cube();
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
     ir.tolerances.linear = PositiveLength::new(f64::from_bits(1)).expect("positive length");
     let (losses, linear) = written_linear_tolerance(&ir);
     assert!(charges_linear_tolerance(&losses), "{losses:?}");
@@ -171,7 +171,7 @@ fn a_linear_tolerance_with_no_positive_value_in_metres_writes_the_modeller_defau
 #[test]
 fn a_cube_written_at_a_100_mm_tolerance_reads_back_with_its_body() {
     const LINEAR_MM: f64 = 100.0;
-    let mut ir = crate::test_support::ir::source_less_cube();
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
     ir.tolerances.linear = PositiveLength::new(LINEAR_MM).expect("positive length");
     let plan = SldprtCodec
         .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Inherit))
@@ -209,7 +209,7 @@ fn a_cube_written_at_a_100_mm_tolerance_reads_back_with_its_body() {
 #[test]
 fn a_linear_tolerance_no_resolution_states_is_charged() {
     const LINEAR_MM: f64 = 6.1e-5;
-    let mut ir = crate::test_support::ir::source_less_cube();
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
     ir.tolerances.linear = PositiveLength::new(LINEAR_MM).expect("positive length");
     let (losses, linear) = written_linear_tolerance(&ir);
     assert!(charges_linear_tolerance(&losses), "{losses:?}");

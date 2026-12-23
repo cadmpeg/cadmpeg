@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_asm::asm_header;
 use cadmpeg_test_support::polyhedron::cross;
 
 use crate::test_support::smbh_header_fixture::smbh_header_prefix;
+use crate::test_support::smbh_records::{
+    insert_before_history, point_at_added_record, solved_records, token_offsets, BODY_ATTRIBUTE,
+    BODY_TRANSFORM, COEDGE_ATTRIBUTE, FACE_ATTRIBUTE,
+};
 use crate::test_support::tokens_fixture::{
     push_u8_string, t_attribute_base, t_dbl, t_end, t_ident, t_long, t_pos, t_ref, t_subident,
     t_vec,
@@ -310,27 +313,32 @@ pub(crate) fn synthetic_geometry_with_insert_history_smbh() -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn synthetic_geometry_with_transform_smbh() -> Vec<u8> {
+/// [`synthetic_geometry_smbh`] with `records` added from record 19 and the
+/// reference at `slot` pointed at the first of them.
+pub(super) fn synthetic_geometry_with_added_records(
+    slot: (usize, usize),
+    records: Vec<u8>,
+) -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
-    let body = &records[1];
-    let transform_ref = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        body,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("body reference tokens")[4];
-    bytes[transform_ref + 1..transform_ref + 9].copy_from_slice(&19i64.to_le_bytes());
+    point_at_added_record(&mut bytes, slot);
+    insert_before_history(&mut bytes, records);
+    bytes
+}
 
+/// An `rgb_color` attribute of record `owner`, chained between the records
+/// `previous` and `next`.
+fn push_rgb_color(bytes: &mut Vec<u8>, next: i64, previous: i64, owner: i64, channels: [f64; 4]) {
+    t_subident(bytes, "rgb_color");
+    t_subident(bytes, "st");
+    t_ident(bytes, "attrib");
+    t_attribute_base(bytes, next, previous, owner);
+    for channel in channels {
+        t_dbl(bytes, channel);
+    }
+    t_end(bytes);
+}
+
+pub(crate) fn synthetic_geometry_with_transform_smbh() -> Vec<u8> {
     let mut transform = Vec::new();
     t_ident(&mut transform, "transform");
     for vector in [
@@ -344,67 +352,13 @@ pub(crate) fn synthetic_geometry_with_transform_smbh() -> Vec<u8> {
     t_dbl(&mut transform, 1.0);
     transform.extend_from_slice(&[0x0b, 0x0b, 0x0b]);
     t_end(&mut transform);
-    bytes.splice(limit..limit, transform);
-    bytes
+    synthetic_geometry_with_added_records(BODY_TRANSFORM, transform)
 }
 
 pub(crate) fn synthetic_geometry_with_body_color_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
-    let body = &records[1];
-    let attribute_ref = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        body,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("body reference tokens")[0];
-    bytes[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-
     let mut attribute = Vec::new();
-    t_subident(&mut attribute, "rgb_color");
-    t_subident(&mut attribute, "st");
-    t_ident(&mut attribute, "attrib");
-    t_attribute_base(&mut attribute, -1, -1, 1);
-    t_dbl(&mut attribute, 0.1);
-    t_dbl(&mut attribute, 0.2);
-    t_dbl(&mut attribute, 0.3);
-    t_dbl(&mut attribute, 1.0);
-    t_end(&mut attribute);
-    bytes.splice(limit..limit, attribute);
-    bytes
-}
-
-fn synthetic_geometry_with_body_attribute_chain_smbh(attribute_chain: Vec<u8>) -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
-    let body = &records[1];
-    let attribute_ref = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        body,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("body reference tokens")[0];
-    bytes[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-    bytes.splice(limit..limit, attribute_chain);
-    bytes
+    push_rgb_color(&mut attribute, -1, -1, 1, [0.1, 0.2, 0.3, 1.0]);
+    synthetic_geometry_with_added_records(BODY_ATTRIBUTE, attribute)
 }
 
 pub(crate) fn synthetic_geometry_with_body_truecolor_chain_smbh() -> Vec<u8> {
@@ -417,15 +371,8 @@ pub(crate) fn synthetic_geometry_with_body_truecolor_chain_smbh() -> Vec<u8> {
     attributes.extend_from_slice(&i64::from(0xc2_20_40_60_u32).to_le_bytes());
     t_end(&mut attributes);
 
-    t_subident(&mut attributes, "rgb_color");
-    t_subident(&mut attributes, "st");
-    t_ident(&mut attributes, "attrib");
-    t_attribute_base(&mut attributes, -1, 19, 1);
-    for channel in [0.8, 0.7, 0.6, 1.0] {
-        t_dbl(&mut attributes, channel);
-    }
-    t_end(&mut attributes);
-    synthetic_geometry_with_body_attribute_chain_smbh(attributes)
+    push_rgb_color(&mut attributes, -1, 19, 1, [0.8, 0.7, 0.6, 1.0]);
+    synthetic_geometry_with_added_records(BODY_ATTRIBUTE, attributes)
 }
 
 pub(crate) fn synthetic_geometry_with_body_decimal_color_chain_smbh(decimal: &str) -> Vec<u8> {
@@ -437,63 +384,32 @@ pub(crate) fn synthetic_geometry_with_body_decimal_color_chain_smbh(decimal: &st
     push_u8_string(&mut attributes, decimal);
     t_end(&mut attributes);
 
-    t_subident(&mut attributes, "rgb_color");
-    t_subident(&mut attributes, "st");
-    t_ident(&mut attributes, "attrib");
-    t_attribute_base(&mut attributes, -1, 19, 1);
-    for channel in [0.8, 0.7, 0.6, 1.0] {
-        t_dbl(&mut attributes, channel);
-    }
-    t_end(&mut attributes);
-    synthetic_geometry_with_body_attribute_chain_smbh(attributes)
+    push_rgb_color(&mut attributes, -1, 19, 1, [0.8, 0.7, 0.6, 1.0]);
+    synthetic_geometry_with_added_records(BODY_ATTRIBUTE, attributes)
 }
 
 pub(crate) fn synthetic_geometry_with_face_color_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
-    let face = &records[4];
-    let attribute_ref = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        face,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("face reference tokens")[0];
-    bytes[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-
     let mut attribute = Vec::new();
-    t_subident(&mut attribute, "rgb_color");
-    t_subident(&mut attribute, "st");
+    push_rgb_color(&mut attribute, -1, -1, 4, [0.15, 0.25, 0.35, 1.0]);
+    synthetic_geometry_with_added_records(FACE_ATTRIBUTE, attribute)
+}
+
+/// The generated geometry whose face carries the material GUID `guid`.
+pub(crate) fn synthetic_geometry_with_face_material_smbh(guid: &str) -> Vec<u8> {
+    let mut attribute = Vec::new();
+    t_subident(&mut attribute, "ATTRIB_CUSTOM");
     t_ident(&mut attribute, "attrib");
     t_attribute_base(&mut attribute, -1, -1, 4);
-    t_dbl(&mut attribute, 0.15);
-    t_dbl(&mut attribute, 0.25);
-    t_dbl(&mut attribute, 0.35);
-    t_dbl(&mut attribute, 1.0);
+    push_u8_string(&mut attribute, "NEUTRON_Material_attrib_def");
+    t_long(&mut attribute, 1);
+    push_u8_string(&mut attribute, guid);
     t_end(&mut attribute);
-    bytes.splice(limit..limit, attribute);
-    bytes
+    synthetic_geometry_with_added_records(FACE_ATTRIBUTE, attribute)
 }
 
 pub(crate) fn synthetic_geometry_with_mesh_surface_smbh() -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
-    let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("generated SAB");
+    let records = solved_records(&bytes);
     let plane = records
         .iter()
         .find(|record| record.head() == "plane")
@@ -514,26 +430,6 @@ pub(crate) fn synthetic_geometry_with_face_attribute_smbh() -> Vec<u8> {
 }
 
 fn synthetic_geometry_with_attribute_at(owner_record_index: usize) -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let owner = &records[owner_record_index];
-    let record = &mut bytes[owner.offset..owner.offset + owner.len];
-    let attribute_ref = record.iter().position(|byte| *byte == 0x0c).unwrap();
-    record[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut attribute = Vec::new();
     t_subident(&mut attribute, "ATTRIB_CUSTOM");
     t_ident(&mut attribute, "attrib");
@@ -579,8 +475,7 @@ fn synthetic_geometry_with_attribute_at(owner_record_index: usize) -> Vec<u8> {
     t_long(&mut attribute, 1);
     t_dbl(&mut attribute, 1_579_392_000_000_007.0);
     t_end(&mut attribute);
-    bytes.splice(delta..delta, attribute);
-    bytes
+    synthetic_geometry_with_added_records((owner_record_index, 0), attribute)
 }
 
 /// One `sketch_attrib_def` payload form: the form selector the third header
@@ -593,26 +488,6 @@ pub(crate) enum SketchLinkForm<'a> {
 }
 
 pub(crate) fn synthetic_geometry_with_sketch_link_smbh(form: SketchLinkForm<'_>) -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let coedge = &records[7];
-    let record = &mut bytes[coedge.offset..coedge.offset + coedge.len];
-    let attribute_ref = record.iter().position(|byte| *byte == 0x0c).unwrap();
-    record[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
-
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut attribute = Vec::new();
     t_subident(&mut attribute, "ATTRIB_CUSTOM");
     t_ident(&mut attribute, "attrib");
@@ -634,8 +509,7 @@ pub(crate) fn synthetic_geometry_with_sketch_link_smbh(form: SketchLinkForm<'_>)
         }
     }
     t_end(&mut attribute);
-    bytes.splice(delta..delta, attribute);
-    bytes
+    synthetic_geometry_with_added_records(COEDGE_ATTRIBUTE, attribute)
 }
 
 pub(crate) fn synthetic_wire_body_smbh() -> Vec<u8> {
@@ -796,42 +670,17 @@ pub(crate) fn synthetic_free_vertex_body_smbh() -> Vec<u8> {
 
 pub(crate) fn synthetic_mixed_face_wire_body_smbh() -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     for (record_index, reference_ordinal) in [(1usize, 3usize), (3, 5)] {
         let record = &records[record_index];
-        let offsets = cadmpeg_asm::test_support::sab::payload_token_offsets(
-            &bytes,
-            record,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-            0x0c,
-        )
-        .expect("generated reference offsets");
+        let offsets = token_offsets(&bytes, record, 0x0c);
         let offset = offsets[reference_ordinal];
         bytes[offset + 1..offset + 9].copy_from_slice(&19i64.to_le_bytes());
     }
-    let updated = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let updated = solved_records(&bytes);
     assert_eq!(updated[1].ref_at(4), Some(19));
     assert_eq!(updated[3].ref_at(6), Some(19));
 
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut appended = Vec::new();
     t_ident(&mut appended, "wire");
     t_ref(&mut appended, -1);
@@ -894,54 +743,23 @@ pub(crate) fn synthetic_mixed_face_wire_body_smbh() -> Vec<u8> {
     t_pos(&mut appended, [0.0, 0.0, 1.0]);
     t_vec(&mut appended, [1.0, 0.0, 0.0]);
     t_end(&mut appended);
-    bytes.splice(delta..delta, appended);
+    insert_before_history(&mut bytes, appended);
     bytes
 }
 
 pub(crate) fn synthetic_geometry_with_degenerate_curve_smbh() -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let edge = &records[10];
-    let offsets = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        edge,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("generated edge reference offsets");
+    let offsets = token_offsets(&bytes, edge, 0x0c);
     bytes[offsets[3] + 1..offsets[3] + 9].copy_from_slice(&13i64.to_le_bytes());
     bytes[offsets[5] + 1..offsets[5] + 9].copy_from_slice(&19i64.to_le_bytes());
     let vertex = &records[14];
-    let owner = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        vertex,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x0c,
-    )
-    .expect("generated vertex reference offsets")[2];
+    let owner = token_offsets(&bytes, vertex, 0x0c)[2];
     bytes[owner + 1..owner + 9].copy_from_slice(&11i64.to_le_bytes());
-    let endpoint = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        vertex,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x04,
-    )
-    .expect("generated vertex integer offsets")[1];
+    let endpoint = token_offsets(&bytes, vertex, 0x04)[1];
     bytes[endpoint + 1..endpoint + 9].copy_from_slice(&0i64.to_le_bytes());
 
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut curve = Vec::new();
     t_subident(&mut curve, "degenerate_curve");
     t_ident(&mut curve, "curve");
@@ -951,7 +769,7 @@ pub(crate) fn synthetic_geometry_with_degenerate_curve_smbh() -> Vec<u8> {
     t_pos(&mut curve, [0.0, 0.0, 0.0]);
     curve.extend_from_slice(&[0x0b, 0x0b]);
     t_end(&mut curve);
-    bytes.splice(delta..delta, curve);
+    insert_before_history(&mut bytes, curve);
     bytes
 }
 
@@ -1273,17 +1091,33 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
 /// Point the last record reference of record `index` at record 999, which
 /// `smbh` does not hold.
 pub(crate) fn dangle_last_reference(smbh: &mut [u8], index: usize) {
-    let start = cadmpeg_asm::asm_header::record_stream_start(smbh).unwrap();
-    let limit = cadmpeg_asm::asm_header::solved_record_limit(smbh).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        smbh,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(smbh);
     let framed = &records[index];
     let record = &mut smbh[framed.offset..framed.offset + framed.len];
     let reference = record.iter().rposition(|byte| *byte == 0x0c).unwrap();
     record[reference + 1..reference + 9].copy_from_slice(&999i64.to_le_bytes());
+}
+
+/// [`synthetic_mixed_smbh`] with record 9 replaced by a `spline` surface record
+/// of `subtype`, whose subtype body `body` writes.
+pub(crate) fn mixed_smbh_with_spline_surface(
+    subtype: &str,
+    body: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
+    let mut bytes = synthetic_mixed_smbh();
+    let records = solved_records(&bytes);
+    let old = &records[9];
+    let mut surface = Vec::new();
+    t_subident(&mut surface, "spline");
+    t_ident(&mut surface, "surface");
+    t_ref(&mut surface, -1);
+    t_long(&mut surface, -1);
+    t_ref(&mut surface, -1);
+    surface.push(0x0f);
+    t_ident(&mut surface, subtype);
+    body(&mut surface);
+    surface.push(0x10);
+    t_end(&mut surface);
+    bytes.splice(old.offset..old.offset + old.len, surface);
+    bytes
 }

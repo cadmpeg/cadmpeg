@@ -9,15 +9,13 @@ use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity};
 use cadmpeg_parasolid::records::primary::bare::{neutral_from_bare, BareRead};
 use cadmpeg_parasolid::records::text::{self, TextStopReason, TextStream};
-use cadmpeg_parasolid::xt::attribute::AttributeUnresolved;
-use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks, XtSelection};
+use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::file::{TransmitFile, TransmitFileForm};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
@@ -358,15 +356,6 @@ impl XtFileHost<'_> {
 }
 
 impl XtHostHooks for XtFileHost<'_> {
-    fn select_streams(
-        &mut self,
-        _ctx: &DecodeContext<'_>,
-        _parsed: &ParsedStreams<'_>,
-        _body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
-    ) -> Result<Option<XtSelection>, CodecError> {
-        Ok(None)
-    }
-
     fn source_meta(&mut self, _parsed: &ParsedStreams<'_>) -> Result<SourceMeta, CodecError> {
         Ok(self.source_meta.clone())
     }
@@ -442,7 +431,7 @@ impl XtHostHooks for XtFileHost<'_> {
         self.notes.extend(assembly_issues.iter().map(assembly_loss));
         for (_, fact) in &unresolved {
             self.notes
-                .push(XtLossCode::MetadataAttributeUnresolved.note(attribute_fact_message(fact)));
+                .push(XtLossCode::MetadataAttributeUnresolved.note(fact.message()));
         }
         Ok(())
     }
@@ -469,53 +458,6 @@ impl XtHostHooks for XtFileHost<'_> {
         unknown.retain_data(self.source_stream.to_vec());
         self.source_stream_retained = true;
         Ok(())
-    }
-}
-
-/// The loss message of one unresolved attribute fact.
-fn attribute_fact_message(fact: &AttributeUnresolved) -> String {
-    match fact {
-        AttributeUnresolved::DefinitionRefused { offset } => format!(
-            "type-80 attribute declaration at stream byte {offset} resolves no class; its \
-             attributes are not transferred"
-        ),
-        AttributeUnresolved::InstanceRefused { offset, .. } => format!(
-            "type-81 attribute record at stream byte {offset} resolves no instance; its \
-             attribute row is not transferred"
-        ),
-        AttributeUnresolved::ClassUnresolved {
-            instance_offset,
-            definition_xmt,
-        } => format!(
-            "type-81 attribute record at stream byte {instance_offset} names definition XMT \
-             {definition_xmt}, which no unique type-80 declaration states; the attribute row \
-             is not transferred"
-        ),
-        AttributeUnresolved::ValueUnresolved {
-            instance_offset,
-            field_ordinal,
-            reference,
-        } => format!(
-            "type-81 attribute record at stream byte {instance_offset} field {field_ordinal} \
-             names value reference {reference}, which no unique declared-family value record \
-             states; the field is not transferred"
-        ),
-        AttributeUnresolved::FieldNamesUnresolved {
-            definition_offset,
-            field_names_xmt,
-        } => format!(
-            "type-80 attribute declaration at stream byte {definition_offset} field-name list \
-             {field_names_xmt} does not resolve; its declared field names are not transferred"
-        ),
-        AttributeUnresolved::ListUnresolved { offset, list_xmt } => format!(
-            "topology attribute list {list_xmt} at stream byte {offset} reaches a type-81 \
-             record that did not decode or has no resolved class; the list's attributes are \
-             not all transferred"
-        ),
-        AttributeUnresolved::OwnerFlagExtentUnresolved { offset } => format!(
-            "type-80 attribute declaration at stream byte {offset} states no owner-flag extent \
-             that its instances support; the declaration keeps the extended layout"
-        ),
     }
 }
 

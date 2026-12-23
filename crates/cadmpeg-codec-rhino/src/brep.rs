@@ -4,6 +4,7 @@
 //! Stops at a validated native representation; no topology IDs or IR carriers.
 
 use crate::loss::Diagnostics;
+use cadmpeg_ir::disjoint_set;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -1423,7 +1424,7 @@ fn parse_legacy_major2(
     let mut vertices = Vec::new();
     let mut endpoint_vertices = Vec::new();
     for endpoint in 0..endpoint_count {
-        let root = legacy_find(&mut endpoint_parent, endpoint);
+        let root = disjoint_set::root(&mut endpoint_parent, endpoint);
         let index = match root_vertices[root] {
             Some(index) => index,
             None => {
@@ -1756,17 +1757,9 @@ fn legacy_trim_endpoint_for_edge(
     legacy_trim_endpoint(trim_index, trim_endpoint)
 }
 
-fn legacy_find(parent: &mut [usize], mut index: usize) -> usize {
-    while parent[index] != index {
-        parent[index] = parent[parent[index]];
-        index = parent[index];
-    }
-    index
-}
-
 fn legacy_union(parent: &mut [usize], left: usize, right: usize) {
-    let left_root = legacy_find(parent, left);
-    let right_root = legacy_find(parent, right);
+    let left_root = disjoint_set::root(parent, left);
+    let right_root = disjoint_set::root(parent, right);
     if left_root != right_root {
         parent[right_root] = left_root;
     }

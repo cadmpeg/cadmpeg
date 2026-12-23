@@ -1213,10 +1213,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                     settings_record_index: 301,
                 },
             );
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let mut stitch_group = remove_group;
@@ -1323,10 +1320,7 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
             .try_edit(|draft| {
                 draft.reference_members =
                     crate::records::identity::ReferenceRun::unlocated(vec![group_record_index]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
             })
             .unwrap();
         let record = DesignRecordHeader {
@@ -1406,10 +1400,7 @@ fn remove_body_group_fixture(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![group_record_index]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let record = DesignRecordHeader {

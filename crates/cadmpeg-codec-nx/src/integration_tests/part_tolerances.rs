@@ -12,10 +12,9 @@ use crate::test_support::test_prt::{
     prt_with_arrangements_over, prt_with_partition, prt_with_rmfastload_over_resolutions,
     prt_with_streams, topology_part_prt,
 };
-use crate::test_support::test_streams::{
-    primary_stopped_stream, primary_stopped_topology_stream, topology_partition_stream,
-};
+use crate::test_support::test_streams::{primary_stopped_stream, primary_stopped_topology_stream};
 use crate::NxCodec;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 const MODELLER_DEFAULT_LINEAR_MM: f64 = 1.0e-5;
 const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;

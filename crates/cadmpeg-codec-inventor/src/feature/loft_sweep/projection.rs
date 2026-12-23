@@ -150,12 +150,9 @@ fn section_parameter<'a>(
     &'a crate::design::PmDcParameter,
     &'a crate::design::ParameterValue,
 )> {
-    let parameter = index
-        .parameters
-        .get(&(token, reference.record_ordinal()?))?
-        .as_ref()?;
+    let parameter = index.parameter(token, reference.record_ordinal()?)?;
     let value = index.parameter_values.get(parameter.id().as_str())?;
-    Some((*parameter, value))
+    Some((parameter, value))
 }
 
 struct FaceLoopOperands<'a> {

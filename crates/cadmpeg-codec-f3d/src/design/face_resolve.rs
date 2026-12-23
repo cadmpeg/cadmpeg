@@ -2628,20 +2628,12 @@ pub(crate) mod tests {
     }
 
     fn reference(slot: i64, token: &str, design_reference: i64) -> DesignRecipeReference {
-        DesignRecipeReference {
-            selector: 1,
-            selector_offset: 0,
-            token: token.into(),
-            token_integer: 0,
-            token_offset: 0,
+        crate::test_support::history::unlocated_recipe_reference(
+            1,
+            token,
             design_reference,
-            design_reference_offset: 0,
-            candidate_faces: vec![face(slot)],
-            candidate_edges: Vec::new(),
-            alternate_selector_faces: Vec::new(),
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        }
+            &[slot],
+        )
     }
 
     fn loft_scope() -> DesignParameterScope {

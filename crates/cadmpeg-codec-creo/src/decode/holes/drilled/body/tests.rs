@@ -160,6 +160,7 @@ fn boundary_circles_off_the_axis_or_without_depth_are_refused() {
 }
 
 mod boundaries {
+    use crate::test_support::feature_entity_table;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{
@@ -276,14 +277,7 @@ mod boundaries {
             .into_iter()
             .map(|entity_id| table_entry(entity_id, 200, Some(entity_id)))
             .collect();
-        crate::feature::entity::FeatureEntityTable::new(
-            FEATURE,
-            29,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids(entity_ids)
+        feature_entity_table(FEATURE, 29, entries).with_surface_ids(entity_ids)
     }
 
     #[test]

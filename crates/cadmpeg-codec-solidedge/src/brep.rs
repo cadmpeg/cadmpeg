@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primary partition topology and carrier projection.
 
+use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
+use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -214,7 +215,7 @@ fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
 pub(crate) struct StoredBodies {
     /// Body role identifiers mapped to their partition-scoped IR identities.
     pub(crate) keys: BTreeMap<u32, BodyId>,
-    /// The document stores one body, in one region, and it is not a
+    /// The primary partitions store one body, in one region, and it is not a
     /// construction body.
     pub(crate) sole: bool,
     /// The number of stored bodies without the construction role.
@@ -1724,56 +1725,20 @@ pub(crate) fn project(
         &mut ir,
         &cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(),
     )?;
-    select_spindle_sheets(ctx, &mut ir, stream, losses)?;
+    state_spindle_sheets(
+        ctx,
+        &mut ir,
+        losses,
+        |ordinal| {
+            ProceduralSurfaceId::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
+                (u64::from(stream) << 32) | ordinal,
+            )
+        },
+        |message| SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(message),
+        |message| SolidEdgeLossCode::SurfaceTorusSheetAssumed.note(message),
+    )?;
     Ok((ir, stored_resolutions))
-}
-
-fn select_spindle_sheets(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    stream: u32,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::geometry::torus_sheet::spindle_sheet_selections;
-    use cadmpeg_ir::geometry::ProceduralSurface;
-    use cadmpeg_ir::ids::ProceduralSurfaceId;
-    for selection in spindle_sheet_selections(ir, ctx)? {
-        let surface = selection.surface;
-        let sheet = match selection.sheet {
-            Ok(sheet) => sheet,
-            Err(reason) => {
-                losses.push(SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(format!(
-                    "torus surface {surface} carries no sheet selection: {reason}"
-                )));
-                continue;
-            }
-        };
-        let id = ProceduralSurfaceId::compose(
-            &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
-            (u64::from(stream) << 32) | u64_from_index(ir.geometry.procedural_surfaces.len()),
-        );
-        let procedural = ProceduralSurface::new(
-            id,
-            ProceduralSurfaceDefinition::DegenerateTorus {
-                select_outer: sheet.select_outer(),
-            },
-            None,
-        );
-        if let Err(error) = ir
-            .geometry
-            .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
-        {
-            losses.push(SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(format!(
-                "torus surface {surface}: sheet selection was refused: {error}"
-            )));
-        } else if let Some(reason) = selection.assumption {
-            losses.push(SolidEdgeLossCode::SurfaceTorusSheetAssumed.note(format!(
-                "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
-                sheet.name()
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// A `SWEPT_SURF` as the linear sweep of its section curve along its unit

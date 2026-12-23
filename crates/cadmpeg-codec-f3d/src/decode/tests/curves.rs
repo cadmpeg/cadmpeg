@@ -35,11 +35,12 @@ use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_subset_curve_smbh, synthetic_geometry_with_surface_curve_smbh,
     synthetic_geometry_with_surface_intersection_smbh, synthetic_geometry_with_surface_offset_smbh,
     synthetic_geometry_with_two_sided_offset_curve_smbh,
-    synthetic_geometry_with_vector_offset_curve_smbh, with_legacy_subtype,
+    synthetic_geometry_with_vector_offset_curve_smbh,
 };
 use crate::test_support::smbh_surfaces_fixture::{
     synthetic_exact_spl_sur_smbh, synthetic_exact_spl_sur_with_decoy_sense_smbh,
 };
+use crate::test_support::tokens_fixture::renamed_generated_subtype;
 use crate::test_support::tokens_fixture::{push_tagged_i64, t_dbl};
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
@@ -950,67 +951,67 @@ fn generated_legacy_intcurve_aliases_decode_and_write_canonically() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 
     let cases = [
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_consistent_exact_curve_smbh(),
             "exact_int_cur",
             "exactcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_vector_offset_curve_smbh(),
             "offset_int_cur",
             "offsetintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_subset_curve_smbh(),
             "subset_int_cur",
             "subsetintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_analytic_offset_supports_smbh(),
             "off_int_cur",
             "offintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_offset_smbh(),
             "off_surf_int_cur",
             "offsurfintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_projection_smbh(),
             "proj_int_cur",
             "projcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_intersection_smbh(),
             "int_int_cur",
             "surfintcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_spring_smbh(),
             "spring_int_cur",
             "blndsprngcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_curve_smbh("blend_int_cur"),
             "blend_int_cur",
             "bldcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_curve_smbh("surf_int_cur"),
             "surf_int_cur",
             "surfcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_curve_smbh("par_int_cur"),
             "par_int_cur",
             "parcur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_surface_curve_smbh("skin_int_cur"),
             "skin_int_cur",
             "d5c2_cur",
         ),
-        with_legacy_subtype(
+        renamed_generated_subtype(
             synthetic_geometry_with_silhouette_smbh("para_silh_int_cur", None),
             "para_silh_int_cur",
             "parasil",

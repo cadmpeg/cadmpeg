@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::revolution::transfer_resolved_revolution_surfaces;
+use crate::test_support::feature_entity_table;
+use crate::test_support::surface_row;
 use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, Curve, CurveGeometry, SolvedCurveGeometry};
@@ -179,24 +181,11 @@ fn saved_spline_revolution_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.definitions.push(saved_spline_definition());
     crate::test_support::push_revolve_of_section_40(&mut scan);
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 20,
-        kind: crate::surface::SurfaceKind::Spline,
-        feature_id: 40,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(20, crate::surface::SurfaceKind::Spline, 40, 0));
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            40,
-            29,
-            vec![table_entry(20, 200, Some(7))],
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([20]),
+        feature_entity_table(40, 29, vec![table_entry(20, 200, Some(7))]).with_surface_ids([20]),
     );
 
     scan

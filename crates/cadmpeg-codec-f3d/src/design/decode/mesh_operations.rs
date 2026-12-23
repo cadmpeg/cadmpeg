@@ -603,7 +603,7 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     let first = cursor.u32("source member selection word").ok()?;
     for _ in 0..2 {
         let (guid, end) = crate::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
-        crate::bytes::is_guid_hyphenated(&guid).then_some(())?;
+        cadmpeg_core::text::is_guid_hyphenated(&guid).then_some(())?;
         cursor.at = end;
     }
     Some([first, cursor.u32("source member selection word").ok()?])

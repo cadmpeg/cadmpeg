@@ -28,15 +28,16 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
-use crate::construction;
+use crate::construction_features::EXTRUDE_FUNCTION;
 use crate::extents::profile_selection;
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
 use crate::layout::{
-    arc_2d, bsp_curve_2d, circle_2d, extent_slots, helix_options, hole_2d, hole_slots, line_2d,
-    loft_slots, profile, profile_2d, profile_extended, sweep_list_entry, sweep_list_header,
-    sweep_profile_lists,
+    arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, extent_slots, helix_options,
+    hole_2d, hole_slots, line_2d, loft_slots, profile, profile_2d, profile_extended,
+    sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
 use crate::loss::SolidEdgeLossCode;
+use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
 pub(crate) mod current_members;
@@ -315,11 +316,8 @@ pub(crate) fn written_members(
 
 /// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
-    Some(Vector3::new(
-        View::f64_le_at(bytes, at)?,
-        View::f64_le_at(bytes, at.checked_add(REAL)?)?,
-        View::f64_le_at(bytes, at.checked_add(REAL.checked_mul(2)?)?)?,
-    ))
+    let [x, y, z] = View::f64s_le_at(bytes, at)?;
+    Some(Vector3::new(x, y, z))
 }
 
 /// The frame a profile object states.
@@ -777,9 +775,15 @@ fn profile_words(
     }
     if function == SWEEP_FUNCTION {
         return match sweep_profiles(object, end) {
+            // A trace can be a curve of the model in place of a profile.
             Some(lists) => lists
                 .traces
                 .into_iter()
+                .filter(|&id| {
+                    cluster.object(id).is_none_or(|trace| {
+                        types.class_name(trace.form, trace.flags) != Some(PROXY_CLASS)
+                    })
+                })
                 .chain(lists.sections)
                 .map(Ok)
                 .collect(),
@@ -844,17 +848,26 @@ pub(crate) fn project(
         .chain(listed.iter().filter(|entry| !standalone(entry)))
     {
         let direct = matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
-        if !direct && !matches!(&entry.kind, Kind::Function(Some(_))) {
+        let surface = matches!(
+            &entry.kind,
+            Kind::Construction(Some(name)) if name == EXTRUDE_FUNCTION
+        );
+        if !direct && !surface && !matches!(&entry.kind, Kind::Function(Some(_))) {
             continue;
         }
         let Some(object) = cluster.object(entry.object) else {
             continue;
         };
-        if !direct && types.class_name(object.form, object.flags) != Some(PART_CLASS) {
+        if !direct && !surface && types.class_name(object.form, object.flags) != Some(PART_CLASS) {
             continue;
         }
         let words = if direct {
             vec![Ok(entry.object)]
+        } else if surface {
+            vec![construction_function(object.bytes)
+                .and_then(|(_, end)| end.checked_add(construction_extrude_slots::PROFILE))
+                .and_then(|at| View::u32_le_at(object.bytes, at))
+                .ok_or(())]
         } else {
             profile_words(cluster, types, &object)
         };
@@ -1019,7 +1032,7 @@ pub(crate) fn project(
                 name: None,
                 plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
                     resolved: Some(profile.frame),
-                    ..construction::empty()
+                    ..Construction::default()
                 })),
                 origin: None,
                 solve: SketchSolve {

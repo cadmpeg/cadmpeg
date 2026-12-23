@@ -2072,8 +2072,8 @@ pub(crate) fn surface_parameter_affine(surface: &TextSurface) -> SurfaceParamete
     }
 }
 
-/// Parse a persisted drawing reference shape without adding model geometry.
-pub(crate) fn parse_reference_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
+/// Parse one stored shape without adding model geometry.
+pub(crate) fn parse_shape_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
     if data.is_empty() {
         Ok(ShapePayload::Empty)
     } else if name
@@ -2154,7 +2154,7 @@ struct PayloadJob<'p, 'e> {
 
 impl PayloadJob<'_, '_> {
     fn parse(&self) -> Result<ShapePayload, CodecError> {
-        parse_reference_payload(&self.name, self.entry.data())
+        parse_shape_payload(&self.name, self.entry.data())
     }
 
     fn payload_id(&self) -> String {

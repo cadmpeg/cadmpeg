@@ -628,6 +628,30 @@ pub enum InlineCurve {
     },
 }
 
+impl InlineCurve {
+    /// The inline form of a solved curve. A degenerate, composite or unknown
+    /// curve has none.
+    #[must_use]
+    pub fn from_solved(curve: &SolvedCurveGeometry) -> Option<Self> {
+        match curve {
+            SolvedCurveGeometry::Line(c) => Some(Self::Line(*c)),
+            SolvedCurveGeometry::Circle(c) => Some(Self::Circle(*c)),
+            SolvedCurveGeometry::Ellipse(c) => Some(Self::Ellipse(*c)),
+            SolvedCurveGeometry::Parabola(c) => Some(Self::Parabola(*c)),
+            SolvedCurveGeometry::Hyperbola(c) => Some(Self::Hyperbola(*c)),
+            SolvedCurveGeometry::Nurbs(c) => Some(Self::Nurbs(c.clone())),
+            SolvedCurveGeometry::Polyline(c) => Some(Self::Polyline(c.clone())),
+            SolvedCurveGeometry::Transformed(placed) => Some(Self::Transformed {
+                basis: Box::new(Self::from_solved(placed.basis())?),
+                transform: *placed.transform(),
+            }),
+            SolvedCurveGeometry::Degenerate(_)
+            | SolvedCurveGeometry::Composite { .. }
+            | SolvedCurveGeometry::Unknown { .. } => None,
+        }
+    }
+}
+
 /// A surface carrier held outside a `Topology`: a leaf carrier, or an inline
 /// placement of one. It names no record.
 #[derive(
@@ -663,6 +687,27 @@ pub enum InlineSurface {
         /// Affine map from basis coordinates to model coordinates.
         transform: Transform,
     },
+}
+
+impl InlineSurface {
+    /// The inline form of a solved surface. An unknown surface has none.
+    #[must_use]
+    pub fn from_solved(surface: &SolvedSurfaceGeometry) -> Option<Self> {
+        match surface {
+            SolvedSurfaceGeometry::Plane(s) => Some(Self::Plane(*s)),
+            SolvedSurfaceGeometry::Cylinder(s) => Some(Self::Cylinder(*s)),
+            SolvedSurfaceGeometry::Cone(s) => Some(Self::Cone(*s)),
+            SolvedSurfaceGeometry::Sphere(s) => Some(Self::Sphere(*s)),
+            SolvedSurfaceGeometry::Torus(s) => Some(Self::Torus(*s)),
+            SolvedSurfaceGeometry::Nurbs(s) => Some(Self::Nurbs(s.clone())),
+            SolvedSurfaceGeometry::Polygonal(s) => Some(Self::Polygonal(s.clone())),
+            SolvedSurfaceGeometry::Transformed(placed) => Some(Self::Transformed {
+                basis: Box::new(Self::from_solved(placed.basis())?),
+                transform: *placed.transform(),
+            }),
+            SolvedSurfaceGeometry::Unknown { .. } => None,
+        }
+    }
 }
 
 /// The analytic, free-form, procedural, or opaque shape of a 3D curve carrier.
@@ -1069,6 +1114,25 @@ pub struct ProceduralCurve {
 }
 
 impl ProceduralCurve {
+    /// The sides of the support context that keep a native parameter curve
+    /// with no neutral surface.
+    pub fn unmapped_support_sides(&self) -> impl Iterator<Item = usize> + '_ {
+        use procedural_curves::ProceduralCurveDefinition as Definition;
+        let context = match self.definition() {
+            Definition::Intersection { context, .. } => Some(context),
+            Definition::SurfaceCurve { family, .. } => Some(family.context()),
+            Definition::SurfaceOffset(offset) => Some(offset.context()),
+            Definition::Deformable(deformable) => Some(deformable.context()),
+            Definition::Spring(spring) => Some(spring.support_context()),
+            _ => None,
+        };
+        context
+            .into_iter()
+            .flat_map(|context| context.sides().iter().enumerate())
+            .filter(|(_, support)| support.surface.is_none() && support.pcurve.is_some())
+            .map(|(side, _)| side)
+    }
+
     /// Build a procedural curve from its construction definition.
     pub fn new(id: ProceduralCurveId, definition: ProceduralCurveDefinition) -> Self {
         Self { id, definition }

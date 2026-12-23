@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Saved and active Rhino view presentation records.
 
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -21,7 +22,6 @@ use crate::container::{
     give_up_retained, give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan,
     TABLE_RECORD_PART, VIEW_RECORD_PART,
 };
-use crate::instances::hex;
 use crate::objects::parse_userdata;
 use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding};
 use crate::wire::{flag_i32, scaled_coordinate, uuid};
@@ -337,7 +337,7 @@ fn image_reference<'a>(
         ImageReference {
             full_path: value.full_path,
             relative_path: value.relative_path,
-            content_sha1: hex(&value.content_hash.content_sha1),
+            content_sha1: lower_hex(&value.content_hash.content_sha1),
             embedded_file_uuid: value.embedded_file_id.map(|id| format!("{id}")),
         },
         source_range,
@@ -1390,7 +1390,7 @@ fn parse_view_children(
             kind: child_kind(child.typecode),
             source_offset: cadmpeg_core::decode::u64_from_index(offset),
             byte_len: cadmpeg_core::decode::u64_from_index(child.next_offset() - offset),
-            sha256: crate::instances::hex(&cadmpeg_ir::hash::sha256(
+            sha256: cadmpeg_core::text::lower_hex(&cadmpeg_ir::hash::sha256(
                 &data[offset..child.next_offset()],
             )),
         });

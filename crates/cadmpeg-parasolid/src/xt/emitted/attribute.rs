@@ -5,8 +5,8 @@
 //! The host keeps the attribute family names and the feature identity bound to
 //! face, body, and key attributes; this module owns the byte parsing only.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasher;
 
 use crate::records::node_type::{ATTRIBUTE, ATTRIB_DEF, ATT_DEF_ID, INT_VALUES};
 use crate::records::PrimaryRecords;
@@ -75,28 +75,6 @@ pub(crate) fn record_body(buf: &[u8], off: usize, tag: u8) -> Option<usize> {
     }
     let p = off + 2;
     Some(if buf.get(p) == Some(&0xff) { p + 1 } else { p })
-}
-
-/// Keep a value only when every insert for the node agrees.
-pub(crate) fn consistent_insert<T: PartialEq, S: BuildHasher>(
-    found: &mut HashMap<u32, Option<T>, S>,
-    node: u32,
-    value: T,
-) {
-    match found.entry(node) {
-        std::collections::hash_map::Entry::Vacant(entry) => {
-            entry.insert(Some(value));
-        }
-        std::collections::hash_map::Entry::Occupied(mut entry) => {
-            if entry
-                .get()
-                .as_ref()
-                .is_some_and(|previous| previous != &value)
-            {
-                *entry.get_mut() = None;
-            }
-        }
-    }
 }
 
 /// Read a short reference cell.
@@ -204,7 +182,7 @@ pub(crate) fn definition_candidates(buf: &[u8]) -> HashMap<u32, Option<NamedDefi
         if text.is_empty() || text.iter().any(|byte| !byte.is_ascii_graphic()) {
             continue;
         }
-        consistent_insert(&mut names, node, text.to_vec());
+        insert_consistent(&mut names, node, text.to_vec());
     }
     let mut definitions = HashMap::new();
     for off in 0..buf.len() {
@@ -215,7 +193,7 @@ pub(crate) fn definition_candidates(buf: &[u8]) -> HashMap<u32, Option<NamedDefi
             continue;
         };
         if let Some(frame) = definition_frame(buf, p, &head) {
-            consistent_insert(&mut definitions, head.node, frame);
+            insert_consistent(&mut definitions, head.node, frame);
         } else if head.identifier > 1
             && names.contains_key(&head.identifier)
             && u64::from(head.count) <= cadmpeg_core::decode::u64_from_index(buf.len() - p)

@@ -21,7 +21,6 @@ fn decode_reads_flex_operations() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::body::FlexKind;
     use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -77,7 +76,6 @@ fn decode_reads_flex_operations() {
 #[test]
 fn decode_reads_all_flex_modes() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -130,7 +128,6 @@ fn decode_reads_all_flex_modes() {
 #[test]
 fn semantic_writer_retains_partial_native_flex_construction() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -145,7 +142,7 @@ fn semantic_writer_retains_partial_native_flex_construction() {
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
+                &source,
             )),
             &DecodeOptions::default(),
         )
@@ -174,7 +171,6 @@ fn semantic_writer_retains_partial_native_flex_construction() {
 #[test]
 fn decode_reads_native_feature_leaf_text() {
     use crate::records::FeatureContent;
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,

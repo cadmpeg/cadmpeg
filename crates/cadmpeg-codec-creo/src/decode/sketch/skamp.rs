@@ -866,18 +866,14 @@ mod tests {
         };
         let mut definition =
             point_definition(3, vec![line(10, [1, 2]), line(11, [3, 4])], Vec::new());
-        definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+        definition.order_table = Some(crate::test_support::order_table(vec![
+            crate::feature::definitions::FeatureOrderRow {
                 external_id: 99,
                 internal_id: 20,
                 bitmask: 0,
                 offset: 1,
-            }],
-            offset: 0,
-        });
+            },
+        ]));
         definition.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
             entities: vec![crate::feature::definitions::FeatureSavedEntity::Line(
                 crate::feature::definitions::FeatureSavedLine {
@@ -1204,16 +1200,13 @@ mod tests {
             offset: 1,
         };
         let order_table = crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 1,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 7,
                 internal_id: 7,
                 bitmask: 0,
                 offset: 1,
-            }],
-            offset: 1,
+            }])
         };
 
         let mut special = point_definition(1, Vec::new(), Vec::new());

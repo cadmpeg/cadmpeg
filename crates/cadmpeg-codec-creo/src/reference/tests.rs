@@ -5,13 +5,9 @@ use crate::test_support::assert_annotation;
 use crate::test_support::build_prt;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::Exactness;
 
 use crate::container::{self};
-use crate::CreoCodec;
 
 use super::{
     arc_z_coordinate, conic_local_system, conic_parameter, line3d_fields,
@@ -522,11 +518,7 @@ fn decode_transfers_equation_verified_model_reference_circles() {
     );
     assert_eq!(scan.references.circles[0].radius.get(), 1.0);
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     assert!(result.ir().geometry.curves.iter().any(
         |curve| matches!(curve.geometry, cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))
                 if { circle_curve.radius().get() == 1.0 })
@@ -577,9 +569,7 @@ fn decode_retains_line3d_original_length() {
         }
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let record = &result.ir().native.namespace_any("creo").unwrap().arenas()["reference_lines"][0];
     assert_eq!(record.fields().unwrap()["family"], "line3d");
     assert_eq!(record.fields().unwrap()["entity_id"], 35);
@@ -604,10 +594,7 @@ fn decode_disambiguates_repeated_line3d_entity_ids() {
         \x23\xe3\x23\x0d\xe2\x02\x48\x10\x00\
         \x0f\x0f\x0f\x43\xf0\x00\x0f\x0f\xe4"
         .to_vec();
-    let data = build_prt("c", &[("MdlRefInfo", payload)]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlRefInfo", payload);
     let ids = result
         .ir()
         .geometry
@@ -638,11 +625,7 @@ fn decode_reports_and_retains_invariant_complete_reference_ellipses() {
     assert_eq!(scan.references.conics.len(), 1);
     assert_eq!(scan.references.ellipses.len(), 1);
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     assert!(result.ir().geometry.curves.iter().any(
         |curve| matches!(curve.geometry, cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))
                 if { (ellipse_curve.major_radius().get() == 1.0) && (ellipse_curve.minor_radius().get() == 1.0) })

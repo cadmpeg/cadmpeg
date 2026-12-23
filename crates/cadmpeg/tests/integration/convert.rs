@@ -2,6 +2,8 @@
 //! Convert: destination rules, format selection, and write-back fidelity.
 
 use cadmpeg_core::serde_erase::json;
+#[cfg(feature = "sldprt")]
+use cadmpeg_test_support::solids::source_less_cube;
 #[cfg(any(
     feature = "creo",
     feature = "fcstd",
@@ -34,8 +36,6 @@ use crate::binary_support::{assert_refused, cadmpeg};
 use crate::support::geometryless_creo;
 #[cfg(feature = "step")]
 use crate::support::invalid_cube;
-#[cfg(feature = "sldprt")]
-use crate::support::sldprt_cube;
 use crate::support::{cube_fixture, fixture};
 
 #[cfg(any(feature = "rhino", feature = "iges"))]
@@ -684,7 +684,7 @@ fn step_artifact_starts_with_step_header() {
 #[test]
 fn source_less_sldprt_writes_a_synthesized_native_envelope() {
     let dir = tempdir().unwrap();
-    let input = fixture(dir.path(), "cube.cadir.json", &sldprt_cube());
+    let input = fixture(dir.path(), "cube.cadir.json", &source_less_cube());
     let output = dir.path().join("cube.sldprt");
     cadmpeg()
         .args([

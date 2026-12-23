@@ -5,9 +5,9 @@ use crate::test_support::container::{make_block, outer_header};
 use crate::test_support::parasolid::mesh::{
     decoded_mesh_tetrahedron_stream, mesh_body_sequence, received_mesh_tetrahedron_pair,
 };
-use crate::test_support::parasolid::sequence::topology_sequence;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::tessellation::Meshed;
+use cadmpeg_parasolid::test_support::sequence::topology_sequence;
 
 /// The losses that state an unusable MESH body or carrier.
 fn mesh_body_losses(result: &cadmpeg_test_support::EditableDecodeResult) -> usize {

@@ -9,6 +9,7 @@
 //! mapping of ISO 10303-21, whose partial records follow one another with no
 //! separator.
 
+use cadmpeg_core::bytes::find_from;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -407,16 +408,8 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn find(bytes: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    bytes
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|offset| offset + from)
-}
-
 fn header_schemas(header: &[u8]) -> Vec<String> {
-    let Some(at) = find(header, b"FILE_SCHEMA", 0) else {
+    let Some(at) = find_from(header, b"FILE_SCHEMA", 0) else {
         return Vec::new();
     };
     let mut cursor = Cursor {
@@ -443,7 +436,7 @@ fn header_schemas(header: &[u8]) -> Vec<String> {
 
 /// Reads the schema names and the entity instances of a Part 21 stream.
 pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Part21, CodecError> {
-    let data = find(bytes, b"DATA;", 0)
+    let data = find_from(bytes, b"DATA;", 0)
         .ok_or_else(|| CodecError::malformed("STEP_DATA has no DATA section"))?;
     let mut part = Part21 {
         schemas: header_schemas(&bytes[..data]),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::joint::Places;
 use super::super::read::{Index, Scope};
@@ -13,11 +13,12 @@ use crate::records::identity::{Located, ReferenceRun};
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
-    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole, DesignGroupEntity,
+    DesignConstructionOperandRole, DesignGroupEntity,
 };
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
 };
+use crate::test_support::operand_group_frame;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -105,24 +106,7 @@ pub(in crate::design_v11) fn group(
             })
             .collect(),
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 0,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 18,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 22,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18)).unwrap(),
         operand_role: DesignConstructionOperandRole::Other(role),
         role_offset: 0,
         paired_class_tag: "258".to_owned().try_into().unwrap(),
@@ -1876,11 +1860,8 @@ fn a_pick_carries_the_geometry_of_the_edge_that_its_record_resolves_to() {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
             draft.previous_history_state_id = Some(4);
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let interior = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();

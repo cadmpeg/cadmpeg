@@ -1,7 +1,7 @@
 use super::super::canonicalize_physical_loci;
-use super::line_entity;
 use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::SketchEntity;
+use crate::test_support::design::line_entity;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 

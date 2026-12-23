@@ -10,9 +10,7 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::test_support::native_fixture::{f3d_native_mut, update_f3d_native};
-use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
+use crate::test_support::native_fixture::f3d_native_mut;
 
 #[test]
 fn generated_source_less_drops_act_without_segment_metadata() {
@@ -55,10 +53,7 @@ fn generated_source_less_drops_act_without_segment_metadata() {
 
 #[test]
 fn generated_f3d_regenerates_on_act_binding_divergence() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    update_f3d_native(&mut edited, |native| {
+    super::assert_protein_native_edit_declined("", |native| {
         native.act_entities[0]
             .set_channel_guid(
                 "Appearance",
@@ -68,22 +63,14 @@ fn generated_f3d_regenerates_on_act_binding_divergence() {
             )
             .unwrap();
     });
-
-    crate::test_support::assert_patch_declined(&edited, Some(&fidelity), "");
 }
 
 #[test]
 fn generated_f3d_regenerates_on_act_record_index_edit_without_metastream_edit() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    update_f3d_native(&mut edited, |native| {
-        native.act_component_links[0].record_index += 1;
-    });
-
-    crate::test_support::assert_patch_declined(
-        &edited,
-        Some(&fidelity),
+    super::assert_protein_native_edit_declined(
         "ACT component-link edit changes fields",
+        |native| {
+            native.act_component_links[0].record_index += 1;
+        },
     );
 }

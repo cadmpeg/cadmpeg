@@ -104,6 +104,21 @@ fn assert_reduced(ir: &CadIr) {
     );
 }
 
+/// Edit the first and second laws of the law-driven sweep layout of `ir`.
+fn edit_laws(ir: &mut CadIr, edit: impl FnOnce(&mut LawExpression, &mut LawExpression)) {
+    edit_layout(ir, |layout| {
+        let SweepSurfaceLayout::LawDriven {
+            first_law,
+            second_law,
+            ..
+        } = layout
+        else {
+            panic!("law-driven layout")
+        };
+        edit(first_law, second_law);
+    });
+}
+
 #[test]
 fn sweep_string_laws_preserve_reserved_operator_text() {
     for revision in [false, true] {
@@ -117,17 +132,9 @@ fn sweep_string_laws_preserve_reserved_operator_text() {
             "arbitrary text",
         ] {
             let mut ir = source.clone();
-            edit_layout(&mut ir, |layout| {
-                let SweepSurfaceLayout::LawDriven {
-                    first_law,
-                    second_law,
-                    ..
-                } = layout
-                else {
-                    panic!("law-driven layout")
-                };
-                **first_law = text(value);
-                **second_law = text(value);
+            edit_laws(&mut ir, |first_law, second_law| {
+                *first_law = text(value);
+                *second_law = text(value);
             });
             assert_round_trip(&ir);
         }
@@ -208,19 +215,11 @@ fn sweep_slots_refuse_recursive_string_operators() {
         for expression in recursive_expressions(&source) {
             for first in [false, true] {
                 let mut ir = source.clone();
-                edit_layout(&mut ir, |layout| {
-                    let SweepSurfaceLayout::LawDriven {
-                        first_law,
-                        second_law,
-                        ..
-                    } = layout
-                    else {
-                        panic!("law-driven layout")
-                    };
+                edit_laws(&mut ir, |first_law, second_law| {
                     if first {
-                        **first_law = expression.clone();
+                        *first_law = expression.clone();
                     } else {
-                        **second_law = expression.clone();
+                        *second_law = expression.clone();
                     }
                 });
                 assert_reduced(&ir);
@@ -245,19 +244,11 @@ fn sweep_primitive_laws_follow_layout_discriminators() {
         ] {
             for first in [false, true] {
                 let mut ir = source.clone();
-                edit_layout(&mut ir, |layout| {
-                    let SweepSurfaceLayout::LawDriven {
-                        first_law,
-                        second_law,
-                        ..
-                    } = layout
-                    else {
-                        panic!("law-driven layout")
-                    };
+                edit_laws(&mut ir, |first_law, second_law| {
                     if first {
-                        **first_law = expression.clone();
+                        *first_law = expression.clone();
                     } else {
-                        **second_law = expression.clone();
+                        *second_law = expression.clone();
                     }
                 });
                 if first && (revision || matches!(expression, LawExpression::Integer { .. })) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `TechDraw` page and view graph recovery.
 
+use crate::design::is_link_property_type;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -298,33 +299,6 @@ fn source_links(
     Ok(links)
 }
 
-fn is_link_carrier_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "App::PropertyLink"
-            | "App::PropertyLinkChild"
-            | "App::PropertyLinkGlobal"
-            | "App::PropertyLinkHidden"
-            | "App::PropertyLinkSub"
-            | "App::PropertyLinkSubChild"
-            | "App::PropertyLinkSubGlobal"
-            | "App::PropertyLinkSubHidden"
-            | "App::PropertyLinkList"
-            | "App::PropertyLinkListChild"
-            | "App::PropertyLinkListGlobal"
-            | "App::PropertyLinkListHidden"
-            | "App::PropertyLinkSubList"
-            | "App::PropertyLinkSubListChild"
-            | "App::PropertyLinkSubListGlobal"
-            | "App::PropertyLinkSubListHidden"
-            | "App::PropertyXLink"
-            | "App::PropertyXLinkSub"
-            | "App::PropertyXLinkSubHidden"
-            | "App::PropertyXLinkList"
-            | "App::PropertyXLinkSubList"
-    )
-}
-
 fn is_link_list_type(type_name: &str) -> bool {
     matches!(
         type_name,
@@ -460,7 +434,7 @@ fn read_properties<'a>(object_type: &str, owned: &[&'a PropertyRecord]) -> Vec<&
 /// `type_name`, or reads no property of that name.
 fn carrier_type_matches(name: &str, type_name: &str) -> bool {
     match name {
-        "Source" => is_link_carrier_type(type_name),
+        "Source" => is_link_property_type(type_name),
         "XSource" => type_name == "App::PropertyXLinkList",
         "Sources" => type_name == "App::PropertyLinkList",
         "References2D" | "References3D" | "Source3d" => type_name == "App::PropertyLinkSubList",

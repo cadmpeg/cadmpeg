@@ -4,11 +4,14 @@ use crate::test_support::blank_definition;
 use crate::test_support::curve_topology_row;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::dimension_table;
+use crate::test_support::feature_entity_table;
 use crate::test_support::feature_row;
+use crate::test_support::geometry_affected_ids;
 use crate::test_support::legacy_round_scan;
 use crate::test_support::model_surface;
 use crate::test_support::one_surface_feature_scan;
 use crate::test_support::plane_geometry;
+use crate::test_support::positional_cylinder_frame;
 use crate::test_support::resolved_surface_parameters;
 use crate::test_support::run_transfer;
 use crate::test_support::surface_row;
@@ -38,14 +41,7 @@ fn hole_cylinders_with_duplicate_feature_rows_transfer_nothing() {
 }
 
 fn axial_interval_candidate(origin: [f64; 3]) -> crate::surface::PositionalCylinderFrame {
-    crate::surface::PositionalCylinderFrame::new(
-        origin,
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        4.0,
-        Some(6.0),
-    )
-    .expect("valid positional cylinder frame")
+    positional_cylinder_frame(origin, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 4.0, Some(6.0))
 }
 
 #[test]
@@ -78,14 +74,13 @@ fn axial_interval_corner_frame_requires_a_unique_tangent_maximum() {
 
 #[test]
 fn support_tangent_frame_selects_the_uniquely_witnessed_origin_sign() {
-    let stored = crate::surface::PositionalCylinderFrame::new(
+    let stored = positional_cylinder_frame(
         [-29.8, 5.25, 6.76],
         [1.0, 0.0, 0.0],
         [0.0, -1.0, 0.0],
         0.25,
         None,
-    )
-    .expect("valid positional cylinder frame");
+    );
     let tangent = PlaneEquation {
         origin: [0.0, -5.5, 0.0],
         normal: [0.0, 1.0, 0.0],
@@ -125,12 +120,7 @@ fn slot_fillet_scan() -> crate::container::ContainerScan<'static> {
     ));
     scan.features
         .affected_ids
-        .push(crate::feature::rows::FeatureAffectedIds {
-            feature_id: 913,
-            kind: crate::feature::rows::AffectedIdKind::Geometry,
-            ids: vec![1, 2, 3, 4, 5, 6],
-            offset: 0,
-        });
+        .push(geometry_affected_ids(913, vec![1, 2, 3, 4, 5, 6]));
     scan.surfaces.rows.push(surface_row(
         7,
         crate::surface::SurfaceKind::Cylinder,
@@ -196,14 +186,7 @@ fn cylinder_carrier(
     length: f64,
 ) -> crate::surface::InlineSurfaceCarrier {
     crate::surface::InlineSurfaceCarrier::Cylinder {
-        frame: crate::surface::PositionalCylinderFrame::new(
-            origin,
-            axis,
-            [1.0, 0.0, 0.0],
-            radius,
-            Some(length),
-        )
-        .expect("valid positional cylinder frame"),
+        frame: positional_cylinder_frame(origin, axis, [1.0, 0.0, 0.0], radius, Some(length)),
         split_bounds: None,
     }
 }
@@ -623,14 +606,13 @@ fn counterbore_dimension_gate_scan(radius: f64) -> crate::container::ContainerSc
         3,
         3,
         crate::surface::InlineSurfaceCarrier::Cylinder {
-            frame: crate::surface::PositionalCylinderFrame::new(
+            frame: positional_cylinder_frame(
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0],
                 [1.0, 0.0, 0.0],
                 radius,
                 Some(2.0),
-            )
-            .expect("valid positional cylinder frame"),
+            ),
             split_bounds: None,
         },
     ));
@@ -642,12 +624,10 @@ fn counterbore_dimension_gate_scan(radius: f64) -> crate::container::ContainerSc
         end_offset: usize::try_from(entity_id).expect("fixture index fits usize") + 1,
     };
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             42,
             29,
             vec![entry(1, 100), entry(2, 100), entry(3, 101), entry(4, 101)],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([1, 2, 3, 4]),
     );

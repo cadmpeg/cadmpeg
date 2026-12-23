@@ -33,13 +33,11 @@ use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, sheet_edges, UNREAD_EDGE_RECORD};
+use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of a flange.
 const FUNCTION: &str = "JMMultiFlangeFunction";
-/// The class of an edge selection.
-const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 /// The class of the object that binds a flange value to a document variable.
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
 

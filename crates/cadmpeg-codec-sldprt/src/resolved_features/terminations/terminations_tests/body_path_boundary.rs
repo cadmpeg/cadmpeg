@@ -1,8 +1,12 @@
 use super::{
     compact_body_component_path_at, compact_body_path_at, enrich_history_combine_selections,
-    BTreeMap, Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
+    Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
     COMPACT_EDGE_VECTOR_MARKER,
 };
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::history;
+use crate::test_support::records::feature_lane;
+use crate::test_support::records::input_name;
 
 #[test]
 fn compact_body_path_withholds_source_count_prefix_with_overlapping_tagged_entry() {
@@ -95,52 +99,19 @@ fn ambiguous_combine_owner_does_not_substitute_inner_paths_or_count_repeated_lan
         0x0f, 0x82, 0x12, 0x02, 0xde, 0x01, 0x00, 0x00, 0xd2, 0x72, 0x26, 0x66, 0x03, 0x00, 0x00,
         0x00,
     ]);
-    let mut histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "combine".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(119),
-            ordinal: 0,
-            name: "Combine".into(),
-            kind: "Combine".into(),
-            input_class: Some("moCombineBodies_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }];
+    let mut histories = vec![history(vec![Feature {
+        name: "Combine".into(),
+        source_id: FeatureSource::from_value(119),
+        kind: "Combine".into(),
+        input_class: Some("moCombineBodies_c".into()),
+        ..bare_feature("combine")
+    }])];
     let lanes = [FeatureInputLane {
-        id: "lane#35".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
-            id: "combine-name".into(),
-            parent: "lane#35".into(),
-            ordinal: 0,
-            offset: 0,
             object_id: ObjectId::from_value(119),
-            value: "Combine".into(),
+            ..input_name("combine-name", "lane#35", 0, "Combine")
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane#35", payload)
     }];
 
     let mut repeated = lanes[0].clone();

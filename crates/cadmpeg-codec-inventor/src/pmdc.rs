@@ -2,6 +2,7 @@
 //! Common `PmDc` scalar, reference, content-header, and typed-list grammar.
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -24,17 +25,6 @@ impl Clone for PmDcListCloneProbe {
     }
 }
 
-/// Lowercase hexadecimal digits, the only characters a hex rendering holds.
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-
-/// Append `bytes` to `text` as lowercase hexadecimal digit pairs.
-pub(crate) fn push_hex(text: &mut String, bytes: &[u8]) {
-    for byte in bytes {
-        text.push(char::from(HEX_DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(HEX_DIGITS[usize::from(byte & 0x0f)]));
-    }
-}
-
 /// Builds an Inventor type identifier from the `time_low` field of its GUID.
 pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
     let first = time_low.to_le_bytes();
@@ -45,9 +35,7 @@ pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
 }
 
 pub(crate) fn type_id_string(value: [u8; 16]) -> String {
-    let mut result = String::with_capacity(32);
-    push_hex(&mut result, &value);
-    result
+    lower_hex(&value)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

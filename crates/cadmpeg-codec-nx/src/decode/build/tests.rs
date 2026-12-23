@@ -5,7 +5,7 @@ use crate::test_support::decode_prt;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 
 fn cone_record(xmt: u16, sine: f64, cosine: f64) -> Vec<u8> {
-    use crate::test_support::test_bytes::{put_f64, put_ref, put_vec3, record};
+    use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
     let mut bytes = record(0x34, 115);
     put_ref(&mut bytes, 2, xmt);
     bytes[18] = b'+';
@@ -79,9 +79,9 @@ fn a_refused_carrier_of_a_stream_that_admits_no_carrier_is_given_up() {
 #[test]
 fn a_face_on_a_refused_surface_stays_on_an_unknown_carrier() {
     let root_half = std::f64::consts::FRAC_1_SQRT_2;
-    let mut stream = crate::test_support::test_streams::topology_partition_stream();
+    let mut stream = cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream();
     let (face, _) = node_span(&stream, NodeKind::Face, 4);
-    crate::test_support::test_bytes::put_ref(&mut stream, face + 26, 13);
+    cadmpeg_parasolid::test_support::fixed_record::put_ref(&mut stream, face + 26, 13);
     stream.extend(cone_record(13, -root_half, root_half));
     let (pos, length) = node_span(&stream, NodeKind::Cone, 13);
 

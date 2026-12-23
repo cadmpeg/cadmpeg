@@ -94,7 +94,7 @@ fn admit(
                     (cadmpeg_ir::codec_name!("creo:lower_limit"), lower),
                     (cadmpeg_ir::codec_name!("creo:upper_limit"), upper),
                 ] {
-                    native_options.insert(name, measure_option(limit));
+                    native_options.insert(name, NativeOption::measured(limit));
                 }
             }
             deviations.map(Tolerance::Deviations)
@@ -119,20 +119,6 @@ fn admit(
         native_options,
         source_settings,
     })
-}
-
-fn measure_option(value: PmiValue) -> NativeOption {
-    match value.quantity {
-        PmiQuantity::Length => NativeOption::Length(Dimension::Literal(
-            cadmpeg_ir::scalar::Length::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
-            cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Ratio | PmiQuantity::Area => {
-            NativeOption::Real(Dimension::Literal(value.value))
-        }
-    }
 }
 
 /// How `PTC_DIM_LOWER_LIMIT` and `PTC_DIM_UPPER_LIMIT` state a dimension's bounds.

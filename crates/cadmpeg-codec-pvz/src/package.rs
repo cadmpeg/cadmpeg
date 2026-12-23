@@ -139,18 +139,7 @@ impl<'a> Package<'a> {
 
     /// The stored bytes of member `name`, at their offsets in the package.
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {
-        let entry = self
-            .archive
-            .entry(name)
-            .ok_or_else(|| CodecError::malformed(format_args!("no member named {name:?}")))?;
-        let range = entry.stored_range()?;
-        usize::try_from(range.start)
-            .ok()
-            .zip(usize::try_from(range.end).ok())
-            .and_then(|(start, end)| View::over_retained(self.root.window()).child(start, end))
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("member {name:?} escapes the package"))
-            })
+        self.archive.stored_member(self.root, name)
     }
 
     /// Summary entries for every member, with their package roles.

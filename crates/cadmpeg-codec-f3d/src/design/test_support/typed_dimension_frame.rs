@@ -14,6 +14,7 @@ use crate::records::references::DesignClassTag;
 use crate::records::sketch_geometry::{
     SketchPoint, SketchPointClosure, SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
 };
+use crate::test_support::zip_fixture::manifest_archive;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, typed_local_reference};
 use cadmpeg_ir::math::Point2;
 
@@ -304,16 +305,7 @@ impl Frame {
     }
 
     pub(crate) fn archive(&self, bulk: &[u8]) -> Vec<u8> {
-        use std::io::{Cursor, Write};
-
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(STREAM, stored).unwrap();
-        zip.write_all(bulk).unwrap();
-        zip.start_file(META, stored).unwrap();
-        zip.write_all(&self.metastream()).unwrap();
-        zip.finish().unwrap().into_inner()
+        manifest_archive(&[(STREAM, bulk), (META, &self.metastream())])
     }
 
     /// The frames that `reader` decodes from the stream.

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::assert_native_arena_preserves;
+use crate::test_support::assert_value_refused;
+use crate::test_support::assert_wire_preserved;
+use crate::test_support::assert_wire_refused;
 use cadmpeg_core::serde_erase::json as json_wire;
 use std::fmt::Write as _;
 
@@ -16,20 +20,18 @@ fn parameter_discriminator_preserves_wire_and_rejects_partial_location() {
         "",
         ",\"family_discriminator\":0,\"family_discriminator_offset\":22",
     ] {
-        let wire = format!("{prefix}{fields}{suffix}");
-        let value: crate::records::parameters::DesignParameter =
-            serde_json::from_str(&wire).expect("parameter frame");
-        assert_eq!(json_wire::to_string(&value).expect("parameter wire"), wire);
+        crate::test_support::assert_wire_preserved::<crate::records::parameters::DesignParameter>(
+            &format!("{prefix}{fields}{suffix}"),
+        );
     }
     for fields in [
         ",\"family_discriminator\":0",
         ",\"family_discriminator_offset\":22",
     ] {
-        let error = serde_json::from_str::<crate::records::parameters::DesignParameter>(&format!(
-            "{prefix}{fields}{suffix}"
-        ))
-        .expect_err("partial discriminator location");
-        assert!(error.to_string().contains("family_discriminator"));
+        crate::test_support::assert_wire_refused::<crate::records::parameters::DesignParameter>(
+            &format!("{prefix}{fields}{suffix}"),
+            &["family_discriminator"],
+        );
     }
 }
 
@@ -100,9 +102,9 @@ fn material_assignment_preserves_located_and_authored_token_wire() {
                 let mut wire = format!("{prefix},\"{field}\":{value}");
                 write!(wire, ",\"{field}_offset\":{offset}").unwrap();
                 wire.push('}');
-                let parsed: crate::records::references::DesignMaterialAssignment =
-                    serde_json::from_str(&wire).expect("material token");
-                assert_eq!(json_wire::to_string(&parsed).expect("material wire"), wire);
+                assert_wire_preserved::<crate::records::references::DesignMaterialAssignment>(
+                    &wire,
+                );
             }
         }
         let wire = format!("{prefix},\"{field}\":\"Prism-002\"}}");
@@ -121,13 +123,9 @@ fn material_assignment_preserves_located_and_authored_token_wire() {
         assert!(error.contains(&format!("{field}_offset")));
     }
     let wire = format!("{prefix}}}");
-    let parsed: crate::records::references::DesignMaterialAssignment =
-        serde_json::from_str(&wire).expect("absent tokens");
-    assert_eq!(json_wire::to_string(&parsed).expect("material wire"), wire);
+    assert_wire_preserved::<crate::records::references::DesignMaterialAssignment>(&wire);
     let padded = wire.replace("0_985", "0_+00985");
-    let parsed: crate::records::references::DesignMaterialAssignment =
-        serde_json::from_str(&padded).expect("preserved numeric spelling");
-    assert_eq!(json_wire::to_string(&parsed).unwrap(), padded);
+    assert_wire_preserved::<crate::records::references::DesignMaterialAssignment>(&padded);
 }
 
 #[test]
@@ -139,26 +137,21 @@ fn recipe_design_id_preserves_source_and_authored_wire() {
             let mut wire = format!("{prefix},\"design_id\":{value}");
             write!(wire, ",\"design_id_offset\":{offset}").unwrap();
             wire.push_str(suffix);
-            let parsed: crate::records::recipes::ConstructionRecipe =
-                serde_json::from_str(&wire).expect("recipe id");
-            assert_eq!(json_wire::to_string(&parsed).expect("recipe wire"), wire);
+            assert_wire_preserved::<crate::records::recipes::ConstructionRecipe>(&wire);
         }
     }
     let wire = format!("{prefix}{suffix}");
-    let parsed: crate::records::recipes::ConstructionRecipe =
-        serde_json::from_str(&wire).expect("body-less recipe");
-    assert_eq!(json_wire::to_string(&parsed).expect("recipe wire"), wire);
+    assert_wire_preserved::<crate::records::recipes::ConstructionRecipe>(&wire);
     let wire = format!("{prefix},\"design_id_offset\":4{suffix}");
-    let error = serde_json::from_str::<crate::records::recipes::ConstructionRecipe>(&wire)
-        .expect_err("orphan design id offset")
-        .to_string();
-    assert!(error.contains("design_id_offset"));
+    assert_wire_refused::<crate::records::recipes::ConstructionRecipe>(
+        &wire,
+        &["design_id_offset"],
+    );
     let wire = format!("{prefix},\"design_id\":\"301\"{suffix}");
-    let error = serde_json::from_str::<crate::records::recipes::ConstructionRecipe>(&wire)
-        .expect_err("unlocated design id")
-        .to_string();
-    assert!(error.contains("design_id"));
-    assert!(error.contains("design_id_offset"));
+    assert_wire_refused::<crate::records::recipes::ConstructionRecipe>(
+        &wire,
+        &["design_id", "design_id_offset"],
+    );
 }
 
 #[test]
@@ -185,25 +178,22 @@ fn segment_base_guid_preserves_source_and_authored_wire() {
         }
     }
     let wire = format!("{prefix}{suffix}");
-    let parsed: crate::records::entity_header::SegmentType =
-        serde_json::from_str(&wire).expect("root type");
+    let parsed: crate::records::entity_header::SegmentType = assert_wire_preserved(&wire);
     assert_eq!(
         parsed.base_type_guid,
         crate::records::entity_header::BaseTypeGuid::Absent
     );
-    assert_eq!(json_wire::to_string(&parsed).expect("segment wire"), wire);
     let wire = format!("{prefix},\"base_type_guid_offset\":44{suffix}");
-    let error = serde_json::from_str::<crate::records::entity_header::SegmentType>(&wire)
-        .expect_err("orphan base GUID offset")
-        .to_string();
-    assert!(error.contains("base_type_guid_offset"));
+    assert_wire_refused::<crate::records::entity_header::SegmentType>(
+        &wire,
+        &["base_type_guid_offset"],
+    );
     let wire =
         format!("{prefix},\"base_type_guid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"{suffix}");
-    let error = serde_json::from_str::<crate::records::entity_header::SegmentType>(&wire)
-        .expect_err("unlocated base GUID")
-        .to_string();
-    assert!(error.contains("base_type_guid"), "{error}");
-    assert!(error.contains("base_type_guid_offset"), "{error}");
+    assert_wire_refused::<crate::records::entity_header::SegmentType>(
+        &wire,
+        &["base_type_guid", "base_type_guid_offset"],
+    );
 }
 
 #[test]
@@ -212,18 +202,11 @@ fn parameter_unit_preserves_source_and_authored_wire() {
     let suffix =
         r#","name":"d1","name_offset":80,"evaluated_value":1.0,"evaluated_value_offset":90}"#;
     let wire = format!("{prefix},\"unit\":\"mm\",\"unit_offset\":70{suffix}");
-    let parsed: crate::records::parameters::DesignParameter =
-        serde_json::from_str(&wire).expect("parameter unit");
-    assert_eq!(json_wire::to_string(&parsed).expect("parameter wire"), wire);
+    assert_wire_preserved::<crate::records::parameters::DesignParameter>(&wire);
     let wire = format!("{prefix}{suffix}");
-    let parsed: crate::records::parameters::DesignParameter =
-        serde_json::from_str(&wire).expect("dimensionless parameter");
-    assert_eq!(json_wire::to_string(&parsed).expect("parameter wire"), wire);
+    assert_wire_preserved::<crate::records::parameters::DesignParameter>(&wire);
     let wire = format!("{prefix},\"unit_offset\":70{suffix}");
-    let error = serde_json::from_str::<crate::records::parameters::DesignParameter>(&wire)
-        .expect_err("orphan unit offset")
-        .to_string();
-    assert!(error.contains("unit_offset"));
+    assert_wire_refused::<crate::records::parameters::DesignParameter>(&wire, &["unit_offset"]);
 }
 
 #[test]
@@ -232,25 +215,20 @@ fn timeline_items_preserve_wire_and_reject_unequal_offsets() {
         let wire = format!(
             r#"{{"id":"f3d:Design/BulkStream.dat:design-feature-timeline#200","byte_offset":200,"class_tag":"256","record_index":35,"source_ordinal":0,"frame_length":100,"context_record_index":17,"context_record_index_offset":220,"item_count_offset":240,"item_record_indices":[101,102],"item_record_index_offsets":{offsets}}}"#
         );
-        let timeline: crate::records::entity_header::DesignFeatureTimeline =
-            serde_json::from_str(&wire).expect("timeline items");
-        assert_eq!(
-            json_wire::to_string(&timeline).expect("timeline wire"),
-            wire
-        );
+        crate::test_support::assert_wire_preserved::<
+            crate::records::entity_header::DesignFeatureTimeline,
+        >(&wire);
         for invalid_offsets in ["[]", "[245]", "[245,256,267]"] {
             let invalid = wire.replace(
                 &format!("\"item_record_index_offsets\":{offsets}"),
                 &format!("\"item_record_index_offsets\":{invalid_offsets}"),
             );
-            let error =
-                serde_json::from_str::<crate::records::entity_header::DesignFeatureTimeline>(
-                    &invalid,
-                )
-                .expect_err("unequal timeline arrays")
-                .to_string();
-            assert!(error.contains("item_record_indices"));
-            assert!(error.contains("item_record_index_offsets"));
+            crate::test_support::assert_wire_refused::<
+                crate::records::entity_header::DesignFeatureTimeline,
+            >(
+                &invalid,
+                &["item_record_indices", "item_record_index_offsets"],
+            );
         }
     }
 }
@@ -258,29 +236,22 @@ fn timeline_items_preserve_wire_and_reject_unequal_offsets() {
 #[test]
 fn annotation_return_members_preserve_wire_and_reject_unequal_offsets() {
     let wire = r#"{"id":"annotation","governing_companion_record_index":2,"byte_offset":100,"class_tag":"256","record_index":3,"frame_length":120,"operands":[{"geometry_record_index":10,"geometry_reference_offset":125,"role":1,"role_offset":135},{"geometry_record_index":11,"geometry_reference_offset":140,"role":2,"role_offset":150}],"entity_genesis":0,"annotation_bytes":"","annotation_byte_offset":211,"governing_owner_record_index":4,"governing_owner_reference_offset":212,"return_members":[10,11],"return_member_offsets":[227,238],"paired_class_tag":"259","paired_byte_offset":220,"owner_reference":5,"owner_reference_offset":240}"#;
-    let frame: crate::records::dimensions::DesignDimensionAnnotationFrame =
-        serde_json::from_str(wire).expect("annotation return members");
-    assert_eq!(json_wire::to_string(&frame).expect("annotation wire"), wire);
+    crate::test_support::assert_wire_preserved::<
+        crate::records::dimensions::DesignDimensionAnnotationFrame,
+    >(wire);
     for offsets in ["[]", "[227]", "[227,238,249]"] {
         let invalid = wire.replace(
             "\"return_member_offsets\":[227,238]",
             &format!("\"return_member_offsets\":{offsets}"),
         );
-        let error = serde_json::from_str::<
+        crate::test_support::assert_wire_refused::<
             crate::records::dimensions::DesignDimensionAnnotationFrame,
-        >(&invalid)
-        .expect_err("unequal return arrays")
-        .to_string();
-        assert!(error.contains("return_members"));
-        assert!(error.contains("return_member_offsets"));
+        >(&invalid, &["return_members", "return_member_offsets"]);
     }
     let invalid = wire.replace("\"return_members\":[10,11]", "\"return_members\":[10,0]");
-    let error = serde_json::from_str::<crate::records::dimensions::DesignDimensionAnnotationFrame>(
-        &invalid,
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("return_members"));
+    crate::test_support::assert_wire_refused::<
+        crate::records::dimensions::DesignDimensionAnnotationFrame,
+    >(&invalid, &["return_members"]);
 }
 
 #[test]
@@ -294,11 +265,7 @@ fn dimension_locus_rows_preserve_return_order_and_derive_state_views() {
             r#"{{"id":"locus-group","companion_record_index":2,"byte_offset":100,"class_tag":"256","record_index":3,"frame_length":150,"loci":[{{"geometry_record_index":11,"geometry_reference_offset":125,"role":0,"role_offset":135}},{{"geometry_record_index":10,"geometry_reference_offset":140,"role":0,"role_offset":150}}],"owner_reference":5,"owner_reference_offset":156,"owner_role":0,"owner_role_offset":166,"state":{state},"state_offset":170,"constraint_kinds":{kinds},"unknown_constraint_bits":{unknown},"return_members":[10,11],"return_member_offsets":[179,190],"next_class_tag":"259","next_record_index":4,"next_byte_offset":201}}"#
         );
         let group: crate::records::dimensions::DesignDimensionLocusGroup =
-            serde_json::from_str(&wire).expect("locus group rows");
-        assert_eq!(
-            json_wire::to_string(&group).expect("locus group wire"),
-            wire
-        );
+            assert_wire_preserved(&wire);
         assert_eq!(group.loci[0].geometry_record_index, 11);
         assert_eq!(group.loci[0].returned.value, 10);
         let value: serde_json::Value = serde_json::from_str(&wire).expect("locus JSON");
@@ -339,18 +306,16 @@ fn segment_entity_runs_preserve_authored_and_located_wire() {
         let wire = format!(
             r#"{{"id":"f3d:native/MetaStream.dat:design-type#0","byte_offset":0,"type_guid":"11111111-2222-3333-4444-555555555555","type_guid_offset":4,"version":1,"version_offset":44,"module":"Fusion","entity_ids":{ids},"entity_id_offsets":{offsets}}}"#
         );
-        let entry: crate::records::entity_header::SegmentType =
-            serde_json::from_str(&wire).expect("type entity run");
-        assert_eq!(json_wire::to_string(&entry).expect("type wire"), wire);
+        assert_wire_preserved::<crate::records::entity_header::SegmentType>(&wire);
     }
     for (ids, offsets) in [("[]", "[80]"), ("[10,11]", "[80]"), ("[10]", "[80,88]")] {
         let wire = format!(
             r#"{{"id":"f3d:native/MetaStream.dat:design-type#0","byte_offset":0,"type_guid":"11111111-2222-3333-4444-555555555555","type_guid_offset":4,"version":1,"version_offset":44,"module":"Fusion","entity_ids":{ids},"entity_id_offsets":{offsets}}}"#
         );
-        let error = serde_json::from_str::<crate::records::entity_header::SegmentType>(&wire)
-            .expect_err("partial entity locations")
-            .to_string();
-        assert!(error.contains("entity_ids/entity_id_offsets"));
+        assert_wire_refused::<crate::records::entity_header::SegmentType>(
+            &wire,
+            &["entity_ids/entity_id_offsets"],
+        );
     }
 }
 
@@ -374,9 +339,7 @@ fn entity_header_runs_derive_counts_and_preserve_absent_reference_slots() {
         ("", "[]", "[]", r#","member_indices":[11]"#),
     ] {
         let wire = format!("{prefix}{fields},\"reference_indices\":{references},\"reference_offsets\":{offsets}{members}}}");
-        let header: crate::records::entity_header::DesignEntityHeader =
-            serde_json::from_str(&wire).expect("header runs");
-        assert_eq!(json_wire::to_string(&header).expect("header wire"), wire);
+        assert_wire_preserved::<crate::records::entity_header::DesignEntityHeader>(&wire);
     }
     for suffix in [
         r#","declared_reference_count":1,"reference_indices":[],"reference_offsets":[]}"#,
@@ -469,9 +432,7 @@ fn sketch_nurbs_poles_preserve_wire_and_reject_partial_weights() {
     let base = source_refused.replace("\"scalar_width\":4", "\"scalar_width\":8");
     for weights in ["[]", "[1.0,0.5]"] {
         let expected = base.replace("\"weights\":[]", &format!("\"weights\":{weights}"));
-        let curve: crate::records::sketch_geometry::SketchCurveGeometry =
-            serde_json::from_str(&expected).unwrap();
-        assert_eq!(json_wire::to_string(&curve).unwrap(), expected);
+        assert_wire_preserved::<crate::records::sketch_geometry::SketchCurveGeometry>(&expected);
     }
     for weights in ["[1.0]", "[1.0,0.5,1.0]"] {
         let wire = base.replace("\"weights\":[]", &format!("\"weights\":{weights}"));
@@ -516,21 +477,15 @@ fn native_sketch_nurbs_refuses_decreasing_knots_and_negative_weight() {
     });
     let mut decreasing = wire.clone();
     decreasing["knots"] = cadmpeg_core::json!([1.0, 0.0, 1.0, 1.0]);
-    assert!(
-        json_wire::from_value::<crate::records::sketch_geometry::SketchCurveGeometry>(decreasing)
-            .unwrap_err()
-            .to_string()
-            .contains("nondecreasing")
+    assert_value_refused::<crate::records::sketch_geometry::SketchCurveGeometry>(
+        decreasing,
+        "nondecreasing",
     );
     let mut negative_weight = wire;
     negative_weight["weights"] = cadmpeg_core::json!([-1.0, 1.0]);
-    assert!(
-        json_wire::from_value::<crate::records::sketch_geometry::SketchCurveGeometry>(
-            negative_weight
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("positive and finite")
+    assert_value_refused::<crate::records::sketch_geometry::SketchCurveGeometry>(
+        negative_weight,
+        "positive and finite",
     );
 }
 
@@ -547,19 +502,15 @@ fn native_sketch_nurbs_refuses_wrong_cardinality_and_negative_fit_tolerance() {
     });
     let mut wrong_count = wire.clone();
     wrong_count["degree"] = cadmpeg_core::json!(2);
-    assert!(
-        json_wire::from_value::<crate::records::sketch_geometry::SketchCurveGeometry>(wrong_count)
-            .unwrap_err()
-            .to_string()
-            .contains("knot count")
+    assert_value_refused::<crate::records::sketch_geometry::SketchCurveGeometry>(
+        wrong_count,
+        "knot count",
     );
     let mut negative_fit = wire;
     negative_fit["fit_tolerance"] = cadmpeg_core::json!(-0.125);
-    assert!(
-        json_wire::from_value::<crate::records::sketch_geometry::SketchCurveGeometry>(negative_fit)
-            .unwrap_err()
-            .to_string()
-            .contains("fit_tolerance")
+    assert_value_refused::<crate::records::sketch_geometry::SketchCurveGeometry>(
+        negative_fit,
+        "fit_tolerance",
     );
 }
 
@@ -580,9 +531,8 @@ fn parameter_source_preserves_wire_and_rejects_an_owned_user_parameter() {
         for discriminator in [0, 3, 4, 5, 6] {
             let wire = format!("{prefix},\"family_discriminator\":{discriminator},\"family_discriminator_offset\":22,\"source_ordinal\":0{owner},\"expression\":\"1\",\"expression_offset\":40,\"source_kind\":\"{source_kind}\",\"source_kind_offset\":60,\"kind\":\"{kind}\"{tail}");
             let parameter: crate::records::parameters::DesignParameter =
-                serde_json::from_str(&wire).unwrap();
+                assert_wire_preserved(&wire);
             assert_eq!(parameter.source_kind(), source_kind);
-            assert_eq!(json_wire::to_string(&parameter).unwrap(), wire);
             let value: serde_json::Value = serde_json::from_str(&wire).unwrap();
             if kind != "user" {
                 let mut wrong_kind = value.clone();
@@ -659,27 +609,20 @@ fn a_construction_recipe_record_index_and_its_offset_occur_together() {
     let prefix = r#"{"id":"recipe","byte_offset":80"#;
     let suffix = r#","kind":"body","recipe_index":0"#;
     let complete = format!(r#"{prefix},"record_index_offset":64{suffix},"record_index":7}}"#);
-    let recipe: crate::records::recipes::ConstructionRecipe =
-        serde_json::from_str(&complete).expect("complete record index");
-    assert_eq!(
-        json_wire::to_string(&recipe).expect("recipe wire"),
-        complete
-    );
+    assert_wire_preserved::<crate::records::recipes::ConstructionRecipe>(&complete);
 
     let absent = format!("{prefix}{suffix}}}");
-    let recipe: crate::records::recipes::ConstructionRecipe =
-        serde_json::from_str(&absent).expect("recipe stating no record index");
+    let recipe: crate::records::recipes::ConstructionRecipe = assert_wire_preserved(&absent);
     assert_eq!(recipe.record_index, None);
-    assert_eq!(json_wire::to_string(&recipe).expect("recipe wire"), absent);
 
     for orphan in [
         format!(r#"{prefix}{suffix},"record_index":7}}"#),
         format!(r#"{prefix},"record_index_offset":64{suffix}}}"#),
     ] {
-        let error = serde_json::from_str::<crate::records::recipes::ConstructionRecipe>(&orphan)
-            .expect_err("orphan record index")
-            .to_string();
-        assert!(error.contains("record_index"), "{error}");
+        assert_wire_refused::<crate::records::recipes::ConstructionRecipe>(
+            &orphan,
+            &["record_index"],
+        );
     }
 }
 
@@ -693,24 +636,22 @@ fn construction_recipe_design_preserves_wire_and_rejects_orphan_selector() {
         ",\"design_id\":\"301\",\"design_id_offset\":12,\"design_selector\":{\"value\":2,\"byte_offset\":15}",
     ] {
         let wire = format!("{prefix}\"{fields}{suffix}");
-        let recipe: crate::records::recipes::ConstructionRecipe = serde_json::from_str(&wire).unwrap();
-        assert_eq!(json_wire::to_string(&recipe).unwrap(), wire);
+        assert_wire_preserved::<crate::records::recipes::ConstructionRecipe>(&wire);
     }
     let wire = format!("{prefix}\",\"design_selector\":{{\"value\":2,\"byte_offset\":15}}{suffix}");
-    let error = serde_json::from_str::<crate::records::recipes::ConstructionRecipe>(&wire)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("design_id"));
-    assert!(error.contains("design_selector"));
+    assert_wire_refused::<crate::records::recipes::ConstructionRecipe>(
+        &wire,
+        &["design_id", "design_selector"],
+    );
     for fields in [
         ",\"design_id\":\"301\"",
         ",\"design_id\":\"301\",\"design_selector\":{\"value\":2,\"byte_offset\":0}",
     ] {
         let wire = format!("{prefix}\"{fields}{suffix}");
-        let error = serde_json::from_str::<crate::records::recipes::ConstructionRecipe>(&wire)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("design_id_offset"), "{error}");
+        assert_wire_refused::<crate::records::recipes::ConstructionRecipe>(
+            &wire,
+            &["design_id_offset"],
+        );
     }
 }
 
@@ -721,9 +662,8 @@ fn companion_payload_absence_is_distinct_from_an_empty_payload() {
     let empty = format!("{prefix},\"payload_byte_offset\":58,\"payload_byte_length\":0}}");
 
     let companion: crate::records::parameters::DesignParameterCompanion =
-        serde_json::from_str(&unbound).unwrap();
+        assert_wire_preserved(&unbound);
     assert!(companion.payload().is_none());
-    assert_eq!(json_wire::to_string(&companion).unwrap(), unbound);
 
     let companion: crate::records::parameters::DesignParameterCompanion =
         serde_json::from_str(&empty).unwrap();
@@ -770,11 +710,10 @@ fn companion_timestamp_preserves_wire_and_rejects_zero() {
         wire.replace("\"timestamp_micros\":1", "\"timestamp_micros\":0"),
         legacy.replace("\"opaque_value\":1", "\"opaque_value\":0"),
     ] {
-        let error =
-            serde_json::from_str::<crate::records::parameters::DesignParameterCompanion>(&invalid)
-                .unwrap_err()
-                .to_string();
-        assert!(error.contains("timestamp_micros"));
+        assert_wire_refused::<crate::records::parameters::DesignParameterCompanion>(
+            &invalid,
+            &["timestamp_micros"],
+        );
     }
 }
 
@@ -785,24 +724,20 @@ fn dimension_operands_preserve_null_and_required_index_wires() {
             r#"{{"geometry_record_index":{index},"geometry_reference_offset":25,"role":3,"role_offset":35}}"#
         );
         let operand: crate::records::dimensions::DesignDimensionAnnotationOperand =
-            serde_json::from_str(&wire).unwrap();
+            assert_wire_preserved(&wire);
         assert_eq!(
             operand.geometry_record_index,
             std::num::NonZeroU32::new(index)
         );
-        assert_eq!(json_wire::to_string(&operand).unwrap(), wire);
         if index == 0 {
-            let error = serde_json::from_str::<
-                crate::records::dimensions::DesignDimensionPresentationOperand,
-            >(&wire)
-            .unwrap_err()
-            .to_string();
-            assert!(error.contains("geometry_record_index"));
+            assert_wire_refused::<crate::records::dimensions::DesignDimensionPresentationOperand>(
+                &wire,
+                &["geometry_record_index"],
+            );
         } else {
             let operand: crate::records::dimensions::DesignDimensionPresentationOperand =
-                serde_json::from_str(&wire).unwrap();
+                assert_wire_preserved(&wire);
             assert_eq!(operand.geometry_record_index.get(), index);
-            assert_eq!(json_wire::to_string(&operand).unwrap(), wire);
         }
     }
 }
@@ -1432,17 +1367,14 @@ fn sketch_text_layout_preserves_flat_wire_pairs_and_independent_references() {
     let placement = r#","anchor":{"u":2.0,"v":3.0},"rotation":0.5"#;
     let alignment = r#","horizontal_alignment":3,"vertical_alignment":7"#;
     let txt = format!("{prefix}{color}{placement},\"raw_bytes\":\"\"}}");
-    let decoded: SketchText = serde_json::from_str(&txt).expect("txt placement");
-    assert_eq!(json_wire::to_string(&decoded).unwrap(), txt);
+    assert_wire_preserved::<SketchText>(&txt);
     for placement in ["", placement] {
         for alignment in ["", alignment] {
             for first_reference in ["", ",\"first_reference\":0", ",\"first_reference\":12"] {
                 for second_reference in ["", ",\"second_reference\":0", ",\"second_reference\":13"]
                 {
                     let wire = format!("{prefix},\"width_factor\":1.0{color}{placement}{alignment}{first_reference}{second_reference},\"raw_bytes\":\"\"}}");
-                    let decoded: SketchText =
-                        serde_json::from_str(&wire).expect("textex member pairs");
-                    assert_eq!(json_wire::to_string(&decoded).unwrap(), wire);
+                    assert_wire_preserved::<SketchText>(&wire);
                 }
             }
         }
@@ -1661,28 +1593,10 @@ fn null_locus_arena_preserves_base_wire_fields_and_order() {
     let entry = r#"{"id":"f3d:test:dimension-locus-pair#0","companion_record_index":1,"governing_companion_record_index":2,"byte_offset":10,"class_tag":"274","record_index":3,"frame_length":80,"null_reference_offset":35,"null_role":0,"null_role_offset":45,"geometry_record_index":41,"geometry_reference_offset":50,"geometry_role":1,"geometry_role_offset":60,"paired_class_tag":"273","paired_byte_offset":90}"#;
     let wire = format!(r#"{{"design_dimension_null_locus_pairs":[{entry}]}}"#);
     let native: crate::native::F3dNative = serde_json::from_str(&wire).unwrap();
-    let encoded = json_wire::to_string(&native).unwrap();
-    assert!(encoded.contains(&format!(r#""design_dimension_null_locus_pairs":[{entry}]"#)));
-    let decoded: crate::native::F3dNative = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(decoded, native);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut namespace,
-        )
-        .unwrap();
-    let arena: Vec<crate::records::dimension_null_locus_wire::Wire> = namespace
-        .arena_as("design_dimension_null_locus_pairs")
-        .unwrap();
-    assert_eq!(json_wire::to_string(&arena).unwrap(), format!("[{entry}]"));
-    assert_eq!(
-        crate::native::F3dNative::load_inner(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &namespace
-        )
-        .unwrap(),
-        native
+    assert_native_arena_preserves::<crate::records::dimension_null_locus_wire::Wire>(
+        &native,
+        "design_dimension_null_locus_pairs",
+        entry,
     );
 }
 

@@ -57,13 +57,10 @@ fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
             &mut ir,
             Surface {
                 id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(1.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        Vector3::new(0.0, 1.0, 0.0),
-                    )
-                    .expect("source plane"),
+                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                    [1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
                 )),
                 source_object: None,
             },

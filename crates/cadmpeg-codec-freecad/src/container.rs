@@ -189,6 +189,7 @@ pub(crate) fn scan<'a>(
     let mut unreadable = Vec::new();
     let mut unreadable_names = BTreeSet::new();
     let mut shapes = BTreeMap::new();
+    let keeps_ledger = crate::native::keeps_native(ctx);
     let mut accept = |file: &cadmpeg_container::EntryRecord,
                       expanded: Option<Vec<u8>>|
      -> Result<(), CodecError> {
@@ -241,10 +242,12 @@ pub(crate) fn scan<'a>(
         let stored = stored_bytes(root, file)?;
         // The ledger span of the stored payload names the entry; an empty
         // payload has no span and belongs to the document, or with no
-        // document, to the span of its name.
+        // document, to the span of its name. A decode that does not store
+        // the ledger has only the document.
         let span_of = |payload: bool| {
             ledger
                 .iter()
+                .filter(|_| keeps_ledger)
                 .find(|span| match &span.role {
                     crate::native::ArchiveSpanRole::CompressedPayload(entry) => {
                         payload && *entry == name

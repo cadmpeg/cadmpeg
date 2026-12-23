@@ -3,6 +3,7 @@ use cadmpeg_test_support::wire;
 mod association;
 mod local_frame;
 
+use crate::test_support::visible_surface;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -136,9 +137,7 @@ fn first_instance_cone_prototype_transfers_its_complete_model_space_frame() {
         1
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let surface = result
         .ir()
         .geometry
@@ -217,9 +216,7 @@ fn later_positional_spline_replay_transfers_as_a_nurbs_surface() {
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
     let data = build_prt("spline-replay", &[("ND:0:VisibGeom:0", payload)]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     for surface_id in [7, 8] {
         let surface = result
             .ir()
@@ -247,16 +244,8 @@ fn first_instance_type26_radius_override_replaces_prototype_radii() {
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
     let data = build_prt("prototype-override", &[("ND:0:VisibGeom:0", payload)]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("first instance surface");
+    let result = crate::test_support::decode_prt(&data);
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
     let Some(SolvedSurfaceGeometry::Torus(torus_surface)) = surface.geometry.solved() else {
         panic!("first instance geometry: {:?}", surface.geometry);
     };
@@ -653,13 +642,7 @@ ${}
             &DecodeOptions::default(),
         )
         .expect("legacy spline surface decode");
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#42")
-        .expect("legacy spline surface");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 42);
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) = surface.geometry.solved() else {
         panic!("legacy spline geometry: {:?}", surface.geometry);
     };

@@ -54,3 +54,24 @@ pub(crate) fn sweep_operand(
     }
     (contact, source, options)
 }
+
+/// Writes at `prefix` a component profile child prefix and, at prefix +81, the
+/// source record of the component `source` with the timestamp `timestamp`.
+pub(crate) fn put_component_reference(
+    payload: &mut [u8],
+    prefix: usize,
+    source: u32,
+    timestamp: u32,
+) {
+    payload[prefix..prefix + 10].copy_from_slice(&[0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
+    payload[prefix + 45..prefix + 61].fill(0xff);
+    let at = prefix + 81;
+    payload[at..at + 4].copy_from_slice(&source.to_le_bytes());
+    payload[at + 4..at + 8].copy_from_slice(&timestamp.to_le_bytes());
+    payload[at + 16..at + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    payload[at + 24..at + 28].fill(0xff);
+    for offset in [32, 36, 40] {
+        payload[at + offset..at + offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    }
+    payload[at + 48..at + 52].copy_from_slice(&[0xf8, 0x2a, 0, 0]);
+}

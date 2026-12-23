@@ -253,7 +253,7 @@ impl BaseFeaturePlan<'_> {
 
     /// Name each result body and each face it stores in the B-rep stream
     /// (f3d.md §3.1, "Names in the B-rep of a Base Feature"): the body group
-    /// `(3, "I", j, 0, 0)` and the face group `(digits(t), t, [-I])` of the
+    /// `(len(I), "I", j, 0, 0)` and the face group `(len(t), t, [-I])` of the
     /// scope's persistent identity `I`.
     /// Returns the losses of the face numbering of later bodies.
     pub(super) fn stamp(&self, native: &mut F3dNative) -> Result<Vec<LossNote>, CodecError> {

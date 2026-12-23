@@ -2,16 +2,8 @@ use crate::carchive::reader::Reader;
 use crate::carchive::rules::feature::bend_data::{line_tail, singlebenddata};
 use crate::carchive::rules::feature::next_object_within;
 use crate::carchive::rules::feature::M12345;
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
-
-/// The declaration of `moSingleBendData_c`.
-fn declaration() -> Vec<u8> {
-    let name = b"moSingleBendData_c";
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend(u16::try_from(name.len()).expect("name").to_le_bytes());
-    bytes.extend(name);
-    bytes
-}
 
 /// A bend element's radius and flag.
 fn element(radius: f64, flag: u32) -> Vec<u8> {
@@ -46,7 +38,7 @@ fn the_next_object_search_stops_at_a_bend_element_declaration() {
     let mut bytes = 0.5_f64.to_le_bytes().to_vec();
     bytes.extend([0, 0, 0, 0, 2, 0, 0, 0]);
     let at = bytes.len();
-    bytes.extend(declaration());
+    bytes.extend(declaration("moSingleBendData_c"));
     bytes.extend(element(-1.0, 1));
     bytes.resize(bytes.len() + 16, 0);
     let found = with_reader(&bytes, |r| next_object_within(r, 0, bytes.len()));
@@ -68,7 +60,7 @@ fn line(lead: &[u8], values: &[f64; 7]) -> (Vec<u8>, usize) {
     }
     bytes.extend([0; 5]);
     let end = bytes.len();
-    bytes.extend(declaration());
+    bytes.extend(declaration("moSingleBendData_c"));
     bytes.extend(element(-1.0, 1));
     (bytes, end)
 }

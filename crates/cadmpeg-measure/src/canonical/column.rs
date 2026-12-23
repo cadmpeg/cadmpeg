@@ -2,6 +2,7 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
+use cadmpeg_ir::eval::bspline_span_counting;
 use std::cell::{Cell, RefCell};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -449,8 +450,6 @@ impl<'a, 'ir> Column<'a, 'ir> {
     }
 }
 
-/// `value` in `[low, high]`, read at the nearer end when it lies outside by
-/// no more than the domain roundoff; `None` farther out.
 /// `value` reduced into `[low, high]` when the parameter is periodic.
 fn wrap_periodic(value: f64, periodic: bool, [low, high]: [f64; 2]) -> f64 {
     if periodic && !(low..=high).contains(&value) {
@@ -460,6 +459,8 @@ fn wrap_periodic(value: f64, periodic: bool, [low, high]: [f64; 2]) -> f64 {
     }
 }
 
+/// `value` in `[low, high]`, read at the nearer end when it lies outside by
+/// no more than the domain roundoff; `None` farther out.
 fn in_domain(value: f64, [low, high]: [f64; 2]) -> Option<f64> {
     let slack = DOMAIN_ROUNDOFF_RELATIVE * (high - low).abs().max(1.0);
     if (low..=high).contains(&value) {
@@ -2474,42 +2475,6 @@ const fn ir_axis_value_work(degree: usize) -> usize {
 
 const REPLAY_SETTLED: f64 = f64::from_bits((1023 - 20) << 52);
 
-/// Knot span index and binary-search step count matching
-/// `cadmpeg_ir::eval::basis::bspline_span_counting`.
-#[inline]
-fn bspline_span_counting(
-    knots: &[f64],
-    degree: usize,
-    count: usize,
-    t: f64,
-) -> Option<(usize, usize)> {
-    let required = count.checked_add(degree)?.checked_add(1)?;
-    if count <= degree || knots.len() < required {
-        return None;
-    }
-    if t >= knots[count] {
-        return Some((count - 1, 0));
-    }
-    if t <= knots[degree] || count - degree == 1 {
-        return Some((degree, 0));
-    }
-    let mut lo = degree;
-    let mut hi = count;
-    let mut steps = 0_usize;
-    while lo < hi {
-        steps += 1;
-        let mid = usize::midpoint(lo, hi);
-        if t < knots[mid] {
-            hi = mid;
-        } else if t >= knots[mid + 1] {
-            lo = mid + 1;
-        } else {
-            return Some((mid, steps));
-        }
-    }
-    Some((lo, steps))
-}
-
 #[inline]
 fn largest_basis_index(values: &[f64]) -> usize {
     (1..values.len()).fold(0, |best, i| {
@@ -3174,9 +3139,10 @@ pub(super) fn nurbs_surface_second_partials_fast(
     }
     let u_knots = surface.u_knots().as_slice();
     let v_knots = surface.v_knots().as_slice();
-    let (Some((u_span, u_steps)), Some((v_span, v_steps))) = (
-        bspline_span_counting(u_knots, u_degree, surface.u_count(), u),
-        bspline_span_counting(v_knots, v_degree, surface.v_count(), v),
+    let (mut u_steps, mut v_steps) = (0, 0);
+    let (Some(u_span), Some(v_span)) = (
+        bspline_span_counting(u_knots, u_degree, surface.u_count(), u, &mut u_steps),
+        bspline_span_counting(v_knots, v_degree, surface.v_count(), v, &mut v_steps),
     ) else {
         return Ok(None);
     };
@@ -3736,41 +3702,6 @@ const POWER_WEIGHT_RATIO_LIMIT: f64 = 64.0;
 /// guarantee `LaneProductSums` does not trigger a coordinate-lane replay.
 const PCURVE_REPLAY_AVOID_RATIO: f64 = 1.0e-9;
 
-/// Knot span index and binary search step count matching
-/// `cadmpeg_ir::eval::basis::bspline_span_counting`.
-pub(crate) fn find_nurbs_span_counting(
-    knots: &[f64],
-    degree: usize,
-    count: usize,
-    t: f64,
-) -> Option<(usize, usize)> {
-    let required = count.checked_add(degree)?.checked_add(1)?;
-    if count <= degree || knots.len() < required {
-        return None;
-    }
-    if t >= knots[count] {
-        return Some((count - 1, 0));
-    }
-    if t <= knots[degree] || count - degree == 1 {
-        return Some((degree, 0));
-    }
-    let mut lo = degree;
-    let mut hi = count;
-    let mut steps = 0_usize;
-    while lo < hi {
-        steps += 1;
-        let mid = usize::midpoint(lo, hi);
-        if t < knots[mid] {
-            hi = mid;
-        } else if t >= knots[mid + 1] {
-            lo = mid + 1;
-        } else {
-            return Some((mid, steps));
-        }
-    }
-    Some((lo, steps))
-}
-
 /// Exact binary-search step count that `bspline_span_counting` takes for any
 /// interior parameter strictly inside `span_idx` (`knots[degree] < t < knots[count]`).
 const fn span_interior_steps(degree: usize, count: usize, span_idx: usize) -> usize {
@@ -4163,7 +4094,7 @@ pub(crate) fn pcurve_fast_eval(
     }
     let need_rebuild = cache.as_ref().is_none_or(|p| !p.contains(t));
     if need_rebuild {
-        let Some((span_idx, _)) = find_nurbs_span_counting(knots, degree, count, t) else {
+        let Some(span_idx) = bspline_span_counting(knots, degree, count, t, &mut 0) else {
             return Ok(None);
         };
         if cache.as_ref().is_none_or(|p| p.span != span_idx) {
@@ -4922,7 +4853,9 @@ pub(crate) fn nurbs_curve_second_derivative_cached(
             let deg = power.degree;
             let rational = power.rational;
             drop(guard);
-            let Some((span_idx, steps)) = bspline_span_counting(knots, deg, count, t_eval) else {
+            let mut steps = 0;
+            let Some(span_idx) = bspline_span_counting(knots, deg, count, t_eval, &mut steps)
+            else {
                 return Ok(None);
             };
             if !knots

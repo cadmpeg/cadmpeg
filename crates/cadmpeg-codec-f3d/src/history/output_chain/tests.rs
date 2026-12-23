@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::OutputChain;
-use crate::history_records::{AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::test_support::history::delta_state;
 use std::collections::HashMap;
 
@@ -12,13 +12,15 @@ fn history_with_bodies(bodies: [&[i64]; 3]) -> AsmHistory {
         .zip(bodies)
         .map(|((state_id, node_index, next_ref), bodies)| {
             (
-                delta_state(
-                    format!("f3d:asm-delta-state#{state_id}"),
-                    "f3d:asm-history#1",
-                    state_id,
-                    node_index,
+                AsmDeltaState {
                     next_ref,
-                ),
+                    node_index,
+                    ..delta_state(
+                        format!("f3d:asm-delta-state#{state_id}"),
+                        "f3d:asm-history#1",
+                        state_id,
+                    )
+                },
                 Some(AsmHistoricalTopology {
                     bodies: bodies.to_vec(),
                     ..AsmHistoricalTopology::default()

@@ -541,7 +541,7 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
             match index
                 .sketch_entities
                 .get(entity.as_str())
-                .and_then(|entity| solved_curve(&entity.definition))
+                .and_then(|entity| entity.definition.solved_curve())
             {
                 Some(PlanarCurve::InfiniteLine { .. }) => StatedCurve::Endless,
                 Some(
@@ -554,7 +554,7 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
             match index
                 .spatial_sketch_entities
                 .get(entity.as_str())
-                .and_then(|entity| solved_curve(&entity.definition))
+                .and_then(|entity| entity.definition.solved_curve())
             {
                 Some(SpatialCurve::Bounded(bounded)) => match &bounded.carrier {
                     crate::geometry::InlineCurve::Circle(_) => StatedCurve::Conic,
@@ -567,15 +567,6 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
             }
         }
         _ => StatedCurve::Other,
-    }
-}
-
-/// A sketch entity's curve: a free entity's own, a defined one's solved
-/// cache.
-fn solved_curve<S: SketchSpace>(definition: &EntityDefinition<S>) -> Option<&S::Curve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
     }
 }
 

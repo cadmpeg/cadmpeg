@@ -13,6 +13,7 @@ mod scene_admission_tests;
 mod segment_admission_tests;
 mod version;
 
+use cadmpeg_core::collections::unique_values;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::cell::OnceCell;
@@ -211,11 +212,7 @@ struct DisplayJtIndexRows<'a>(&'a NonEmpty<DisplayJtIndexRow>);
 
 impl Serialize for DisplayJtIndexRows<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut rows = serializer.serialize_seq(Some(self.0.len()))?;
-        for row in self.0.iter() {
-            rows.serialize_element(row)?;
-        }
-        rows.end()
+        serializer.collect_seq(self.0.iter())
     }
 }
 
@@ -784,41 +781,33 @@ struct PolygonAttributeRow<'a>(&'a [(u32, Option<u32>)]);
 
 impl Serialize for PolygonVertices<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut rows = serializer.serialize_seq(Some(self.0.len()))?;
-        for polygon in self.0 {
-            rows.serialize_element(&PolygonVertexRow(&polygon.corners))?;
-        }
-        rows.end()
+        serializer.collect_seq(
+            self.0
+                .iter()
+                .map(|polygon| PolygonVertexRow(&polygon.corners)),
+        )
     }
 }
 
 impl Serialize for PolygonAttributes<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut rows = serializer.serialize_seq(Some(self.0.len()))?;
-        for polygon in self.0 {
-            rows.serialize_element(&PolygonAttributeRow(&polygon.corners))?;
-        }
-        rows.end()
+        serializer.collect_seq(
+            self.0
+                .iter()
+                .map(|polygon| PolygonAttributeRow(&polygon.corners)),
+        )
     }
 }
 
 impl Serialize for PolygonVertexRow<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut values = serializer.serialize_seq(Some(self.0.len()))?;
-        for (vertex, _) in self.0 {
-            values.serialize_element(vertex)?;
-        }
-        values.end()
+        serializer.collect_seq(self.0.iter().map(|(vertex, _)| vertex))
     }
 }
 
 impl Serialize for PolygonAttributeRow<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut values = serializer.serialize_seq(Some(self.0.len()))?;
-        for (_, attribute) in self.0 {
-            values.serialize_element(attribute)?;
-        }
-        values.end()
+        serializer.collect_seq(self.0.iter().map(|(_, attribute)| attribute))
     }
 }
 
@@ -847,21 +836,13 @@ struct PolygonFlags<'a>(&'a [Polygon]);
 
 impl Serialize for PolygonGroups<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut values = serializer.serialize_seq(Some(self.0.len()))?;
-        for polygon in self.0 {
-            values.serialize_element(&polygon.group)?;
-        }
-        values.end()
+        serializer.collect_seq(self.0.iter().map(|polygon| &polygon.group))
     }
 }
 
 impl Serialize for PolygonFlags<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut values = serializer.serialize_seq(Some(self.0.len()))?;
-        for polygon in self.0 {
-            values.serialize_element(&polygon.flags)?;
-        }
-        values.end()
+        serializer.collect_seq(self.0.iter().map(|polygon| &polygon.flags))
     }
 }
 
@@ -5226,13 +5207,7 @@ fn unique_by_key<T: Copy, K: Eq + Hash>(
     records: impl IntoIterator<Item = T>,
     key: impl Fn(T) -> K,
 ) -> HashMap<K, Option<T>> {
-    let mut map = HashMap::new();
-    for record in records {
-        map.entry(key(record))
-            .and_modify(|unique| *unique = None)
-            .or_insert(Some(record));
-    }
-    map
+    unique_values(records.into_iter().map(|record| (key(record), record)))
 }
 
 /// Upper bound on node visits while enumerating the instance paths of one

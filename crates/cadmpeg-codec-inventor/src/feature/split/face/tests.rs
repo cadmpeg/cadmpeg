@@ -392,7 +392,7 @@ fn sketch_face_fixture() -> (
         KERNEL_ENTITY_LINK_TYPE,
     };
     use crate::pmdc::PmDcContentHeader;
-    use crate::sketch::read::{frame_value, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+    use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes};
     use crate::sketch::{PmDcSketchEntity, PmDcSketchPayload};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::design::ids::{FeatureId, SketchId};
@@ -542,7 +542,11 @@ fn sketch_face_fixture() -> (
         id: sketch_id.clone(),
         owner: FeatureId::mint("test:design:feature#sketch").expect("owner"),
         name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+            axes.origin,
+            axes.normal,
+            axes.u_axis,
+        ),
         axes,
         profiles: Vec::new(),
         native_ref: None,

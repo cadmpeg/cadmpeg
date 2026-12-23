@@ -33,7 +33,7 @@ use crate::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
 use super::super::dimensions::Bound;
-use super::super::records::{members, DesignRecords, MemberKey};
+use super::super::records::{DesignRecords, MemberKey};
 use crate::validate::products::definitions::last_prototype;
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
@@ -1157,7 +1157,7 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
         if matches!(container, Container::Unordered { .. }) {
             continue;
         }
-        for member in members(container) {
+        for member in container.members() {
             if let MemberKey::Feature(feature) = MemberKey::of(member) {
                 order.entry(feature).or_insert(container.id().as_str());
             }
@@ -1287,7 +1287,8 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
             return (!chain.is_empty()).then_some(chain);
         };
         let container = index.containers.get(parent)?;
-        let at = members(container)
+        let at = container
+            .members()
             .into_iter()
             .position(|candidate| MemberKey::of(candidate) == member)?;
         chain.push((parent, at));

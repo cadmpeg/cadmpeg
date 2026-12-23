@@ -14,6 +14,7 @@ use super::{
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 
 mod sphere_cap;
@@ -58,14 +59,6 @@ fn sub(a: V3, b: V3) -> V3 {
 
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn finite<const N: usize>(point: [f64; N]) -> bool {

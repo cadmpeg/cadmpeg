@@ -2641,7 +2641,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 } else {
                     Sense::Forward
                 };
-                sensed_surface(out, kind::SPHERE, xmt, owner, sense, |f| {
+                sensed_record(out, kind::SPHERE, xmt, owner, sense, |f| {
                     f.vector(metres_vec(centre, sources.profile));
                     f.real(radius);
                     f.vector([axis.x, axis.y, axis.z]);
@@ -2752,7 +2752,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
             ) => {
                 let support = need(&sources.indices.surfaces, &support, "surface")?;
                 let distance = metres(distance, sources.profile);
-                sensed_surface(out, kind::OFFSET_SURF, xmt, owner, sense, |f| {
+                sensed_record(out, kind::OFFSET_SURF, xmt, owner, sense, |f| {
                     f.byte(UNCHECKED_OFFSET);
                     f.byte(0);
                     f.ptr(support)?;
@@ -2998,11 +2998,11 @@ fn analytic_record(
     owner: u32,
     values: impl FnOnce(&mut Fields<'_>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
-    sensed_surface(out, kind, xmt, owner, Sense::Forward, values)
+    sensed_record(out, kind, xmt, owner, Sense::Forward, values)
 }
 
-/// Write one surface record whose common header states `sense`.
-fn sensed_surface(
+/// Write one curve or surface record whose common header states `sense`.
+fn sensed_record(
     out: &mut Sink,
     kind: u16,
     xmt: u32,

@@ -1,5 +1,6 @@
 //! Evidence-preserving gauge quotient for standard mesh candidates.
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::members::NonEmptyMembers;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -201,23 +202,9 @@ fn mapped_normalized_endpoint_options(
     Some(normalized_endpoint_options(&mapped))
 }
 
-fn coordinate_find(parent: &mut [usize], node: usize) -> usize {
-    let mut root = node;
-    while parent[root] != root {
-        root = parent[root];
-    }
-    let mut current = node;
-    while parent[current] != root {
-        let next = parent[current];
-        parent[current] = root;
-        current = next;
-    }
-    root
-}
-
 fn coordinate_union(parent: &mut [usize], left: usize, right: usize) {
-    let left = coordinate_find(parent, left);
-    let right = coordinate_find(parent, right);
+    let left = disjoint_set::compressed_root(parent, left);
+    let right = disjoint_set::compressed_root(parent, right);
     if left != right {
         parent[right] = left;
     }
@@ -364,7 +351,7 @@ pub(super) fn build_mesh_coordinate_gauge(
         let mut components = BTreeMap::<usize, Vec<usize>>::new();
         for point in 0..point_count {
             if active.get(point).copied().unwrap_or(false) {
-                let root = coordinate_find(&mut parent, point);
+                let root = disjoint_set::compressed_root(&mut parent, point);
                 components.entry(root).or_default().push(point);
             }
         }

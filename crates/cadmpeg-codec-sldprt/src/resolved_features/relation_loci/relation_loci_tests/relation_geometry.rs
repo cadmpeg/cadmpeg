@@ -15,7 +15,7 @@ use super::super::unique_profile_point_line_pair;
 use super::super::unique_repaired_profile_line_angle_pair;
 use super::super::unique_repaired_profile_line_distance_pair;
 use super::super::unique_repaired_profile_point_line_pair;
-use super::{dimension_parameter, line_entity, point_entity};
+use super::dimension_parameter;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
@@ -27,6 +27,7 @@ use crate::resolved_features::typed_relations::binary_relation_matches_evaluated
 use crate::resolved_features::typed_relations::marker_relation_contradicts_geometry;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
 use crate::resolved_features::typed_relations::unique_axis_aligned_linked_loci;
+use crate::test_support::design::{line_entity, point_entity};
 use crate::test_support::sketch_records::marker_links;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};

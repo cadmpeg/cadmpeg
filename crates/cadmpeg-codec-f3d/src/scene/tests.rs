@@ -156,6 +156,36 @@ fn place(ir: &mut cadmpeg_ir::CadIr, parents: &[Option<usize>]) {
     ir.model.product_definitions = crate::tree::owned_by(&mut ir.model.occurrences, parents);
 }
 
+/// Stores `rows` in the native namespace, binds them to the occurrences of `ir`
+/// and returns the rows as bound.
+#[track_caller]
+fn bind_rows(
+    ctx: &DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    sources: &Sources,
+    rows: &[DisplayPose],
+    losses: &mut Vec<LossNote>,
+) -> Vec<DisplayPose> {
+    ir.native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(ctx, "display_poses", rows)
+        .unwrap();
+    bind(
+        ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ir,
+        sources,
+        &BTreeMap::new(),
+        losses,
+    )
+    .unwrap();
+    ir.native
+        .namespace_any("f3d")
+        .unwrap()
+        .arena_as_for_decode(ctx, "display_poses")
+        .unwrap()
+}
+
 #[test]
 fn scene_binding_is_exact_and_preserves_all_three_states() {
     let arena = DecodeArena::new();
@@ -191,26 +221,8 @@ fn scene_binding_is_exact_and_preserves_all_three_states() {
         found[0].id = format!("f3d:test:pose#{ordinal}");
         rows.extend(found);
     }
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "display_poses", &rows)
-        .unwrap();
     let unchanged = ir.model.occurrences.clone();
-    bind(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-        &sources,
-        &BTreeMap::new(),
-        &mut losses,
-    )
-    .unwrap();
-    let rows: Vec<DisplayPose> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "display_poses")
-        .unwrap();
+    let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
     assert_eq!(rows[0].binding, SceneBinding::Ambiguous {});
     assert_eq!(
         rows[1].binding,
@@ -356,26 +368,8 @@ fn scene_inserted_synthetic_root_leaves_placement_path_to_holder_and_child_uses_
     let mut world = encoded(&[3, 4533]);
     world.extend(encoded(&[3, 4533, 5, 991]));
     let (rows, _) = decode(&world);
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "display_poses", &rows)
-        .unwrap();
     let mut losses = Vec::new();
-    bind(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-        &sources,
-        &BTreeMap::new(),
-        &mut losses,
-    )
-    .unwrap();
-    let rows: Vec<DisplayPose> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "display_poses")
-        .unwrap();
+    let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
     assert_eq!(
         rows[0].binding,
         SceneBinding::Bound {
@@ -504,26 +498,8 @@ fn scene_fully_tagged_paths_bind_through_complete_occurrence_chains() {
     assert!(losses.is_empty());
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|row| row.tagged_from == Some(0)));
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "display_poses", &rows)
-        .unwrap();
     let unchanged = ir.model.occurrences.clone();
-    bind(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-        &sources,
-        &BTreeMap::new(),
-        &mut losses,
-    )
-    .unwrap();
-    let rows: Vec<DisplayPose> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "display_poses")
-        .unwrap();
+    let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
     for (row, occurrence) in rows.iter().zip(&unchanged) {
         assert_eq!(
             row.binding,
@@ -570,25 +546,7 @@ fn scene_shared_definition_paths_keep_each_insertion_and_original_occurrence() {
         world.extend(second);
         let (rows, mut losses) = decode(&world);
         assert_eq!(rows.len(), 2);
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-            .set_arena(&ctx, "display_poses", &rows)
-            .unwrap();
-        bind(
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &mut ir,
-            &sources,
-            &BTreeMap::new(),
-            &mut losses,
-        )
-        .unwrap();
-        let rows: Vec<DisplayPose> = ir
-            .native
-            .namespace_any("f3d")
-            .unwrap()
-            .arena_as_for_decode(&ctx, "display_poses")
-            .unwrap();
+        let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
         assert!(losses.is_empty());
         for row in &rows {
             assert_eq!(
@@ -635,26 +593,8 @@ fn scene_carrierless_children_leave_their_insertion_path_to_the_insertion() {
     ));
     let (rows, mut losses) = decode(&world);
     assert_eq!(rows.len(), 3);
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "display_poses", &rows)
-        .unwrap();
     let unchanged = ir.model.occurrences.clone();
-    bind(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-        &sources,
-        &BTreeMap::new(),
-        &mut losses,
-    )
-    .unwrap();
-    let rows: Vec<DisplayPose> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "display_poses")
-        .unwrap();
+    let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
     assert!(losses.is_empty());
     let bound = |index: usize| SceneBinding::Bound {
         occurrence: unchanged[index].id.clone(),
@@ -706,25 +646,7 @@ fn scene_expansion_refusal_binds_on_the_unexpanded_tree() {
             occurrence: occurrences[4].id.clone(),
         };
     }
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "display_poses", &rows)
-        .unwrap();
-    bind(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-        &sources,
-        &BTreeMap::new(),
-        &mut losses,
-    )
-    .unwrap();
-    let rows: Vec<DisplayPose> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "display_poses")
-        .unwrap();
+    let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
     for (row, occurrence) in rows[..3].iter().zip(&occurrences[..3]) {
         assert_eq!(
             row.binding,
@@ -787,25 +709,7 @@ fn scene_expansion_refusal_binds_children_listed_per_placement() {
     let mut world = encoded(&[3, 17, 23, 29]);
     world.extend(encoded(&[3, 19, 23, 31]));
     let (rows, mut losses) = decode(&world);
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "display_poses", &rows)
-        .unwrap();
-    bind(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-        &sources,
-        &BTreeMap::new(),
-        &mut losses,
-    )
-    .unwrap();
-    let rows: Vec<DisplayPose> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "display_poses")
-        .unwrap();
+    let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
     for (row, occurrence) in rows.iter().zip(&occurrences[2..]) {
         assert_eq!(
             row.binding,
@@ -894,26 +798,8 @@ fn scene_expansion_keeps_each_placements_child_and_binds_every_row() {
             ]
         })
         .collect::<BTreeMap<_, _>>();
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "display_poses", &rows)
-        .unwrap();
     let mut losses = Vec::new();
-    bind(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-        &sources,
-        &BTreeMap::new(),
-        &mut losses,
-    )
-    .unwrap();
-    let rows: Vec<DisplayPose> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "display_poses")
-        .unwrap();
+    let rows = bind_rows(&ctx, &mut ir, &sources, &rows, &mut losses);
     assert_eq!(rows.len(), 2 * PLACEMENTS);
     for row in &rows {
         assert_eq!(

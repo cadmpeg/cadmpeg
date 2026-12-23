@@ -5,6 +5,7 @@
 //! decode produces. Both write one `SolidCraft` document. Live volumes are
 //! checked by `scripts/verify-solidcraft-cli.py`.
 
+use cadmpeg_test_support::solidcraft::feature;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -714,15 +715,6 @@ fn encode(ir: &CadIr) -> (Value, Vec<LossNote>) {
         .unwrap();
     let document = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
     (document, report.losses)
-}
-
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == name)
-        .unwrap_or_else(|| panic!("missing {name}"))
 }
 
 fn method_of(ir: &CadIr) -> Option<PatternMethod> {

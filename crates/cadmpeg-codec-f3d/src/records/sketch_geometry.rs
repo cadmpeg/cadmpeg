@@ -3305,25 +3305,16 @@ mod tests {
 
     #[test]
     fn sketch_point_native_retained_limit_refuses_before_clone() {
-        #[derive(serde::Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a SketchPoint,
-        }
         let point: SketchPoint = json::from_value(native_point_wire(&json!({
             "kind": "version11", "padded_paired_reference": false,
             "companion_prefix_present_zero": false
         })))
         .unwrap();
-        let record = NestedRecord {
-            id: "f3d:native:sketch-point#0",
-            value: &point,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:sketch-point#0",
+            &point,
             "sketch_points",
-            || super::SKETCH_POINT_CLONE_COUNT.with(|count| count.set(0)),
-            || super::SKETCH_POINT_CLONE_COUNT.with(std::cell::Cell::get),
+            &super::SKETCH_POINT_CLONE_COUNT,
         );
     }
 
@@ -3338,21 +3329,12 @@ mod tests {
 
     #[test]
     fn sketch_text_native_retained_limit_refuses_before_clone() {
-        #[derive(serde::Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a SketchText,
-        }
         let text: SketchText = json::from_value(native_text_wire(true)).unwrap();
-        let record = NestedRecord {
-            id: "f3d:native:sketch-text#0",
-            value: &text,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:sketch-text#0",
+            &text,
             "sketch_texts",
-            || super::SKETCH_TEXT_CLONE_COUNT.with(|count| count.set(0)),
-            || super::SKETCH_TEXT_CLONE_COUNT.with(std::cell::Cell::get),
+            &super::SKETCH_TEXT_CLONE_COUNT,
         );
     }
 
@@ -3406,22 +3388,13 @@ mod tests {
 
     #[test]
     fn sketch_curve_geometry_native_retained_limit_refuses_before_clone() {
-        #[derive(serde::Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a SketchCurveGeometry,
-        }
         let geometry: SketchCurveGeometry =
             json::from_value(native_nurbs_wire(&[1.0, 2.0])).unwrap();
-        let record = NestedRecord {
-            id: "f3d:native:sketch-curve#0",
-            value: &geometry,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:sketch-curve#0",
+            &geometry,
             "sketch_curves",
-            || super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT.with(|count| count.set(0)),
-            || super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT.with(std::cell::Cell::get),
+            &super::SKETCH_CURVE_GEOMETRY_CLONE_COUNT,
         );
     }
 
@@ -3515,21 +3488,12 @@ mod tests {
 
     #[test]
     fn sketch_surface_native_retained_limit_refuses_before_clone() {
-        #[derive(serde::Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a SketchSurface,
-        }
         let surface: SketchSurface = json::from_value(native_surface_wire()).unwrap();
-        let record = NestedRecord {
-            id: "f3d:native:sketch-surface#0",
-            value: &surface,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:sketch-surface#0",
+            &surface,
             "sketch_surfaces",
-            || super::SKETCH_SURFACE_CLONE_COUNT.with(|count| count.set(0)),
-            || super::SKETCH_SURFACE_CLONE_COUNT.with(std::cell::Cell::get),
+            &super::SKETCH_SURFACE_CLONE_COUNT,
         );
     }
 

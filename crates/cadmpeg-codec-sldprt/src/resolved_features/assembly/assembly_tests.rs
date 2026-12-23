@@ -1,6 +1,5 @@
 //! Tests for the `assembly` module.
 
-use super::super::CLASS_MARKER;
 use super::{
     chamfer_identity_tail_losses, configuration_name, edge_mark_spans, empty_unfinished_marks,
     fillet_zero_block_losses, keep_settled_marks, legacy_feature_input_section,
@@ -32,12 +31,6 @@ fn legacy_feature_input_section_is_an_exact_numeric_config_stream() {
 
 #[test]
 fn legacy_sketch_object_stream_requires_a_sketch_and_entity_declaration() {
-    let declaration = |name: &str| {
-        let mut bytes = CLASS_MARKER.to_vec();
-        bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-        bytes.extend_from_slice(name.as_bytes());
-        bytes
-    };
     let mut payload = declaration("sgSketch");
     assert!(!super::legacy_sketch_object_stream(&payload).unwrap());
 

@@ -112,6 +112,7 @@ pub(crate) fn indexed_record_offsets_for_test(
 }
 
 /// The parameter scope `record_index` of class `class_tag` at `byte_offset`.
+#[track_caller]
 pub(crate) fn parse_scope_record(
     bytes: &[u8],
     record_index: u32,

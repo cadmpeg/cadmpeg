@@ -130,7 +130,7 @@ impl PropertyValue<'_> {
             Self::Bool { value, .. } => value.to_string(),
             Self::Filetime { value, .. } => value.to_string(),
             Self::String { value, .. } => value.clone(),
-            Self::Guid { value, .. } => hex(value),
+            Self::Guid { value, .. } => cadmpeg_core::text::lower_hex(value),
             Self::Empty { .. }
             | Self::Float { .. }
             | Self::Binary { .. }
@@ -910,14 +910,6 @@ fn require_and_remove_null(mut value: String, field: &str) -> Result<String, Cod
     }
     value.truncate(value.len() - 1);
     Ok(value)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        crate::decode::push_hex(&mut output, *byte);
-    }
-    output
 }
 
 struct Cursor<'a> {

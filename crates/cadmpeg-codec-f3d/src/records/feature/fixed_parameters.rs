@@ -73,7 +73,6 @@ mod tests {
         FIXED_FILLET_GROUP_CLONE_COUNT,
     };
     use cadmpeg_core::serde_erase::json;
-    use serde::Serialize;
 
     #[test]
     fn fixed_extrude_distance_construction_json_refuses_nonpositive_value() {
@@ -136,21 +135,12 @@ mod tests {
 
     #[test]
     fn fixed_fillet_group_native_retained_limit_refuses_before_clone() {
-        #[derive(Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a DesignFixedFilletGroup,
-        }
         let group = group(true, true);
-        let record = NestedRecord {
-            id: "f3d:native:fixed-fillet-group#0",
-            value: &group,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:fixed-fillet-group#0",
+            &group,
             "design_parameter_scopes",
-            || FIXED_FILLET_GROUP_CLONE_COUNT.with(|count| count.set(0)),
-            || FIXED_FILLET_GROUP_CLONE_COUNT.with(std::cell::Cell::get),
+            &FIXED_FILLET_GROUP_CLONE_COUNT,
         );
     }
 }

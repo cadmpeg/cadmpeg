@@ -2,7 +2,8 @@
 //! Host attribute binding tests: `SolidWorks` family selection, feature identity, and payload bindings.
 
 use super::{Records, FACE_ID, LAST_BODY_MODIFIER};
-use crate::test_support::parasolid::{
+use cadmpeg_parasolid::test_support::emitted_records::append_definition;
+use cadmpeg_parasolid::test_support::parasolid::{
     attribute_definition, attribute_name, int_attribute, int_value,
 };
 
@@ -28,36 +29,6 @@ fn scan_face_payloads(buf: &[u8]) -> Vec<(u32, Vec<u32>)> {
 
 fn scan_face_keys(buf: &[u8]) -> Vec<(u32, Vec<u32>)> {
     super::face_keys(&Records::scan(buf))
-}
-
-fn append_definition(out: &mut Vec<u8>, family: &str, name_node: u16, definition: u16) {
-    out.extend([0x00, 0x4f]);
-    out.extend(
-        u32::try_from(family.len())
-            .expect("family length fits u32")
-            .to_be_bytes(),
-    );
-    out.extend(name_node.to_be_bytes());
-    out.extend(family.as_bytes());
-    out.extend([0x00, 0x50]);
-    let fields: &[u8] = if family == FACE_ID {
-        &[9, 9, 1, 1]
-    } else {
-        &[9, 1]
-    };
-    out.extend(
-        u32::try_from(fields.len())
-            .expect("field count")
-            .to_be_bytes(),
-    );
-    out.extend(definition.to_be_bytes());
-    out.extend(1_u16.to_be_bytes());
-    out.extend(name_node.to_be_bytes());
-    out.extend(9000_u32.to_be_bytes());
-    out.extend([0; 8]);
-    out.extend(1_u16.to_be_bytes());
-    out.extend([0; 14]);
-    out.extend(fields);
 }
 
 /// Serialize one attribute family, one payload list, and one instance.
@@ -515,10 +486,8 @@ fn face_key_family_is_named_by_identifier_not_by_the_next_definition() {
 
 #[test]
 fn attribute_nodes_give_face_identities_and_definition_names() {
-    use crate::test_support::parasolid::sequence::{
-        sequence_of,
-        F::{Bytes, Ints, Pointers, B, I, L, P},
-    };
+    use cadmpeg_parasolid::test_support::sequence::sequence_of;
+    use cadmpeg_parasolid::test_support::sequence::F::{Bytes, Ints, Pointers, B, I, L, P};
     use cadmpeg_parasolid::xt::emitted::topology::nodes::sequence;
     let definition = |identifier, fields: &[u8]| {
         let mut out = vec![P(1), P(identifier), I(7)];

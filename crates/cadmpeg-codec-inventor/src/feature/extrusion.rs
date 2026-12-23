@@ -54,11 +54,6 @@ pub(super) fn project(
                 "Extrusion target retains its parametric surface record as a native face selection; the stored parameters do not identify the body face.",
             ));
         }
-        for _ in 0..selected_face_targets(operation, FaceSelection::Item) {
-            losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
-                "Extrusion target retains its face item as a native face selection; the stored selector does not identify the body face.",
-            ));
-        }
         if super::enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)
             == Some(EXTENT_FROM_PLANE_DISTANCE)
         {
@@ -98,7 +93,7 @@ pub(super) fn project_surface(
 }
 
 /// The terminations of an extrusion record.
-fn terminations(operation: &Operation) -> Vec<&Termination> {
+pub(super) fn terminations(operation: &Operation) -> Vec<&Termination> {
     let Operation::Extrude { extent, .. } = operation else {
         return Vec::new();
     };

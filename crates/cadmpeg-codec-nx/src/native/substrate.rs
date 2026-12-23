@@ -20,7 +20,7 @@ pub(crate) fn topology_streams<'a>(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_deltas::bspline_partition_stream;
+    use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
     use cadmpeg_parasolid::xt::graph::ParsedStreams;
     use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 

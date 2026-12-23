@@ -23,7 +23,7 @@ use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::ops::datum::DatumElement;
 use crate::design::ops::sketch::{
-    BoundedCurve, EntityDefinition, Planar, PlanarCurve, SketchEntity, Spatial, SpatialCurve,
+    BoundedCurve, Planar, PlanarCurve, SketchEntity, Spatial, SpatialCurve,
 };
 use crate::design::refs::EntityRef;
 use crate::design::selection::{DatumPart, PickTarget, Picked, Picks, PrincipalEntity};
@@ -136,13 +136,19 @@ impl<'a> Facts<'a> {
         let planar = sketch_entities
             .iter()
             .filter(|entity| {
-                stated_curve(&entity.definition).is_some_and(planar_straight_or_circular)
+                entity
+                    .definition
+                    .solved_curve()
+                    .is_some_and(planar_straight_or_circular)
             })
             .map(|entity| entity.id.as_str().to_owned());
         let spatial = spatial_sketch_entities
             .iter()
             .filter(|entity| {
-                stated_curve(&entity.definition).is_some_and(spatial_straight_or_circular)
+                entity
+                    .definition
+                    .solved_curve()
+                    .is_some_and(spatial_straight_or_circular)
             })
             .map(|entity| entity.id.as_str().to_owned());
         Self {
@@ -245,17 +251,6 @@ const fn solved_straight_or_circular(curve: &SolvedCurveGeometry) -> bool {
 
 const fn inline_straight_or_circular(curve: &InlineCurve) -> bool {
     matches!(curve, InlineCurve::Line(_) | InlineCurve::Circle(_))
-}
-
-/// The curve an entity's definition states: a free curve, or a defining
-/// form's solved curve.
-fn stated_curve<S: crate::design::ops::sketch::SketchSpace>(
-    definition: &EntityDefinition<S>,
-) -> Option<&S::Curve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
 }
 
 const fn planar_straight_or_circular(curve: &PlanarCurve) -> bool {

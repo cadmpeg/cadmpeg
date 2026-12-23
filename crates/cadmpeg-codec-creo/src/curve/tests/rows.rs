@@ -30,6 +30,7 @@ use crate::curve::Fc02ShortPcurveEndpoints;
 use crate::curve::Fc05Circle;
 use crate::curve::Fc05CylinderCapPair;
 use crate::curve::TopologySuffixCandidate;
+use crate::test_support::surface_row;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
@@ -1095,15 +1096,12 @@ fn fc05_cap_topology(curve_id: u32, plane_id: u32, offset: usize) -> CurveTopolo
 }
 
 fn fc05_cap_surface(id: u32, kind: crate::surface::SurfaceKind) -> crate::surface::SurfaceRow {
-    crate::surface::SurfaceRow {
+    surface_row(
         id,
         kind,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture id fits usize"),
-    }
+        4,
+        usize::try_from(id).expect("fixture id fits usize"),
+    )
 }
 
 #[test]

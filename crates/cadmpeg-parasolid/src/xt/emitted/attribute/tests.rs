@@ -2,39 +2,10 @@
 //! Emitted attribute dictionary record tests.
 
 use super::integer_lists;
+use crate::test_support::emitted_records::append_definition;
 
 /// The face identity family named by the test data.
 const FACE_ID: &str = "FACE_ID_2001";
-
-fn append_definition(out: &mut Vec<u8>, family: &str, name_node: u16, definition: u16) {
-    out.extend([0x00, 0x4f]);
-    out.extend(
-        u32::try_from(family.len())
-            .expect("family length fits u32")
-            .to_be_bytes(),
-    );
-    out.extend(name_node.to_be_bytes());
-    out.extend(family.as_bytes());
-    out.extend([0x00, 0x50]);
-    let fields: &[u8] = if family == FACE_ID {
-        &[9, 9, 1, 1]
-    } else {
-        &[9, 1]
-    };
-    out.extend(
-        u32::try_from(fields.len())
-            .expect("field count")
-            .to_be_bytes(),
-    );
-    out.extend(definition.to_be_bytes());
-    out.extend(1_u16.to_be_bytes());
-    out.extend(name_node.to_be_bytes());
-    out.extend(9000_u32.to_be_bytes());
-    out.extend([0; 8]);
-    out.extend(1_u16.to_be_bytes());
-    out.extend([0; 14]);
-    out.extend(fields);
-}
 
 fn stream_with_list_node(payload: &[u32], face_attr: u16, list_node: u16) -> Vec<u8> {
     let mut out = Vec::new();

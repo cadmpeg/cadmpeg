@@ -5,18 +5,17 @@ mod boundary;
 mod speed;
 
 use crate::FastMap;
-use std::cmp::Ordering;
-use std::collections::BinaryHeap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::{
-    curve_tangent_solved, finite_or_refusal, nurbs_curve_parameter_domain,
-    nurbs_curve_parameter_near_point,
+    bounded_nearest_intervals, curve_tangent_solved, finite_or_refusal,
+    interval_distance_to_parameter, nearest_boundary_witness, nurbs_curve_parameter_domain,
+    nurbs_curve_parameter_near_point, nurbs_curve_speed_bound_about, BoundaryWitness,
+    MAX_NURBS_SEARCH_INTERVALS,
 };
-use cadmpeg_ir::geometry::nurbs::bounds::speed_bound_by;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -28,8 +27,6 @@ use crate::canonical::column::{curve_knot_span, CurveSpanPower};
 use boundary::BoundaryIndex;
 use speed::FiniteSpeed;
 
-// resource-cap: MAX_CURVE_PARAMETER_INTERVALS = 4
-const MAX_CURVE_PARAMETER_INTERVALS: usize = 512;
 // resource-cap: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS = 4
 const MAX_CURVE_PARAMETER_NEWTON_ITERATIONS: usize = 12;
 
@@ -262,7 +259,8 @@ impl<'curve> CurveInverter<'curve> {
         {
             None
         } else {
-            let Some(bound) = speed_bound_at(curve, point) else {
+            let Some(bound) = nurbs_curve_speed_bound_about(curve, point).map(FiniteReal::get)
+            else {
                 return Ok(Search::Witness(None));
             };
             Some(bound)
@@ -311,14 +309,16 @@ impl<'curve> CurveInverter<'curve> {
             Search::Stateless => return Ok(Search::Stateless),
             Search::Witness(None) => {}
         }
-        let Some(speed_bound) = speed_bound.or_else(|| speed_bound_at(curve, point)) else {
+        let Some(speed_bound) = speed_bound
+            .or_else(|| nurbs_curve_speed_bound_about(curve, point).map(FiniteReal::get))
+        else {
             return Ok(Search::Witness(None));
         };
         let mut intervals = bounded_nearest_intervals(&boundaries, seed);
         let mut examined = 0usize;
         while let Some([start, end]) = intervals.pop() {
             examined += 1;
-            if examined > MAX_CURVE_PARAMETER_INTERVALS {
+            if examined > MAX_NURBS_SEARCH_INTERVALS {
                 return Ok(Search::Witness(None));
             }
             let Some(middle) = FiniteReal::new(start.get().midpoint(end.get())) else {
@@ -513,23 +513,6 @@ impl<'curve> CurveInverter<'curve> {
     }
 }
 
-fn speed_bound_at(curve: &NurbsCurve, point: Point3) -> Option<f64> {
-    speed_bound_by(
-        curve.degree(),
-        curve.knots(),
-        curve.pole_count(),
-        |index| {
-            curve
-                .pole_rows()
-                .point_at(index)
-                .map(|point| point.get().into())
-        },
-        |index| curve.pole_rows().weight_at(index).unwrap_or(1.0),
-        point.into(),
-    )
-    .map(FiniteReal::get)
-}
-
 fn project(interval: ParameterInterval, value: FiniteReal) -> FiniteReal {
     let [lower, upper] = interval.finite_endpoints();
     if value < lower {
@@ -539,111 +522,6 @@ fn project(interval: ParameterInterval, value: FiniteReal) -> FiniteReal {
     } else {
         value
     }
-}
-
-fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
-    let [lower, upper] = interval.map(FiniteReal::get);
-    let parameter = parameter.get();
-    if parameter < lower {
-        lower - parameter
-    } else if parameter > upper {
-        parameter - upper
-    } else {
-        0.0
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct SearchInterval {
-    bounds: [FiniteReal; 2],
-    distance: f64,
-}
-
-impl PartialEq for SearchInterval {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-
-impl Eq for SearchInterval {}
-
-impl PartialOrd for SearchInterval {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for SearchInterval {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.distance
-            .total_cmp(&other.distance)
-            .then_with(|| self.bounds[0].get().total_cmp(&other.bounds[0].get()))
-            .then_with(|| self.bounds[1].get().total_cmp(&other.bounds[1].get()))
-    }
-}
-
-fn bounded_nearest_intervals(boundaries: &[FiniteReal], seed: FiniteReal) -> Vec<[FiniteReal; 2]> {
-    let mut nearest = BinaryHeap::new();
-    for pair in boundaries.windows(2) {
-        if pair[0] >= pair[1] {
-            continue;
-        }
-        let candidate = SearchInterval {
-            bounds: [pair[0], pair[1]],
-            distance: interval_distance_to_parameter([pair[0], pair[1]], seed),
-        };
-        if nearest.len() < MAX_CURVE_PARAMETER_INTERVALS {
-            nearest.push(candidate);
-        } else if let Some(mut farthest) = nearest.peek_mut() {
-            if candidate < *farthest {
-                *farthest = candidate;
-            }
-        }
-    }
-    let mut result = Vec::new();
-    while let Some(interval) = nearest.pop() {
-        result.push(interval.bounds);
-    }
-    result
-}
-#[derive(Debug, PartialEq)]
-enum BoundaryWitness {
-    Invalid,
-    NoMatch,
-    Found(FiniteReal),
-}
-
-fn nearest_boundary_witness<F>(
-    boundaries: &[FiniteReal],
-    seed: FiniteReal,
-    tolerance: f64,
-    mut distance: F,
-) -> Result<BoundaryWitness, ResourceLimit>
-where
-    F: FnMut(FiniteReal) -> Result<Option<f64>, ResourceLimit>,
-{
-    let mut previous_boundary = None;
-    let mut nearest = None;
-    let mut nearest_seed_distance = f64::INFINITY;
-    for parameter in boundaries {
-        let parameter = *parameter;
-        if previous_boundary == Some(parameter) {
-            continue;
-        }
-        previous_boundary = Some(parameter);
-        let seed_distance = (parameter.get() - seed.get()).abs();
-        if seed_distance >= nearest_seed_distance {
-            continue;
-        }
-        let Some(candidate_distance) = distance(parameter)? else {
-            return Ok(BoundaryWitness::Invalid);
-        };
-        if candidate_distance <= tolerance {
-            nearest = Some(parameter);
-            nearest_seed_distance = seed_distance;
-        }
-    }
-    Ok(nearest.map_or(BoundaryWitness::NoMatch, BoundaryWitness::Found))
 }
 
 fn parameter_interval_containing(

@@ -4,6 +4,7 @@
 //! records of its two states only; what the evaluations use of a state
 //! after its step outlives its records.
 
+use cadmpeg_ir::topology_arenas;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
@@ -618,12 +619,12 @@ impl<'c, 'r> Stepper<'c, 'r> {
         self.differs
     }
 
-    /// The steps, once the walk has handed over every state it reads.
+    /// The steps, once the walk has handed over every state it reads. The
+    /// walk hands over no state of a history whose only step leaves the head
+    /// for the empty state, so that step is taken here.
     pub(crate) fn finish(mut self) -> Steps {
-        if self.unnamed {
-            self.settled = true;
-            self.advance();
-        }
+        self.settled = true;
+        self.advance();
         let stops_at = if self.stopped() {
             self.changes.len().checked_sub(1)
         } else {

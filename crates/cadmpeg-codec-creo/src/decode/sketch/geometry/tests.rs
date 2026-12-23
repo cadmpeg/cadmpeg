@@ -157,16 +157,13 @@ fn saved_arc_carrier_definition(
     };
     let definition = FeatureDefinition {
         order_table: Some(FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![FeatureOrderRow {
+            offset: 8,
+            ..crate::test_support::order_table(vec![FeatureOrderRow {
                 external_id: 4,
                 internal_id: 30,
                 bitmask: 0,
                 offset: 10,
-            }],
-            offset: 8,
+            }])
         }),
         saved_section: Some(FeatureSavedSection {
             entities: vec![FeatureSavedEntity::Arc(FeatureSavedArc {

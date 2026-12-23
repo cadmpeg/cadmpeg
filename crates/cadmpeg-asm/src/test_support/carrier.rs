@@ -109,6 +109,99 @@ pub fn put_state(
     out.push(0x11);
 }
 
+/// The records of a sphere solid below a body, from slot `body + 1` on:
+/// lump, shell, face, sphere surface. `body` is the slot of the body record,
+/// which states `attribute`, `key` and `refer`.
+pub fn put_sphere_solid(
+    out: &mut Vec<u8>,
+    width: RefWidth,
+    body: i64,
+    [attribute, key, refer]: [i64; 3],
+    center: [f64; 3],
+) {
+    let (lump, shell, face, surface) = (body + 1, body + 2, body + 3, body + 4);
+    put_plain(
+        out,
+        width,
+        "body",
+        &[
+            (REF, attribute),
+            (INT, key),
+            (REF, refer),
+            (REF, lump),
+            (REF, -1),
+            (REF, -1),
+        ],
+    );
+    put_plain(
+        out,
+        width,
+        "lump",
+        &[
+            (REF, -1),
+            (INT, -1),
+            (REF, -1),
+            (REF, -1),
+            (REF, shell),
+            (REF, body),
+        ],
+    );
+    put_plain(
+        out,
+        width,
+        "shell",
+        &[
+            (REF, -1),
+            (INT, -1),
+            (REF, -1),
+            (REF, -1),
+            (REF, -1),
+            (REF, face),
+            (REF, -1),
+            (REF, lump),
+        ],
+    );
+    put_fields(
+        out,
+        width,
+        "face",
+        &[
+            (REF, -1),
+            (INT, -1),
+            (REF, -1),
+            (REF, -1),
+            (REF, -1),
+            (REF, shell),
+            (REF, -1),
+            (REF, surface),
+        ],
+    );
+    out.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+    put_surface(out, width, center);
+}
+
+/// A sphere surface of radius 2.5 at `center`.
+pub fn put_surface(out: &mut Vec<u8>, width: RefWidth, center: [f64; 3]) {
+    put_name(out, "sphere-surface");
+    put_int(out, width, REF, -1);
+    put_int(out, width, INT, -1);
+    put_int(out, width, REF, -1);
+    out.push(0x13);
+    for value in center {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.push(0x06);
+    out.extend_from_slice(&2.5f64.to_le_bytes());
+    for triple in [[1.0f64, 0.0, 0.0], [0.0, 0.0, 1.0]] {
+        out.push(0x14);
+        for value in triple {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&[0x0b; 5]);
+    out.push(0x11);
+}
+
 /// A degree-one sum surface of two straight profiles with its bilinear
 /// solved cache at `tolerance`.
 pub fn push_bilinear_sum_spline(out: &mut Vec<u8>, width: RefWidth, tolerance: f64) {

@@ -59,11 +59,7 @@ fn document() -> cadmpeg_ir::CadIr {
 }
 
 fn invalid_split_face_frame(ir: &cadmpeg_ir::CadIr) -> bool {
-    crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, ir).unwrap()
-    })
-    .iter()
-    .any(|finding| {
+    super::native_findings(ir).iter().any(|finding| {
         finding.entity.as_deref() == Some("f3d:Design/BulkStream.dat:design-parameter-scope#1")
             && finding.message == "Fusion Design parameter scope has an invalid paired frame"
     })
@@ -145,9 +141,7 @@ fn split_face_type_conflict_is_reported_with_valid_carrier() {
                 *inline_type_guid = Some(guid.to_owned());
             }).unwrap();
         }
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, &ir).unwrap()
-        });
+        let findings = super::native_findings(&ir);
         assert!(!invalid_split_face_frame(&ir));
         assert_eq!(findings.iter().any(|finding| finding.message == "Fusion SplitFace carrier registration conflicts with its inline type qualifier"), warning);
     }

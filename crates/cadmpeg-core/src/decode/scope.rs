@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content classes and the scope a document declares over them.
 
+use crate::text::write_separated;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -274,13 +275,7 @@ impl fmt::Display for ArenaClass {
 }
 impl fmt::Display for ArenaClasses {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, class) in self.iter().enumerate() {
-            if index != 0 {
-                f.write_str(", ")?;
-            }
-            fmt::Display::fmt(class, f)?;
-        }
-        Ok(())
+        write_separated(f, self.iter(), ", ", |f, class| fmt::Display::fmt(class, f))
     }
 }
 

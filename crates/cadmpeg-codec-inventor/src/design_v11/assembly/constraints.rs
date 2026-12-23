@@ -12,6 +12,7 @@
 //! projects with its picks and no resolved values: its rule need not hold on
 //! the current placement.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -730,12 +731,7 @@ fn mate_pair(
         | (GeometryCopy::Plane { .. }, GeometryCopy::Line { .. }) => {
             line_plane_pair(node, placed, value)
         }
-        _ => Err(operands_native(format!(
-            "a mate lists {} and {} sides",
-            geometry_word(&first.0.geometry),
-            geometry_word(&second.0.geometry)
-        ))
-        .into()),
+        _ => Err(wrong_sides("a mate", placed).into()),
     }
 }
 
@@ -1422,14 +1418,6 @@ fn circular_gap(held: f64, wanted: f64) -> f64 {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn norm(a: [f64; 3]) -> f64 {

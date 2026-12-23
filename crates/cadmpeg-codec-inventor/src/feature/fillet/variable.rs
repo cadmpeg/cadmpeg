@@ -2,13 +2,12 @@
 //! Variable edge-fillet sets and their station operands.
 
 use super::super::{
-    content_header, length_reference, parse_references, property, reference_list, resolve_property,
+    length_reference, parse_property, parse_references, reference_list, resolve_property,
     FilletSet, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
     PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, ProjectionIndex,
 };
 use super::NativeReason;
 use crate::feature::operation::operands::EdgeRead;
-use crate::pmdc::Cursor;
 use cadmpeg_core::{
     decode::{DecodeContext, View},
     CodecError,
@@ -32,21 +31,16 @@ pub(in crate::feature) fn parse_set(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let edges = cursor.reference("variable fillet edges")?;
-    let stations = cursor.reference("variable fillet stations")?;
-    let control = cursor.reference("variable fillet control")?;
-    cursor.finish("variable fillet set")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::VariableFilletSet {
+    parse_property(source, version, "variable fillet set", |cursor| {
+        let edges = cursor.reference("variable fillet edges")?;
+        let stations = cursor.reference("variable fillet stations")?;
+        let control = cursor.reference("variable fillet control")?;
+        Ok(PmDcFeaturePropertyKind::VariableFilletSet {
             edges,
             stations,
             control,
-        },
-    ))
+        })
+    })
 }
 
 pub(in crate::feature) fn parse_station(
@@ -54,21 +48,16 @@ pub(in crate::feature) fn parse_station(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let point = cursor.reference("fillet station point")?;
-    let radius = cursor.reference("fillet station radius")?;
-    let edge = cursor.reference("fillet station edge")?;
-    cursor.finish("fillet station")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::FilletStation {
+    parse_property(source, version, "fillet station", |cursor| {
+        let point = cursor.reference("fillet station point")?;
+        let radius = cursor.reference("fillet station radius")?;
+        let edge = cursor.reference("fillet station edge")?;
+        Ok(PmDcFeaturePropertyKind::FilletStation {
             point,
             radius,
             edge,
-        },
-    ))
+        })
+    })
 }
 
 pub(in crate::feature) fn parse_stations(
@@ -76,16 +65,11 @@ pub(in crate::feature) fn parse_stations(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let items = reference_list(&mut cursor, 2, "fillet stations")?;
-    let extra = reference_list(&mut cursor, 2, "fillet secondary stations")?;
-    cursor.finish("fillet stations")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::FilletStations { items, extra },
-    ))
+    parse_property(source, version, "fillet stations", |cursor| {
+        let items = reference_list(cursor, 2, "fillet stations")?;
+        let extra = reference_list(cursor, 2, "fillet secondary stations")?;
+        Ok(PmDcFeaturePropertyKind::FilletStations { items, extra })
+    })
 }
 
 pub(in crate::feature) fn read(

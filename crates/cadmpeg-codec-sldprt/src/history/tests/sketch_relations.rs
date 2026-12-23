@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native sketch-relation grouping and unit decode tests.
 
+use crate::test_support::design::parameter;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::records::operand_tag::NativeOperandTag;
@@ -19,22 +20,6 @@ use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
 const EPS_VALUE: f64 = 1.0e-12;
-
-fn parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap()
-}
 
 fn assert_parameter_value(ir: &cadmpeg_ir::CadIr, name: &str, expected: f64) {
     use cadmpeg_ir::design::parameter::ParameterValue;

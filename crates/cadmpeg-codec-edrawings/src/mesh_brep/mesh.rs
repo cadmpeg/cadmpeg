@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cleaned triangle soup: welded vertices, no degenerate triangles.
 
-use super::geom::{corner, cross, dot, norm, sub, Slot, NONE, V3};
+use super::geom::{corner, dot, norm, sub, Slot, NONE, V3};
 use super::weld::Welded;
 use super::{
     MeshBrepError, MIN_TRIANGLE_AREA_MM2, PLANE_ANGLE_TOLERANCE_RAD, PLANE_DISTANCE_TOLERANCE_MM,
     SLIVER_ANGLE_LIMIT_RAD,
 };
+use cadmpeg_ir::math::array::cross;
 
 /// Welded, non-degenerate triangles. Half-edge `3 * t + k` runs from corner
 /// `k` of triangle `t` to corner `(k + 1) % 3`.

@@ -1,4 +1,5 @@
 use crate::history_records::fast_map::FastSet;
+use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::{NativeId, SubdId};
 use cadmpeg_ir::members::NonEmptyMembers;
@@ -477,8 +478,8 @@ impl FormConstruction {
                 || reference
                     .inline_type_guid
                     .as_deref()
-                    .is_some_and(|guid| !form_guid(guid))
-                || matches!(&reference.target, FormNativeReferenceTarget::Document { target_type_guid, .. } if target_type_guid.as_deref().is_some_and(|guid| !form_guid(guid)) || (target_type_guid.is_none() && reference.inline_type_guid.is_none()))
+                    .is_some_and(|guid| !is_guid_hyphenated(guid))
+                || matches!(&reference.target, FormNativeReferenceTarget::Document { target_type_guid, .. } if target_type_guid.as_deref().is_some_and(|guid| !is_guid_hyphenated(guid)) || (target_type_guid.is_none() && reference.inline_type_guid.is_none()))
             {
                 return Err("invalid Form reference type GUID");
             }
@@ -876,17 +877,6 @@ impl FormConstruction {
             }
         })
     }
-}
-
-fn form_guid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
 }
 
 fn is_subsequence<T: PartialEq>(sequence: &[T], values: &[T]) -> bool {

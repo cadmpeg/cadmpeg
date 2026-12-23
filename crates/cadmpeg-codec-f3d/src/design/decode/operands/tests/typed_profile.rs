@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed-reference profile selections that list Sketch curve loops.
 
+use crate::test_support::operand_group_frame;
 use crate::test_support::typed_local_reference;
 use cadmpeg_core::decode::u64_from_index;
 
@@ -42,22 +43,13 @@ fn group() -> DesignConstructionOperandGroup {
         lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(
             DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 1021,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
                 trailing_records: vec![Located {
                     value: 300,
                     offset: 1100,
                 }],
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
                 opaque_index: 100,
-                opaque_index_offset: 1128,
                 opaque_scalar: 0.5,
-                opaque_scalar_offset: 1132,
-                variant: false,
-                closing_flag: false,
+                ..operand_group_frame(1021, 1128)
             },
         )
         .unwrap(),

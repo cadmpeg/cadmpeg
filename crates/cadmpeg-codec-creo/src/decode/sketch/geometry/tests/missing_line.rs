@@ -32,14 +32,11 @@ fn fixture() -> crate::feature::definitions::FeatureDefinition {
         outlines: Vec::new(),
         variables: None,
         segments: Some(FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: vec![segment(42, 40, None), segment(43, 41, Some(1))]
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
             offset: 4,
+            ..crate::test_support::segment_table(vec![
+                segment(42, 40, None),
+                segment(43, 41, Some(1)),
+            ])
         }),
         trim_entities: Some(FeatureTrimEntityTable {
             declared_count: None,
@@ -58,16 +55,13 @@ fn fixture() -> crate::feature::definitions::FeatureDefinition {
         }),
         trim_vertices: None,
         order_table: Some(FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![FeatureOrderRow {
+            offset: 8,
+            ..crate::test_support::order_table(vec![FeatureOrderRow {
                 external_id: 42,
                 internal_id: 3,
                 bitmask: 0,
                 offset: 10,
-            }],
-            offset: 8,
+            }])
         }),
         section_3d: None,
         dimensions: None,

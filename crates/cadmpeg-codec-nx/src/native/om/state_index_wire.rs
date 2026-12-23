@@ -7,7 +7,6 @@ use super::{OmAuditTrailRow, OmOperationStateCounter};
 use crate::om::roll_forward::OperationStateGroupRow;
 use crate::om::state_index::StateIndexToken;
 use crate::om::state_slots::StateSlots;
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -266,12 +265,10 @@ impl<'a> OmOperationStateSlotRef<'a> {
 
 impl Serialize for StateSlots<Option<StateIndexToken>> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.len()))?;
-        for (ordinal, slot) in self.iter() {
-            sequence
-                .serialize_element(&OmOperationStateSlotRef::from_slot(ordinal, slot.as_ref()))?;
-        }
-        sequence.end()
+        serializer.collect_seq(
+            self.iter()
+                .map(|(ordinal, slot)| OmOperationStateSlotRef::from_slot(ordinal, slot.as_ref())),
+        )
     }
 }
 

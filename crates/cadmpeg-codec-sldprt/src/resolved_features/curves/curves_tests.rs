@@ -17,6 +17,7 @@ use super::{
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
+use crate::test_support::design::line_entity;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
@@ -1423,12 +1424,8 @@ fn a_profile_arc_whose_sweep_opposes_its_endpoint_references_reverses() {
     let b = Point2::new(1.0, 0.0);
     // The chord runs from A to B; the upper semicircle sweeps counter-clockwise
     // from B to A while its endpoint references list A first.
-    let chord = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#chord").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line { start: a, end: b }).unwrap(),
-    )
-    .with_endpoint_refs(vec!["a".into(), "b".into()]);
+    let chord = line_entity("synthetic:test:id#chord", &sketch, a, b)
+        .with_endpoint_refs(vec!["a".into(), "b".into()]);
     let arc = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
         sketch,

@@ -9,6 +9,8 @@ use crate::swift::Entity;
 use crate::swift::FeatureIndex;
 use crate::swift::ObjectSection;
 use crate::swift::Reference;
+use crate::test_support::carchive::declaration;
+use crate::test_support::swift::put_pstr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Codec;
@@ -28,9 +30,7 @@ fn lower_profile_tier_holds_an_admitted_nonnegative_magnitude() {
         class: "GdtSurfaceProfile".into(),
     };
     let mut entity = Entity::default();
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("empty test root fits policy");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     entity.doubles.insert("ToleranceLowerTier".into(), 0.0);
     let projected = project_lower_profile_tier(
         &ctx,
@@ -87,11 +87,6 @@ fn lower_profile_tier_holds_an_admitted_nonnegative_magnitude() {
     )
     .expect("no lower tier fits policy")
     .is_none());
-}
-
-fn put_pstr(bytes: &mut Vec<u8>, value: &str) {
-    bytes.push(u8::try_from(value.len()).expect("fixture Pascal string"));
-    bytes.extend_from_slice(value.as_bytes());
 }
 
 fn encode_entity(entity: &Entity, bytes: &mut Vec<u8>) {
@@ -335,42 +330,10 @@ fn parses_and_projects_semantic_graph() {
     );
 }
 
-#[test]
-fn repeated_swift_tolerances_share_one_datum_system() {
-    let mut root = semantic_root();
-    let second_position = root
-        .annotations
-        .entities
-        .get(1)
-        .expect("position annotation")
-        .clone();
-    root.annotations
-        .references
-        .push(super::reference("A21", "GdtPosition"));
-    root.annotations.entities.push(second_position);
-    let projected = project(&root);
-    let systems = projected
-        .iter()
-        .filter(|annotation| matches!(&annotation.definition, PmiDefinition::DatumSystem { .. }))
-        .count();
-    assert_eq!(systems, 1);
-    for id in ["A20", "A21"] {
-        let annotation = projected
-            .iter()
-            .find(|annotation| annotation.id == pmi_id(id).expect("valid PMI ID"))
-            .expect("position tolerance");
-        let PmiDefinition::GeometricTolerance { datum_system, .. } = &annotation.definition else {
-            panic!("position tolerance definition")
-        };
-        assert_eq!(
-            datum_system.as_ref().map(cadmpeg_ir::ids::PmiId::as_str),
-            Some("sldprt:model:pmi#A20:datum-system")
-        );
-    }
-}
-
-#[test]
-fn swift_tolerances_with_distinct_datum_modifiers_keep_distinct_systems() {
+/// Projects [`semantic_root`] with a second position tolerance `A21` that
+/// `edit` changes. Returns the datum system count and the datum system of `A20`
+/// and of `A21`.
+fn project_two_positions(edit: impl FnOnce(&mut Entity)) -> (usize, [Option<String>; 2]) {
     let mut root = semantic_root();
     let mut second_position = root
         .annotations
@@ -378,14 +341,7 @@ fn swift_tolerances_with_distinct_datum_modifiers_keep_distinct_systems() {
         .get(1)
         .expect("position annotation")
         .clone();
-    second_position
-        .related
-        .first_mut()
-        .and_then(|collection| collection.entity.related.first_mut())
-        .expect("applied datum")
-        .entity
-        .integers
-        .insert("Modifier".into(), 1);
+    edit(&mut second_position);
     root.annotations
         .references
         .push(super::reference("A21", "GdtPosition"));
@@ -395,8 +351,7 @@ fn swift_tolerances_with_distinct_datum_modifiers_keep_distinct_systems() {
         .iter()
         .filter(|annotation| matches!(&annotation.definition, PmiDefinition::DatumSystem { .. }))
         .count();
-    assert_eq!(systems, 2);
-    for id in ["A20", "A21"] {
+    let datum_systems = ["A20", "A21"].map(|id| {
         let annotation = projected
             .iter()
             .find(|annotation| annotation.id == pmi_id(id).expect("valid PMI ID"))
@@ -404,11 +359,40 @@ fn swift_tolerances_with_distinct_datum_modifiers_keep_distinct_systems() {
         let PmiDefinition::GeometricTolerance { datum_system, .. } = &annotation.definition else {
             panic!("position tolerance definition")
         };
-        assert_eq!(
-            datum_system.as_ref().map(cadmpeg_ir::ids::PmiId::as_str),
-            Some(format!("sldprt:model:pmi#{id}:datum-system").as_str())
-        );
-    }
+        datum_system
+            .as_ref()
+            .map(|system| system.as_str().to_owned())
+    });
+    (systems, datum_systems)
+}
+
+#[test]
+fn repeated_swift_tolerances_share_one_datum_system() {
+    let (systems, datum_systems) = project_two_positions(|_| {});
+    assert_eq!(systems, 1);
+    assert_eq!(
+        datum_systems,
+        ["A20", "A20"].map(|id| Some(format!("sldprt:model:pmi#{id}:datum-system")))
+    );
+}
+
+#[test]
+fn swift_tolerances_with_distinct_datum_modifiers_keep_distinct_systems() {
+    let (systems, datum_systems) = project_two_positions(|second_position| {
+        second_position
+            .related
+            .first_mut()
+            .and_then(|collection| collection.entity.related.first_mut())
+            .expect("applied datum")
+            .entity
+            .integers
+            .insert("Modifier".into(), 1);
+    });
+    assert_eq!(systems, 2);
+    assert_eq!(
+        datum_systems,
+        ["A20", "A21"].map(|id| Some(format!("sldprt:model:pmi#{id}:datum-system")))
+    );
 }
 
 #[test]
@@ -826,24 +810,13 @@ fn swift_spherical_zone_type_is_scoped_to_position() {
     assert!(zones.is_empty());
 }
 
-fn class_declaration(class: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(
-        &u16::try_from(class.len())
-            .expect("class length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(class.as_bytes());
-    bytes
-}
-
 #[test]
 fn a_declared_display_list_that_its_head_does_not_frame_reports_its_loss() {
     let mut payload = 11000u32.to_le_bytes().to_vec();
-    payload.extend(class_declaration("moSwiftSchema_c"));
-    payload.extend(class_declaration("moUnframedHead_c"));
+    payload.extend(declaration("moSwiftSchema_c"));
+    payload.extend(declaration("moUnframedHead_c"));
     payload.extend_from_slice(&1u16.to_le_bytes());
-    payload.extend(class_declaration("moDisplayGtol_c"));
+    payload.extend(declaration("moDisplayGtol_c"));
     payload.extend(encoded_root());
     let mut source = crate::test_support::container::synthetic_sldprt();
     source.extend(crate::test_support::container::make_block(

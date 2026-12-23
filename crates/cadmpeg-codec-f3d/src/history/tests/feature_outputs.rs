@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::bodies_topology;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::BodyId;
 
@@ -33,20 +34,13 @@ pub(super) fn state(
 ) -> crate::test_support::history::State {
     (
         crate::history_records::AsmDeltaState {
-            id: format!("f3d:asm-delta-state#{state_id}"),
-            parent: "f3d:asm-history#1".into(),
-            byte_offset: 0,
-            state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
             next_ref,
             node_index,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
+            ..crate::test_support::history::delta_state(
+                format!("f3d:asm-delta-state#{state_id}"),
+                "f3d:asm-history#1",
+                state_id,
+            )
         },
         Some(topology),
         Vec::new(),
@@ -71,21 +65,6 @@ pub(super) fn scope_between(
         })
         .unwrap();
     scope
-}
-
-fn bodies_topology(bodies: &[i64]) -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    AsmHistoricalTopology {
-        bodies: bodies.to_vec(),
-        body_regions: bodies
-            .iter()
-            .map(|&owner_ref| AsmHistoricalRelation {
-                owner_ref,
-                member_refs: Vec::new(),
-            })
-            .collect(),
-        ..AsmHistoricalTopology::default()
-    }
 }
 
 fn output_binding_inputs() -> (

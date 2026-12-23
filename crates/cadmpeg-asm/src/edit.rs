@@ -2,6 +2,7 @@
 //! Apply fixed-width edits to a framed ASM SAB stream.
 
 use crate::kernel_header::RefWidth;
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -212,6 +213,22 @@ impl AsmEditSet {
         Self::required_payload_field_at(bytes, record, self.ref_width, index, tag)
     }
 
+    /// Locate the value token of one payload field.
+    fn payload_field(
+        bytes: &[u8],
+        record: &Record,
+        ref_width: RefWidth,
+        index: usize,
+    ) -> Result<(usize, sab::Token), CodecError> {
+        sab::payload_token(bytes, record, ref_width, index).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{} record {} lacks payload field {index}",
+                record.head(),
+                record.index
+            ))
+        })
+    }
+
     /// Locate a payload value token with an explicit stream integer width.
     pub fn required_payload_field_at(
         bytes: &[u8],
@@ -220,13 +237,7 @@ impl AsmEditSet {
         index: usize,
         tag: u8,
     ) -> Result<usize, CodecError> {
-        let (offset, _) = sab::payload_token(bytes, record, ref_width, index).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{} record {} lacks payload field {index}",
-                record.head(),
-                record.index
-            ))
-        })?;
+        let (offset, _) = Self::payload_field(bytes, record, ref_width, index)?;
         if bytes.get(offset) != Some(&tag) {
             return Err(CodecError::malformed(format_args!(
                 "{} record {} payload field {index} is not tag {tag:#04x}",
@@ -244,14 +255,7 @@ impl AsmEditSet {
         record: &Record,
         index: usize,
     ) -> Result<(usize, f64), CodecError> {
-        let (offset, token) =
-            sab::payload_token(bytes, record, self.ref_width, index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} record {} lacks payload field {index}",
-                    record.head(),
-                    record.index
-                ))
-            })?;
+        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
         let sab::Token::Double(value) = token else {
             return Err(CodecError::malformed(format_args!(
                 "{} record {} payload field {index} is not tag 0x06",
@@ -269,14 +273,7 @@ impl AsmEditSet {
         record: &Record,
         index: usize,
     ) -> Result<(usize, [f64; 3]), CodecError> {
-        let (offset, token) =
-            sab::payload_token(bytes, record, self.ref_width, index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} record {} lacks payload field {index}",
-                    record.head(),
-                    record.index
-                ))
-            })?;
+        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
         let sab::Token::Vector3(value) = token else {
             return Err(CodecError::malformed(format_args!(
                 "{} record {} payload field {index} is not tag 0x14",
@@ -308,14 +305,7 @@ impl AsmEditSet {
         index: usize,
         sense: Sense,
     ) -> Result<(), CodecError> {
-        let (offset, _) =
-            sab::payload_token(bytes, record, self.ref_width, index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} record {} lacks payload field {index}",
-                    record.head(),
-                    record.index
-                ))
-            })?;
+        let (offset, _) = Self::payload_field(bytes, record, self.ref_width, index)?;
         if !matches!(bytes.get(offset), Some(0x0a | 0x0b)) {
             return Err(CodecError::malformed(format_args!(
                 "{} record {} payload field {index} is not a sense token",
@@ -920,24 +910,14 @@ impl AsmEditSet {
         record: &Record,
         tolerance: f64,
     ) -> Result<(), CodecError> {
-        let record_bytes = record.bytes_in(bytes)?;
-        let layout = crate::nurbs::core::final_surface_patch_layout(record_bytes, self.ref_width)
-            .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "spline record {} has no solved surface cache",
-                record.index
-            ))
-        })?;
-        if record_bytes.get(layout.end()) != Some(&0x06) {
-            return Err(CodecError::NotImplemented(format!(
-                "spline record {} has no writable fit-tolerance carrier",
-                record.index
-            )));
-        }
-        Self::patch_f64_payload(
+        let layout =
+            crate::nurbs::core::final_surface_patch_layout(record.bytes_in(bytes)?, self.ref_width);
+        Self::patch_cache_fit(
             bytes,
-            record.offset + layout.end() + 1,
-            tolerance / LEN_TO_MM,
+            record,
+            layout.map(|layout| layout.end()),
+            ("spline", "surface"),
+            tolerance,
         )
     }
 
@@ -948,25 +928,39 @@ impl AsmEditSet {
         record: &Record,
         tolerance: f64,
     ) -> Result<(), CodecError> {
-        let record_bytes = record.bytes_in(bytes)?;
-        let layout = crate::nurbs::core::final_curve_patch_layout(record_bytes, self.ref_width)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "intcurve record {} has no solved curve cache",
-                    record.index
-                ))
-            })?;
-        if record_bytes.get(layout.end()) != Some(&0x06) {
+        let layout =
+            crate::nurbs::core::final_curve_patch_layout(record.bytes_in(bytes)?, self.ref_width);
+        Self::patch_cache_fit(
+            bytes,
+            record,
+            layout.map(|layout| layout.end()),
+            ("intcurve", "curve"),
+            tolerance,
+        )
+    }
+
+    /// Write the fit tolerance that follows a solved cache ending at
+    /// `cache_end`.
+    fn patch_cache_fit(
+        bytes: &mut [u8],
+        record: &Record,
+        cache_end: Option<usize>,
+        (head, cache): (&str, &str),
+        tolerance: f64,
+    ) -> Result<(), CodecError> {
+        let end = cache_end.ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{head} record {} has no solved {cache} cache",
+                record.index
+            ))
+        })?;
+        if record.bytes_in(bytes)?.get(end) != Some(&0x06) {
             return Err(CodecError::NotImplemented(format!(
-                "intcurve record {} has no writable fit-tolerance carrier",
+                "{head} record {} has no writable fit-tolerance carrier",
                 record.index
             )));
         }
-        Self::patch_f64_payload(
-            bytes,
-            record.offset + layout.end() + 1,
-            tolerance / LEN_TO_MM,
-        )
+        Self::patch_f64_payload(bytes, record.offset + end + 1, tolerance / LEN_TO_MM)
     }
 
     /// Apply a homogeneous transform to one ASM transform record.
@@ -1138,7 +1132,7 @@ fn patch_helix_definition(
         .map(|normal| <[f64; 3]>::from(normal).map(|component| sign * component));
     let axis = [axis.x, axis.y, axis.z];
     let axis_is_stated_normal = stated_axis == Some(axis);
-    let stores_zero_axis = sab::vec3_le_at(bytes, axis_at) == Some([0.0; 3]);
+    let stores_zero_axis = View::f64s_le_at(bytes, axis_at) == Some([0.0; 3]);
     if !(stores_zero_axis && axis_is_stated_normal) {
         AsmEditSet::patch_vector_payload(bytes, axis_at, axis)?;
     }
@@ -2203,7 +2197,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                crate::sab::vec3_le_at(&bytes, layout.axis),
+                cadmpeg_core::decode::View::f64s_le_at(&bytes, layout.axis),
                 Some(written_axis)
             );
             assert_eq!(
@@ -2357,32 +2351,45 @@ mod tests {
         (bytes, record)
     }
 
-    #[test]
-    fn projection_tail_form_rejection_preserves_all_bytes() {
+    /// A support context on `[4, 5]` with no surface and no pcurve.
+    fn sideless_context(
+        discontinuities: [Vec<f64>; 3],
+    ) -> cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext {
         use cadmpeg_ir::geometry::intersection_curves::{
             IntcurveSupportContext, IntcurveSupportSide,
         };
-        use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
+        IntcurveSupportContext::try_new(
+            std::array::from_fn(|_| IntcurveSupportSide {
+                surface: None,
+                pcurve: None,
+            }),
+            [4.0, 5.0],
+            discontinuities,
+        )
+        .unwrap()
+    }
 
+    /// A ranged projection tail on the second surface.
+    fn ranged_surf2_tail(
+        range: [f64; 2],
+    ) -> cadmpeg_ir::geometry::surface_curves::ProjectionTail<cadmpeg_ir::scalar::FiniteReal> {
+        use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
+        ProjectionTail::Ranged {
+            flag: true,
+            parameter_range: range.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()),
+            role: ProjectionRole::Surf2,
+        }
+    }
+
+    #[test]
+    fn projection_tail_form_rejection_preserves_all_bytes() {
+        use cadmpeg_ir::geometry::surface_curves::ProjectionTail;
         for width in [RefWidth::Four, RefWidth::Eight] {
             for early_close in [false, true] {
                 let (mut bytes, record) = projection_fixture(width, early_close);
-                let context = IntcurveSupportContext::try_new(
-                    std::array::from_fn(|_| IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    }),
-                    [4.0, 5.0],
-                    [vec![0.1], vec![], vec![0.2, 0.3]],
-                )
-                .unwrap();
+                let context = sideless_context([vec![0.1], vec![], vec![0.2, 0.3]]);
                 let tail = if early_close {
-                    ProjectionTail::Ranged {
-                        flag: true,
-                        parameter_range: [0.0, 2.0]
-                            .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()),
-                        role: ProjectionRole::Surf2,
-                    }
+                    ranged_surf2_tail([0.0, 2.0])
                 } else {
                     ProjectionTail::EarlyClose { flag: true }
                 };
@@ -2399,27 +2406,10 @@ mod tests {
 
     #[test]
     fn incomplete_projection_context_preserves_ranged_tail_bytes() {
-        use cadmpeg_ir::geometry::intersection_curves::{
-            IntcurveSupportContext, IntcurveSupportSide,
-        };
-        use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
         for width in [RefWidth::Four, RefWidth::Eight] {
             let (mut bytes, record) = projection_fixture(width, false);
-            let context = IntcurveSupportContext::try_new(
-                std::array::from_fn(|_| IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                }),
-                [4.0, 5.0],
-                std::array::from_fn(|_| Vec::new()),
-            )
-            .unwrap();
-            let tail = ProjectionTail::Ranged {
-                flag: true,
-                parameter_range: [7.0, 8.0]
-                    .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()),
-                role: ProjectionRole::Surf2,
-            };
+            let context = sideless_context(std::array::from_fn(|_| Vec::new()));
+            let tail = ranged_surf2_tail([7.0, 8.0]);
             let before = bytes.clone();
             let error = super::patch_projection_definition(
                 &mut bytes, width, &record, &context, false, &tail,

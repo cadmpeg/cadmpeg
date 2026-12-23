@@ -109,7 +109,8 @@ fn dimension_annotation_data_precedes_the_parameter_tail() {
 
 mod axis_side {
     use super::*;
-    use crate::sketch::read::{CurveUse, ReadCurve};
+    use crate::sketch::read::CurveUse;
+    use crate::sketch::read::ReadCurve;
     use crate::test_support::read_entity;
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;

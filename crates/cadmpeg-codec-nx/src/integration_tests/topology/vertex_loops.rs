@@ -7,11 +7,10 @@ use crate::test_support::decode_prt;
 
 use super::{FaceLoopFailure, Graph, Node, NodeKind};
 use crate::loss::NxLossCode;
-use crate::test_support::test_bytes::{put_f64, put_ref, record};
 use crate::test_support::test_prt::prt_with_partition;
-use crate::test_support::test_streams::{
-    push_vertex_loop, topology_partition_stream, vertex_loop_topology_partition_stream,
-};
+use crate::test_support::test_streams::{push_vertex_loop, vertex_loop_topology_partition_stream};
+use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, record};
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
 fn parse(stream: &[u8]) -> Graph {

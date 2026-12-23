@@ -14,9 +14,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry as ModelCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{
-    CoedgeId, CurveId, EdgeId, FaceId, IdentityError, LoopId, PointId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
@@ -24,6 +22,7 @@ use cadmpeg_ir::topology::{
     Sense, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_test_support::model::id;
 use cadmpeg_test_support::solids::{closed_edge, solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
 use super::super::super::extrude::profile::{LoopEntry, ProfileLoop};
@@ -217,10 +216,6 @@ fn loops_that_cross_or_touch_are_refused() {
     }
 }
 
-pub(super) fn mint<T>(mint: fn(String) -> Result<T, IdentityError>, kind: &str, key: &str) -> T {
-    mint(format!("test:model:{kind}#{key}")).expect("identity grammar")
-}
-
 /// The planar face of `ir` normal to z at height `z` mm.
 fn cap(ir: &CadIr, z: f64) -> FaceId {
     ir.geometry
@@ -261,18 +256,18 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
     for (part, z) in [("bottom", 0.0), ("top", height)] {
         let part = name(part);
         geometry.points.push(Point::new(
-            mint(PointId::mint, "point", &part),
+            id(PointId::mint, "point", &part),
             FinitePoint3::new(Point3::new(seam[0], seam[1], z)).expect("a finite point"),
             None,
         ));
         geometry.vertices.push(Vertex {
-            id: mint(VertexId::mint, "vertex", &part),
-            point: mint(PointId::mint, "point", &part),
+            id: id(VertexId::mint, "vertex", &part),
+            point: id(PointId::mint, "point", &part),
             tolerance: None,
         });
         geometry.curves.push(Curve {
             parameter_range: None,
-            id: mint(CurveId::mint, "curve", &part),
+            id: id(CurveId::mint, "curve", &part),
             geometry: ModelCurve::Solved(SolvedCurveGeometry::Circle(
                 CircleCurve::try_new(
                     Point3::new(center[0], center[1], z),
@@ -289,28 +284,28 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
     let seam_key = name("seam");
     geometry.curves.push(Curve {
         parameter_range: None,
-        id: mint(CurveId::mint, "curve", &seam_key),
+        id: id(CurveId::mint, "curve", &seam_key),
         geometry: ModelCurve::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(seam[0], seam[1], 0.0), axis).expect("a line"),
         )),
         source_object: None,
     });
     geometry.edges.push(Edge {
-        id: mint(EdgeId::mint, "edge", &seam_key),
+        id: id(EdgeId::mint, "edge", &seam_key),
         carrier: EdgeCarrier::new(
-            Some(mint(CurveId::mint, "curve", &seam_key)),
+            Some(id(CurveId::mint, "curve", &seam_key)),
             Some([0.0, height]),
         )
         .expect("a bounded seam"),
         ends: Some(EdgeEnds::new(
-            mint(VertexId::mint, "vertex", &name("bottom")),
-            mint(VertexId::mint, "vertex", &name("top")),
+            id(VertexId::mint, "vertex", &name("bottom")),
+            id(VertexId::mint, "vertex", &name("top")),
         )),
         tolerance: None,
     });
     let side = name("side");
     geometry.surfaces.push(Surface {
-        id: mint(SurfaceId::mint, "surface", &side),
+        id: id(SurfaceId::mint, "surface", &side),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
                 Point3::new(center[0], center[1], 0.0),
@@ -358,10 +353,10 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
     ];
     for (coedge, owner, edge, sense, partner) in coedges {
         geometry.coedges.push(Coedge {
-            id: mint(CoedgeId::mint, "coedge", &name(coedge)),
-            owner_loop: mint(LoopId::mint, "loop", &name(owner)),
-            edge: mint(EdgeId::mint, "edge", &name(edge)),
-            radial_next: mint(CoedgeId::mint, "coedge", &name(partner)),
+            id: id(CoedgeId::mint, "coedge", &name(coedge)),
+            owner_loop: id(LoopId::mint, "loop", &name(owner)),
+            edge: id(EdgeId::mint, "edge", &name(edge)),
+            radial_next: id(CoedgeId::mint, "coedge", &name(partner)),
             sense,
             pcurves: Vec::new(),
             use_curve: None,
@@ -370,7 +365,7 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
     let loops = [
         (
             "side",
-            mint(FaceId::mint, "face", &side),
+            id(FaceId::mint, "face", &side),
             &["side-bottom", "side-seam-up", "side-top", "side-seam-down"][..],
         ),
         ("cap-bottom", bottom.clone(), &["cap-bottom"][..]),
@@ -378,12 +373,12 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
     ];
     for (owner, face, ring) in loops {
         geometry.loops.push(Loop {
-            id: mint(LoopId::mint, "loop", &name(owner)),
+            id: id(LoopId::mint, "loop", &name(owner)),
             face,
             boundary: LoopBoundary::Ring(
                 LoopRing::new(
                     ring.iter()
-                        .map(|coedge| mint(CoedgeId::mint, "coedge", &name(coedge)))
+                        .map(|coedge| id(CoedgeId::mint, "coedge", &name(coedge)))
                         .collect(),
                     Vec::new(),
                 )
@@ -392,11 +387,11 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
         });
     }
     geometry.faces.push(Face {
-        id: mint(FaceId::mint, "face", &side),
+        id: id(FaceId::mint, "face", &side),
         shell,
-        surface: mint(SurfaceId::mint, "surface", &side),
+        surface: id(SurfaceId::mint, "surface", &side),
         sense: Sense::Reversed,
-        loops: FaceLoops::classified(mint(LoopId::mint, "loop", &side), Vec::new()),
+        loops: FaceLoops::classified(id(LoopId::mint, "loop", &side), Vec::new()),
         name: Some(side.clone()),
         color: None,
         tolerance: None,
@@ -409,7 +404,7 @@ fn drill(ir: &mut CadIr, key: &str, center: [f64; 2], radius: f64, height: f64) 
             .expect("a cap");
         let mut loops = face.loops.stated().cloned().collect::<Vec<_>>();
         let outer = loops.remove(0);
-        loops.push(mint(LoopId::mint, "loop", &name(inner)));
+        loops.push(id(LoopId::mint, "loop", &name(inner)));
         face.loops = FaceLoops::classified(outer, loops);
     }
     ir.finalize();

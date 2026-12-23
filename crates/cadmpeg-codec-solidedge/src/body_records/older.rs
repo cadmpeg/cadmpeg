@@ -80,7 +80,7 @@ pub(crate) fn stores_no_record(cluster: &Cluster<'_>, types: &TypeTable) -> bool
 
 /// Whether the owner object ends with the references of its last function.
 fn ends_at_functions(bytes: &[u8]) -> bool {
-    crate::features::counted_name_end(bytes, LAST_FUNCTION).is_some_and(|end| {
+    crate::proxy::counted_name_end(bytes, LAST_FUNCTION).is_some_and(|end| {
         end.checked_add(function_end::LEN) == Some(bytes.len())
             && end
                 .checked_add(function_end::REFERENCE_COUNT)

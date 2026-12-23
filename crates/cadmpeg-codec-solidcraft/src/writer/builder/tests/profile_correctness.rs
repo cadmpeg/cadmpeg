@@ -5,6 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
+use crate::test_support::with_expr;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityRole, Operand,
@@ -13,6 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::solidcraft::feature;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 /// Cubic millimetres. A live solid agrees with its section formula within this.
@@ -53,15 +55,6 @@ fn written(ir: &CadIr) -> Value {
     output
 }
 
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["name"] == name)
-        .unwrap()
-}
-
 fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
     feature(document, sketch)["sketch"]["constraints"]
         .as_array()
@@ -69,18 +62,6 @@ fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
         .iter()
         .find(|item| item["type"] == kind)
         .unwrap()
-}
-
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
 }
 
 fn expect_solved(name: &str, document: &Value) {

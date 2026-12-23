@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::compact_identity;
 use crate::design::test_support::selection_envelope_head;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+};
+use crate::test_support::operand_group_frame;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -399,27 +403,18 @@ fn extrude_operand_identity_walks_shared_wrapper_grammar_to_a_fixed_leaf() {
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 1021,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
+                DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![crate::records::identity::Located {
                         value: 300,
                         offset: 1043,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
                     opaque_index: 180,
-                    opaque_index_offset: 1071,
                     opaque_scalar: 0.125,
-                    opaque_scalar_offset: 1075,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(1021, 1071)
                 },
             )
             .unwrap(),
-            operand_role: crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeBodiesB,
+            operand_role: DesignConstructionOperandRole::ExtrudeBodiesB,
             role_offset: 1053,
 
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
@@ -661,30 +656,16 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 921,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
+                DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![crate::records::identity::Located {
                         value: 200,
                         offset: 943,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 971,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 975,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(921, 971)
                 },
             )
             .unwrap(),
-            operand_role:
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
-                    DesignOperandRole::ROLE_0X5,
-                ),
+            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
             role_offset: 953,
 
             paired_class_tag: crate::records::references::DesignClassTag::try_from(

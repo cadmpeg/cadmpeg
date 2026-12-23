@@ -729,9 +729,7 @@ pub(super) fn admit_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::design::configuration::{
         Arrangement, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     };
@@ -746,21 +744,10 @@ mod tests {
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_test_support::EditableDecodeResult;
-    use std::io::Cursor;
     use std::num::NonZeroI8;
 
     fn ir() -> CadIr {
-        let document = crate::test_support::box_document("solidcraft/87");
-        let bytes = serde_json::to_vec(&document).unwrap();
-        let options = DecodeOptions {
-            demand: DecodeDepth::Design.into(),
-            ..DecodeOptions::default()
-        };
-        let result = crate::SolidcraftCodec
-            .decode(&mut Cursor::new(bytes), &options)
-            .unwrap();
-        EditableDecodeResult::from(result).ir().clone()
+        crate::test_support::design_ir(&crate::test_support::box_document("solidcraft/87"))
     }
 
     fn expression(text: &str) -> Expression {
@@ -1155,17 +1142,7 @@ mod tests {
                 "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
             }]}
         });
-        let options = DecodeOptions {
-            demand: DecodeDepth::Design.into(),
-            ..DecodeOptions::default()
-        };
-        let decoded = crate::SolidcraftCodec
-            .decode(
-                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
-                &options,
-            )
-            .unwrap();
-        let ir = EditableDecodeResult::from(decoded).ir().clone();
+        let ir = crate::test_support::design_ir(&document);
         let lowered = lower(&ir).unwrap();
         assert!(lowered.features.iter().any(|feature| matches!(
             feature.feature.definition.operation,

@@ -13,6 +13,25 @@ const DESIGN_GUID: &str = "10000000-0000-4000-8000-000000000001";
 const OTHER_GUID: &str = "20000000-0000-4000-8000-000000000002";
 const SECONDARY_GUID: &str = "30000000-0000-4000-8000-000000000003";
 
+/// The header of a Design asset manifest, ahead of its revision words.
+fn design_header_bytes(base_name: &str) -> Vec<u8> {
+    encode_asset_header(base_name, DESIGN_GUID, SECONDARY_GUID, DESIGN_ASSET_TYPE).unwrap()
+}
+
+/// `bytes` parses as the header of a Design asset named `base_name` with no
+/// Fusion subtype.
+#[track_caller]
+fn assert_design_asset(bytes: &[u8], base_name: &str) {
+    let header = parse_asset_header(bytes).unwrap();
+    assert!(header.base_name.eq_str(base_name));
+    assert_eq!(
+        header.kind,
+        AssetKind::Design {
+            fusion_subtype: None
+        }
+    );
+}
+
 #[test]
 fn current_top_level_manifest_round_trips() {
     let bytes = encode_top_level(DESIGN_GUID, &["Design Base", "Simulation"]).unwrap();
@@ -21,8 +40,8 @@ fn current_top_level_manifest_round_trips() {
     assert!(manifest.lineage_urn.is_none());
 }
 
-#[test]
-fn legacy_top_level_manifest_accepts_both_terminal_forms() {
+/// The words that open a top-level manifest, up to its first counted field.
+fn top_level_head() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_ascii(&mut bytes, "3-2-0-0").unwrap();
     push_ascii(&mut bytes, "FusionDocType").unwrap();
@@ -34,6 +53,12 @@ fn legacy_top_level_manifest_accepts_both_terminal_forms() {
     push_u32(&mut bytes, 0x0800_06e1);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 0);
+    bytes
+}
+
+#[test]
+fn legacy_top_level_manifest_accepts_both_terminal_forms() {
+    let mut bytes = top_level_head();
     push_u32(&mut bytes, 1);
     push_utf16(&mut bytes, OTHER_GUID).unwrap();
     push_utf16(&mut bytes, DESIGN_GUID).unwrap();
@@ -66,17 +91,7 @@ fn legacy_top_level_manifest_accepts_both_terminal_forms() {
 #[test]
 fn top_level_manifest_reads_a_secondary_asset_folder_group() {
     fn manifest(secondary: &str) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_ascii(&mut bytes, "3-2-0-0").unwrap();
-        push_ascii(&mut bytes, "FusionDocType").unwrap();
-        push_utf16(&mut bytes, ".f3d").unwrap();
-        push_utf16(&mut bytes, "Fusion Document").unwrap();
-        push_utf16(&mut bytes, "A Fusion Document").unwrap();
-        push_utf16(&mut bytes, GENERATED_DOCUMENT_GUID).unwrap();
-        push_utf16(&mut bytes, GENERATED_DOCUMENT_ASSET_GUID).unwrap();
-        push_u32(&mut bytes, 0x0800_06e1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
+        let mut bytes = top_level_head();
         push_utf16(&mut bytes, DESIGN_GUID).unwrap();
         push_u32(&mut bytes, 2);
         push_utf16(&mut bytes, "Design Base").unwrap();
@@ -382,16 +397,23 @@ fn top_level_manifest_rejects_trailing_bytes() {
     assert!(parse_top_level(&bytes).is_err());
 }
 
+/// `manifest` up to the `NA_EXPORT` terminal that it must end with.
+#[track_caller]
+fn without_export_terminal(manifest: &[u8]) -> &[u8] {
+    let mut terminal = vec![1];
+    push_utf16(&mut terminal, "NA_EXPORT").unwrap();
+    manifest
+        .strip_suffix(terminal.as_slice())
+        .expect("the manifest ends with the export terminal")
+}
+
 #[test]
 fn top_level_manifest_reports_unframed_suffix_after_lineage_urn() {
     let original = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
-    let mut terminal = vec![1];
-    push_utf16(&mut terminal, "NA_EXPORT").unwrap();
 
     for version in [TOP_LEVEL_MANIFEST_VERSION, "3-3-0-0"] {
         let mut bytes = with_version(&original, version);
-        assert!(bytes.ends_with(&terminal));
-        bytes.truncate(bytes.len() - terminal.len());
+        bytes.truncate(without_export_terminal(&bytes).len());
         bytes.push(0);
         push_utf16(&mut bytes, OTHER_GUID).unwrap();
         push_utf16(&mut bytes, "urn:synthetic:lineage").unwrap();
@@ -419,10 +441,7 @@ fn top_level_manifest_reports_unframed_suffix_after_lineage_urn() {
 #[test]
 fn top_level_manifest_accepts_the_offline_save_marker() {
     let original = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
-    let mut export = vec![1];
-    push_utf16(&mut export, "NA_EXPORT").unwrap();
-    assert!(original.ends_with(&export));
-    let base = original[..original.len() - export.len()].to_vec();
+    let base = without_export_terminal(&original).to_vec();
 
     let mut offline = base.clone();
     offline.push(1);
@@ -439,13 +458,10 @@ fn top_level_manifest_accepts_the_offline_save_marker() {
 #[test]
 fn top_level_manifest_reports_invalid_lineage_urn() {
     let original = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
-    let mut terminal = vec![1];
-    push_utf16(&mut terminal, "NA_EXPORT").unwrap();
 
     for lineage in ["synthetic:lineage", OTHER_GUID] {
         let mut bytes = original.clone();
-        assert!(bytes.ends_with(&terminal));
-        bytes.truncate(bytes.len() - terminal.len());
+        bytes.truncate(without_export_terminal(&bytes).len());
         bytes.push(0);
         push_utf16(&mut bytes, "Synthetic Document").unwrap();
         push_utf16(&mut bytes, lineage).unwrap();
@@ -467,25 +483,12 @@ fn top_level_manifest_reports_invalid_lineage_urn() {
 #[test]
 fn generated_asset_manifest_has_a_joinable_header() {
     let bytes = generated_design_asset().unwrap();
-    let header = parse_asset_header(&bytes).unwrap();
-    assert!(header.base_name.eq_str(GENERATED_DESIGN_ASSET_BASE));
-    assert_eq!(
-        header.kind,
-        AssetKind::Design {
-            fusion_subtype: None
-        }
-    );
+    assert_design_asset(&bytes, GENERATED_DESIGN_ASSET_BASE);
 }
 
 #[test]
 fn revision_zero_design_asset_has_no_named_capability_registry() {
-    let mut bytes = encode_asset_header(
-        "Legacy Design",
-        DESIGN_GUID,
-        SECONDARY_GUID,
-        DESIGN_ASSET_TYPE,
-    )
-    .unwrap();
+    let mut bytes = design_header_bytes("Legacy Design");
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 3);
     push_u32(&mut bytes, 1);
@@ -498,25 +501,12 @@ fn revision_zero_design_asset_has_no_named_capability_registry() {
     push_ascii(&mut bytes, "Design").unwrap();
     push_ascii(&mut bytes, "Design").unwrap();
 
-    let header = parse_asset_header(&bytes).unwrap();
-    assert!(header.base_name.eq_str("Legacy Design"));
-    assert_eq!(
-        header.kind,
-        AssetKind::Design {
-            fusion_subtype: None
-        }
-    );
+    assert_design_asset(&bytes, "Legacy Design");
 }
 
 #[test]
 fn revision_ten_design_asset_carries_linked_document_triples() {
-    let mut bytes = encode_asset_header(
-        "Linked Design",
-        DESIGN_GUID,
-        SECONDARY_GUID,
-        DESIGN_ASSET_TYPE,
-    )
-    .unwrap();
+    let mut bytes = design_header_bytes("Linked Design");
     push_u32(&mut bytes, 10);
     push_u32(&mut bytes, 1);
     push_ascii(&mut bytes, "Application").unwrap();
@@ -534,26 +524,13 @@ fn revision_ten_design_asset_carries_linked_document_triples() {
     push_ascii(&mut bytes, "Design").unwrap();
     push_ascii(&mut bytes, "Design").unwrap();
 
-    let header = parse_asset_header(&bytes).unwrap();
-    assert!(header.base_name.eq_str("Linked Design"));
-    assert_eq!(
-        header.kind,
-        AssetKind::Design {
-            fusion_subtype: None
-        }
-    );
+    assert_design_asset(&bytes, "Linked Design");
 }
 
 #[test]
 fn revision_ten_design_asset_accepts_the_unlinked_root_tail() {
     for revision in [3, 11] {
-        let mut bytes = encode_asset_header(
-            "Root Design",
-            DESIGN_GUID,
-            SECONDARY_GUID,
-            DESIGN_ASSET_TYPE,
-        )
-        .unwrap();
+        let mut bytes = design_header_bytes("Root Design");
         push_u32(&mut bytes, 10);
         push_u32(&mut bytes, 0);
         push_ascii(&mut bytes, "Neutron3DAssetType").unwrap();
@@ -564,14 +541,7 @@ fn revision_ten_design_asset_accepts_the_unlinked_root_tail() {
         push_ascii(&mut bytes, "Design").unwrap();
         push_ascii(&mut bytes, "Design").unwrap();
 
-        let header = parse_asset_header(&bytes).unwrap();
-        assert!(header.base_name.eq_str("Root Design"));
-        assert_eq!(
-            header.kind,
-            AssetKind::Design {
-                fusion_subtype: None
-            }
-        );
+        assert_design_asset(&bytes, "Root Design");
 
         // A root entry still requires both role tokens and exact consumption.
         assert!(parse_asset_header(&bytes[..bytes.len() - 1]).is_err());
@@ -582,34 +552,20 @@ fn revision_ten_design_asset_accepts_the_unlinked_root_tail() {
 
 #[test]
 fn revision_fourteen_uses_the_ascii_subtype_header() {
-    let mut bytes =
-        encode_asset_header("Design 14", DESIGN_GUID, SECONDARY_GUID, DESIGN_ASSET_TYPE).unwrap();
+    let mut bytes = design_header_bytes("Design 14");
     push_u32(&mut bytes, 14);
     push_u32(&mut bytes, 0);
     push_ascii(&mut bytes, "Neutron3DAssetType").unwrap();
     bytes.push(0);
     push_ascii(&mut bytes, "").unwrap();
 
-    let header = parse_asset_header(&bytes).unwrap();
-    assert!(header.base_name.eq_str("Design 14"));
-    assert_eq!(
-        header.kind,
-        AssetKind::Design {
-            fusion_subtype: None
-        }
-    );
+    assert_design_asset(&bytes, "Design 14");
 }
 
 #[test]
 fn current_revisions_use_the_current_asset_header() {
     for revision in [11, 12, 13, 14, 15, 19, 20] {
-        let mut bytes = encode_asset_header(
-            "Intermediate Design",
-            DESIGN_GUID,
-            SECONDARY_GUID,
-            DESIGN_ASSET_TYPE,
-        )
-        .unwrap();
+        let mut bytes = design_header_bytes("Intermediate Design");
         push_u32(&mut bytes, revision);
         push_u32(&mut bytes, 1);
         push_ascii(&mut bytes, "Application").unwrap();
@@ -618,26 +574,13 @@ fn current_revisions_use_the_current_asset_header() {
         bytes.push(0);
         push_ascii(&mut bytes, "").unwrap();
 
-        let header = parse_asset_header(&bytes).unwrap();
-        assert!(header.base_name.eq_str("Intermediate Design"));
-        assert_eq!(
-            header.kind,
-            AssetKind::Design {
-                fusion_subtype: None
-            }
-        );
+        assert_design_asset(&bytes, "Intermediate Design");
     }
 }
 
 #[test]
 fn an_unknown_revision_uses_the_current_asset_header() {
-    let mut bytes = encode_asset_header(
-        "Future Design",
-        DESIGN_GUID,
-        SECONDARY_GUID,
-        DESIGN_ASSET_TYPE,
-    )
-    .unwrap();
+    let mut bytes = design_header_bytes("Future Design");
     push_u32(&mut bytes, 99);
     push_u32(&mut bytes, 1);
     push_ascii(&mut bytes, "Application").unwrap();
@@ -646,25 +589,12 @@ fn an_unknown_revision_uses_the_current_asset_header() {
     bytes.push(0);
     push_ascii(&mut bytes, "").unwrap();
 
-    let header = parse_asset_header(&bytes).unwrap();
-    assert!(header.base_name.eq_str("Future Design"));
-    assert_eq!(
-        header.kind,
-        AssetKind::Design {
-            fusion_subtype: None
-        }
-    );
+    assert_design_asset(&bytes, "Future Design");
 }
 
 #[test]
 fn a_broken_unknown_revision_names_the_revision_as_the_probable_cause() {
-    let mut bytes = encode_asset_header(
-        "Future Design",
-        DESIGN_GUID,
-        SECONDARY_GUID,
-        DESIGN_ASSET_TYPE,
-    )
-    .unwrap();
+    let mut bytes = design_header_bytes("Future Design");
     push_u32(&mut bytes, 99);
     push_u32(&mut bytes, 0);
     push_ascii(&mut bytes, "MovedAssetType").unwrap();

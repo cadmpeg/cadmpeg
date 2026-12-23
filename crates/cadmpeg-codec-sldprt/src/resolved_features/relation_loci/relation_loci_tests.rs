@@ -13,6 +13,7 @@ use crate::records::{
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind, SketchRelationKind,
 };
 use crate::resolved_features::transforms::ProfileAxis;
+use crate::test_support::design::{line_entity, point_entity};
 use crate::test_support::sketch_records::marker_links;
 use crate::test_support::sketch_records::unstated_marker;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -89,14 +90,6 @@ fn length_parameter(value: f64) -> Parameter {
     )
 }
 
-fn line_entity(id: &str, sketch: &SketchId, start: Point2, end: Point2) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(id).unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
-    )
-}
-
 /// The definition of `relation` in a sketch whose operands name no marker.
 #[track_caller]
 fn unmarked_definition(
@@ -115,14 +108,6 @@ fn unmarked_definition(
         &HashMap::new(),
     )
     .unwrap()
-}
-
-fn point_entity(id: &str, sketch: &SketchId, position: Point2) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(id).unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-    )
 }
 
 fn circle_entity(id: &str, sketch: &SketchId, center: Point2, radius: f64) -> SketchEntity {

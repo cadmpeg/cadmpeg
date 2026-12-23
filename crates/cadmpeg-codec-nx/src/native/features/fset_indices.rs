@@ -9,7 +9,6 @@ use crate::om::compact::{
 use crate::om::fset_indices::{FsetIndexLane, FsetIndexValues};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -113,15 +112,11 @@ struct MembersRef<'a>(&'a [LocatedCompactIndex<u64>]);
 
 impl Serialize for MembersRef<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for member in self.0 {
-            sequence.serialize_element(&MemberRef {
-                value: member.atom.value(),
-                raw_index: RawCompactIndex(member.atom),
-                source_offset: member.offset,
-            })?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.iter().map(|member| MemberRef {
+            value: member.atom.value(),
+            raw_index: RawCompactIndex(member.atom),
+            source_offset: member.offset,
+        }))
     }
 }
 

@@ -66,7 +66,7 @@ fn new_member(records: &Design) -> Result<Member, EditError> {
         .collect();
     let mut held = BTreeSet::new();
     for container in &records.containers {
-        for member in super::container_members(container) {
+        for member in container.members() {
             let known = match member {
                 Member::Feature(feature) => features.contains(feature.as_str()),
                 Member::Container(inner) => containers.contains(inner.as_str()),

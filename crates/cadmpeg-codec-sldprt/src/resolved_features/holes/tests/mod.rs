@@ -1,12 +1,13 @@
 //! Tests for the `holes` module.
 
+use crate::test_support::design::line_entity;
 use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
 use std::collections::BTreeMap;
 
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::sketches::SketchEntity;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 
 use crate::records::FeatureSource;
@@ -230,10 +231,11 @@ fn project_marker_sketches(
 }
 
 fn profile_line(sketch: &SketchId, ordinal: usize, start: Point2, end: Point2) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(format!("synthetic:test:id#profile-line-{ordinal}")).unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+    line_entity(
+        format!("synthetic:test:id#profile-line-{ordinal}"),
+        sketch,
+        start,
+        end,
     )
 }
 

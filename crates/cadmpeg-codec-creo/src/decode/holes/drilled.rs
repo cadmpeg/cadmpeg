@@ -1093,26 +1093,17 @@ pub(in crate::decode) fn dimension_pair_matches_envelope_spans(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::feature_entity_table;
+    use crate::test_support::positional_cylinder_frame;
+    use crate::test_support::surface_row;
 
     fn axis_placement() -> Option<crate::decode::operation::HolePlacement> {
         let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id: 1,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 7,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        });
-        let frame = crate::surface::PositionalCylinderFrame::new(
-            [0.0; 3],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
-            0.75,
-            Some(2.0),
-        )
-        .expect("cylinder frame");
+        scan.surfaces
+            .rows
+            .push(surface_row(1, crate::surface::SurfaceKind::Cylinder, 7, 0));
+        let frame =
+            positional_cylinder_frame([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.75, Some(2.0));
         scan.surfaces
             .parameters
             .push(crate::surface::SurfaceParameterRecord {
@@ -1132,14 +1123,8 @@ mod tests {
                 type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
                 body_offset: 0,
             });
-        let table = crate::feature::entity::FeatureEntityTable::new(
-            7,
-            29,
-            vec![crate::feature::entity::dummy_table_entry(1)],
-            &BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([1]);
+        let table = feature_entity_table(7, 29, vec![crate::feature::entity::dummy_table_entry(1)])
+            .with_surface_ids([1]);
         simple_drilled_hole_axis_placement(&scan, &table, 1.5)
     }
 

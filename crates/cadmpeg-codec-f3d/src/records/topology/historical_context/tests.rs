@@ -99,20 +99,11 @@ fn historical_loop_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn historical_loop_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignHistoricalFaceLoopContext,
-    }
     let loop_context = historical_loop_for_serialization(3, 3);
-    let record = NestedRecord {
-        id: "f3d:native:historical-loop#0",
-        value: &loop_context,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:historical-loop#0",
+        &loop_context,
         "design_parameter_scopes",
-        || super::HISTORICAL_FACE_LOOP_CLONE_COUNT.with(|count| count.set(0)),
-        || super::HISTORICAL_FACE_LOOP_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::HISTORICAL_FACE_LOOP_CLONE_COUNT,
     );
 }

@@ -1466,19 +1466,14 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
 #[cfg(test)]
 mod namespace_tests {
     use super::native_face_orientations;
+    use crate::test_support::surface_row;
 
     #[test]
     fn periodic_twin_partner_follows_a_constant_u_seam() {
         let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id: 2,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 1,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        });
+        scan.surfaces
+            .rows
+            .push(surface_row(2, crate::surface::SurfaceKind::Cylinder, 1, 0));
         scan.curves
             .topology_rows
             .push(crate::curve::CurveTopologyRow {

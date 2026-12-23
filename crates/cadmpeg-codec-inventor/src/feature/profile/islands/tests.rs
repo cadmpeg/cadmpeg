@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch};
+use crate::sketch::read::CurveUse;
+use crate::sketch::read::ReadCurve;
+use crate::sketch::read::ReadEntity;
+use crate::sketch::read::ReadSketch;
 use crate::test_support::origin_plane_sketch;
 use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;

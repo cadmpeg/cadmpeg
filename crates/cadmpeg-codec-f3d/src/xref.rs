@@ -2324,7 +2324,7 @@ fn reference_role_offset(body: &[u8], start: usize) -> Option<usize> {
     at = at.checked_add(5)?;
     at = lp_utf16_bounded_view(body, at, 0..=64)?.1.checked_add(1)?;
     if let Some((guid, end)) = lp_ascii_strict(body, at, 36..=36) {
-        if crate::bytes::is_guid_hyphenated(guid) {
+        if cadmpeg_core::text::is_guid_hyphenated(guid) {
             at = end;
         }
     }

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch};
+use crate::sketch::read::CurveUse;
+use crate::sketch::read::ReadCurve;
+use crate::sketch::read::ReadEntity;
+use crate::sketch::read::ReadSketch;
 use crate::test_support::origin_plane_sketch;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Vector3};

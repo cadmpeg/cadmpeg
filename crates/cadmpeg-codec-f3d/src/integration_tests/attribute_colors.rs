@@ -4,11 +4,28 @@
 use crate::test_support::tokens_fixture::{
     push_u8_string, t_dbl, t_end, t_ident, t_ref, t_subident,
 };
+use std::collections::HashMap;
+
+/// The color of the attribute chain of the first record framed from `bytes`, as
+/// red, green, blue and alpha.
+fn chain_rgba(bytes: &[u8]) -> Option<(f64, f64, f64, f64)> {
+    let records = cadmpeg_asm::test_support::sab::frame(
+        bytes,
+        0,
+        bytes.len(),
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .unwrap();
+    let by_index: HashMap<i64, _> = records
+        .iter()
+        .map(|r| (i64::try_from(r.index).expect("fixture value fits i64"), r))
+        .collect();
+    cadmpeg_asm::brep::attributes::attribute_chain_color(&records[0], &by_index)
+        .map(|color| (color.r(), color.g(), color.b(), color.a()))
+}
 
 #[test]
 fn rgb_attribute_chain_decodes_body_color() {
-    use std::collections::HashMap;
-
     let mut bytes = Vec::new();
     t_ident(&mut bytes, "body");
     t_ref(&mut bytes, 1); // attrib-chain head
@@ -22,29 +39,11 @@ fn rgb_attribute_chain_decodes_body_color() {
     t_dbl(&mut bytes, 0.3);
     t_end(&mut bytes);
 
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let by_index: HashMap<i64, _> = records
-        .iter()
-        .map(|r| (i64::try_from(r.index).expect("fixture value fits i64"), r))
-        .collect();
-    let color =
-        cadmpeg_asm::brep::attributes::attribute_chain_color(&records[0], &by_index).unwrap();
-    assert_eq!(
-        (color.r(), color.g(), color.b(), color.a()),
-        (0.1, 0.2, 0.3, 1.0)
-    );
+    assert_eq!(chain_rgba(&bytes), Some((0.1, 0.2, 0.3, 1.0)));
 }
 
 #[test]
 fn truecolor_attribute_chain_decodes_by_color_as_opaque_rgb() {
-    use std::collections::HashMap;
-
     let mut bytes = Vec::new();
     t_ident(&mut bytes, "face");
     t_ref(&mut bytes, 1);
@@ -57,29 +56,14 @@ fn truecolor_attribute_chain_decodes_by_color_as_opaque_rgb() {
     bytes.extend_from_slice(&(0xc240_80c0i64).to_le_bytes());
     t_end(&mut bytes);
 
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let by_index: HashMap<i64, _> = records
-        .iter()
-        .map(|r| (i64::try_from(r.index).expect("fixture value fits i64"), r))
-        .collect();
-    let color =
-        cadmpeg_asm::brep::attributes::attribute_chain_color(&records[0], &by_index).unwrap();
     assert_eq!(
-        (color.r(), color.g(), color.b(), color.a()),
-        (64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0)
+        chain_rgba(&bytes),
+        Some((64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0))
     );
 }
 
 #[test]
 fn bt_text_color_attribute_chain_decodes_rgb() {
-    use std::collections::HashMap;
-
     let mut bytes = Vec::new();
     t_ident(&mut bytes, "face");
     t_ref(&mut bytes, 1);
@@ -91,29 +75,14 @@ fn bt_text_color_attribute_chain_decodes_rgb() {
     push_u8_string(&mut bytes, "4227264"); // 0x4080c0
     t_end(&mut bytes);
 
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let by_index: HashMap<i64, _> = records
-        .iter()
-        .map(|r| (i64::try_from(r.index).expect("fixture value fits i64"), r))
-        .collect();
-    let color =
-        cadmpeg_asm::brep::attributes::attribute_chain_color(&records[0], &by_index).unwrap();
     assert_eq!(
-        (color.r(), color.g(), color.b(), color.a()),
-        (64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0)
+        chain_rgba(&bytes),
+        Some((64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0))
     );
 }
 
 #[test]
 fn bt_text_color_rejects_non_decimal_and_overwide_values() {
-    use std::collections::HashMap;
-
     for value in ["", "+4227264", "0x4080c0", "16777216"] {
         let mut bytes = Vec::new();
         t_ident(&mut bytes, "face");
@@ -126,27 +95,12 @@ fn bt_text_color_rejects_non_decimal_and_overwide_values() {
         push_u8_string(&mut bytes, value);
         t_end(&mut bytes);
 
-        let records = cadmpeg_asm::test_support::sab::frame(
-            &bytes,
-            0,
-            bytes.len(),
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-        )
-        .unwrap();
-        let by_index: HashMap<i64, _> = records
-            .iter()
-            .map(|r| (i64::try_from(r.index).expect("fixture value fits i64"), r))
-            .collect();
-        assert!(
-            cadmpeg_asm::brep::attributes::attribute_chain_color(&records[0], &by_index).is_none()
-        );
+        assert_eq!(chain_rgba(&bytes), None, "{value:?}");
     }
 }
 
 #[test]
 fn invalid_color_attribute_does_not_hide_later_chain_color() {
-    use std::collections::HashMap;
-
     let mut bytes = Vec::new();
     t_ident(&mut bytes, "face");
     t_ref(&mut bytes, 1);
@@ -166,21 +120,5 @@ fn invalid_color_attribute_does_not_hide_later_chain_color() {
     t_dbl(&mut bytes, 0.3);
     t_end(&mut bytes);
 
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        0,
-        bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let by_index: HashMap<i64, _> = records
-        .iter()
-        .map(|r| (i64::try_from(r.index).expect("fixture value fits i64"), r))
-        .collect();
-    let color =
-        cadmpeg_asm::brep::attributes::attribute_chain_color(&records[0], &by_index).unwrap();
-    assert_eq!(
-        (color.r(), color.g(), color.b(), color.a()),
-        (0.1, 0.2, 0.3, 1.0)
-    );
+    assert_eq!(chain_rgba(&bytes), Some((0.1, 0.2, 0.3, 1.0)));
 }

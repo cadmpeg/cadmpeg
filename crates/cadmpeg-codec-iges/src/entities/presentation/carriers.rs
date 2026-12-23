@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::appearance::AppearanceBinding;
+use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, AttributeId, IdentityKey, LayerId};
-use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+use cadmpeg_ir::presentation::{CarrierRef, PresentationItem, PresentationLayer};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Color, ShellMember};
 use cadmpeg_ir::CadIr;
@@ -19,50 +19,6 @@ use super::super::geometry::SourceSequences;
 use crate::directory::DirectoryEntry;
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
-
-/// A projected carrier and the Directory entry it was decoded from.
-enum Carrier {
-    Curve(cadmpeg_ir::ids::CurveId),
-    Surface(cadmpeg_ir::ids::SurfaceId),
-    Point(cadmpeg_ir::ids::PointId),
-}
-
-impl Carrier {
-    /// The identity key of the records stated about this carrier.
-    fn key(&self) -> IdentityKey {
-        match self {
-            Self::Curve(id) => cadmpeg_ir::identity_key!("curve.").then(id.key()),
-            Self::Surface(id) => cadmpeg_ir::identity_key!("surface.").then(id.key()),
-            Self::Point(id) => cadmpeg_ir::identity_key!("point.").then(id.key()),
-        }
-    }
-
-    fn appearance_target(&self) -> AppearanceTarget {
-        match self {
-            Self::Curve(id) => AppearanceTarget::Curve(id.clone()),
-            Self::Surface(id) => AppearanceTarget::Surface(id.clone()),
-            Self::Point(id) => AppearanceTarget::Point(id.clone()),
-        }
-    }
-
-    fn attribute_target(&self) -> AttributeTarget {
-        match self {
-            Self::Curve(id) => AttributeTarget::Curve(id.clone()),
-            Self::Surface(id) => AttributeTarget::Surface(id.clone()),
-            Self::Point(id) => AttributeTarget::Point(id.clone()),
-        }
-    }
-
-    fn presentation_item(&self) -> PresentationItem {
-        match self {
-            Self::Curve(id) => PresentationItem::Curve { curve: id.clone() },
-            Self::Surface(id) => PresentationItem::Surface {
-                surface: id.clone(),
-            },
-            Self::Point(id) => PresentationItem::Point { point: id.clone() },
-        }
-    }
-}
 
 /// The lookups [`state`] reads.
 pub(super) struct Sources<'a> {
@@ -97,7 +53,7 @@ pub(super) fn state(
             .curve(&curve.id)
             .filter(|_| shown || is_iges_source(curve.source_object.as_ref()))
         {
-            carriers.push((Carrier::Curve(curve.id.clone()), sequence, shown));
+            carriers.push((CarrierRef::Curve(curve.id.clone()), sequence, shown));
         }
     }
     for surface in &ir.geometry.surfaces {
@@ -107,7 +63,7 @@ pub(super) fn state(
             .surface(&surface.id)
             .filter(|_| shown || is_iges_source(surface.source_object.as_ref()))
         {
-            carriers.push((Carrier::Surface(surface.id.clone()), sequence, shown));
+            carriers.push((CarrierRef::Surface(surface.id.clone()), sequence, shown));
         }
     }
     for point in &ir.geometry.points {
@@ -117,7 +73,7 @@ pub(super) fn state(
             .point(&point.id)
             .filter(|_| shown || is_iges_source(point.source_object.as_ref()))
         {
-            carriers.push((Carrier::Point(point.id.clone()), sequence, shown));
+            carriers.push((CarrierRef::Point(point.id.clone()), sequence, shown));
         }
     }
 

@@ -36,8 +36,7 @@ fn component_occurrence_native_retained_limit_refuses_before_record_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_component_occurrences",
-        || COMPONENT_OCCURRENCE_CLONE_COUNT.with(|count| count.set(0)),
-        || COMPONENT_OCCURRENCE_CLONE_COUNT.with(std::cell::Cell::get),
+        &COMPONENT_OCCURRENCE_CLONE_COUNT,
     );
 }
 
@@ -71,22 +70,12 @@ fn component_insert_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn component_insert_native_retained_limit_refuses_before_record_clone() {
-    #[derive(serde::Serialize)]
-    struct NativeRecord<'a> {
-        id: &'static str,
-        construction: &'a DesignComponentInsertConstruction,
-    }
-
     let construction = component_insert();
-    let record = NativeRecord {
-        id: "f3d:native:component-insert#0",
-        construction: &construction,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:component-insert#0",
+        &construction,
         "design_parameter_scopes",
-        || COMPONENT_INSERT_CLONE_COUNT.with(|count| count.set(0)),
-        || COMPONENT_INSERT_CLONE_COUNT.with(std::cell::Cell::get),
+        &COMPONENT_INSERT_CLONE_COUNT,
     );
 }
 

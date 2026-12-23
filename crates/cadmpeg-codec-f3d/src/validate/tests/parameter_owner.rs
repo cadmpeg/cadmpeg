@@ -138,17 +138,15 @@ fn add_dimension_with(
 }
 
 fn owner_findings(ir: &cadmpeg_ir::document::CadIr) -> Vec<String> {
-    crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, ir).expect("validate the native namespace")
-    })
-    .into_iter()
-    .filter(|finding| {
-        finding
-            .message
-            .contains("Fusion Design parameter owner has an invalid frame or indexed link")
-    })
-    .filter_map(|finding| finding.entity)
-    .collect()
+    super::native_findings(ir)
+        .into_iter()
+        .filter(|finding| {
+            finding
+                .message
+                .contains("Fusion Design parameter owner has an invalid frame or indexed link")
+        })
+        .filter_map(|finding| finding.entity)
+        .collect()
 }
 
 fn sketch_naming(record_indices: &[u32]) -> cadmpeg_ir::document::CadIr {
@@ -166,10 +164,7 @@ fn scope_naming(record_indices: &[u32], kind: DesignFeatureKind) -> cadmpeg_ir::
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(record_indices.to_vec());
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let mut native = f3d_native_mut(&mut ir);

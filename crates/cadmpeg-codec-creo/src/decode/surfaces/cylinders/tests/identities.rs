@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::feature_entity_table;
 use crate::test_support::feature_row;
 use crate::test_support::resolved_surface_parameters;
 use crate::test_support::run_transfer;
@@ -23,7 +24,7 @@ fn circular_sweep_scan() -> crate::container::ContainerScan<'static> {
         Some(crate::feature::schema::SchemaClass::Protrusion),
     ));
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             40,
             29,
             vec![
@@ -32,8 +33,6 @@ fn circular_sweep_scan() -> crate::container::ContainerScan<'static> {
                 table_entry(49, 200, Some(4)),
                 table_entry(51, 200, None),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([43, 46, 51]),
     );

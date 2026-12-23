@@ -3,29 +3,23 @@
 
 use crate::loss::NxLossCode;
 use crate::test_support::decode_prt;
-use crate::test_support::test_bytes::{base_record, encoded_xmt};
+use crate::test_support::test_bytes::base_record;
 use crate::test_support::test_prt::prt_with_streams;
-
+use cadmpeg_parasolid::test_support::encoded_xmt;
+use cadmpeg_parasolid::test_support::transmit::{
+    declared_node, definition_fields, transmit_header_of,
+};
 const END: [u8; 4] = [0, 1, 0, 1];
 const VERTEX: u32 = 300;
 const LIST: u32 = 40;
 const POINT: u32 = 301;
 
 fn header(schema: &str, embedded: bool) -> Vec<u8> {
-    let mut bytes = b"PS".to_vec();
-    for field in [": TRANSMIT FILE (partition) attributes", schema] {
-        bytes.extend(
-            u32::try_from(field.len())
-                .expect("field length")
-                .to_be_bytes(),
-        );
-        bytes.extend(field.as_bytes());
-    }
-    if embedded {
-        bytes.extend(250u16.to_be_bytes());
-    }
-    bytes.extend(0u32.to_be_bytes());
-    bytes
+    transmit_header_of(
+        b": TRANSMIT FILE (partition) attributes",
+        schema.as_bytes(),
+        embedded.then_some(250),
+    )
 }
 
 /// A `VERTEX` whose attribute list is `LIST`, then its `POINT`; `program` is
@@ -66,16 +60,6 @@ fn descriptor(name: &str, n_elements: u16, data_type: u8) -> Vec<u8> {
     bytes
 }
 
-/// A first-use variable node whose schema declaration is `program`.
-fn declared(kind: u16, program: &[u8], count: u32, index: u32, payload: &[u8]) -> Vec<u8> {
-    let mut bytes = kind.to_be_bytes().to_vec();
-    bytes.extend_from_slice(program);
-    bytes.extend(count.to_be_bytes());
-    bytes.extend(encoded_xmt(index));
-    bytes.extend_from_slice(payload);
-    bytes
-}
-
 /// The fixed fields of `ATTRIBUTE` `LIST`, owned by `VERTEX`, with no
 /// trailing fields.
 fn attribute_fields() -> Vec<u8> {
@@ -86,26 +70,20 @@ fn attribute_fields() -> Vec<u8> {
     bytes
 }
 
-/// The fixed fields of `ATTRIB_DEF` 50 that names `KEY` 60.
-fn definition_fields() -> Vec<u8> {
-    let mut fixed = encoded_xmt(1);
-    fixed.extend(encoded_xmt(60));
-    fixed.extend(9u32.to_be_bytes());
-    fixed.extend([0; 8]);
-    fixed.extend(encoded_xmt(1));
-    fixed.extend([1; 14]);
-    fixed.extend([1, 2]);
-    fixed
-}
-
 /// A terminated stream: `VERTEX`, `KEY`, `ATTRIB_DEF` with `definition`
 /// schema, and `ATTRIBUTE` with `attribute` schema.
 fn terminated_stream(attribute: &[u8], definition: &[u8]) -> Vec<u8> {
     let count = if attribute == [255] { 1 } else { 2 };
     let mut bytes = header("SCH_999_999_13006", true);
-    bytes.extend(declared(79, &[255], 4, 60, b"NAME"));
-    bytes.extend(declared(80, definition, 2, 50, &definition_fields()));
-    bytes.extend(declared(81, attribute, count, LIST, &attribute_fields()));
+    bytes.extend(declared_node(79, &[255], 4, 60, b"NAME"));
+    bytes.extend(declared_node(80, definition, 2, 50, &definition_fields()));
+    bytes.extend(declared_node(
+        81,
+        attribute,
+        count,
+        LIST,
+        &attribute_fields(),
+    ));
     bytes.extend(vertex(&[255]));
     bytes.extend(END);
     bytes

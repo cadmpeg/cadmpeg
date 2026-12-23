@@ -22,12 +22,12 @@ pub fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
     record(1, &format!("{head}-surface"), tokens)
 }
 
-/// Frame one fixture with the service decode policy.
-pub fn frame(
+/// Runs one framing function over `bytes` with the service decode policy and
+/// reports its failure as a stream error.
+fn framed(
     bytes: &[u8],
     start: usize,
-    limit: usize,
-    width: RefWidth,
+    run: impl FnOnce(&DecodeContext<'_>) -> Result<Vec<Record>, StreamFailure>,
 ) -> Result<Vec<Record>, StreamError> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
@@ -36,7 +36,7 @@ pub fn frame(
             offset: start,
             reason: format!("fixture exceeds the service input limit: {error}"),
         })?;
-    match crate::sab::frame(&ctx, bytes, start, limit, width, None) {
+    match run(&ctx) {
         Ok(records) => Ok(records),
         Err(
             StreamFailure::Parse(error)
@@ -59,6 +59,18 @@ pub fn frame(
     }
 }
 
+/// Frame one fixture with the service decode policy.
+pub fn frame(
+    bytes: &[u8],
+    start: usize,
+    limit: usize,
+    width: RefWidth,
+) -> Result<Vec<Record>, StreamError> {
+    framed(bytes, start, |ctx| {
+        crate::sab::frame(ctx, bytes, start, limit, width, None)
+    })
+}
+
 /// Frame a fixture whose final record ends at the enclosing byte boundary.
 pub fn frame_history(
     bytes: &[u8],
@@ -66,34 +78,9 @@ pub fn frame_history(
     limit: usize,
     width: RefWidth,
 ) -> Result<Vec<Record>, StreamError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
-        .map_err(|error| StreamError {
-            format: StreamFormat::Binary,
-            offset: start,
-            reason: format!("fixture exceeds the service input limit: {error}"),
-        })?;
-    match crate::sab::frame_history(&ctx, bytes, start, limit, width, None) {
-        Ok(records) => Ok(records),
-        Err(
-            StreamFailure::Parse(error)
-            | StreamFailure::Malformed(error)
-            | StreamFailure::NotImplemented(error),
-        ) => Err(error),
-        Err(StreamFailure::Operation(error)) => Err(StreamError {
-            format: StreamFormat::Binary,
-            offset: start,
-            reason: format!("fixture context operation failed: {error}"),
-        }),
-        Err(StreamFailure::Resource(error)) => Err(StreamError {
-            format: StreamFormat::Binary,
-            offset: start,
-            reason: format!(
-                "fixture exhausted a resource: {}",
-                cadmpeg_core::CodecError::ResourceLimit(error)
-            ),
-        }),
-    }
+    framed(bytes, start, |ctx| {
+        crate::sab::frame_history(ctx, bytes, start, limit, width, None)
+    })
 }
 
 /// Byte offsets of payload tokens with `tag` inside one framed record.

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! V5 angular-dimension extension admission and retention contracts.
 
+use crate::test_support::test_dump::versioned_anonymous_chunk;
 use cadmpeg_test_support::EditableDecodeResult;
 
-use super::fixtures::{anonymous_major, legacy_dimension_annotation, opennurbs5_userdata};
+use super::fixtures::{legacy_dimension_annotation, opennurbs5_userdata};
 use super::{assert_retained_object, assert_valid, decode_object};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::pmi::{PmiDimensionKind, PmiQuantity, PmiValue};
@@ -34,7 +35,7 @@ fn dimension_extension_payload(archive: ArchiveVersion, major: i32, malformed: b
     if !malformed {
         body.extend(4.0_f64.to_le_bytes());
     }
-    let child = anonymous_major(archive, major, 0, &body);
+    let child = versioned_anonymous_chunk(archive, major, 0, &body);
     let mut payload = child;
     payload.extend([0xde, 0xad]);
     payload

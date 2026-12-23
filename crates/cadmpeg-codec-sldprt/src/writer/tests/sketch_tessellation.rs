@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::write_with_moved_point;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
@@ -43,7 +44,6 @@ use crate::SldprtCodec;
 #[test]
 fn decode_reads_planar_and_spatial_sketch_space() {
     use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -347,7 +347,6 @@ fn semantic_writer_applies_ellipse_sketch_edits() {
 #[test]
 fn semantic_writer_applies_bounded_arc_sketch_edits() {
     use cadmpeg_ir::scalar::Angle;
-
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
@@ -491,23 +490,9 @@ fn semantic_writer_preserves_opaque_auxiliary_blocks() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    let moved = decoded.ir_mut().geometry.points[0].position().get();
-    decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x,
-            moved.y,
-            moved.z + 1.0,
-        ))
-        .expect("a finite position is a point"),
-    );
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
+    let encoded = write_with_moved_point(&mut decoded, |point| {
+        cadmpeg_ir::math::Point3::new(point.x, point.y, point.z + 1.0)
+    });
     let regenerated = EditableDecodeResult::from(
         SldprtCodec
             .decode(&mut Cursor::new(encoded), &DecodeOptions::default())

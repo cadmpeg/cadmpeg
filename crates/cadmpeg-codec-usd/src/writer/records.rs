@@ -6,6 +6,7 @@
 //! whose surface has no record, and an edge whose curve has no record, are
 //! counted and the B-rep is written with `brep:valid = false`.
 
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,14 +100,6 @@ fn raw(vector: &Vector3) -> [f64; 3] {
 
 fn point(point: Point3) -> [f64; 3] {
     [point.x, point.y, point.z]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn negated(a: [f64; 3]) -> [f64; 3] {

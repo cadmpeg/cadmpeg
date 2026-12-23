@@ -216,7 +216,8 @@ pub(crate) fn anonymous_chunk(archive: ArchiveVersion, minor: i32, body: &[u8]) 
     versioned_anonymous_chunk(archive, 1, minor, body)
 }
 
-fn versioned_anonymous_chunk(
+/// An anonymous chunk whose body opens with the version `major`.`minor`.
+pub(crate) fn versioned_anonymous_chunk(
     archive: ArchiveVersion,
     major: i32,
     minor: i32,

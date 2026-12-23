@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `UFRx` document states and their owned child records.
 
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::text::NonBlankString;
@@ -985,7 +986,7 @@ pub(crate) fn occurrence_resolver<'r>(
         let document = occurrence
             .prototype_document_id
             .as_ref()
-            .map(|id| hex_id(id));
+            .map(|id| lower_hex(id.as_ref()));
         let stores_document = |reference: &ExternalReferenceRecord| {
             document.as_ref().is_some_and(|document| {
                 reference
@@ -1002,16 +1003,6 @@ pub(crate) fn occurrence_resolver<'r>(
         }
         Some(found)
     }
-}
-
-fn hex_id(id: &[u8; 16]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(32);
-    for byte in id {
-        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    text
 }
 
 impl TryFrom<UfrxOccurrenceRecordWire> for UfrxOccurrenceRecord {

@@ -89,6 +89,7 @@ mod sweep_law;
 mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
+pub use basis::bspline_span_counting;
 use basis::fill_bspline_basis;
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
@@ -1721,6 +1722,15 @@ pub(crate) fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f6
     }
 }
 
+/// The knots at index `degree` and at index `pole_count`, which bound the
+/// domain of a NURBS carrier. `None` when the knot vector holds neither; the
+/// pair is not checked to increase.
+#[must_use]
+pub fn nurbs_domain_knots(degree: u32, knots: &[f64], pole_count: usize) -> Option<[f64; 2]> {
+    let degree = usize::try_from(degree).ok()?;
+    Some([*knots.get(degree)?, *knots.get(pole_count)?])
+}
+
 /// Effective knot domain of a structurally evaluable NURBS curve.
 pub fn nurbs_curve_parameter_domain(
     curve: &NurbsCurve,
@@ -1748,7 +1758,9 @@ pub fn nurbs_pcurve_parameter_domain(
     crate::topology::IncreasingParameterInterval::new([lower, upper])
 }
 
-const NURBS_SEARCH_MAX_INTERVALS: usize = 512;
+/// The most knot intervals that one curve or surface parameter search visits.
+// resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
+pub const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
 const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
 
 #[derive(Clone, Copy)]
@@ -1877,7 +1889,7 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
         let mut examined = 0usize;
         while let Some([start, end]) = intervals.pop() {
             examined += 1;
-            if examined > NURBS_SEARCH_MAX_INTERVALS {
+            if examined > MAX_NURBS_SEARCH_INTERVALS {
                 return Ok(None);
             }
             let middle = start.midpoint(end);
@@ -2040,7 +2052,9 @@ fn validated_nurbs_curve_weights(curve: &NurbsCurve) -> Option<ValidatedNurbsWei
     Some(ValidatedNurbsWeights::Rational(weights))
 }
 
-fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<FiniteReal> {
+/// Speed bound of a structurally valid rational NURBS curve, with the control
+/// points taken relative to `origin`.
+pub fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<FiniteReal> {
     speed_bound_by(
         curve.degree(),
         curve.knots(),
@@ -2056,7 +2070,9 @@ fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<F
     )
 }
 
-fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
+/// The distance from `parameter` to `interval`; zero inside it.
+#[must_use]
+pub fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
     let [lower, upper] = interval.map(FiniteReal::get);
     let parameter = parameter.get();
     if parameter < lower {
@@ -2098,7 +2114,12 @@ impl Ord for SearchInterval {
 }
 
 /// Retain only the nearest knot intervals that the bounded search can visit.
-fn bounded_nearest_intervals(boundaries: &[FiniteReal], seed: FiniteReal) -> Vec<[FiniteReal; 2]> {
+/// The nearest interval is last.
+#[must_use]
+pub fn bounded_nearest_intervals(
+    boundaries: &[FiniteReal],
+    seed: FiniteReal,
+) -> Vec<[FiniteReal; 2]> {
     let mut nearest = BinaryHeap::new();
     for pair in boundaries.windows(2) {
         if pair[0] >= pair[1] {
@@ -2108,7 +2129,7 @@ fn bounded_nearest_intervals(boundaries: &[FiniteReal], seed: FiniteReal) -> Vec
             bounds: [pair[0], pair[1]],
             distance: interval_distance_to_parameter([pair[0], pair[1]], seed),
         };
-        if nearest.len() < NURBS_SEARCH_MAX_INTERVALS {
+        if nearest.len() < MAX_NURBS_SEARCH_INTERVALS {
             nearest.push(candidate);
         } else if let Some(mut farthest) = nearest.peek_mut() {
             if candidate < *farthest {
@@ -2136,7 +2157,7 @@ fn bounded_tail_intervals(boundaries: &[f64]) -> PcurveIntervals {
     let mut truncated = false;
     for pair in boundaries.windows(2).rev() {
         if pair[0] < pair[1] {
-            if intervals.len() == NURBS_SEARCH_MAX_INTERVALS {
+            if intervals.len() == MAX_NURBS_SEARCH_INTERVALS {
                 truncated = true;
                 break;
             }
@@ -2152,15 +2173,23 @@ fn bounded_tail_intervals(boundaries: &[f64]) -> PcurveIntervals {
     }
 }
 
+/// What [`nearest_boundary_witness`] finds.
 #[derive(Debug, PartialEq)]
-enum BoundaryWitness {
+pub enum BoundaryWitness {
+    /// The distance of a boundary is not evaluable.
     Invalid,
+    /// No boundary lies within the tolerance.
     NoMatch,
+    /// The admissible boundary nearest the seed.
     Found(FiniteReal),
 }
 
 /// Find the nearest admissible distinct boundary without cloning and sorting knots.
-fn nearest_boundary_witness<F>(
+///
+/// # Errors
+///
+/// Returns the refusal of `distance`.
+pub fn nearest_boundary_witness<F>(
     boundaries: &[FiniteReal],
     seed: FiniteReal,
     tolerance: f64,
@@ -2700,7 +2729,7 @@ pub fn nurbs_pcurve_contains_point(
             .windows(2)
             .filter(|pair| pair[0] < pair[1])
             .count();
-        return (spans > 0 && spans <= NURBS_SEARCH_MAX_INTERVALS).then_some(false);
+        return (spans > 0 && spans <= MAX_NURBS_SEARCH_INTERVALS).then_some(false);
     }
     let speed_bound = speed_bound_by(
         degree,
@@ -2722,7 +2751,7 @@ pub fn nurbs_pcurve_contains_point(
             break;
         };
         examined += 1;
-        if examined > NURBS_SEARCH_MAX_INTERVALS {
+        if examined > MAX_NURBS_SEARCH_INTERVALS {
             return None;
         }
         let middle = start.midpoint(end);

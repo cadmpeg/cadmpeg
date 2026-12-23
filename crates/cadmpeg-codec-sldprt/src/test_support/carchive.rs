@@ -15,10 +15,23 @@ pub(crate) const PARAMETER_VALUE: f64 = 0.025;
 /// The map count the synthetic `Config-0` stream ends at.
 const CONFIGURATION_MAP_COUNT: u32 = 9;
 
+/// A class declaration of schema 1: `ff ff`, schema, name length and name.
 pub(crate) fn declaration(name: &str) -> Vec<u8> {
+    declaration_with(name, 1, &[])
+}
+
+/// A class declaration of `schema` followed by `body`.
+pub(crate) fn declaration_with(name: &str, schema: u16, body: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    super::put_class_declaration(&mut bytes, 1, name);
+    super::put_class_declaration(&mut bytes, schema, name);
+    bytes.extend(body);
     bytes
+}
+
+/// Writes the declaration of `name` over `bytes` at `offset`.
+pub(crate) fn declare_at(bytes: &mut [u8], offset: usize, name: &str) {
+    let declaration = declaration(name);
+    bytes[offset..offset + declaration.len()].copy_from_slice(&declaration);
 }
 
 /// The in-context support of a face reference in a file of `swVersion` 9000: the u16 gap, the
@@ -339,16 +352,9 @@ pub(crate) fn name_body() -> Vec<u8> {
     vec![0xff, 0xfe, 0xff, 0x01, b'A', 0x00]
 }
 
-/// An inline class declaration: `ff ff`, schema, name length and name.
+/// An inline class declaration of schema 0.
 pub(crate) fn inline_declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0, 0];
-    bytes.extend_from_slice(
-        &u16::try_from(name.len())
-            .expect("name fits u16")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
+    declaration_with(name, 0, &[])
 }
 
 /// Runs `read` on a reader at the start of `bytes`, a file of `version`, with an

@@ -56,7 +56,6 @@ mod tests;
 
 pub use symmetric::SymmetricStartPolicy;
 
-use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Node;
 use crate::design::feature::FeatureDefinition;
@@ -532,15 +531,6 @@ impl Editor<'_> {
         configuration: &ConfigurationId,
     ) -> Result<(), EditError> {
         self.apply(|document| document.set_active_configuration(scope, configuration))
-    }
-}
-
-fn container_members(container: &Container) -> Vec<&Member> {
-    match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
-        }
     }
 }
 

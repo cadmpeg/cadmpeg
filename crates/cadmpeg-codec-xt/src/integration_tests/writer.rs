@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
 
-use super::POSITION_TOLERANCE;
+use super::{assert_one_polyline, POSITION_TOLERANCE};
 use crate::dialect::registry_ids::XT_TRANSMIT_BINARY;
 use crate::loss::XtLossCode;
 use crate::test_support::{assembly_file, depth, owner, part, place};
@@ -820,33 +820,15 @@ fn an_unparameterized_polyline_is_charged_and_reads_back_with_index_parameters()
         1
     );
     let decoded = read(&bytes);
-    let polylines: Vec<_> = decoded
-        .ir()
-        .geometry
-        .curves
+    let samples: Vec<_> = written
         .iter()
-        .filter_map(|curve| match &curve.geometry {
-            cadmpeg_ir::geometry::CurveGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline),
-            ) => Some(polyline),
-            _ => None,
+        .enumerate()
+        .map(|(index, point)| {
+            let parameter = cadmpeg_core::convert::f64_from_index(index).unwrap();
+            (parameter, *point)
         })
         .collect();
-    let [polyline] = polylines.as_slice() else {
-        panic!("one polyline curve");
-    };
-    assert_eq!(polyline.point_count(), written.len());
-    for (index, sample) in written.iter().enumerate() {
-        let point = polyline.point_at(index).unwrap().get();
-        let parameter = cadmpeg_core::convert::f64_from_index(index).unwrap();
-        assert_eq!(
-            polyline.parameter_at(index).unwrap().get().to_bits(),
-            parameter.to_bits()
-        );
-        assert!((point.x - sample.x).abs() <= POSITION_TOLERANCE);
-        assert!((point.y - sample.y).abs() <= POSITION_TOLERANCE);
-        assert!((point.z - sample.z).abs() <= POSITION_TOLERANCE);
-    }
+    assert_one_polyline(decoded.ir().geometry.curves.iter(), &samples);
 }
 
 #[test]

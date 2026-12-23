@@ -474,18 +474,14 @@ mod tests {
 
     fn saved_line_definition() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(None);
-        definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+        definition.order_table = Some(crate::test_support::order_table(vec![
+            crate::feature::definitions::FeatureOrderRow {
                 external_id: 42,
                 internal_id: 3,
                 bitmask: 0,
                 offset: 0,
-            }],
-            offset: 0,
-        });
+            },
+        ]));
         definition.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
             entities: vec![crate::feature::definitions::FeatureSavedEntity::Line(
                 crate::feature::definitions::FeatureSavedLine {

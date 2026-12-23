@@ -5,7 +5,7 @@ use cadmpeg_asm::history::walk_entity_versions;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader, RefWidth};
 use cadmpeg_asm::test_support::carrier::{
     push_bilinear_sum_spline, push_ref_spline, push_solid_on_surface, push_stub_spline, put_plain,
-    REF,
+    put_sphere_solid, REF,
 };
 use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -17,8 +17,7 @@ use crate::feature::history_states::{
 };
 use crate::kernel::{parse_carrier, ActiveCarrier};
 use crate::test_support::history_carrier::{
-    carrier_bytes, carrier_bytes_with_name, framed_carrier, put_sphere_solid, CURRENT_BODY_KEY,
-    SPHERE_BODY_KEY,
+    carrier_bytes, carrier_bytes_with_name, framed_carrier, CURRENT_BODY_KEY, SPHERE_BODY_KEY,
 };
 
 /// Source index that a naming tag first lists in the older state of the
@@ -182,7 +181,13 @@ fn a_passthrough_record_over_the_scratch_limit_leaves_room_for_the_document() {
         let header = carrier.header.as_ref().expect("carrier header");
         let mut bytes = Vec::new();
         put_plain(&mut bytes, header.width, "asmheader", &[]);
-        put_sphere_solid(&mut bytes, header.width, 1, CURRENT_BODY_KEY, -1);
+        put_sphere_solid(
+            &mut bytes,
+            header.width,
+            1,
+            [-1, CURRENT_BODY_KEY, -1],
+            [0.0; 3],
+        );
         put_plain(&mut bytes, header.width, "face", &[(REF, -1); 1024]);
         let limit = 8192;
         let policy = DecodePolicy {

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::feature_entity_table;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::surface_row;
 use crate::test_support::table_entry;
 use crate::test_support::two_cap_hole_scan;
 #[test]
 fn compact_simple_hole_rejects_duplicate_materialized_roster_id() {
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         107,
         29,
         vec![
@@ -13,8 +16,6 @@ fn compact_simple_hole_rejects_duplicate_materialized_roster_id() {
             table_entry(115, 200, Some(0)),
             table_entry(117, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([117]);
     let row = crate::surface::SurfaceRow {
@@ -47,15 +48,13 @@ fn compact_simple_hole_rejects_duplicate_materialized_roster_id() {
 
 #[test]
 fn circular_sweep_requires_an_exact_materialized_surface_roster() {
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         40,
         29,
         vec![
             crate::feature::entity::dummy_table_entry(46),
             crate::feature::entity::dummy_table_entry(51),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([46, 51]);
 
@@ -135,7 +134,7 @@ fn simple_hole_geometry_resolves_from_cylinder_rows() {
 fn compact_hole_geometry_resolves_from_cylinder_row() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             107,
             29,
             vec![
@@ -144,8 +143,6 @@ fn compact_hole_geometry_resolves_from_cylinder_row() {
                 table_entry(115, 200, Some(0)),
                 table_entry(117, 200, None),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([117]),
     );
@@ -158,14 +155,8 @@ fn compact_hole_geometry_resolves_from_cylinder_row() {
         next_surface: 0,
         offset: 0,
     });
-    let frame = crate::surface::PositionalCylinderFrame::new(
-        [0.0; 3],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        0.75,
-        Some(2.0),
-    )
-    .expect("cylinder frame");
+    let frame =
+        positional_cylinder_frame([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.75, Some(2.0));
     scan.surfaces
         .parameters
         .push(crate::surface::SurfaceParameterRecord {
@@ -190,7 +181,7 @@ fn compact_hole_geometry_resolves_from_cylinder_row() {
 
 fn circular_sweep_scan(two_cap: bool) -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         40,
         29,
         vec![
@@ -199,22 +190,19 @@ fn circular_sweep_scan(two_cap: bool) -> crate::container::ContainerScan<'static
             table_entry(49, 200, Some(4)),
             table_entry(51, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     );
     scan.features.entity_tables.push(if two_cap {
         table.with_surface_ids([43, 46, 51])
     } else {
         table.with_surface_ids([46, 51])
     });
-    let row = |id, kind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 40,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id, kind| {
+        surface_row(
+            id,
+            kind,
+            40,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     if two_cap {
         scan.surfaces

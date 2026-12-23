@@ -6,9 +6,9 @@ use crate::records::{
 use crate::resolved_features::{
     datums::Datums,
     reference_geometry::{coordinate_systems, resolved_coordinate_system},
-    NAME_MARKER,
 };
 use crate::test_support::history::history;
+use crate::test_support::name_record;
 use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -66,12 +66,7 @@ fn coordinate_system_record(
     const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     const GENERATION: u32 = 7000;
     let name = "CS1";
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(u8::try_from(name.encode_utf16().count()).unwrap());
-    for code_unit in name.encode_utf16() {
-        payload.extend_from_slice(&code_unit.to_le_bytes());
-    }
+    let mut payload = name_record(name);
     payload.extend_from_slice(&[0; 16]);
 
     let origin_offset = payload.len();

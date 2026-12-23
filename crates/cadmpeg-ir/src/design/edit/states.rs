@@ -26,6 +26,7 @@ use crate::CadIr;
 mod strings;
 
 /// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
+#[macro_export]
 macro_rules! topology_arenas {
     ($apply:ident) => {
         $apply! {
@@ -36,8 +37,6 @@ macro_rules! topology_arenas {
         }
     };
 }
-
-pub(super) use topology_arenas;
 
 /// The id a record reference names.
 pub(crate) fn record_ref_id(record: &RecordRef) -> &str {

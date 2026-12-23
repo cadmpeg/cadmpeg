@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::records::feature_lane;
 use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{
     sgsketch_header, shorter_arc_record, shorter_line_record, shorter_point_record,
@@ -140,6 +141,22 @@ fn arc_parts(geometry: Option<SketchGeometry>) -> (Point2, f64, f64, f64) {
         start_angle.get(),
         end_angle.get(),
     )
+}
+
+/// The sample line reads by point-record position, from `(10,0)` to `(0,10)`.
+#[track_caller]
+fn assert_reads_point_record_line(sample: &Sample) {
+    assert_eq!(
+        curve_form(&sample.payload, sample.line),
+        Some(CurveForm::Line { start: 1, end: 2 })
+    );
+    assert_eq!(
+        geometry(sample, sample.line),
+        expected(SketchGeometryDefinition::Line {
+            start: Point2::new(10.0, 0.0),
+            end: Point2::new(0.0, 10.0),
+        })
+    );
 }
 
 /// A point record is a point, whatever its u32 at +17 (`1` here, a curve
@@ -793,17 +810,7 @@ fn geometry_locus_lines_rejected_by_object_index_gate_keep_point_record_readings
             )
             .is_none()
         );
-        assert_eq!(
-            curve_form(&sample.payload, sample.line),
-            Some(CurveForm::Line { start: 1, end: 2 })
-        );
-        assert_eq!(
-            geometry(&sample, sample.line),
-            expected(SketchGeometryDefinition::Line {
-                start: Point2::new(10.0, 0.0),
-                end: Point2::new(0.0, 10.0),
-            })
-        );
+        assert_reads_point_record_line(&sample);
     }
 }
 
@@ -819,17 +826,7 @@ fn geometry_locus_lines_of_other_sizes_selectors_and_prefixes_keep_their_reading
         sample.payload[sample.line + SELECTOR..sample.line + SELECTOR + 2]
             .copy_from_slice(&selector.to_le_bytes());
         sample.payload[sample.line + 4] = slot;
-        assert_eq!(
-            curve_form(&sample.payload, sample.line),
-            Some(CurveForm::Line { start: 1, end: 2 })
-        );
-        assert_eq!(
-            geometry(&sample, sample.line),
-            expected(SketchGeometryDefinition::Line {
-                start: Point2::new(10.0, 0.0),
-                end: Point2::new(0.0, 10.0),
-            })
-        );
+        assert_reads_point_record_line(&sample);
     }
 }
 
@@ -1705,7 +1702,7 @@ fn a_lane_whose_curve_record_heads_19_00_charges_the_unread_head_loss() {
     point_list(&mut payload);
     let unread = curve(&mut payload, 0, 1, 0, None);
     head_word(&mut payload, unread, 0x19);
-    let lane = lane_with_payload("sldprt:feature-input:synthetic#1", payload);
+    let lane = feature_lane("sldprt:feature-input:synthetic#1", payload);
     let lanes = std::slice::from_ref(&lane);
     let cache = LaneScanCache::new(&[], lanes);
     let mut losses = Vec::new();
@@ -1742,7 +1739,7 @@ fn a_spline_list_class_that_does_not_resolve_charges_the_assumed_class() {
     referenced.truncate(list);
     referenced.extend_from_slice(&0x8001u16.to_le_bytes());
     referenced.extend_from_slice(&rest);
-    let lane = lane_with_payload("sldprt:feature-input:synthetic#2", referenced);
+    let lane = feature_lane("sldprt:feature-input:synthetic#2", referenced);
     let lanes = std::slice::from_ref(&lane);
     let cache = LaneScanCache::new(&[], lanes);
     let unresolved = |_: &str| -> Option<&HashMap<u16, String>> { None };
@@ -1763,24 +1760,4 @@ fn a_spline_list_class_that_does_not_resolve_charges_the_assumed_class() {
     let mut losses = Vec::new();
     report_assumed_spline_lists(lanes, &cache, &resolved, &mut losses);
     assert!(losses.is_empty());
-}
-
-/// A lane that holds the payload, with no other record.
-fn lane_with_payload(id: &str, payload: Vec<u8>) -> FeatureInputLane {
-    FeatureInputLane {
-        id: id.into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    }
 }

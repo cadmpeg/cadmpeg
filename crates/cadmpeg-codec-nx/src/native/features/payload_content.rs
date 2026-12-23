@@ -105,11 +105,7 @@ struct BlockIds<'a>(&'a [FeaturePayloadBlock]);
 
 impl Serialize for BlockIds<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for block in self.0 {
-            items.serialize_element(&block.id)?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|block| &block.id))
     }
 }
 
@@ -133,11 +129,7 @@ struct BlockByteLengths<'a>(&'a [FeaturePayloadBlock]);
 
 impl Serialize for BlockByteLengths<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for block in self.0 {
-            items.serialize_element(&block.byte_len)?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|block| &block.byte_len))
     }
 }
 
@@ -145,11 +137,7 @@ struct BlockSourceOffsets<'a>(&'a [FeaturePayloadBlock]);
 
 impl Serialize for BlockSourceOffsets<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for block in self.0 {
-            items.serialize_element(&block.source_offset)?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|block| &block.source_offset))
     }
 }
 

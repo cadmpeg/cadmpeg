@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: generated nurbs.
 
+use super::equation_definition;
 use super::section_axis_line_carrier;
 use crate::decode::feature_history::dependencies::{
     agreed_feature_replay_edge_ids, agreed_feature_replay_geometry_ids,
@@ -29,6 +30,9 @@ use crate::decode::uniqueness::{
 };
 use crate::feature::definitions::ScalarLane;
 use crate::feature::rows::agreed_feature_affected_ids;
+use crate::test_support::segment_table;
+use crate::test_support::{feature_segment, variable_row};
+use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::NonZeroLength;
 
@@ -38,7 +42,7 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,14 +81,13 @@ fn generated_nurbs_translations_define_a_blind_extrusion() {
         );
         assert!(nurbs_translation_span(&translated_surface(3.0)).is_none());
 
-        let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-            id,
-            kind,
-            feature_id: 7,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
+        let row = |id, kind: crate::surface::SurfaceKind| {
+            surface_row(
+                id,
+                kind,
+                7,
+                usize::try_from(id).expect("fixture index fits usize"),
+            )
         };
         let mut scan = crate::test_support::empty_container_scan();
         scan.surfaces.rows.extend([
@@ -110,32 +113,14 @@ fn generated_nurbs_translations_define_a_blind_extrusion() {
                 )),
                 source_object: None,
             },
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#32".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid PlaneSurface fixture"),
-                )),
-                source_object: None,
-            },
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#33".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 2.0),
-                        Vector3::new(0.0, 0.0, -1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid PlaneSurface fixture"),
-                )),
-                source_object: None,
-            },
+            model_surface(
+                32,
+                plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            ),
+            model_surface(
+                33,
+                plane_geometry([0.0, 0.0, 2.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
+            ),
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#34".to_string())
                     .expect("identity grammar"),
@@ -184,59 +169,21 @@ fn generated_nurbs_translations_define_a_blind_extrusion() {
 
 #[test]
 fn equation_function_two_joins_coordinate_rows_by_position() {
-    let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+    let definition = equation_definition(
+        b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x02\xf8\x02\x00\x01\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 2,
-            entity_ref: None,
-            rows: vec![
-                crate::feature::definitions::FeatureVariableRow {
-                    variable_type: crate::feature::definitions::VariableType::U,
-                    key: 7,
-                    value: ScalarLane::Value(4.0),
-                    value_body: Vec::new(),
-                    guess: ScalarLane::Value(4.0),
-                    guess_body: Vec::new(),
-                    known: Some(0),
-                    homogeneity: Some(1),
-                    uvar_id: Some(10),
-                    offset: 0,
-                },
-                crate::feature::definitions::FeatureVariableRow {
-                    variable_type: crate::feature::definitions::VariableType::U,
-                    key: 8,
-                    value: ScalarLane::Undefined,
-                    value_body: Vec::new(),
-                    guess: ScalarLane::Undefined,
-                    guess_body: Vec::new(),
-                    known: Some(0),
-                    homogeneity: Some(1),
-                    uvar_id: Some(20),
-                    offset: 0,
-                },
-            ],
-            offset: 0,
-        }),
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
-    };
+                \x01\x02\xf8\x02\x00\x01\xf6\xe2",
+        vec![
+            crate::feature::definitions::FeatureVariableRow {
+                uvar_id: Some(10),
+                ..variable_row(1, 7, Some(4.0))
+            },
+            crate::feature::definitions::FeatureVariableRow {
+                uvar_id: Some(20),
+                ..variable_row(1, 8, None)
+            },
+        ],
+    );
 
     assert_eq!(
         crate::decode::with_service_context(|ctx| resolved_section_coordinates(ctx, &definition))
@@ -249,57 +196,17 @@ fn equation_function_two_joins_coordinate_rows_by_position() {
 #[test]
 fn equation_function_two_propagates_non_coordinate_scalar_components() {
     let row = |key, value| crate::feature::definitions::FeatureVariableRow {
-        variable_type: crate::feature::definitions::VariableType::Result,
-        key,
-        value,
-        value_body: Vec::new(),
-        guess: value,
-        guess_body: Vec::new(),
-        known: Some(0),
         homogeneity: Some(0),
-        uvar_id: None,
-        offset: 0,
+        ..variable_row(6, key, value)
     };
     let definition = |middle_value: Option<f64>, last_value: Option<f64>| {
-        crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(40),
-                owner_feature_id: None,
-            },
-            body: b"eqtn_arr\0\xf2\xf8\x03\xf7\x80\x9f\xfb\xe2\
+        equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x03\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
                 \x01\x02\xf8\x02\x00\x01\xf6\xe2\
-                \x02\x02\xf8\x02\x01\x02\xf6\xe2"
-                .to_vec(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: Some(crate::feature::definitions::FeatureVariableTable {
-                rows_end: 0,
-                declared_count: 3,
-                entity_ref: None,
-                rows: vec![
-                    row(10, ScalarLane::Undefined),
-                    row(
-                        11,
-                        middle_value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-                    ),
-                    row(
-                        12,
-                        last_value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-                    ),
-                ],
-                offset: 0,
-            }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        }
+                \x02\x02\xf8\x02\x01\x02\xf6\xe2",
+            vec![row(10, None), row(11, middle_value), row(12, last_value)],
+        )
     };
 
     let resolved = crate::decode::with_service_context(|ctx| {
@@ -330,63 +237,21 @@ fn equation_function_two_propagates_non_coordinate_scalar_components() {
 #[test]
 fn equation_function_five_propagates_direct_type_six_equality() {
     let row = |variable_type, key, value| crate::feature::definitions::FeatureVariableRow {
-        variable_type: crate::feature::definitions::VariableType::from(variable_type),
-        key,
-        value,
-        value_body: Vec::new(),
-        guess: value,
-        guess_body: Vec::new(),
-        known: Some(0),
         homogeneity: Some(0),
-        uvar_id: None,
-        offset: 0,
+        ..variable_row(variable_type, key, value)
     };
     let definition =
         |first_value: Option<f64>, second_value: Option<f64>, selector_value: Option<f64>| {
-            crate::feature::definitions::FeatureDefinition {
-                identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                    schema_id: std::num::NonZeroU32::new(40),
-                    owner_feature_id: None,
-                },
-                body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+            equation_definition(
+                b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                     \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                    \x01\x05\xf8\x03\x00\x01\x02\xf6\xe2"
-                    .to_vec(),
-                parameter_frames: Vec::new(),
-                outlines: Vec::new(),
-                variables: Some(crate::feature::definitions::FeatureVariableTable {
-                    rows_end: 0,
-                    declared_count: 3,
-                    entity_ref: None,
-                    rows: vec![
-                        row(
-                            6,
-                            10,
-                            first_value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-                        ),
-                        row(
-                            6,
-                            11,
-                            second_value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-                        ),
-                        row(
-                            5,
-                            0,
-                            selector_value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-                        ),
-                    ],
-                    offset: 0,
-                }),
-                segments: None,
-                trim_entities: None,
-                trim_vertices: None,
-                order_table: None,
-                section_3d: None,
-                dimensions: None,
-                relations: None,
-                saved_section: None,
-                offset: 0,
-            }
+                    \x01\x05\xf8\x03\x00\x01\x02\xf6\xe2",
+                vec![
+                    row(6, 10, first_value),
+                    row(6, 11, second_value),
+                    row(5, 0, selector_value),
+                ],
+            )
         };
 
     let resolved = crate::decode::with_service_context(|ctx| {
@@ -428,45 +293,14 @@ fn equation_function_five_propagates_direct_type_six_equality() {
 
 #[test]
 fn equation_function_two_propagates_radius_components() {
-    let row = |key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-        variable_type: crate::feature::definitions::VariableType::Radius,
-        key,
-        value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-        value_body: Vec::new(),
-        guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-        guess_body: Vec::new(),
-        known: Some(0),
-        homogeneity: Some(1),
-        uvar_id: None,
-        offset: 0,
-    };
-    let definition = |first_value, second_value| crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+    let row = |key, value: Option<f64>| variable_row(3, key, value);
+    let definition = |first_value, second_value| {
+        equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x02\xf8\x02\x00\x01\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 2,
-            entity_ref: None,
-            rows: vec![row(42, first_value), row(43, second_value)],
-            offset: 0,
-        }),
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+                \x01\x02\xf8\x02\x00\x01\xf6\xe2",
+            vec![row(42, first_value), row(43, second_value)],
+        )
     };
 
     assert_eq!(
@@ -498,53 +332,6 @@ fn equation_function_two_propagates_radius_components() {
 #[test]
 fn equation_function_two_binds_radius_row_to_dimension_row() {
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
-                \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x02\xf8\x02\x00\x01\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 2,
-            entity_ref: None,
-            rows: vec![
-                crate::feature::definitions::FeatureVariableRow {
-                    variable_type: crate::feature::definitions::VariableType::Radius,
-                    key: 42,
-                    value: ScalarLane::Undefined,
-                    value_body: Vec::new(),
-                    guess: ScalarLane::Undefined,
-                    guess_body: Vec::new(),
-                    known: Some(0),
-                    homogeneity: Some(1),
-                    uvar_id: Some(7),
-                    offset: 0,
-                },
-                crate::feature::definitions::FeatureVariableRow {
-                    variable_type: crate::feature::definitions::VariableType::Dimension,
-                    key: 0,
-                    value: ScalarLane::Value(5.0),
-                    value_body: Vec::new(),
-                    guess: ScalarLane::Value(5.0),
-                    guess_body: Vec::new(),
-                    known: Some(0),
-                    homogeneity: Some(0),
-                    uvar_id: None,
-                    offset: 0,
-                },
-            ],
-            offset: 0,
-        }),
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
         dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
             declared_count: 1,
             entity_ref: None,
@@ -561,9 +348,21 @@ fn equation_function_two_binds_radius_row_to_dimension_row() {
             }],
             offset: 0,
         }),
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+                \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
+                \x01\x02\xf8\x02\x00\x01\xf6\xe2",
+            vec![
+                crate::feature::definitions::FeatureVariableRow {
+                    uvar_id: Some(7),
+                    ..variable_row(3, 42, None)
+                },
+                crate::feature::definitions::FeatureVariableRow {
+                    homogeneity: Some(0),
+                    ..variable_row(0, 0, Some(5.0))
+                },
+            ],
+        )
     };
 
     assert_eq!(
@@ -598,46 +397,17 @@ fn equation_function_two_binds_radius_row_to_dimension_row() {
 
 #[test]
 fn equation_function_forty_two_transfers_midpoint_coordinates_and_scalar() {
-    let row =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
-    let definition = |first, second, midpoint| crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+    let definition = |first, second, midpoint| {
+        equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x2a\xf8\x03\x00\x01\x02\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 3,
-            entity_ref: None,
-            rows: vec![row(1, 10, first), row(1, 11, second), row(6, 20, midpoint)],
-            offset: 0,
-        }),
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+                \x01\x2a\xf8\x03\x00\x01\x02\xf6\xe2",
+            vec![
+                variable_row(1, 10, first),
+                variable_row(1, 11, second),
+                variable_row(6, 20, midpoint),
+            ],
+        )
     };
 
     assert_eq!(
@@ -672,51 +442,18 @@ fn equation_function_forty_two_transfers_midpoint_coordinates_and_scalar() {
 
 #[test]
 fn equation_function_thirty_one_transfers_point_coordinates_and_scalars() {
-    let row =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
-    let definition = |u, v, first, second| crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+    let definition = |u, v, first, second| {
+        equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x1f\xf8\x04\x00\x01\x02\x03\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 4,
-            entity_ref: None,
-            rows: vec![
-                row(1, 10, u),
-                row(2, 10, v),
-                row(6, 20, first),
-                row(6, 21, second),
+                \x01\x1f\xf8\x04\x00\x01\x02\x03\xf6\xe2",
+            vec![
+                variable_row(1, 10, u),
+                variable_row(2, 10, v),
+                variable_row(6, 20, first),
+                variable_row(6, 21, second),
             ],
-            offset: 0,
-        }),
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        )
     };
 
     assert_eq!(
@@ -757,53 +494,19 @@ fn equation_function_thirty_one_transfers_point_coordinates_and_scalars() {
 
 #[test]
 fn equation_function_sixteen_derives_direct_angle_difference() {
-    let row =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
-    let definition =
-        |first, second, difference, selector| crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(40),
-                owner_feature_id: None,
-            },
-            body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+    let definition = |first, second, difference, selector| {
+        equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x10\xf8\x04\x00\x01\x02\x03\xf6\xe2"
-                .to_vec(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: Some(crate::feature::definitions::FeatureVariableTable {
-                rows_end: 0,
-                declared_count: 4,
-                entity_ref: None,
-                rows: vec![
-                    row(4, 10, first),
-                    row(4, 11, second),
-                    row(0, 20, difference),
-                    row(5, 0, selector),
-                ],
-                offset: 0,
-            }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        };
+                \x01\x10\xf8\x04\x00\x01\x02\x03\xf6\xe2",
+            vec![
+                variable_row(4, 10, first),
+                variable_row(4, 11, second),
+                variable_row(0, 20, difference),
+                variable_row(5, 0, selector),
+            ],
+        )
+    };
 
     assert_eq!(
         crate::decode::with_service_context(|ctx| resolved_section_scalar_values(
@@ -859,55 +562,20 @@ fn equation_function_sixteen_derives_direct_angle_difference() {
 
 #[test]
 fn equation_function_zero_solves_radial_endpoint_and_opaque_scalars() {
-    let variable =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
     let definition = |second: [Option<f64>; 2], radius: Option<f64>, angle: Option<f64>| {
-        crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(40),
-                owner_feature_id: None,
-            },
-            body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x00\xf8\x06\x00\x01\x02\x03\x04\x05\xf6\xe2"
-                .to_vec(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: Some(crate::feature::definitions::FeatureVariableTable {
-                rows_end: 0,
-                declared_count: 6,
-                entity_ref: None,
-                rows: vec![
-                    variable(1, 1, Some(0.0)),
-                    variable(2, 1, Some(0.0)),
-                    variable(1, 2, second[0]),
-                    variable(2, 2, second[1]),
-                    variable(3, 9, radius),
-                    variable(6, 10, angle),
-                ],
-                offset: 0,
-            }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        }
+                \x01\x00\xf8\x06\x00\x01\x02\x03\x04\x05\xf6\xe2",
+            vec![
+                variable_row(1, 1, Some(0.0)),
+                variable_row(2, 1, Some(0.0)),
+                variable_row(1, 2, second[0]),
+                variable_row(2, 2, second[1]),
+                variable_row(3, 9, radius),
+                variable_row(6, 10, angle),
+            ],
+        )
     };
 
     let solved = definition([None, None], Some(2.0), Some(std::f64::consts::FRAC_PI_2));
@@ -958,67 +626,22 @@ fn equation_function_zero_solves_radial_endpoint_and_opaque_scalars() {
 
 #[test]
 fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
-    let row =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
-    let line = |external_id, point_ids| crate::feature::definitions::FeatureSegment {
-        kind: crate::feature::definitions::FeatureSegmentKind::Line(point_ids),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id,
-        body: Vec::new(),
-        offset: 0,
-    };
     let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+        segments: Some(segment_table(vec![feature_segment(
+            crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+            10,
+            0,
+        )])),
+        ..equation_definition(
+            b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x0d\xf8\x03\x00\x01\x02\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 3,
-            entity_ref: None,
-            rows: vec![row(2, 1, Some(4.5)), row(2, 2, None), row(7, 3, Some(0.0))],
-            offset: 0,
-        }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![line(10, [1, 2])])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+                \x01\x0d\xf8\x03\x00\x01\x02\xf6\xe2",
+            vec![
+                variable_row(2, 1, Some(4.5)),
+                variable_row(2, 2, None),
+                variable_row(7, 3, Some(0.0)),
+            ],
+        )
     };
 
     assert_eq!(
@@ -1058,11 +681,11 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
             \x02\x0d\xf8\x03\x02\x03\x04\xf6\xe2"
         .to_vec();
     function_two.variables.as_mut().expect("variables").rows = vec![
-        row(1, 1, None),
-        row(1, 2, None),
-        row(2, 1, Some(4.5)),
-        row(2, 2, None),
-        row(7, 3, Some(0.0)),
+        variable_row(1, 1, None),
+        variable_row(1, 2, None),
+        variable_row(2, 1, Some(4.5)),
+        variable_row(2, 2, None),
+        variable_row(7, 3, Some(0.0)),
     ];
     function_two
         .variables
@@ -1111,57 +734,22 @@ fn equation_function_thirteen_transfers_zero_auxiliary_same_coordinate() {
 
 #[test]
 fn equation_function_thirty_five_solves_point_on_reference_line() {
-    let row =
-        |variable_type, key, value: Option<f64>| crate::feature::definitions::FeatureVariableRow {
-            variable_type: crate::feature::definitions::VariableType::from(variable_type),
-            key,
-            value: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            value_body: Vec::new(),
-            guess: value.map_or(ScalarLane::Undefined, ScalarLane::Value),
-            guess_body: Vec::new(),
-            known: Some(0),
-            homogeneity: Some(1),
-            uvar_id: None,
-            offset: 0,
-        };
-    let definition = crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
-        body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
+    let definition = equation_definition(
+        b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                 \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
-                \x01\x23\xf8\x09\x00\x01\x02\x03\x04\x05\x06\x07\x08\xf6\xe2"
-            .to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::FeatureVariableTable {
-            rows_end: 0,
-            declared_count: 9,
-            entity_ref: None,
-            rows: vec![
-                row(1, 20, None),
-                row(2, 20, Some(165.0)),
-                row(1, 18, Some(0.0)),
-                row(2, 18, Some(0.0)),
-                row(1, 19, Some(0.0)),
-                row(2, 19, Some(-100.0)),
-                row(4, 2, None),
-                row(5, 0, Some(0.0)),
-                row(5, 1, Some(0.0)),
-            ],
-            offset: 0,
-        }),
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
-    };
+                \x01\x23\xf8\x09\x00\x01\x02\x03\x04\x05\x06\x07\x08\xf6\xe2",
+        vec![
+            variable_row(1, 20, None),
+            variable_row(2, 20, Some(165.0)),
+            variable_row(1, 18, Some(0.0)),
+            variable_row(2, 18, Some(0.0)),
+            variable_row(1, 19, Some(0.0)),
+            variable_row(2, 19, Some(-100.0)),
+            variable_row(4, 2, None),
+            variable_row(5, 0, Some(0.0)),
+            variable_row(5, 1, Some(0.0)),
+        ],
+    );
 
     assert_eq!(
         crate::decode::with_service_context(|ctx| resolved_section_coordinates(ctx, &definition))
@@ -1173,18 +761,11 @@ fn equation_function_thirty_five_solves_point_on_reference_line() {
 
 #[test]
 fn section_line_requires_two_solved_points() {
-    let segment = crate::feature::definitions::FeatureSegment {
-        kind: crate::feature::definitions::FeatureSegmentKind::Line([7, 9]),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id: 12,
-        body: Vec::new(),
-        offset: 40,
-    };
+    let segment = feature_segment(
+        crate::feature::definitions::FeatureSegmentKind::Line([7, 9]),
+        12,
+        40,
+    );
     let mut points = BTreeMap::from([(7, [2.0, 3.0])]);
     assert!(section_line_geometry(&points, &segment).is_none());
     points.insert(9, [5.0, 8.0]);
@@ -1301,18 +882,11 @@ fn sketch_constraints_require_every_neutral_reference_to_be_emitted() {
 
 #[test]
 fn section_point_uses_its_single_solved_position() {
-    let segment = crate::feature::definitions::FeatureSegment {
-        kind: crate::feature::definitions::FeatureSegmentKind::Point(7),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id: 4,
-        body: Vec::new(),
-        offset: 40,
-    };
+    let segment = feature_segment(
+        crate::feature::definitions::FeatureSegmentKind::Point(7),
+        4,
+        40,
+    );
     let points = BTreeMap::from([(7, [2.0, 3.0])]);
 
     assert_eq!(
@@ -1418,16 +992,7 @@ fn section_axis_line_carrier_uses_equal_decoded_ordinates() {
         selector_segment.directions = [None; 3];
         selector_segment.vertical_horizontal = Some(0);
         let mut selector_definition = definition.clone();
-        selector_definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![selector_segment.clone()])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        });
+        selector_definition.segments = Some(segment_table(vec![selector_segment.clone()]));
         assert_eq!(
             section_axis_reference_line_geometry(
                 &selector_definition,
@@ -1734,13 +1299,8 @@ fn unresolved_material_join_does_not_hide_exact_base_body_candidate() {
         trim_vertices: None,
         order_table: None,
         section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: section_offset,
+            ..crate::test_support::blank_section()
         }),
         dimensions: None,
         relations: None,

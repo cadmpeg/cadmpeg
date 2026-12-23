@@ -54,19 +54,6 @@ pub(super) const FILLET_END: &str =
 pub(super) const HOLE_DEFAULTS: &str =
     "the hole record omits a thread hand, a thread mode flag, a drill point or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a 118 degree drill point with the depth measured to the shoulder and a thread over the whole hole depth for each omitted one";
 
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
-}
-
 /// Refuse an edge selection that repeats an id.
 fn stored_edges(ids: &[&str]) -> Reading<()> {
     let mut distinct = BTreeSet::new();
@@ -80,7 +67,7 @@ fn stored_edges(ids: &[&str]) -> Reading<()> {
 }
 
 fn fillet_controls(source: &Source<'_>) -> Reading<BlendControls> {
-    let mut result = controls();
+    let mut result = BlendControls::default();
     let allow = if features::parameter(source.record, "allowEdgeOverflow").is_ok() {
         let allow = source.flag("allowEdgeOverflow")?;
         source.usage.account(&["allowEdgeOverflow"]);
@@ -604,7 +591,7 @@ pub(super) fn chamfer(
     Ok((
         FeatureOperation::Chamfer(Box::new(Chamfer {
             sets,
-            controls: controls(),
+            controls: BlendControls::default(),
             native_options,
             source_settings: NativeOptions::new(),
         })),

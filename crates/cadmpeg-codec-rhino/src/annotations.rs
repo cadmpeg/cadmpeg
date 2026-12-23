@@ -1039,11 +1039,12 @@ pub(crate) fn install(
 mod tests {
     use super::{
         decode_annotation, decode_dot, decode_legacy_annotation, decode_v2_annotation,
-        decode_v2_annotation_arrow, decode_v2_text_dot, install, parse_v5_text_extra, ANONYMOUS,
-        LEGACY_TEXT, V2_ANNOTATION_ARROW, V2_TEXT_DOT, V5_TEXT_EXTRA,
+        decode_v2_annotation_arrow, decode_v2_text_dot, install, parse_v5_text_extra, LEGACY_TEXT,
+        V2_ANNOTATION_ARROW, V2_TEXT_DOT, V5_TEXT_EXTRA,
     };
     use crate::chunks::ArchiveVersion;
     use crate::objects::ClassUserdata;
+    use crate::test_support::test_dump::anonymous_chunk;
     use crate::test_support::test_dump::utf16_bytes;
     use crate::test_support::test_dump::{
         object_record_with_payload, scan_with_objects, set_identity,
@@ -1066,17 +1067,6 @@ mod tests {
             data,
             &cadmpeg_core::decode::DecodePolicy::service(),
             apply,
-        )
-    }
-
-    fn anonymous(minor: i32, suffix: &[u8]) -> Vec<u8> {
-        let mut body = 1_i32.to_le_bytes().to_vec();
-        body.extend(minor.to_le_bytes());
-        body.extend(suffix);
-        crate::test_support::test_dump::crc_chunk(
-            crate::chunks::ArchiveVersion::V5,
-            ANONYMOUS,
-            &body,
         )
     }
 
@@ -1103,16 +1093,16 @@ mod tests {
         text.extend(2.0_f64.to_le_bytes());
         text.push(1);
 
-        let mut annotation = anonymous(0, &text);
+        let mut annotation = anonymous_chunk(ArchiveVersion::V5, 0, &text);
         annotation.extend([0; 16]);
         annotation.extend(plane());
         annotation.extend(9_i32.to_le_bytes());
-        annotation.extend(anonymous(1, &[0]));
+        annotation.extend(anonymous_chunk(ArchiveVersion::V5, 1, &[0]));
         annotation.extend(1.0_f64.to_le_bytes());
         annotation.extend(0.0_f64.to_le_bytes());
         annotation.push(1);
 
-        let mut outer_body = anonymous(4, &annotation);
+        let mut outer_body = anonymous_chunk(ArchiveVersion::V5, 4, &annotation);
         if leader {
             outer_body.extend(2_i32.to_le_bytes());
             for point in [[1.0_f64, 2.0], [3.0, 4.0]] {
@@ -1120,7 +1110,7 @@ mod tests {
                 outer_body.extend(point[1].to_le_bytes());
             }
         }
-        let mut outer = anonymous(i32::from(leader), &outer_body);
+        let mut outer = anonymous_chunk(ArchiveVersion::V5, i32::from(leader), &outer_body);
         outer.extend([0xfa, 0xce]);
         outer
     }
@@ -1205,8 +1195,8 @@ mod tests {
         fields.extend(utf16_bytes(formula));
         fields.extend((-1_i32).to_le_bytes());
         fields.extend(12_i32.to_le_bytes());
-        let base = anonymous(3, &fields);
-        anonymous(0, &base)
+        let base = anonymous_chunk(ArchiveVersion::V5, 3, &fields);
+        anonymous_chunk(ArchiveVersion::V5, 0, &base)
     }
 
     #[test]
@@ -1986,8 +1976,8 @@ mod tests {
         common.extend(utf16_bytes("formula"));
         common.extend((-1_i32).to_le_bytes());
         common.extend(12_i32.to_le_bytes());
-        let inner = anonymous(3, &common);
-        let bytes = anonymous(0, &inner);
+        let inner = anonymous_chunk(ArchiveVersion::V5, 3, &common);
+        let bytes = anonymous_chunk(ArchiveVersion::V5, 0, &inner);
         let value = decode_legacy(&bytes, ArchiveVersion::V8, "valid legacy leader");
         assert_eq!(value.rich_text, "leader");
         assert_eq!(value.user_text, "formula");
@@ -2035,7 +2025,7 @@ mod tests {
         payload.extend([0x11, 0x22, 0x33, 0x44]);
         payload.extend(0.375_f64.to_le_bytes());
         payload.extend([0xaa, 0xbb]);
-        let bytes = anonymous(0, &payload);
+        let bytes = anonymous_chunk(ArchiveVersion::V5, 0, &payload);
         let descriptor = ClassUserdata {
             range: 0..bytes.len(),
             version: (2, 2),

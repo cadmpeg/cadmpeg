@@ -1,13 +1,11 @@
 //! Unary, binary, axis, and line operand resolution tests.
 
 use super::marker;
-use crate::design_read::parameters::{Parameter, ParameterValue};
+use crate::design_read::parameters::Parameter;
 use crate::design_read::relations::{
     SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus,
 };
-use crate::design_read::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
-};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -22,11 +20,14 @@ use crate::resolved_features::typed_relations::line_endpoint_markers;
 use crate::resolved_features::typed_relations::marker_relation_contradicts_geometry;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use crate::test_support::design::front_sketch;
+use crate::test_support::design::line_entity;
+use crate::test_support::design::point_entity;
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 #[test]
 fn unary_relation_uses_one_resolved_reverse_curve_owner() {
@@ -304,23 +305,17 @@ fn axis_relation_expands_intermediate_relation_handle() {
 
     let sketch = SketchId::mint("synthetic:test:id#axis-sketch").unwrap();
     let entities = vec![
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#first-entity").unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 1.0),
-            })
-            .unwrap(),
+        point_entity(
+            "synthetic:test:id#first-entity",
+            &sketch,
+            Point2::new(0.0, 1.0),
         )
         .with_construction(true)
         .with_native_ref(Some(first.id().to_string())),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#second-entity").unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(2.0, 1.0),
-            })
-            .unwrap(),
+        point_entity(
+            "synthetic:test:id#second-entity",
+            &sketch,
+            Point2::new(2.0, 1.0),
         )
         .with_construction(true)
         .with_native_ref(Some(second.id().to_string())),
@@ -418,23 +413,17 @@ fn axis_relation_prefers_forward_points_over_reverse_owners() {
         (reverse_first.id(), &reverse_first),
         (reverse_second.id(), &reverse_second),
     ]);
-    let first_entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#first-entity").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 1.0),
-        })
-        .unwrap(),
+    let first_entity = point_entity(
+        "synthetic:test:id#first-entity",
+        &sketch,
+        Point2::new(0.0, 1.0),
     )
     .with_construction(true)
     .with_native_ref(Some(first.id().to_string()));
-    let second_entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#second-entity").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(2.0, 1.0),
-        })
-        .unwrap(),
+    let second_entity = point_entity(
+        "synthetic:test:id#second-entity",
+        &sketch,
+        Point2::new(2.0, 1.0),
     )
     .with_construction(true)
     .with_native_ref(Some(second.id().to_string()));
@@ -670,28 +659,10 @@ fn construction_line_endpoints_accept_reverse_incidence() {
 
 #[test]
 fn endpoint_incidence_binds_an_existing_profile_line() {
-    let resource_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (resource_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &resource_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let resource_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let line_id = SketchEntityId::mint("synthetic:test:id#profile-line").unwrap();
-    let sketch = Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
+    let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let entity = SketchEntity::new(
         line_id.clone(),
@@ -717,20 +688,8 @@ fn endpoint_incidence_binds_an_existing_profile_line() {
     second = second.with_test_position(second.ordinal(), 2);
     second.links = first.links.clone();
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![line, first, second],
+        ..bare_lane("lane")
     };
 
     assert_eq!(
@@ -742,28 +701,10 @@ fn endpoint_incidence_binds_an_existing_profile_line() {
 
 #[test]
 fn point_marker_materializing_a_circle_binds_its_center() {
-    let resource_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (resource_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &resource_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let resource_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let circle_id = SketchEntityId::mint("synthetic:test:id#circle").unwrap();
-    let sketch = Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
+    let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let entity = SketchEntity::new(
         circle_id.clone(),
@@ -779,20 +720,8 @@ fn point_marker_materializing_a_circle_binds_its_center() {
     circle_marker.reclassify(SketchInputKind::Point);
     circle_marker.feature_ref = Some("feature-native".into());
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![circle_marker],
+        ..bare_lane("lane")
     };
 
     assert_eq!(
@@ -804,27 +733,9 @@ fn point_marker_materializing_a_circle_binds_its_center() {
 
 #[test]
 fn point_operand_canonicalizes_shared_endpoint_loci() {
-    let resource_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (resource_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &resource_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let resource_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let sketch = Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
+    let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let first_id = SketchEntityId::mint("synthetic:test:id#a-first").unwrap();
     let second_id = SketchEntityId::mint("synthetic:test:id#z-second").unwrap();
@@ -877,20 +788,9 @@ fn point_operand_canonicalizes_shared_endpoint_loci() {
         }],
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
         relation_instances: vec![relation],
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![first_start, shared, second_end],
+        ..bare_lane("lane")
     };
 
     let loci = profile_loci_by_marker(
@@ -912,30 +812,12 @@ fn point_operand_canonicalizes_shared_endpoint_loci() {
 #[test]
 fn distance_fallback_requires_one_locus_in_the_complete_sketch() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = |id: &str, u: f64, v: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
-        )
-    };
+    let point = |id: &str, u: f64, v: f64| point_entity(id, &sketch, Point2::new(u, v));
     let known = point("synthetic:test:id#known", 0.0, 0.0);
     let candidate = point("synthetic:test:id#candidate", 3.0, 4.0);
     let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "5mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
         native_ref: None,
+        ..super::distance_parameter(5.0)
     };
     let known_locus = SketchLocus::Entity(known.id().clone());
     assert_eq!(
@@ -1380,23 +1262,17 @@ fn axis_relation_uses_unique_point_native_identity_when_loci_are_ambiguous() {
         (second.id(), &second),
         (relation.id(), &relation),
     ]);
-    let first_entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#first-entity").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 10.0),
-        })
-        .unwrap(),
+    let first_entity = point_entity(
+        "synthetic:test:id#first-entity",
+        &sketch,
+        Point2::new(0.0, 10.0),
     )
     .with_construction(true)
     .with_native_ref(Some(first.id().to_string()));
-    let second_entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#second-entity").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(20.0, 10.0),
-        })
-        .unwrap(),
+    let second_entity = point_entity(
+        "synthetic:test:id#second-entity",
+        &sketch,
+        Point2::new(20.0, 10.0),
     )
     .with_construction(true)
     .with_native_ref(Some(second.id().to_string()));
@@ -1444,24 +1320,10 @@ fn axis_relation_uses_unique_point_native_identity_when_loci_are_ambiguous() {
 fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let entities = [
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#first").unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 0.0),
-            })
-            .unwrap(),
-        )
-        .with_construction(true),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#second").unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(3.0, 4.0),
-            })
-            .unwrap(),
-        )
-        .with_construction(true),
+        point_entity("synthetic:test:id#first", &sketch, Point2::new(0.0, 0.0))
+            .with_construction(true),
+        point_entity("synthetic:test:id#second", &sketch, Point2::new(3.0, 4.0))
+            .with_construction(true),
     ];
     let first = marker("first-marker", None);
     let second = marker("second-marker", None);
@@ -1502,19 +1364,7 @@ fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
             })
             .collect(),
     };
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "4mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: Some("scalar".into()),
-    };
+    let parameter = super::distance_parameter(4.0);
 
     let definition = typed_relation_definition(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -1557,16 +1407,7 @@ fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
 fn line_distance_repairs_distinct_operands_collapsed_to_one_marker() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let line = |id: &str, v| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, v),
-                end: Point2::new(10.0, v),
-            })
-            .unwrap(),
-        )
-        .with_construction(true)
+        line_entity(id, &sketch, Point2::new(0.0, v), Point2::new(10.0, v)).with_construction(true)
     };
     let entities = [
         line("synthetic:test:id#resolved", 0.0),
@@ -1603,19 +1444,7 @@ fn line_distance_repairs_distinct_operands_collapsed_to_one_marker() {
             })
             .collect(),
     };
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "5mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: Some("scalar".into()),
-    };
+    let parameter = super::distance_parameter(5.0);
 
     assert!(matches!(
         typed_relation_definition(&cadmpeg_core::decode::test_support::service_decode_context(),
@@ -1634,27 +1463,14 @@ fn line_distance_repairs_distinct_operands_collapsed_to_one_marker() {
 #[test]
 fn line_distance_uses_an_addressed_point_to_select_the_missing_line() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let line = |id: &str, v| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, v),
-                end: Point2::new(10.0, v),
-            })
-            .unwrap(),
-        )
-    };
+    let line = |id: &str, v| line_entity(id, &sketch, Point2::new(0.0, v), Point2::new(10.0, v));
     let known = line("synthetic:test:id#known", 0.0);
     let intended = line("synthetic:test:id#intended", 5.0);
     let distractor = line("synthetic:test:id#distractor", -5.0);
-    let point = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#addressed-point").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(3.0, 5.0),
-        })
-        .unwrap(),
+    let point = point_entity(
+        "synthetic:test:id#addressed-point",
+        &sketch,
+        Point2::new(3.0, 5.0),
     )
     .with_construction(true)
     .with_native_ref(Some("point-marker".into()));
@@ -1706,19 +1522,7 @@ fn line_distance_uses_an_addressed_point_to_select_the_missing_line() {
             },
         ],
     };
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "5mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: Some("scalar".into()),
-    };
+    let parameter = super::distance_parameter(5.0);
     let entities = [known.clone(), intended.clone(), distractor, point];
 
     assert!(matches!(

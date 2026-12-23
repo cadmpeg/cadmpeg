@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole construction and placement semantic-writer round-trips.
 
+use crate::test_support::design::feature;
+use crate::test_support::design::owned_parameter;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Hole, HoleHead, HolePositions, HoleShape};
 use cadmpeg_ir::design::ops::shared::Limit;
-use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::parameter::ParameterValue;
 
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
@@ -17,14 +19,6 @@ use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
 const EPS_VALUE: f64 = 1.0e-12;
-
-fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-}
 
 fn hole<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Hole {
     let FeatureOperation::Hole(hole) = &feature(ir, name).definition.operation else {
@@ -39,19 +33,7 @@ fn parameter(
     name: &str,
     value: f64,
 ) -> cadmpeg_ir::design::ids::ParameterId {
-    let owner = &feature(ir, owner).id;
-    let parameter = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter.owner.as_ref() == Some(&ParameterOwner::Feature(owner.clone()))
-                && parameter
-                    .name
-                    .as_ref()
-                    .is_some_and(|actual| actual.as_str() == name)
-        })
-        .unwrap();
+    let parameter = owned_parameter(ir, owner, name);
     assert!(
         matches!(parameter.value, Some(ParameterValue::Number(actual)) if (actual.get() - value).abs() < EPS_VALUE),
         "{parameter:?}"

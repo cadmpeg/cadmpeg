@@ -120,7 +120,7 @@ fn construction_roster_round_trip_keeps_native_history_digest() {
 
 #[test]
 fn written_parts_have_known_construction_order() {
-    let ir = crate::test_support::ir::source_less_cube();
+    let ir = cadmpeg_test_support::solids::source_less_cube();
     let plan = SldprtCodec.plan(EncodeInput::new(&ir, None)).unwrap();
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();

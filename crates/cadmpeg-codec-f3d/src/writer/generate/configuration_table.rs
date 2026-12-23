@@ -8,6 +8,7 @@
 //! Part numbers and descriptions use property columns. Cells state the values
 //! each row resolves, and an empty table document can host the rows.
 
+use cadmpeg_core::text::percent_decoded;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1668,23 +1669,6 @@ fn row_id(entry: &str, id: &str) -> Option<String> {
     }
     let row = percent_decoded(encoded)?;
     (neutral_configuration_id(entry, &row).as_str() == id).then_some(row)
-}
-
-/// `text` with each `%XX` escape replaced by the byte it names.
-fn percent_decoded(text: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&byte, tail)) = rest.split_first() {
-        if byte == b'%' {
-            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
-            bytes.push(u8::from_str_radix(hex, 16).ok()?);
-            rest = &tail[2..];
-        } else {
-            bytes.push(byte);
-            rest = tail;
-        }
-    }
-    String::from_utf8(bytes).ok()
 }
 
 /// Point each rule document at the configuration that states its

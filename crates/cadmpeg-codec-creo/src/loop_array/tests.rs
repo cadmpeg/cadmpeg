@@ -2,13 +2,8 @@
 
 use cadmpeg_test_support::EditableDecodeResult;
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use crate::container;
 use crate::test_support::{build_prt, loop_array_frame};
-use crate::CreoCodec;
 
 fn bare_frame(count: u8, rows: &[u8]) -> Vec<u8> {
     let mut bytes = loop_array_frame(count, rows);
@@ -120,11 +115,7 @@ fn container_and_native_arenas_retain_loop_roster() {
     assert_eq!(scan.loop_arrays.records.len(), 1);
     assert_eq!(scan.loop_arrays.records[0].lo_id, 1);
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let namespace = result.ir().native.namespace_any("creo").unwrap();
     assert_eq!(namespace.arenas()["loop_array_frames"].len(), 1);
     let records = &namespace.arenas()["loop_array_records"];

@@ -7,6 +7,7 @@ use super::{
     polyline_vertex_range, prune_unreferenced_carriers, retain_live_annotations, CurvePointCache,
     EdgeGeometryRange, EdgeRangeReading,
 };
+use crate::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
 use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -1106,28 +1107,6 @@ fn an_edge_whose_vertices_sit_in_reverse_order_on_an_open_spline_runs_against_it
     assert!(!super::open_spline_runs_from_end_to_start(
         &closed, near_end, near_start
     ));
-}
-
-/// One fixed-length record: a `00 <tag>` header then a zeroed payload the
-/// caller fills at the documented offsets.
-fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut bytes = vec![0_u8; len];
-    bytes[1] = tag;
-    bytes
-}
-
-fn put_ref(bytes: &mut [u8], at: usize, value: u16) {
-    bytes[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-fn put_f64(bytes: &mut [u8], at: usize, value: f64) {
-    bytes[at..at + 8].copy_from_slice(&value.to_be_bytes());
-}
-
-fn put_vec3(bytes: &mut [u8], at: usize, xyz: [f64; 3]) {
-    for (index, value) in xyz.into_iter().enumerate() {
-        put_f64(bytes, at + 8 * index, value);
-    }
 }
 
 fn cone_record(xmt: u16, sine: f64, cosine: f64) -> Vec<u8> {

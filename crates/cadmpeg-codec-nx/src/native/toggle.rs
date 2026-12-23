@@ -2,8 +2,6 @@
 //! Typed records from the saved toggle-information stream.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
-
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_core::decode::View;
@@ -96,11 +94,7 @@ struct EntryIds(u32);
 
 impl Serialize for EntryIds {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_seq(usize::try_from(self.0).ok())?;
-        for ordinal in 0..self.0 {
-            entries.serialize_element(&EntryId(ordinal))?;
-        }
-        entries.end()
+        serializer.collect_seq((0..self.0).map(EntryId))
     }
 }
 

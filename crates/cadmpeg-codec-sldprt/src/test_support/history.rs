@@ -91,6 +91,13 @@ pub(crate) fn sldprt_with_keyword_classes(
     ))
 }
 
+/// A triangle body with the keyword history `keywords`.
+pub(crate) fn sldprt_with_keywords(keywords: &[u8]) -> Vec<u8> {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+    source
+}
+
 /// `source` with the keyword history `keywords` and a lane that declares
 /// `classes`.
 pub(crate) fn with_history(
@@ -318,18 +325,19 @@ pub(crate) fn sldprt_with_body_and_resolved_features(body: &[u8], codes: &[u32])
     file
 }
 
-pub(crate) fn sldprt_with_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
-    sldprt_with_nested_sketch_profiles(body, 1)
-}
-
-pub(crate) fn sldprt_with_nested_sketch_profiles(body: &[u8], count: usize) -> Vec<u8> {
+/// `body` with a resolved-features block of `payload` and then one Parasolid
+/// stream per (description, sketch body) of `streams`.
+fn sldprt_with_feature_streams(
+    body: &[u8],
+    mut payload: Vec<u8>,
+    streams: &[(&str, &[u8])],
+) -> Vec<u8> {
     let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[0, 1, 1, 1]);
-    for _ in 0..count {
+    for (description, sketch) in streams {
         payload.extend(parasolid_with_body(
-            "feature input sketch",
+            description,
             super::parasolid::BODY_SCHEMA,
-            &triangle_body(),
+            sketch,
         ));
     }
     file.extend(make_block(
@@ -338,6 +346,42 @@ pub(crate) fn sldprt_with_nested_sketch_profiles(body: &[u8], count: usize) -> V
         &payload,
     ));
     file
+}
+
+/// `body` with the compact relation `payload`, whose operand tags become
+/// `operand_tags` in turn, and a triangle sketch.
+fn sldprt_with_compact_relation_payload(
+    body: &[u8],
+    mut payload: Vec<u8>,
+    operand_tags: [[u8; 2]; 2],
+) -> Vec<u8> {
+    let operand_offsets = payload
+        .windows(2)
+        .enumerate()
+        .filter_map(|(offset, bytes)| (bytes == [0xd6, 0x80]).then_some(offset))
+        .collect::<Vec<_>>();
+    for (ordinal, offset) in operand_offsets.into_iter().enumerate() {
+        payload[offset..offset + 2].copy_from_slice(&operand_tags[ordinal % 2]);
+    }
+    let d1_marker = super::name_record("D1");
+    let d1_offset = payload
+        .windows(d1_marker.len())
+        .position(|window| window == d1_marker.as_slice())
+        .expect("D1 scalar name");
+    payload[d1_offset + 69] = 1;
+    sldprt_with_feature_streams(body, payload, &[("feature input sketch", &triangle_body())])
+}
+
+pub(crate) fn sldprt_with_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
+    sldprt_with_nested_sketch_profiles(body, 1)
+}
+
+pub(crate) fn sldprt_with_nested_sketch_profiles(body: &[u8], count: usize) -> Vec<u8> {
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[0, 1, 1, 1]),
+        &vec![("feature input sketch", triangle_body().as_slice()); count],
+    )
 }
 
 pub(crate) fn sldprt_with_compact_relation_pair(body: &[u8]) -> Vec<u8> {
@@ -363,34 +407,11 @@ pub(crate) fn sldprt_with_tagged_compact_relation_names(
     operand_tags: [[u8; 2]; 2],
     names: &[&str],
 ) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload =
-        resolved_features_payload_with_names_and_relation(&[0, 1, 1, 1], names, relation_class);
-    let operand_offsets = payload
-        .windows(2)
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == [0xd6, 0x80]).then_some(offset))
-        .collect::<Vec<_>>();
-    for (ordinal, offset) in operand_offsets.into_iter().enumerate() {
-        payload[offset..offset + 2].copy_from_slice(&operand_tags[ordinal % 2]);
-    }
-    let d1_marker = [0x04, 0x80, 0xff, 0xfe, 0xff, 2, b'D', 0, b'1', 0];
-    let d1_offset = payload
-        .windows(d1_marker.len())
-        .position(|window| window == d1_marker)
-        .expect("D1 scalar name");
-    payload[d1_offset + 69] = 1;
-    payload.extend(parasolid_with_body(
-        "feature input sketch",
-        super::parasolid::BODY_SCHEMA,
-        &triangle_body(),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_compact_relation_payload(
+        body,
+        resolved_features_payload_with_names_and_relation(&[0, 1, 1, 1], names, relation_class),
+        operand_tags,
+    )
 }
 
 pub(crate) fn sldprt_with_tagged_compact_relation_scalar(
@@ -399,38 +420,16 @@ pub(crate) fn sldprt_with_tagged_compact_relation_scalar(
     operand_tags: [[u8; 2]; 2],
     scalar_value: f64,
 ) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload_with_names_relation_and_scalar(
-        &[0, 1, 1, 1],
-        &["Sketch1", "D1", "D2"],
-        relation_class,
-        scalar_value,
-    );
-    let operand_offsets = payload
-        .windows(2)
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == [0xd6, 0x80]).then_some(offset))
-        .collect::<Vec<_>>();
-    for (ordinal, offset) in operand_offsets.into_iter().enumerate() {
-        payload[offset..offset + 2].copy_from_slice(&operand_tags[ordinal % 2]);
-    }
-    let d1_marker = [0x04, 0x80, 0xff, 0xfe, 0xff, 2, b'D', 0, b'1', 0];
-    let d1_offset = payload
-        .windows(d1_marker.len())
-        .position(|window| window == d1_marker)
-        .expect("D1 scalar name");
-    payload[d1_offset + 69] = 1;
-    payload.extend(parasolid_with_body(
-        "feature input sketch",
-        super::parasolid::BODY_SCHEMA,
-        &triangle_body(),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_compact_relation_payload(
+        body,
+        resolved_features_payload_with_names_relation_and_scalar(
+            &[0, 1, 1, 1],
+            &["Sketch1", "D1", "D2"],
+            relation_class,
+            scalar_value,
+        ),
+        operand_tags,
+    )
 }
 
 pub(crate) fn sldprt_with_compressed_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
@@ -454,94 +453,55 @@ pub(crate) fn sldprt_with_compressed_nested_sketch_profile(body: &[u8]) -> Vec<u
 }
 
 pub(crate) fn sldprt_with_nested_circular_sketch(body: &[u8]) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[2]);
-    payload.extend(parasolid_with_body(
-        "feature input circular sketch",
-        super::parasolid::BODY_SCHEMA,
-        &circular_sketch_body(),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[2]),
+        &[("feature input circular sketch", &circular_sketch_body())],
+    )
 }
 
 pub(crate) fn sldprt_with_nested_arc_sketch(body: &[u8]) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[0, 2, 1, 1]);
-    payload.extend(parasolid_with_body(
-        "feature input arc sketch",
-        super::parasolid::BODY_SCHEMA,
-        &arc_sketch_body(),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[0, 2, 1, 1]),
+        &[("feature input arc sketch", &arc_sketch_body())],
+    )
 }
 
 pub(crate) fn sldprt_with_nested_elliptical_sketch(body: &[u8]) -> Vec<u8> {
-    let sketch = super::parasolid::elliptical_sketch_body();
-
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[2]);
-    payload.extend(parasolid_with_body(
-        "feature input elliptical sketch",
-        super::parasolid::BODY_SCHEMA,
-        &sketch,
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[2]),
+        &[(
+            "feature input elliptical sketch",
+            &super::parasolid::elliptical_sketch_body(),
+        )],
+    )
 }
 
 /// `body` with one nested triangle sketch per entry of `names`, each stream
 /// described by its name.
 pub(crate) fn sldprt_with_named_nested_sketches(body: &[u8], names: &[&str]) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&vec![1; names.len()]);
-    for name in names {
-        payload.extend(parasolid_with_body(
-            name,
-            super::parasolid::BODY_SCHEMA,
-            &triangle_body(),
-        ));
-    }
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    let triangle = triangle_body();
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&vec![1; names.len()]),
+        &names
+            .iter()
+            .map(|name| (*name, triangle.as_slice()))
+            .collect::<Vec<_>>(),
+    )
 }
 
 pub(crate) fn sldprt_with_nested_nurbs_sketches(body: &[u8]) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[1, 1]);
-    payload.extend(parasolid_with_body(
-        "feature input nurbs sketch",
-        super::parasolid::BODY_SCHEMA,
-        &nurbs_sketch_body(false),
-    ));
-    payload.extend(parasolid_with_body(
-        "feature input nurbs sketch",
-        super::parasolid::BODY_SCHEMA,
-        &nurbs_sketch_body(true),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[1, 1]),
+        &[
+            ("feature input nurbs sketch", &nurbs_sketch_body(false)),
+            ("feature input nurbs sketch", &nurbs_sketch_body(true)),
+        ],
+    )
 }
 
 /// The id of the history record of `native` whose name is `name`.

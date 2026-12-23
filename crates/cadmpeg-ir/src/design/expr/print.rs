@@ -68,7 +68,9 @@ pub fn format_number(value: f64) -> Result<String, ExprError> {
     })
 }
 
-fn format_unit(unit: &Unit) -> String {
+/// A unit in expression notation, such as `mm` or `kg*m^2`.
+#[must_use]
+pub fn format_unit(unit: &Unit) -> String {
     let mut out = String::new();
     for (i, factor) in unit.0.iter().enumerate() {
         let power = i32::from(factor.power.get());

@@ -11,7 +11,7 @@ use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
 use super::parameter_relation::{endpoints_agree, TargetSites};
 
-/// Whether `record` frames a curve that an edge or parameter map names.
+/// Whether `record` frames a class-25 parameter map.
 pub(crate) fn is_class25_record(record: &ConsolidatedRecord) -> bool {
     matches!(
         (record.family(), record.class()),

@@ -5,18 +5,14 @@
 use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
-use crate::test_support::test_bytes::fin_record;
 use crate::test_support::test_bytes::with_byte;
 use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::test_support::fixed_record::fin_record;
 use cadmpeg_test_support::EditableDecodeResult;
 
 const TOLERANT_INTERSECTION_FIT: f64 = 1.0e-8;
 const EPS_TOPOLOGY_TOLERANCE: f64 = 1.0e-8;
 
-use crate::test_support::test_bytes::put_f64;
-use crate::test_support::test_bytes::put_ref;
-use crate::test_support::test_bytes::put_vec3;
-use crate::test_support::test_bytes::record;
 use crate::test_support::test_bytes::record_offset;
 use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_deltas::circle_topology_partition_stream;
@@ -32,7 +28,11 @@ use crate::test_support::test_streams::external_reference_stream;
 use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::quarter_disc_topology_partition_stream;
 use crate::test_support::test_streams::shared_region_shells_partition_stream;
-use crate::test_support::test_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_record::put_f64;
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+use cadmpeg_parasolid::test_support::fixed_record::put_vec3;
+use cadmpeg_parasolid::test_support::fixed_record::record;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use cadmpeg_parasolid::xt::carrier::blend::analytic_surface_offset;
 use cadmpeg_parasolid::xt::project::{
     ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
