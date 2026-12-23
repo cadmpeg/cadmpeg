@@ -588,7 +588,7 @@ mod tests {
                             f64::midpoint(start.y, end.y),
                             f64::midpoint(start.z, end.z),
                         ),
-                        tangent: end.vector_from(start).unit_nonzero(),
+                        tangent: end.vector_from(start).unit(),
                         bounds: None,
                         carrier: None,
                     }
@@ -688,7 +688,7 @@ mod tests {
         let mut samples = topology.edge_samples.to_vec();
         for sample in samples.iter_mut().filter(|sample| sample.edge == edge) {
             sample.interior = Point3::new(interior[0], interior[1], interior[2]);
-            sample.tangent = tangent.and_then(|[x, y, z]| Vector3::new(x, y, z).unit_nonzero());
+            sample.tangent = tangent.and_then(|[x, y, z]| Vector3::new(x, y, z).unit());
         }
         topology.edge_samples = samples.into();
         topology
@@ -720,7 +720,7 @@ mod tests {
             edge_samples: vec![AsmHistoricalEdgeSample {
                 edge: 100,
                 interior: middle,
-                tangent: Vector3::new(tangent[0], tangent[1], tangent[2]).unit_nonzero(),
+                tangent: Vector3::new(tangent[0], tangent[1], tangent[2]).unit(),
                 bounds: None,
                 carrier: None,
             }]

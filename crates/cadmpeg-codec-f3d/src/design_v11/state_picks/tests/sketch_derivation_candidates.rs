@@ -6,6 +6,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::selection::Picks;
 
+use super::super::{assumed_source_losses, ASSUMED_SOURCE_NOTES};
 use super::*;
 use crate::records::sketch_geometry::{
     SketchDerivation, SketchDerivationAssumedSource, SketchDerivationEntityKind,

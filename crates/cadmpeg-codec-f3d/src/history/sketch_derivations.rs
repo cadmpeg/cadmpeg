@@ -2280,7 +2280,7 @@ mod tests {
             interior: Point3::new(x, y, z),
             tangent: Point3::new(x, y, z)
                 .vector_from(Point3::new(0.0, 0.0, 0.0))
-                .unit_nonzero(),
+                .unit(),
             bounds: None,
             carrier: None,
         };
@@ -2334,6 +2334,7 @@ mod tests {
         let mut tags = topology.persistent_subentity_tags.to_vec();
         tags.push(tag(AsmHistoricalEntityKind::Edge, 100, "6", 700));
         tags.push(tag(AsmHistoricalEntityKind::Edge, 102, "6", 700));
+        tags.extend([10, 20, 30].map(|face| tag(AsmHistoricalEntityKind::Face, face, "5", 600)));
         topology.persistent_subentity_tags = tags.into();
         let mut caches = SketchDerivationCaches::default();
         let mut pick = |references: &mut Vec<DesignRecipeReference>, line| {
@@ -2345,6 +2346,11 @@ mod tests {
         };
 
         let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
+        assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
+        // Edge 101 also bounds face 30, which no reference names.
+        assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
+
+        let mut faces = vec![recipe_ref("5", 600, 10), recipe_ref("1", 500, 20)];
         assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
         assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::One(101));
 
