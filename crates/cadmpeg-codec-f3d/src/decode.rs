@@ -1931,7 +1931,7 @@ impl<'a> F3dDecodeSession<'a> {
         pending: Option<PendingBeside>,
     ) -> Result<AuthoredDecoded, CodecError> {
         self.admit_model_entities("admit F3D geometry entities")?;
-        let prereqs = self.decode_product_prereqs(&path, pending)?;
+        let mut prereqs = self.decode_product_prereqs(&path, pending)?;
         self.report
             .losses
             .extend(prereqs.design_parameter_scope_losses.iter().cloned());
@@ -1977,7 +1977,7 @@ impl<'a> F3dDecodeSession<'a> {
                 prereqs.design_unbound_component_naming_spaces,
             ),
         );
-        let path = self.decode_products(path, &prereqs)?;
+        let path = self.decode_products(path, &mut prereqs)?;
         let design = self.decode_design_state(&path, &prereqs)?;
         self.finalize(path, prereqs, design)
     }
@@ -2321,7 +2321,7 @@ impl<'a> F3dDecodeSession<'a> {
     fn decode_products(
         &mut self,
         path: SessionPath,
-        prereqs: &prereqs::ProductPrereqs,
+        prereqs: &mut prereqs::ProductPrereqs,
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
         let act = match self.prefetched_act.take() {
@@ -2491,6 +2491,13 @@ impl<'a> F3dDecodeSession<'a> {
             )?),
             None => None,
         };
+        if let Ok(Some(table)) = &mut prereqs.xref {
+            crate::xref_compose::superseded::mark(
+                &mut table.references,
+                &local_sources,
+                &local.occurrences,
+            );
+        }
         let external_losses = crate::tree::assemble(
             &mut self.ir.model,
             crate::tree::Projected {

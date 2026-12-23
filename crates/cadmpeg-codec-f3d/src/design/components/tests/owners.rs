@@ -244,6 +244,7 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
             carrier_record_index: 98,
             frame_bytes: Vec::new().into(),
             transform: Some(rows(6.0).try_into().unwrap()),
+            superseded: false,
         });
         if owner.is_none() {
             reference.placement_source.as_mut().unwrap().owner = None;

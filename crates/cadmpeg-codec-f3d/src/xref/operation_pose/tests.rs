@@ -742,6 +742,7 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
             carrier_record_index: 41,
             frame_bytes: Vec::new().into(),
             transform: None,
+            superseded: false,
         });
         let mut records = vec![inner];
         if let Some(record) = holder {
@@ -813,6 +814,7 @@ fn operation_pose_does_not_claim_a_solved_world_pose() {
         carrier_record_index: definition.carrier_record_index,
         frame_bytes: definition.frame_bytes,
         transform: definition.transform,
+        superseded: false,
     });
     assert!(!crate::xref::current_pose_matches(&refs[0]));
 }

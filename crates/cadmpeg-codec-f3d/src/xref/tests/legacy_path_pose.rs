@@ -568,6 +568,7 @@ fn legacy_owned_component_path_resolves_local_chain_via_closing_run() {
             frame_bytes: parsed_of.frame_bytes.into(),
             owner_record_indices: parsed_of.owner_record_indices,
             transform: parsed_of.transform.map(|m| m.try_into().unwrap()),
+            superseded: false,
         }],
         hidden_contained: Vec::new(),
     };

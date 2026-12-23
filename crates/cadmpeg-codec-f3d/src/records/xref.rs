@@ -210,6 +210,12 @@ pub(crate) struct XrefCurrentPose {
         deserialize_with = "deserialize_transform"
     )]
     pub(crate) transform: Option<XrefPlacementTransform>,
+    /// Whether the occurrence chain of the carrier is superseded: a move after
+    /// the carrier was written left it the present chain of no instance. The
+    /// decoder does not apply a superseded pose
+    /// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) superseded: bool,
 }
 
 /// A direct operation table's pose in the source component definition frame.
@@ -267,6 +273,12 @@ pub(crate) struct XrefOwnedPose {
         deserialize_with = "deserialize_transform"
     )]
     pub(crate) transform: Option<XrefPlacementTransform>,
+    /// Whether the occurrence chain of the carrier is superseded: a move after
+    /// the carrier was written left it the present chain of no instance. The
+    /// decoder does not apply a superseded pose
+    /// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) superseded: bool,
 }
 
 /// One outgoing XREF placement of the top-level `RedirectionsStream.dat` table

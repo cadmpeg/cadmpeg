@@ -372,6 +372,7 @@ pub(crate) fn state_file_identity(
 }
 
 pub(crate) mod own_path;
+pub(crate) mod superseded;
 
 pub(crate) mod operation_pose {
     use super::{
@@ -1289,6 +1290,7 @@ pub(crate) mod operation_pose {
                     carrier_record_index: 11,
                     frame_bytes: Vec::new().into(),
                     transform: None,
+                    superseded: false,
                 });
                 reference
             };
