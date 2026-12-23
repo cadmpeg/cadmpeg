@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native B-rep transfer and FC05 cap-pair cylinders.
 
+use crate::vecmath::points_agree_within;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
@@ -1563,15 +1564,7 @@ fn resolve_complementary_semicircle_ranges(
 }
 
 fn parameter_points_agree(first: [f64; 2], second: [f64; 2]) -> bool {
-    let scale = first
-        .into_iter()
-        .chain(second)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    first
-        .into_iter()
-        .zip(second)
-        .all(|(first, second)| (first - second).abs() <= EPS_PARAMETER_AGREE * scale)
+    points_agree_within(first, second, EPS_PARAMETER_AGREE)
 }
 
 fn curve_geometry_is_typed_nonlinear(geometry: &SolvedCurveGeometry) -> bool {

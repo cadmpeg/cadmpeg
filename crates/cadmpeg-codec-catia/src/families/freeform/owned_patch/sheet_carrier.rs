@@ -1070,12 +1070,19 @@ pub(super) fn uncompressed_nurbs_surface(bytes: &[u8]) -> Option<NurbsSurface> {
 mod tests {
     use super::*;
 
+    /// A plane record: `prefix` followed by each value as a little-endian double.
+    fn frame_bytes(prefix: &[u8], values: impl IntoIterator<Item = f64>) -> Vec<u8> {
+        let mut bytes = prefix.to_vec();
+        bytes.extend(values.into_iter().flat_map(f64::to_le_bytes));
+        bytes
+    }
+
     #[test]
     fn spatial_plane_retains_the_mirrored_chart_direction() {
-        let mut bytes = vec![0xb4, 0xd0];
-        for value in [3.0_f64, 4.0, 5.0, -1.0, -2.0, 3.0, 0.0, 4.0] {
-            bytes.extend(value.to_le_bytes());
-        }
+        let mut bytes = frame_bytes(
+            &[0xb4, 0xd0],
+            [3.0_f64, 4.0, 5.0, -1.0, -2.0, 3.0, 0.0, 4.0],
+        );
         let plane = SpatialPlane::read(&bytes).expect("bounded mirrored plane");
         assert_eq!(plane.bounds, Some([[-2.0, 3.0], [0.0, 4.0]]));
         let carrier = Carrier::Plane(plane);
@@ -1089,10 +1096,7 @@ mod tests {
 
     #[test]
     fn offset_cache_admits_a_trimmed_subdomain() {
-        let mut bytes = vec![5];
-        for value in [3.0_f64, -2.0, 0.0, 8.0, 12.0] {
-            bytes.extend(value.to_le_bytes());
-        }
+        let bytes = frame_bytes(&[5], [3.0_f64, -2.0, 0.0, 8.0, 12.0]);
         assert_eq!(
             offset_cache(&bytes, [[0.0, 4.0], [2.0, 9.0]])
                 .expect("valid fixture carrier")
@@ -1171,10 +1175,8 @@ mod tests {
                 Point3::new(4.8, 6.0, 7.4),
             ),
         ] {
-            let mut bytes = prefix.to_vec();
-            for value in frame.iter().copied().chain([-4.0, 4.0, -6.0, 6.0]) {
-                bytes.extend(value.to_le_bytes());
-            }
+            let mut bytes =
+                frame_bytes(&prefix, frame.iter().copied().chain([-4.0, 4.0, -6.0, 6.0]));
             let plane = SpatialPlane::read(&bytes).expect("bounded offset result");
             assert_eq!(plane.bounds, Some([[-4.0, 4.0], [-6.0, 6.0]]));
             assert!(
@@ -1192,10 +1194,7 @@ mod tests {
     #[test]
     fn unrestricted_plane_retains_the_signed_v_axis() {
         for (mask, sign) in [(0xe8, 1.0), (0x68, -1.0), (0x68, 1.0)] {
-            let mut bytes = vec![0x08, mask, 0x1d];
-            for value in [3.0_f64, 4.0, 5.0] {
-                bytes.extend(value.to_le_bytes());
-            }
+            let mut bytes = frame_bytes(&[0x08, mask, 0x1d], [3.0_f64, 4.0, 5.0]);
             if mask == 0x68 {
                 bytes.extend(f64::to_le_bytes(sign));
             }
@@ -1209,10 +1208,7 @@ mod tests {
             assert!(SpatialPlane::read(&bytes).is_none());
         }
         for sign in [0.0_f64, 2.0, f64::NAN] {
-            let mut bytes = vec![0x08, 0x68, 0x1d];
-            for value in [3.0, 4.0, 5.0, sign] {
-                bytes.extend(value.to_le_bytes());
-            }
+            let bytes = frame_bytes(&[0x08, 0x68, 0x1d], [3.0, 4.0, 5.0, sign]);
             assert!(SpatialPlane::read(&bytes).is_none());
         }
     }
@@ -1220,10 +1216,7 @@ mod tests {
     #[test]
     fn bounded_plane_retains_implicit_and_explicit_v_components() {
         for (mask, sign) in [(0xa0, 1.0), (0x20, -1.0), (0x20, 1.0)] {
-            let mut bytes = vec![0xd4, mask];
-            for value in [3.0_f64, 4.0, 5.0, -1.0, 0.0] {
-                bytes.extend(value.to_le_bytes());
-            }
+            let mut bytes = frame_bytes(&[0xd4, mask], [3.0_f64, 4.0, 5.0, -1.0, 0.0]);
             if mask == 0x20 {
                 bytes.extend(f64::to_le_bytes(sign));
             }
@@ -1243,10 +1236,10 @@ mod tests {
 
     #[test]
     fn packed_plane_omits_the_zero_x_component_of_v() {
-        let mut bytes = vec![0x08, 0x00, 0x19];
-        for value in [3.0_f64, 4.0, 5.0, 1.0, 0.0, 0.0, 0.6, 0.8] {
-            bytes.extend(value.to_le_bytes());
-        }
+        let bytes = frame_bytes(
+            &[0x08, 0x00, 0x19],
+            [3.0_f64, 4.0, 5.0, 1.0, 0.0, 0.0, 0.6, 0.8],
+        );
         let plane = Carrier::Plane(SpatialPlane::read(&bytes).expect("packed plane"));
         let point = plane.evaluate([2.0, 5.0]).expect("chart point");
         assert!(point.distance(Point3::new(5.0, 7.0, 9.0)) < 1e-12);
@@ -1262,10 +1255,8 @@ mod tests {
             ([0xd4, 0xe8], &[3.0, 4.0, 5.0][..]),
             ([0xa4, 0x00], &[3.0, 4.0, 5.0, 0.0, 1.0, 0.0, 0.6, 0.8][..]),
         ] {
-            let mut bytes = prefix.to_vec();
-            for value in frame.iter().copied().chain([-4.0, 4.0, -6.0, 6.0]) {
-                bytes.extend(value.to_le_bytes());
-            }
+            let mut bytes =
+                frame_bytes(&prefix, frame.iter().copied().chain([-4.0, 4.0, -6.0, 6.0]));
             bytes.push(0);
             assert!(SpatialPlane::read(&bytes).is_none(), "prefix {prefix:02x?}");
         }
@@ -1274,10 +1265,10 @@ mod tests {
     #[test]
     fn bounded_plane_preserves_the_82_byte_a0_frame_and_its_signed_v_axis() {
         for sign in [-1.0_f64, 1.0] {
-            let mut bytes = vec![0xd4, 0xa0];
-            for value in [3.0_f64, 4.0, 5.0, -1.0, 0.0, sign, 0.0, 20.0, -10.0, 10.0] {
-                bytes.extend(value.to_le_bytes());
-            }
+            let mut bytes = frame_bytes(
+                &[0xd4, 0xa0],
+                [3.0_f64, 4.0, 5.0, -1.0, 0.0, sign, 0.0, 20.0, -10.0, 10.0],
+            );
             assert_eq!(bytes.len(), explicit_v_a0::LEN);
             let plane = SpatialPlane::read(&bytes).expect("legacy explicit V frame");
             assert_eq!(plane.bounds, Some([[0.0, 20.0], [-10.0, 10.0]]));
@@ -1301,10 +1292,10 @@ mod tests {
             ),
             ([8, 0xe8, 0x1d], &[][..], Point3::new(5.0, 7.0, 5.0)),
         ] {
-            let mut bytes = prefix.to_vec();
-            for value in [3.0_f64, 4.0, 5.0].into_iter().chain(axes.iter().copied()) {
-                bytes.extend(value.to_le_bytes());
-            }
+            let mut bytes = frame_bytes(
+                &prefix,
+                [3.0_f64, 4.0, 5.0].into_iter().chain(axes.iter().copied()),
+            );
             let plane = SpatialPlane::read(&bytes).expect("unrestricted plane");
             assert!(plane.bounds.is_none());
             let point = Carrier::Plane(plane)
@@ -1343,10 +1334,10 @@ mod tests {
             ([8, 0xd0, 0x1b], &[-1.0][..], Point3::new(3.0, 2.0, 8.0)),
             ([8, 0xd8, 0x1b], &[][..], Point3::new(3.0, 6.0, 8.0)),
         ] {
-            let mut bytes = prefix.to_vec();
-            for value in [3.0_f64, 4.0, 5.0].into_iter().chain(axes.iter().copied()) {
-                bytes.extend(value.to_le_bytes());
-            }
+            let mut bytes = frame_bytes(
+                &prefix,
+                [3.0_f64, 4.0, 5.0].into_iter().chain(axes.iter().copied()),
+            );
             let plane = SpatialPlane::read(&bytes).expect("unbounded compact frame");
             assert!(plane.bounds.is_none());
             let point = Carrier::Plane(plane)
@@ -1368,10 +1359,7 @@ mod tests {
             ([0x08, 0xd0, 0x1b], vec![1.0]),
             ([0x08, 0xd8, 0x1b], vec![]),
         ] {
-            let mut bytes = prefix.to_vec();
-            for value in [3.0_f64, 4.0, 5.0].into_iter().chain(axes) {
-                bytes.extend(value.to_le_bytes());
-            }
+            let mut bytes = frame_bytes(&prefix, [3.0_f64, 4.0, 5.0].into_iter().chain(axes));
             bytes.push(0);
             assert!(SpatialPlane::read(&bytes).is_none(), "prefix {prefix:02x?}");
         }

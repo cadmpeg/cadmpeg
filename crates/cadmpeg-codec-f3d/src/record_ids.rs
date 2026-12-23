@@ -2,8 +2,8 @@
 //! Neutral identity builders derived from typed Fusion records.
 
 use crate::ids::{
-    derived, identity_key_component, native_stream, neutral_feature_id_parts,
-    neutral_parameter_id_of, DEFAULT_STREAM,
+    derived, identity_key_component, length_prefixed, native_stream, neutral_feature_id_parts,
+    neutral_parameter_id_of, occurrence_id, stream_scoped_key, DEFAULT_STREAM,
 };
 use crate::records::feature::combine::{
     DesignCombineExternalBodyIdentity, DesignCombineLegacyExternalBodyIdentity,
@@ -29,10 +29,7 @@ pub(crate) fn neutral_component_id(
 pub(crate) fn neutral_component_occurrence_id(
     guid: &impl OccurrenceIdentity,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    cadmpeg_ir::ids::OccurrenceId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
-        guid.occurrence_identity_key(),
-    )
+    occurrence_id(guid.occurrence_identity_key())
 }
 
 /// Neutral occurrence whose native key also occurs in another Design stream.
@@ -40,12 +37,7 @@ pub(crate) fn stream_component_occurrence_id(
     stream: &str,
     key: &impl OccurrenceIdentity,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    cadmpeg_ir::ids::OccurrenceId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
-        cadmpeg_ir::identity_key!("stream")
-            .with_hex_bytes(stream.as_bytes())
-            .colon(key.occurrence_identity_key()),
-    )
+    occurrence_id(stream_scoped_key(stream, key.occurrence_identity_key()))
 }
 
 /// Neutral root occurrence for a context shared by several Design streams.
@@ -53,12 +45,10 @@ pub(crate) fn stream_root_occurrence_id(
     stream: &str,
     context: &DesignRelaxedGuidText,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    cadmpeg_ir::ids::OccurrenceId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
-        cadmpeg_ir::identity_key!("stream")
-            .with_hex_bytes(stream.as_bytes())
-            .colon(cadmpeg_ir::identity_key!("root").dash(context.identity_key())),
-    )
+    occurrence_id(stream_scoped_key(
+        stream,
+        cadmpeg_ir::identity_key!("root").dash(context.identity_key()),
+    ))
 }
 
 /// Neutral root occurrence of a Design stream, keyed by the root component's
@@ -66,10 +56,7 @@ pub(crate) fn stream_root_occurrence_id(
 pub(crate) fn neutral_root_occurrence_id(
     context_uuid: &DesignRelaxedGuidText,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    cadmpeg_ir::ids::OccurrenceId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
-        cadmpeg_ir::identity_key!("root").dash(context_uuid.identity_key()),
-    )
+    occurrence_id(cadmpeg_ir::identity_key!("root").dash(context_uuid.identity_key()))
 }
 
 /// Neutral occurrence identity for an external component-insert scope whose
@@ -77,35 +64,34 @@ pub(crate) fn neutral_root_occurrence_id(
 pub(crate) fn neutral_component_insert_occurrence_id(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    let stream = identity_key_component(native_stream(&scope.id).unwrap_or(DEFAULT_STREAM));
-    let stream_len = stream.len();
     let key = cadmpeg_ir::identity_key!("component-insert-")
-        .then(stream_len)
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(
+        .then(length_prefixed(
             native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
         ))
         .then(scope.feature_ordinal.get())
         .colon(scope.record_index);
-    cadmpeg_ir::ids::OccurrenceId::compose(
-        &cadmpeg_ir::identity_namespace!("f3d", "model", "occurrence"),
-        key,
-    )
+    occurrence_id(key)
+}
+
+/// The joint namespace and the key of the joint that `scope` states.
+fn assembly_joint_key(
+    scope: &DesignParameterScope,
+) -> (
+    cadmpeg_ir::ids::IdentityNamespace,
+    cadmpeg_ir::ids::IdentityKey,
+) {
+    let (namespace, stream) = derived(
+        native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "joint"),
+    );
+    (namespace, length_prefixed(&stream).then(scope.record_index))
 }
 
 /// Neutral assembly-joint key projected from one Design parameter scope.
 pub(crate) fn neutral_assembly_joint_id(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::products::JointId {
-    let (namespace, stream) = derived(
-        native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "joint"),
-    );
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
-    let key = cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&stream)
-        .then(scope.record_index);
+    let (namespace, key) = assembly_joint_key(scope);
     cadmpeg_ir::products::JointId::compose(&namespace, key)
 }
 
@@ -115,18 +101,11 @@ pub(crate) fn neutral_assembly_group_joint_id(
     scope: &DesignParameterScope,
     member: usize,
 ) -> cadmpeg_ir::products::JointId {
-    let (namespace, stream) = derived(
-        native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "joint"),
-    );
-    let stream = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream);
-    let key = cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&stream)
-        .then(scope.record_index)
-        .then(cadmpeg_ir::identity_key!("m"))
-        .then(member);
-    cadmpeg_ir::products::JointId::compose(&namespace, key)
+    let (namespace, key) = assembly_joint_key(scope);
+    cadmpeg_ir::products::JointId::compose(
+        &namespace,
+        key.then(cadmpeg_ir::identity_key!("m")).then(member),
+    )
 }
 
 /// The neutral feature key for a parameter `scope`.
@@ -263,36 +242,41 @@ pub(crate) fn neutral_parameter_id(
 pub(crate) fn neutral_sketch_id(
     placement: &DesignSketchPlacement,
 ) -> cadmpeg_ir::design::ids::SketchId {
-    let (namespace, stream) = derived(
-        native_stream(&placement.id).unwrap_or(DEFAULT_STREAM),
+    let (namespace, key) = sketch_placement_parts(
+        placement,
         cadmpeg_ir::identity_namespace!("f3d", "model", "sketch"),
     );
-    cadmpeg_ir::design::ids::SketchId::compose(&namespace, sketch_placement_key(&stream, placement))
+    cadmpeg_ir::design::ids::SketchId::compose(&namespace, key)
 }
 
 /// The neutral spatial-sketch key for a sketch `placement`.
 pub(crate) fn neutral_spatial_sketch_id(
     placement: &DesignSketchPlacement,
 ) -> cadmpeg_ir::design::ids::SpatialSketchId {
-    let (namespace, stream) = derived(
-        native_stream(&placement.id).unwrap_or(DEFAULT_STREAM),
+    let (namespace, key) = sketch_placement_parts(
+        placement,
         cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch"),
     );
-    cadmpeg_ir::design::ids::SpatialSketchId::compose(
-        &namespace,
-        sketch_placement_key(&stream, placement),
-    )
+    cadmpeg_ir::design::ids::SpatialSketchId::compose(&namespace, key)
 }
 
-/// The shared body of a sketch or spatial-sketch placement key: the placement's
-/// stream, escaped, joined to its entity suffix by `@`.
-fn sketch_placement_key(
-    stream: &str,
+/// The namespace and key of a sketch or spatial-sketch placement: the
+/// placement's stream, escaped, joined to its entity suffix by `@`.
+fn sketch_placement_parts(
     placement: &DesignSketchPlacement,
-) -> cadmpeg_ir::ids::IdentityKey {
-    cadmpeg_ir::identity_key!("@")
+    namespace: cadmpeg_ir::ids::IdentityNamespace,
+) -> (
+    cadmpeg_ir::ids::IdentityNamespace,
+    cadmpeg_ir::ids::IdentityKey,
+) {
+    let (namespace, stream) = derived(
+        native_stream(&placement.id).unwrap_or(DEFAULT_STREAM),
+        namespace,
+    );
+    let key = cadmpeg_ir::identity_key!("@")
         .then(placement.entity_id.suffix())
-        .with_prefix(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(stream))
+        .with_prefix(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream));
+    (namespace, key)
 }
 
 #[cfg(test)]

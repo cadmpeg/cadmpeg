@@ -28,12 +28,11 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use cadmpeg_ir::design::names::CodecName;
 
-use crate::construction;
 use crate::extents::{
     axis_at, double_slot, is, measure_slot, named, optional_double_slot, output, profile_of,
-    profile_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M, PART_CLASS,
+    profile_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
 };
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::helix_options;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -328,7 +327,7 @@ fn helix(
         helix: Helix {
             placement: Construction::<kinds::Frame> {
                 resolved: Some(placement),
-                ..construction::empty()
+                ..Construction::default()
             },
             start: None,
             shape: HelixShape::Helix {
@@ -439,23 +438,10 @@ pub(crate) fn project(
         .enumerate()
         .map(|(i, row)| (row.id.clone(), i))
         .collect::<std::collections::BTreeMap<_, _>>();
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if function != HELIX_FUNCTION {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        let id = feature_id(entry.object);
+    for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
+        function == HELIX_FUNCTION
+    }) {
+        let id = feature_id(object_id);
         let mut members_unread = false;
         for (after, name) in THIN_WALL_SLOTS.into_iter().chain([OPTION_SELECTOR]) {
             if !slot(&object, end, after).is_ok_and(|id| id != 0) {
@@ -469,8 +455,7 @@ pub(crate) fn project(
             if let Err(reason) = read {
                 members_unread = true;
                 losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                    "the {name} of feature object {:#x} does not read: {reason}",
-                    entry.object
+                    "the {name} of feature object {object_id:#x} does not read: {reason}"
                 )));
             }
         }
@@ -496,9 +481,8 @@ pub(crate) fn project(
                     TaperSide::Unread(reason) => {
                         members_unread = true;
                         losses.push(SolidEdgeLossCode::FeatureHelixTaperSideUnread.note(format!(
-                            "the taper side of feature object {:#x} ({function}) does not read: \
-                             {reason}; the helix has no taper_side option",
-                            entry.object
+                            "the taper side of feature object {object_id:#x} ({function}) does not read: \
+                             {reason}; the helix has no taper_side option"
                         )));
                     }
                 }
@@ -545,9 +529,8 @@ pub(crate) fn project(
                     SolidEdgeLossCode::FeatureExtentUnread
                 }
                 .note(format!(
-                    "the helix of feature object {:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved",
-                    entry.object
+                    "the helix of feature object {object_id:#x} ({function}) does not read: {reason}; the \
+                 feature stays unresolved"
                 )),
             ),
         }
@@ -598,9 +581,8 @@ pub(crate) fn project(
                         ),
                         Err(reason) => {
                             losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                                "the first limit plane of feature object {:#x} ({function}) \
-                                 does not read: {reason}",
-                                entry.object
+                                "the first limit plane of feature object {object_id:#x} ({function}) \
+                                 does not read: {reason}"
                             )));
                         }
                     }

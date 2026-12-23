@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::test_support::test_b2::append_b2_frame;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
-fn frame(bytes: &mut Vec<u8>, class: u8, data: &[u8]) {
-    bytes.extend([
-        0xb2,
-        3,
-        class,
-        u8::try_from(data.len()).expect("short frame"),
-        5,
-    ]);
-    bytes.extend(data);
-}
 fn backward(distance: usize) -> u8 {
     u8::try_from(4 * distance + 1).expect("short reference")
 }
@@ -28,17 +19,17 @@ fn strip_with_chart(lower: f64, upper_error: f64, u: [f64; 2], left_control: u8)
         cylinder.extend(value.to_le_bytes());
     }
     cylinder.push(7);
-    frame(&mut bytes, 0x28, &cylinder);
+    append_b2_frame(&mut bytes, 0x28, &cylinder);
     for _ in 0..4 {
-        frame(&mut bytes, 0x5d, &[1]);
+        append_b2_frame(&mut bytes, 0x5d, &[1]);
     }
-    frame(&mut bytes, 0x5f, &[0x82, backward(5), 3, 3]);
+    append_b2_frame(&mut bytes, 0x5f, &[0x82, backward(5), 3, 3]);
     let mut owner = vec![0x89];
     for i in 0..4 {
         owner.extend([4 * (2 * i) + 3, 4 * (2 * i + 1) + 3]);
     }
     owner.extend([backward(6), 0x84, 0x41, 0, 0, 1]);
-    frame(&mut bytes, 0x62, &owner);
+    append_b2_frame(&mut bytes, 0x62, &owner);
     for i in 0..4 {
         let mut line = vec![5];
         match i {
@@ -65,9 +56,9 @@ fn strip_with_chart(lower: f64, upper_error: f64, u: [f64; 2], left_control: u8)
                 }
             }
         }
-        frame(&mut bytes, 0x18, &line);
+        append_b2_frame(&mut bytes, 0x18, &line);
         let edge = 8 + 2 * i;
-        frame(
+        append_b2_frame(
             &mut bytes,
             0x5e,
             &[
@@ -271,7 +262,7 @@ fn scalar_plane_and_cylinder_trims_report_only_inferred_intervals() {
                 let frame_start = records[9].range().expect("trim frame").start;
                 let frame_end = records[9].range().expect("trim frame").end;
                 let mut replacement = Vec::new();
-                frame(&mut replacement, 0x18, &payload);
+                append_b2_frame(&mut replacement, 0x18, &payload);
                 bytes.splice(frame_start..frame_end, replacement);
             }
             let records = consolidated_records(&bytes);
@@ -334,7 +325,7 @@ fn replace_trim(bytes: &mut Vec<u8>, index: usize, payload: &[u8]) {
     let records = consolidated_records(bytes);
     let range = records[index].range().expect("trim frame");
     let mut replacement = Vec::new();
-    frame(&mut replacement, 0x18, payload);
+    append_b2_frame(&mut replacement, 0x18, payload);
     bytes.splice(range, replacement);
 }
 

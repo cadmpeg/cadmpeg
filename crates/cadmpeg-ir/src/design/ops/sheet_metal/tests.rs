@@ -13,6 +13,7 @@ use crate::design::ops::shared::tests::fixtures::*;
 use crate::design::ops::shared::tests::{joint_samples, pair_element_samples};
 use crate::design::options::SymmetricMeasure;
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
+use crate::test_support::round_trip::{refuses, round_trip, to_value, Report};
 
 fn sheet_metal_samples() -> Vec<SheetMetal> {
     vec![

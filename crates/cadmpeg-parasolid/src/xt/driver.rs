@@ -173,12 +173,15 @@ pub trait XtHostHooks {
     /// Select the streams and body images carrier construction retains.
     ///
     /// `body_node_ids` indexes every body image the parsed graphs state.
+    /// `None`, the default, selects no stream over another.
     fn select_streams(
         &mut self,
-        ctx: &DecodeContext<'_>,
-        parsed: &ParsedStreams<'_>,
-        body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
-    ) -> Result<Option<XtSelection>, CodecError>;
+        _ctx: &DecodeContext<'_>,
+        _parsed: &ParsedStreams<'_>,
+        _body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
+    ) -> Result<Option<XtSelection>, CodecError> {
+        Ok(None)
+    }
 
     /// Build the source metadata of the decoded document.
     fn source_meta(&mut self, parsed: &ParsedStreams<'_>) -> Result<SourceMeta, CodecError>;

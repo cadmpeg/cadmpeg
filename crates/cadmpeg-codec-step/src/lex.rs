@@ -967,34 +967,29 @@ impl HexDigit {
 
 pub(crate) fn match_exact_ignoring_controls(
     input: &[u8],
-    mut at: usize,
+    at: usize,
     expected: &[u8],
 ) -> Option<usize> {
-    for &byte in expected {
-        while input.get(at).is_some_and(u8::is_ascii_control) {
-            at += 1;
-        }
-        if input.get(at) != Some(&byte) {
-            return None;
-        }
-        at += 1;
-    }
-    Some(at)
+    match_bytes_ignoring_controls(input, at, expected, u8::eq)
 }
 
-pub(crate) fn match_ignoring_controls(
+pub(crate) fn match_ignoring_controls(input: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
+    match_bytes_ignoring_controls(input, at, expected, u8::eq_ignore_ascii_case)
+}
+
+/// Matches `expected` at `at`, skipping control bytes. Returns the offset after
+/// the match.
+fn match_bytes_ignoring_controls(
     input: &[u8],
     mut at: usize,
     expected: &[u8],
+    matches: impl Fn(&u8, &u8) -> bool,
 ) -> Option<usize> {
-    for &byte in expected {
+    for byte in expected {
         while input.get(at).is_some_and(u8::is_ascii_control) {
             at += 1;
         }
-        if !input
-            .get(at)
-            .is_some_and(|value| value.eq_ignore_ascii_case(&byte))
-        {
+        if !input.get(at).is_some_and(|value| matches(value, byte)) {
             return None;
         }
         at += 1;

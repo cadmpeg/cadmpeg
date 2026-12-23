@@ -10,7 +10,7 @@ use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::BodyClosures;
-use crate::history_records::chain::SlidingTopologies;
+use crate::history_records::chain::{gallop_partition_point, SlidingTopologies};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::PlacedState;
 use crate::history_records::tail::TailRecord;
@@ -36,22 +36,10 @@ fn tail_work_limit(slots: usize, ceiling: usize) -> usize {
 }
 
 fn topology_slots(topology: &AsmHistoricalTopology) -> Option<usize> {
-    [
-        &topology.bodies,
-        &topology.regions,
-        &topology.shells,
-        &topology.faces,
-        &topology.loops,
-        &topology.coedges,
-        &topology.edges,
-        &topology.vertices,
-        &topology.points,
-        &topology.surfaces,
-        &topology.curves,
-        &topology.pcurves,
-    ]
-    .iter()
-    .try_fold(0usize, |count, family| count.checked_add(family.len()))
+    topology
+        .families()
+        .iter()
+        .try_fold(0usize, |count, family| count.checked_add(family.len()))
 }
 
 /// Size the allowance from deltas without materializing state topologies.
@@ -1090,22 +1078,6 @@ fn changed_bodies(
         work,
         revisions,
     )
-}
-
-fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
-    if slice.is_empty() || !pred(&slice[0]) {
-        return 0;
-    }
-    let mut lo = 0usize;
-    let mut step = 1usize;
-    while let Some(hi) = lo.checked_add(step).filter(|&hi| hi < slice.len()) {
-        if !pred(&slice[hi]) {
-            return lo + 1 + slice[lo + 1..hi].partition_point(pred);
-        }
-        lo = hi;
-        step = step.checked_mul(2).unwrap_or(slice.len());
-    }
-    lo + 1 + slice[lo + 1..].partition_point(pred)
 }
 
 /// Whether two tables sorted by `key` hold equal rows for each of `slots`,

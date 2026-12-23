@@ -8,8 +8,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue,
-    InputReference, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -126,24 +126,21 @@ fn picked(target: PickTarget) -> Picked {
 }
 
 fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Result<Selection<O>, CodecError> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(targets.into_iter().map(picked).collect())
-                .map_err(|_| invalid("a selection holds a repeated member"))?,
-        ),
-        native: None,
-    })
+    picks_of(targets.into_iter().map(picked).collect(), Vec::new())
 }
 
-fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecError> {
-    let native = (!native.is_empty())
+fn native_text<T: TryFrom<Vec<String>>>(native: Vec<String>) -> Result<Option<T>, CodecError> {
+    (!native.is_empty())
         .then(|| {
             native
                 .try_into()
                 .map_err(|_| invalid("a native selection text is not admitted"))
         })
-        .transpose()?;
+        .transpose()
+}
+
+fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecError> {
+    let native = native_text(native)?;
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Unread,
@@ -156,13 +153,7 @@ fn picks_of<O: MemberOrder>(
     picks: Vec<Picked>,
     native: Vec<String>,
 ) -> Result<Selection<O>, CodecError> {
-    let native = (!native.is_empty())
-        .then(|| {
-            native
-                .try_into()
-                .map_err(|_| invalid("a native selection text is not admitted"))
-        })
-        .transpose()?;
+    let native = native_text(native)?;
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Named(
@@ -288,7 +279,7 @@ impl Projection<'_> {
             plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
                 inputs: vec![Self::input(Relation::Coincident, reference, None)],
                 resolved: Some(frame_value(&sketch.frame)?),
-                ..empty_construction()
+                ..Construction::default()
             })),
             origin: None,
             solve: SketchSolve {
@@ -461,7 +452,7 @@ impl Projection<'_> {
             Operation::Origin(position) => {
                 datum(DatumElement::Points(vec![Construction::<kinds::Point> {
                     resolved: Some(point3(*position)?),
-                    ..empty_construction()
+                    ..Construction::default()
                 }]))
             }
             Operation::Axis { origin, direction } => {
@@ -470,13 +461,13 @@ impl Projection<'_> {
                         origin: point3(*origin)?,
                         direction: unit3(*direction)?,
                     }),
-                    ..empty_construction()
+                    ..Construction::default()
                 }))
             }
             Operation::Plane { frame } => {
                 datum(DatumElement::Plane(Construction::<kinds::Plane> {
                     resolved: Some(plane_value(frame)?),
-                    ..empty_construction()
+                    ..Construction::default()
                 }))
             }
             Operation::OffsetPlane {
@@ -490,7 +481,7 @@ impl Projection<'_> {
                     Some(ScalarDimension::Length(self.dimension(*offset))),
                 )],
                 resolved: Some(plane_value(frame)?),
-                ..empty_construction()
+                ..Construction::default()
             })),
             Operation::SpatialSketch(sketch) => {
                 FeatureOperation::SpatialSketch(mint::<SpatialSketchId>(
@@ -556,7 +547,7 @@ impl Projection<'_> {
                             origin: point3(*axis_origin)?,
                             direction: unit3(*axis_direction)?,
                         }),
-                        ..empty_construction()
+                        ..Construction::default()
                     }),
                     span: Some(Span::Between {
                         start: Box::new(Limit::AtOrigin),
@@ -1538,17 +1529,4 @@ pub(crate) fn project(
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())
-}
-
-/// A construction with no inputs, steps, selector, mode or values, for the
-/// struct-update syntax: the records fill in the fields they state.
-fn empty_construction<K: ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
-    }
 }

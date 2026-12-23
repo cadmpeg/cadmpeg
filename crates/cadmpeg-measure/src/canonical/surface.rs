@@ -10,9 +10,11 @@
 
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::solve::fast_gauss_newton_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector3;
 
+use super::column::{span_basis_table, SpanBasis};
 use super::placement::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
@@ -35,52 +37,6 @@ pub(crate) struct Partials {
     pub(crate) point: Point3,
     pub(crate) du: Vector3,
     pub(crate) dv: Vector3,
-}
-
-/// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
-/// binary64, falling back to `least_squares_step` for extreme scales or
-/// ill-conditioned Jacobians.
-#[inline]
-pub(super) fn fast_gauss_newton_step(
-    du: FiniteVector3,
-    dv: FiniteVector3,
-    residual: Vector3,
-) -> Option<(
-    cadmpeg_ir::scalar::FiniteReal,
-    cadmpeg_ir::scalar::FiniteReal,
-)> {
-    let (du_v, dv_v) = (du.get(), dv.get());
-    let du_s = du_v.x.abs().max(du_v.y.abs()).max(du_v.z.abs());
-    let dv_s = dv_v.x.abs().max(dv_v.y.abs()).max(dv_v.z.abs());
-    let res_s = residual.x.abs().max(residual.y.abs()).max(residual.z.abs());
-    if (1.0e-100..=1.0e100).contains(&du_s)
-        && (1.0e-100..=1.0e100).contains(&dv_s)
-        && res_s <= 1.0e100
-    {
-        if res_s == 0.0 {
-            return Some((
-                cadmpeg_ir::scalar::FiniteReal::ZERO,
-                cadmpeg_ir::scalar::FiniteReal::ZERO,
-            ));
-        }
-        let juu = du_v.dot(du_v);
-        let juv = du_v.dot(dv_v);
-        let jvv = dv_v.dot(dv_v);
-        let j_det = juu * jvv - juv * juv;
-        if j_det > 1.0e-14 * (juu * jvv) {
-            let gu = du_v.dot(residual);
-            let gv = dv_v.dot(residual);
-            let step_u = (jvv * gu - juv * gv) / j_det;
-            let step_v = (juu * gv - juv * gu) / j_det;
-            if let (Some(step_u), Some(step_v)) = (
-                cadmpeg_ir::scalar::FiniteReal::new(step_u),
-                cadmpeg_ir::scalar::FiniteReal::new(step_v),
-            ) {
-                return Some((step_u, step_v));
-            }
-        }
-    }
-    cadmpeg_ir::math::solve::least_squares_step(du, dv, residual)
 }
 
 /// The point with its first and second partials.
@@ -459,8 +415,7 @@ impl<'ir> NurbsChart<'ir> {
             if let Some(fast) = super::column::nurbs_surface_partials_fast_in_domain_with_hint(
                 eval,
                 self.surface,
-                u,
-                v,
+                [u, v],
                 self.domain,
                 self.placement,
                 span_hint,
@@ -468,6 +423,10 @@ impl<'ir> NurbsChart<'ir> {
                 return Ok(fast);
             }
         }
+        self.evaluated_partials(eval, u, v)
+    }
+
+    fn evaluated_partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         let local = eval
             .work
             .evaluate(eval.ctx, |admission| match self.evaluation {
@@ -476,12 +435,7 @@ impl<'ir> NurbsChart<'ir> {
                 ),
                 None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
             })?;
-        let placement = self.placement;
-        Ok(Partials {
-            point: placement.point(local.point.get()),
-            du: placement.vector(local.du.get()),
-            dv: placement.vector(local.dv.get()),
-        })
+        Ok(self.placement.partials(local.point, local.du, local.dv))
     }
 
     /// The point at `(u, v)`, with the first partials there where the
@@ -498,8 +452,7 @@ impl<'ir> NurbsChart<'ir> {
             if let Some(fast) = super::column::nurbs_surface_point_fast_in_domain_with_hint(
                 eval,
                 self.surface,
-                u,
-                v,
+                [u, v],
                 self.domain,
                 self.placement,
                 span_hint,
@@ -507,20 +460,7 @@ impl<'ir> NurbsChart<'ir> {
                 return Ok((fast, None));
             }
         }
-        let local = eval
-            .work
-            .evaluate(eval.ctx, |admission| match self.evaluation {
-                Some(surface) => cadmpeg_ir::eval::model_surface_partials_by_id(
-                    admission, eval.index, surface, u, v,
-                ),
-                None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
-            })?;
-        let placement = self.placement;
-        let partials = Partials {
-            point: placement.point(local.point.get()),
-            du: placement.vector(local.du.get()),
-            dv: placement.vector(local.dv.get()),
-        };
+        let partials = self.evaluated_partials(eval, u, v)?;
         Ok((partials.point, Some(partials)))
     }
 
@@ -550,11 +490,7 @@ impl<'ir> NurbsChart<'ir> {
         })?;
         let placement = self.placement;
         Ok(Some(SecondPartials {
-            first: Partials {
-                point: placement.point(local.point.get()),
-                du: placement.vector(local.du.get()),
-                dv: placement.vector(local.dv.get()),
-            },
+            first: placement.partials(local.point, local.du, local.dv),
             second: [local.duu, local.duv, local.dvv].map(|vector| placement.vector(vector.get())),
         }))
     }
@@ -842,6 +778,23 @@ fn distinct_knots(knots: &[f64]) -> usize {
 }
 
 impl Chart<'_> {
+    /// The knot breaks along an isoline that holds the parameter of `axis`,
+    /// and the width of that parameter. A chart other than a
+    /// NURBS chart has no breaks and the width 1.
+    pub(crate) fn isoline_breaks(&self, axis: usize) -> (&[f64], f64) {
+        match self {
+            Self::Nurbs(nurbs) => {
+                let breaks = if axis == 0 {
+                    nurbs.v_breaks()
+                } else {
+                    nurbs.u_breaks()
+                };
+                (breaks, nurbs.width(axis))
+            }
+            _ => (&[], 1.0),
+        }
+    }
+
     /// Whether the inner integrals of a region run along `u`: on a NURBS
     /// chart periodic only in `v`, or with no periodic axis whose `u` knots
     /// bound fewer spans than its `v` knots.
@@ -854,6 +807,24 @@ impl Chart<'_> {
             },
             _ => false,
         }
+    }
+
+    /// The basis of every knot span of the inner direction, `u` when
+    /// `along_u`, for a NURBS chart the columns evaluate themselves.
+    pub(crate) fn span_bases(&self, along_u: bool) -> Option<Vec<Option<SpanBasis>>> {
+        let Self::Nurbs(nurbs) = self else {
+            return None;
+        };
+        if nurbs.evaluation.is_some() || nurbs.column_offset.is_some() {
+            return None;
+        }
+        let surface = nurbs.surface;
+        let (degree, knots, count) = if along_u {
+            (surface.u_degree(), surface.u_knots(), surface.u_count())
+        } else {
+            (surface.v_degree(), surface.v_knots(), surface.v_count())
+        };
+        span_basis_table(knots.as_slice(), usize::try_from(degree).ok()?, count)
     }
 
     /// The periods of `u` and `v`.

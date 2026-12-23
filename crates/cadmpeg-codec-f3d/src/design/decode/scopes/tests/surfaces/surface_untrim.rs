@@ -163,9 +163,7 @@ impl UntrimFrame<'_> {
                         + self.scope_shift;
                 draft.reference_members =
                     crate::records::identity::ReferenceRun::unlocated(self.table.to_vec());
-                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-                draft.layout_fixture_references();
-                draft.layout_fixture_tail();
+                draft.layout_fixture_in_frame();
             })
             .unwrap();
         let mut losses = Vec::new();

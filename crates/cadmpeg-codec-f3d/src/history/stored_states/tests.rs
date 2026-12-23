@@ -1117,10 +1117,49 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
     }
 }
 
-#[test]
-fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wants() {
+/// One read of `targets` by `workers` workers under `work_limit`: the steps it
+/// settles, the work it consumes and its refusal.
+fn read_targets(
+    bytes: &[u8],
+    current_bodies: &BTreeSet<cadmpeg_ir::ids::BodyId>,
+    wanted: &BTreeSet<Want>,
+    targets: &[Option<Want>],
+    workers: usize,
+    work_limit: usize,
+) -> (
+    Result<crate::design_v11::states::steps::Steps, String>,
+    usize,
+    Option<cadmpeg_core::decode::ResourceLimit>,
+) {
     use crate::design_v11::states::steps::{Current, Stepper};
 
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+    crate::test_support::with_decode_policy(&DecodePolicy::default(), |ctx| {
+        let reader = StateReader::new(Tolerances::default(), work_limit);
+        let mut stepper = Stepper::new(targets.to_vec(), false, &current, &names, "");
+        let held = HeadBodies {
+            prefix: "",
+            current: current_bodies,
+            keys: &BTreeSet::new(),
+            ordinal_keys: false,
+            unnamed: false,
+            unconsumed: &BTreeSet::new(),
+        };
+        let result = reader
+            .read_with_workers(ctx, &blob(bytes), &held, wanted, &mut stepper, workers)
+            .unwrap();
+        (
+            result.map(|_| stepper.finish()),
+            reader.work.consumed(),
+            ctx.resource_refusal(),
+        )
+    })
+}
+
+#[test]
+fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wants() {
     let scale = crate::test_support::history_stream::DesignScale {
         states: 48,
         bodies: 48,
@@ -1140,32 +1179,15 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
         targets.push(Some(a.clone()));
     }
 
-    let current_topology = cadmpeg_ir::document::Topology::default();
-    let current = Current::new(&current_topology);
-    let names = std::collections::HashSet::new();
-
     let run = |workers: usize, work_limit: usize| {
-        let policy = DecodePolicy::default();
-        crate::test_support::with_decode_policy(&policy, |ctx| {
-            let reader = StateReader::new(Tolerances::default(), work_limit);
-            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
-            let held = HeadBodies {
-                prefix: "",
-                current: &current_bodies,
-                keys: &BTreeSet::new(),
-                ordinal_keys: false,
-                unnamed: false,
-                unconsumed: &BTreeSet::new(),
-            };
-            let result = reader
-                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
-                .unwrap();
-            (
-                result.map(|_| stepper.finish()),
-                reader.work.consumed(),
-                ctx.resource_refusal(),
-            )
-        })
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            work_limit,
+        )
     };
 
     let serial_full = run(1, MAX_STATE_WORK);
@@ -1186,8 +1208,6 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
 
 #[test]
 fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
-    use crate::design_v11::states::steps::{Current, Stepper};
-
     let scale = crate::test_support::history_stream::DesignScale {
         states: 64,
         bodies: 64,
@@ -1198,32 +1218,15 @@ fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
     let (current_bodies, wanted) = head_bodies_and_states(&bytes);
     assert!(wanted.len() >= 24);
     let targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    let current_topology = cadmpeg_ir::document::Topology::default();
-    let current = Current::new(&current_topology);
-    let names = std::collections::HashSet::new();
-
     let run = |workers: usize, work_limit: usize| {
-        let policy = DecodePolicy::default();
-        crate::test_support::with_decode_policy(&policy, |ctx| {
-            let reader = StateReader::new(Tolerances::default(), work_limit);
-            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
-            let held = HeadBodies {
-                prefix: "",
-                current: &current_bodies,
-                keys: &BTreeSet::new(),
-                ordinal_keys: false,
-                unnamed: false,
-                unconsumed: &BTreeSet::new(),
-            };
-            let result = reader
-                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
-                .unwrap();
-            (
-                result.map(|_| stepper.finish()),
-                reader.work.consumed(),
-                ctx.resource_refusal(),
-            )
-        })
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            work_limit,
+        )
     };
 
     let serial = run(1, MAX_STATE_WORK);

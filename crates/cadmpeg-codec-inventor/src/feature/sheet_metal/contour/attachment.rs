@@ -28,11 +28,7 @@ pub(super) fn read(
         .features
         .iter()
         .filter(|plate| {
-            plate
-                .properties
-                .references()
-                .get(12)
-                .is_some_and(|reference| reference.index() != 0)
+            plate.slot_is_set(12)
                 && inventory.sheet_metal_flanges.iter().any(|flange| {
                     FlangeKind::of(flange) == Some(FlangeKind::Contour)
                         && flange.identity.segment_token == plate.identity.segment_token

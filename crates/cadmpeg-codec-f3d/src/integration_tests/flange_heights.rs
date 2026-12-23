@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::test_support::design_facts::{pick_records, rows, scalar, wire};
+use crate::test_support::design_facts::{pick_records, scalar, sole_operation, wire};
 use crate::test_support::flange_height_fixture::{f3d_with_flange_wall, Wall, TARGET};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
@@ -25,23 +25,9 @@ fn flange(wall: Wall) -> (Value, Value) {
         "{findings:#?}"
     );
     let ir = wire(result.ir());
-    let mut operations = rows(&ir["design"]["features"])
-        .iter()
-        .map(|feature| &feature["definition"]["operation"])
-        .filter(|operation| operation["kind"] == "sheet_metal");
-    let operation = operations
-        .next()
-        .unwrap_or_else(|| {
-            panic!(
-                "an edge flange: {} {:#?}",
-                ir["design"]["features"],
-                result.report().losses
-            )
-        })
-        .clone();
-    assert!(operations.next().is_none(), "one edge flange");
-    assert_eq!(operation["value"]["kind"]["kind"], "flange", "{operation}");
-    (ir, operation["value"].clone())
+    let operation = sole_operation(&ir, "sheet_metal", &result.report().losses).clone();
+    assert_eq!(operation["kind"]["kind"], "flange", "{operation}");
+    (ir, operation)
 }
 
 fn assert_distance(ir: &Value, operation: &Value, expected: f64) {

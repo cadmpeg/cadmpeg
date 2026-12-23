@@ -115,21 +115,29 @@ fn spline_triangle_sketch(
     (sketch, entities)
 }
 
+fn region_at(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    point: Point3,
+    work: &ProfileGeometryWork,
+) -> Result<Option<SketchProfileRegion>, cadmpeg_core::CodecError> {
+    crate::test_support::with_decode_context(|ctx| {
+        super::region_containing_points(
+            sketch,
+            entities,
+            &[point],
+            EPS_DENSIFICATION_REGION,
+            work,
+            ctx,
+        )
+    })
+}
+
 #[test]
 fn region_containing_points_resolves_a_certified_loop_within_max_subdivisions() {
     let (sketch, entities) = spline_triangle_sketch(None, false);
     let work = super::local_profile_work();
-    let region = crate::test_support::with_decode_context(|decode_ctx| {
-        super::region_containing_points(
-            &sketch,
-            &entities,
-            &[Point3::new(3.0, 1.0, 0.0)],
-            EPS_DENSIFICATION_REGION,
-            &work,
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let region = region_at(&sketch, &entities, Point3::new(3.0, 1.0, 0.0), &work).unwrap();
     assert_eq!(
         region,
         Some(SketchProfileRegion::loops(0, Vec::new()).unwrap())
@@ -142,17 +150,7 @@ fn region_containing_points_resolves_a_certified_loop_within_max_subdivisions() 
 fn region_containing_points_resolves_a_circle_inside_a_certified_loop() {
     let (sketch, entities) = spline_triangle_sketch(None, true);
     let work = super::local_profile_work();
-    let region = crate::test_support::with_decode_context(|decode_ctx| {
-        super::region_containing_points(
-            &sketch,
-            &entities,
-            &[Point3::new(1.0, 0.5, 0.0)],
-            EPS_DENSIFICATION_REGION,
-            &work,
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let region = region_at(&sketch, &entities, Point3::new(1.0, 0.5, 0.0), &work).unwrap();
     assert_eq!(
         region,
         Some(SketchProfileRegion::loops(0, vec![1]).unwrap())
@@ -168,17 +166,7 @@ fn region_containing_points_resolves_a_circle_inside_a_certified_loop() {
 fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions() {
     let (sketch, entities) = spline_triangle_sketch(Some(vec![1.0, 1.0e-9, 1.0]), true);
     let work = super::local_profile_work();
-    let region = crate::test_support::with_decode_context(|decode_ctx| {
-        super::region_containing_points(
-            &sketch,
-            &entities,
-            &[Point3::new(1.0, 0.5, 0.0)],
-            EPS_DENSIFICATION_REGION,
-            &work,
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let region = region_at(&sketch, &entities, Point3::new(1.0, 0.5, 0.0), &work).unwrap();
     assert_eq!(region, None);
     work.finish_selection();
     assert_one_densification_loss(&work);

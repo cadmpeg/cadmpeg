@@ -85,12 +85,9 @@ impl<O> DraftLeadingLane<(), O> {
     ) -> Option<DraftLeadingLane<T, O>> {
         Some(DraftLeadingLane {
             offset: self.offset,
-            indices: self.indices.try_map(|token| {
-                Some(CompactIndexTarget {
-                    atom: token.atom,
-                    target: resolve(token.atom.value())?,
-                })
-            })?,
+            indices: self
+                .indices
+                .try_map(|token| token.try_resolve(|atom| resolve(atom.value())))?,
         })
     }
 }

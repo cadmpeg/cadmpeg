@@ -676,12 +676,25 @@ impl ItemBudget<'_> {
         canal: (usize, Placement),
         t: f64,
     ) -> Option<CanalFrame> {
-        let own = self.read().columns.frame(canal, t.to_bits());
+        self.known_column_value(MemoKey::Frame(canal, t.to_bits()), |columns| {
+            columns.frame(canal, t.to_bits())
+        })
+    }
+
+    /// The value `find` reads from the columns this slice kept, or from those
+    /// kept ahead of it. `key` names the value for the pass ahead when neither
+    /// holds it.
+    fn known_column_value<T>(
+        &self,
+        key: MemoKey,
+        find: impl Fn(&ReusedColumns) -> Option<T>,
+    ) -> Option<T> {
+        let own = find(&self.read().columns);
         own.or_else(|| {
             let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.frame(canal, t.to_bits());
+            let known = find(&ahead.memo.columns);
             if known.is_none() {
-                ahead.miss(MemoKey::Frame(canal, t.to_bits()));
+                ahead.miss(key);
             }
             known
         })
@@ -717,14 +730,8 @@ impl ItemBudget<'_> {
         canal: (usize, Placement),
         t: f64,
     ) -> Option<CanalColumn> {
-        let own = self.read().columns.column(canal, t.to_bits());
-        own.or_else(|| {
-            let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.column(canal, t.to_bits());
-            if known.is_none() {
-                ahead.miss(MemoKey::Column(canal, t.to_bits()));
-            }
-            known
+        self.known_column_value(MemoKey::Column(canal, t.to_bits()), |columns| {
+            columns.column(canal, t.to_bits())
         })
     }
 
@@ -758,14 +765,8 @@ impl ItemBudget<'_> {
         canal: (usize, Placement),
         support: usize,
     ) -> Option<FootGrid> {
-        let own = self.read().columns.grid(canal, support);
-        own.or_else(|| {
-            let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.grid(canal, support);
-            if known.is_none() {
-                ahead.miss(MemoKey::Grid(canal, support));
-            }
-            known
+        self.known_column_value(MemoKey::Grid(canal, support), |columns| {
+            columns.grid(canal, support)
         })
     }
 

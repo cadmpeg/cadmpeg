@@ -223,43 +223,41 @@ impl MeshQuotient {
         .transpose()
     }
 
-    pub(in crate::solve) fn signature_work(&mut self) -> Result<Option<usize>, CodecError> {
-        (|| -> Option<Result<usize, CodecError>> {
-            let mut work = 0usize;
-            for node in 0..self.union.len() {
-                if match self.union.find(node) {
-                    Ok(root) => root,
-                    Err(error) => return Some(Err(error)),
-                } == node
-                {
-                    work = work
-                        .checked_add(self.members(node).len())?
-                        .checked_add(self.domains[node].len())?;
-                }
+    /// Fold `add` over the root nodes. `None` reports an overflow of `add`.
+    fn fold_roots<T>(
+        &mut self,
+        mut total: T,
+        add: impl Fn(&Self, T, usize) -> Option<T>,
+    ) -> Result<Option<T>, CodecError> {
+        for node in 0..self.union.len() {
+            if self.union.find(node)? == node {
+                let Some(next) = add(self, total, node) else {
+                    return Ok(None);
+                };
+                total = next;
             }
-            Some(Ok(work_units(work)))
-        })()
-        .transpose()
+        }
+        Ok(Some(total))
+    }
+
+    pub(in crate::solve) fn signature_work(&mut self) -> Result<Option<usize>, CodecError> {
+        let work = self.fold_roots(0usize, |quotient, work, node| {
+            work.checked_add(quotient.members(node).len())?
+                .checked_add(quotient.domains[node].len())
+        })?;
+        Ok(work.map(work_units))
     }
 
     pub(super) fn monotone_measure(&mut self) -> Result<Option<(usize, usize)>, CodecError> {
-        (|| -> Option<Result<(usize, usize), CodecError>> {
-            let mut root_count = 0usize;
-            let mut domain_cardinality = 0usize;
-            for node in 0..self.union.len() {
-                if match self.union.find(node) {
-                    Ok(root) => root,
-                    Err(error) => return Some(Err(error)),
-                } == node
-                {
-                    root_count += 1;
-                    domain_cardinality =
-                        domain_cardinality.checked_add(self.domains[node].len())?;
-                }
-            }
-            Some(Ok((root_count, domain_cardinality)))
-        })()
-        .transpose()
+        self.fold_roots(
+            (0usize, 0usize),
+            |quotient, (root_count, domain_cardinality), node| {
+                Some((
+                    root_count + 1,
+                    domain_cardinality.checked_add(quotient.domains[node].len())?,
+                ))
+            },
+        )
     }
 
     pub(in crate::solve) fn signature(&mut self) -> Result<MeshQuotientSignature, CodecError> {

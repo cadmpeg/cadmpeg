@@ -143,10 +143,7 @@ fn work_axis_scope() -> DesignParameterScope {
                 FIRST_INPUT,
                 SECOND_INPUT,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope

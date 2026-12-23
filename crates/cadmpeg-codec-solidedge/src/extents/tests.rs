@@ -2,9 +2,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -19,10 +18,12 @@ use cadmpeg_ir::design::selection::{Picked, Picks};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Vector3;
 
+use crate::test_support::decode;
+use crate::test_support::design_errors;
+use crate::test_support::square;
 use crate::test_support::{
     extent_document, face_record, topology_proxy, EndLimits, Member2d, ProfileFrame, Slot, Slots,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
 /// one.
@@ -46,12 +47,6 @@ const XZ: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
-
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
         .report()
@@ -59,16 +54,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
         .collect()
-}
-
-/// A square of side 10 mm on the profile plane.
-fn square() -> Vec<Member2d> {
-    vec![
-        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
-        Member2d::Line([0.01, 0.0, 0.01, 0.01]),
-        Member2d::Line([0.01, 0.01, 0.0, 0.01]),
-        Member2d::Line([0.0, 0.01, 0.0, 0.0]),
-    ]
 }
 
 /// A vertical segment 10 mm right of the local origin, 20 mm tall.
@@ -131,18 +116,6 @@ fn is_cut(extrude: &Extrude) -> bool {
             targets: Some(Targets::Selected(selection)),
         }) if selection.picks == Picks::Unread
     )
-}
-
-fn design_errors(result: &DecodeResult) -> Vec<String> {
-    let mut ir = result.ir().clone();
-    ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
-        .expect("validation runs")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-        .map(|finding| finding.message)
-        .collect()
 }
 
 #[test]
@@ -278,14 +251,12 @@ fn through_next_protrusion_ends_at_the_next_face() {
 #[test]
 fn from_to_extent_stays_unresolved_with_its_kind() {
     let result = extrusion(EXTRUDE, 15.0, 2.0, Slot::Empty);
-    let notes: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "feature.extent-unread")
-        .collect();
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "feature.extent-unread",
+    );
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].message.contains("kind 15"), "{}", notes[0].message);
+    assert!(notes[0].contains("kind 15"), "{}", notes[0]);
 }
 
 fn between(planes: [([f64; 3], [f64; 3]); 2]) -> DecodeResult {
@@ -632,6 +603,28 @@ fn consecutive_profiles_share_the_shifted_extent() {
     }
 }
 
+/// The extrusion keeps `profiles` profiles and its depth of 7 mm, and states
+/// that members are missing.
+#[track_caller]
+fn assert_incomplete_extrusion(result: &DecodeResult, profiles: usize) {
+    let extrude = extrude_of(result);
+    let Picks::Named(named) = &extrude.profile.picks else {
+        panic!("expected profiles");
+    };
+    assert_eq!(named.as_slice().len(), profiles);
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        panic!("expected finite span");
+    };
+    assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(codes(result)
+        .iter()
+        .any(|code| code == "feature.extent-unread"));
+}
+
 #[test]
 fn an_unread_profile_keeps_the_others_and_the_extent() {
     for broken in [0, 1] {
@@ -643,22 +636,7 @@ fn an_unread_profile_keeps_the_others_and_the_extent() {
             Slot::Empty,
             Slot::Dim(0.007),
         ));
-        let extrude = extrude_of(&result);
-        let Picks::Named(profiles) = &extrude.profile.picks else {
-            panic!("expected profiles");
-        };
-        assert_eq!(profiles.as_slice().len(), 1);
-        let Some(Span::Between { end, .. }) = &extrude.span else {
-            panic!("expected finite span");
-        };
-        assert!((mm(end) - 7.0).abs() < EPS_VALUE);
-        assert_eq!(
-            result.ir().design.features[0].unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
-        );
-        assert!(codes(&result)
-            .iter()
-            .any(|code| code == "feature.extent-unread"));
+        assert_incomplete_extrusion(&result, 1);
     }
 }
 
@@ -1169,22 +1147,7 @@ fn an_unread_profile_side_keeps_profiles_and_depth() {
                 Slot::Dim(0.007),
             ));
             assert!(design_errors(&result).is_empty());
-            let extrude = extrude_of(&result);
-            let Picks::Named(profiles) = &extrude.profile.picks else {
-                panic!("expected profiles");
-            };
-            assert_eq!(profiles.as_slice().len(), count);
-            let Some(Span::Between { end, .. }) = &extrude.span else {
-                panic!("expected finite span");
-            };
-            assert!((mm(end) - 7.0).abs() < EPS_VALUE);
-            assert_eq!(
-                result.ir().design.features[0].unstated,
-                Some(cadmpeg_ir::topology::Unstated::Members)
-            );
-            assert!(codes(&result)
-                .iter()
-                .any(|code| code == "feature.extent-unread"));
+            assert_incomplete_extrusion(&result, count);
         }
     }
 }

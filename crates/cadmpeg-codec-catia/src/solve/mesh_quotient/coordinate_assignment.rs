@@ -1860,6 +1860,31 @@ mod tests {
         assert_eq!(matched, [Some(0), None]);
     }
 
+    /// Whether cycle 0 of `domain` can still take its first candidate, where
+    /// `edges` holds every edge of the graph.
+    fn first_candidate_viable(
+        domain: &MeshFaceBoundaryDomain,
+        edge_by_id: &HashMap<usize, usize>,
+        edges: &[[usize; 2]],
+        assigned: &[Option<usize>],
+    ) -> bool {
+        crate::test_support::with_service_context(|ctx| {
+            partial_compact_assignment_viable(
+                ctx,
+                PartialCompactAssignmentViableInputs {
+                    domain,
+                    local_edge_by_id: edge_by_id,
+                    edges,
+                    global_edge_count: edges.len(),
+                    assigned,
+                    candidate: (0, 0),
+                    budget: None,
+                },
+            )
+        })
+        .expect("check partial compact assignment viable")
+    }
+
     #[test]
     fn deferred_coordinate_boundary_admits_a_consistent_partial_assignment() {
         let domain = MeshFaceBoundaryDomain::DeferredValidation(MeshDeferredFaceBoundary {
@@ -1880,22 +1905,12 @@ mod tests {
         let edge_by_id = HashMap::from([(0, 0), (1, 1)]);
         let edges = [[0, 1], [2, 3]];
         let assigned = [None, Some(1), Some(1), Some(0)];
-        let viable = crate::test_support::with_service_context(|ctx| {
-            partial_compact_assignment_viable(
-                ctx,
-                PartialCompactAssignmentViableInputs {
-                    domain: &domain,
-                    local_edge_by_id: &edge_by_id,
-                    edges: &edges,
-                    global_edge_count: 2,
-                    assigned: &assigned,
-                    candidate: (0, 0),
-                    budget: None,
-                },
-            )
-        })
-        .expect("check partial compact assignment viable");
-        assert!(viable);
+        assert!(first_candidate_viable(
+            &domain,
+            &edge_by_id,
+            &edges,
+            &assigned
+        ));
     }
 
     #[test]
@@ -1910,21 +1925,11 @@ mod tests {
         let edge_by_id = HashMap::from([(0, 0), (1, 1), (2, 2)]);
         let edges = [[0, 1], [2, 3], [4, 5]];
         let assigned = [Some(0), Some(1), Some(1), Some(2), Some(2), Some(0)];
-        let viable = crate::test_support::with_service_context(|ctx| {
-            partial_compact_assignment_viable(
-                ctx,
-                PartialCompactAssignmentViableInputs {
-                    domain: &domain,
-                    local_edge_by_id: &edge_by_id,
-                    edges: &edges,
-                    global_edge_count: 3,
-                    assigned: &assigned,
-                    candidate: (0, 0),
-                    budget: None,
-                },
-            )
-        })
-        .expect("check partial compact assignment viable");
-        assert!(viable);
+        assert!(first_candidate_viable(
+            &domain,
+            &edge_by_id,
+            &edges,
+            &assigned
+        ));
     }
 }

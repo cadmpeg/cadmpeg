@@ -1513,27 +1513,19 @@ impl<'a> Cursor<'a> {
     }
 
     fn remaining(&mut self, field: &'static str) -> Result<View<'a>, CodecError> {
-        let view = self
-            .source
-            .child(self.source.position(), self.source.end())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("Inventor {field} range is invalid"))
-            })?;
-        self.source.seek(self.source.end()).ok_or_else(|| {
-            CodecError::malformed(format_args!("Inventor {field} range is invalid"))
-        })?;
-        Ok(view)
+        crate::reader::take_rest(&mut self.source, field)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::container::InventorContainer;
-    use crate::rse::{RecordFrameState, RecordReferenceTargets, SegmentBulkState, SegmentKind};
+    use crate::rse::{RecordReferenceTargets, SegmentKind};
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
     use crate::test_support::test_fixtures::primary_envelope_fixture;
     use crate::test_support::test_fixtures::push_u16;
     use crate::test_support::test_fixtures::push_u32;
     use crate::test_support::test_fixtures::push_utf16;
+    use crate::test_support::test_fixtures::with_first_record;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension, View};
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_core::CodecError;
@@ -1626,6 +1618,59 @@ mod tests {
             states,
         )
         .expect("projection fits service policy")
+    }
+
+    /// Projects occurrences of one external part with every record stored.
+    fn project_part(
+        ufrx_occurrences: &[UfrxOccurrenceRecord],
+        assembly_occurrences: &[AssemblyOccurrenceRecord],
+        assembly_placements: &[AssemblyPlacementRecord],
+        states: super::OccurrenceStates<'_>,
+    ) -> super::AssemblyProjection {
+        let stored = every_record_stored();
+        project_under_service_full(
+            ufrx_occurrences,
+            &[external_reference(4, "part.ipt", [0, 0])],
+            assembly_occurrences,
+            assembly_placements,
+            super::OccurrenceStates {
+                record_ordinals: Some(&stored),
+                ..states
+            },
+        )
+    }
+
+    /// Projects one placed occurrence of the part, with `occurrence` as its
+    /// assembly record.
+    fn project_one(
+        occurrence: AssemblyOccurrenceRecord,
+        states: super::OccurrenceStates<'_>,
+    ) -> super::AssemblyProjection {
+        project_part(
+            &[ufrx_occurrence(4, 7, 0)],
+            &[occurrence],
+            &[assembly_placement(7)],
+            states,
+        )
+    }
+
+    /// Projects two placed occurrences of the part under a design-view state.
+    fn project_two_in_view(
+        active_design_view: Option<&str>,
+        representations: &[DesignViewRepresentationRecord],
+        visibility_off: &[DesignViewVisibilityOffRecord],
+    ) -> super::AssemblyProjection {
+        project_part(
+            &[ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)],
+            &[assembly_occurrence(7), assembly_occurrence(8)],
+            &[assembly_placement(7), assembly_placement(8)],
+            super::OccurrenceStates {
+                active_design_view,
+                representations,
+                visibility_off,
+                ..Default::default()
+            },
+        )
     }
 
     #[test]
@@ -1763,33 +1808,24 @@ mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<InventoryCounts, CodecError> {
-        let bytes = primary_envelope_fixture();
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = kind;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        let result = inventory(&ctx, &container.rse)?;
-        Ok(InventoryCounts {
-            occurrences: result.occurrences.len(),
-            placements: result.placements.len(),
-            representations: result.representations.len(),
-            visibility_off: result.visibility_off.len(),
-            groundings: result.groundings.len(),
-            issues: result.issues,
-        })
+        with_first_record(
+            &primary_envelope_fixture(),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = kind,
+            |ctx, rse| {
+                let result = inventory(ctx, rse)?;
+                Ok(InventoryCounts {
+                    occurrences: result.occurrences.len(),
+                    placements: result.placements.len(),
+                    representations: result.representations.len(),
+                    visibility_off: result.visibility_off.len(),
+                    groundings: result.groundings.len(),
+                    issues: result.issues,
+                })
+            },
+        )
     }
 
     #[test]
@@ -1875,26 +1911,10 @@ mod tests {
 
     #[test]
     fn assembly_parse_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(SegmentKind::AmDc, OCCURRENCE_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor assembly issue"
-        ));
-        assert_eq!(
-            inventory_with_record(
-                SegmentKind::AmDc,
-                OCCURRENCE_TYPE,
-                &[],
-                DecodePolicy::service()
-            )
-            .expect("build the record inventory")
-            .issues
-            .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor assembly issue", |policy| {
+            inventory_with_record(SegmentKind::AmDc, OCCURRENCE_TYPE, &[], policy)
+                .map(|found| found.issues.len())
+        });
     }
 
     #[test]
@@ -2158,13 +2178,9 @@ mod tests {
             let visibility = visibility_off_record(2, &[7]);
             let mut occurrence = assembly_occurrence(7);
             occurrence.related_references = vec![0x8000_0009];
-            let projection = project_under_service_full(
-                &[ufrx_occurrence(4, 7, 0)],
-                &[external_reference(4, "part.ipt", [0, 0])],
-                &[occurrence],
-                &[assembly_placement(7)],
+            let projection = project_one(
+                occurrence,
                 super::OccurrenceStates {
-                    record_ordinals: Some(&every_record_stored()),
                     active_design_view: Some("Default"),
                     representations: std::slice::from_ref(&representation),
                     visibility_off: if hidden {
@@ -2173,6 +2189,7 @@ mod tests {
                         &[]
                     },
                     groundings: &[grounding_record(8, 0x0000_0300)],
+                    ..Default::default()
                 },
             );
             let [occurrence] = projection.occurrences.as_slice() else {
@@ -2188,13 +2205,11 @@ mod tests {
     fn suppressed_grounded_occurrence_without_placement_is_grounded() {
         let mut occurrence = assembly_occurrence(7);
         occurrence.related_references = vec![0x8000_0009];
-        let projection = project_under_service_full(
+        let projection = project_part(
             &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(4, "part.ipt", [0, 0])],
             &[occurrence],
             &[],
             super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding_record(8, 0x0200_0300)],
                 ..Default::default()
             },
@@ -2360,7 +2375,8 @@ mod tests {
         .expect("valid placement fixture")
     }
 
-    fn occurrence_fixture(occurrence_id: u32, related: &[u32]) -> Vec<u8> {
+    /// An occurrence record through its child reference, listing `related`.
+    fn occurrence_prefix(related: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 6);
         push_u16(&mut bytes, 31);
@@ -2386,6 +2402,11 @@ mod tests {
             }
         }
         push_u32(&mut bytes, 0x8000_004c);
+        bytes
+    }
+
+    fn occurrence_fixture(occurrence_id: u32, related: &[u32]) -> Vec<u8> {
+        let mut bytes = occurrence_prefix(related);
         push_u16(&mut bytes, 0x0200);
         push_u32(&mut bytes, occurrence_id);
         push_utf16(&mut bytes, "DCx");
@@ -2647,10 +2668,6 @@ mod tests {
 
     #[test]
     fn hidden_occurrence_in_active_design_view_is_not_visible() {
-        let ufrx = [ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)];
-        let reference = external_reference(4, "part.ipt", [0, 0]);
-        let occurrences = [assembly_occurrence(7), assembly_occurrence(8)];
-        let placements = [assembly_placement(7), assembly_placement(8)];
         let representations = [design_view_representation_record(
             "Default",
             1,
@@ -2658,19 +2675,7 @@ mod tests {
         )];
         let visibility = [visibility_off_record(2, &[8])];
 
-        let projection = project_under_service_full(
-            &ufrx,
-            &[reference],
-            &occurrences,
-            &placements,
-            super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
-                active_design_view: Some("Default"),
-                representations: &representations,
-                visibility_off: &visibility,
-                ..Default::default()
-            },
-        );
+        let projection = project_two_in_view(Some("Default"), &representations, &visibility);
 
         assert!(projection.unresolved_placements.is_empty());
         assert!(projection.grounded.is_empty());
@@ -2681,10 +2686,6 @@ mod tests {
 
     #[test]
     fn visibility_needs_the_active_design_view() {
-        let ufrx = [ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)];
-        let reference = external_reference(4, "part.ipt", [0, 0]);
-        let occurrences = [assembly_occurrence(7), assembly_occurrence(8)];
-        let placements = [assembly_placement(7), assembly_placement(8)];
         let representations = [design_view_representation_record(
             "Default",
             1,
@@ -2693,19 +2694,7 @@ mod tests {
         let visibility = [visibility_off_record(2, &[8])];
 
         for active in [None, Some("Other")] {
-            let projection = project_under_service_full(
-                &ufrx,
-                std::slice::from_ref(&reference),
-                &occurrences,
-                &placements,
-                super::OccurrenceStates {
-                    record_ordinals: Some(&every_record_stored()),
-                    active_design_view: active,
-                    representations: &representations,
-                    visibility_off: &visibility,
-                    ..Default::default()
-                },
-            );
+            let projection = project_two_in_view(active, &representations, &visibility);
             assert!(projection.unresolved_placements.is_empty());
             assert_eq!(projection.occurrences.len(), 2);
             assert_eq!(projection.occurrences[0].visible, None);
@@ -2719,13 +2708,9 @@ mod tests {
         occurrence.related_references = vec![0x8000_0009];
         let grounding = grounding_record(8, 0x0200_0200);
 
-        let projection = project_under_service_full(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[occurrence],
-            &[assembly_placement(7)],
+        let projection = project_one(
+            occurrence,
             super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding],
                 ..Default::default()
             },
@@ -2750,13 +2735,9 @@ mod tests {
         occurrence.related_references = vec![0x8000_0009];
 
         for flags in [0x0000_0200, 0] {
-            let projection = project_under_service_full(
-                &[ufrx_occurrence(4, 7, 0)],
-                &[external_reference(4, "part.ipt", [0, 0])],
-                std::slice::from_ref(&occurrence),
-                &[assembly_placement(7)],
+            let projection = project_one(
+                occurrence.clone(),
                 super::OccurrenceStates {
-                    record_ordinals: Some(&every_record_stored()),
                     groundings: &[grounding_record(8, flags)],
                     ..Default::default()
                 },
@@ -2769,13 +2750,9 @@ mod tests {
 
     #[test]
     fn grounding_without_occurrence_join_emits_no_joint() {
-        let projection = project_under_service_full(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[assembly_occurrence(7)],
-            &[assembly_placement(7)],
+        let projection = project_one(
+            assembly_occurrence(7),
             super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding_record(9, 0x0200_0200)],
                 ..Default::default()
             },
@@ -2787,23 +2764,14 @@ mod tests {
 
     #[test]
     fn a_nested_key_path_hides_no_root_occurrence() {
-        let ufrx = [ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)];
-        let projection = project_under_service_full(
-            &ufrx,
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[assembly_occurrence(7), assembly_occurrence(8)],
-            &[assembly_placement(7), assembly_placement(8)],
-            super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
-                active_design_view: Some("Default"),
-                representations: &[design_view_representation_record(
-                    "Default",
-                    1,
-                    &[0x8000_0003],
-                )],
-                visibility_off: &[visibility_off_record(2, &[2, 9])],
-                ..Default::default()
-            },
+        let projection = project_two_in_view(
+            Some("Default"),
+            &[design_view_representation_record(
+                "Default",
+                1,
+                &[0x8000_0003],
+            )],
+            &[visibility_off_record(2, &[2, 9])],
         );
         assert_eq!(projection.occurrences.len(), 2);
         assert!(projection.occurrences.iter().all(|o| o.visible.is_none()));
@@ -2812,56 +2780,38 @@ mod tests {
 
     #[test]
     fn a_state_record_outside_the_active_member_list_hides_nothing() {
-        let projection = project_under_service_full(
-            &[ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[assembly_occurrence(7), assembly_occurrence(8)],
-            &[assembly_placement(7), assembly_placement(8)],
-            super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
-                active_design_view: Some("Default"),
-                representations: &[design_view_representation_record(
-                    "Default",
-                    1,
-                    &[0x8000_0003],
-                )],
-                visibility_off: &[visibility_off_record(4, &[2])],
-                ..Default::default()
-            },
+        let projection = project_two_in_view(
+            Some("Default"),
+            &[design_view_representation_record(
+                "Default",
+                1,
+                &[0x8000_0003],
+            )],
+            &[visibility_off_record(4, &[2])],
         );
         assert!(projection.occurrences.iter().all(|o| o.visible.is_none()));
     }
 
     #[test]
     fn two_representations_with_the_active_name_hide_nothing() {
-        let projection = project_under_service_full(
-            &[ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[assembly_occurrence(7), assembly_occurrence(8)],
-            &[assembly_placement(7), assembly_placement(8)],
-            super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
-                active_design_view: Some("Default"),
-                representations: &[
-                    design_view_representation_record("Default", 1, &[0x8000_0003]),
-                    design_view_representation_record("Default", 2, &[0x8000_0003]),
-                ],
-                visibility_off: &[visibility_off_record(2, &[2])],
-                ..Default::default()
-            },
+        let projection = project_two_in_view(
+            Some("Default"),
+            &[
+                design_view_representation_record("Default", 1, &[0x8000_0003]),
+                design_view_representation_record("Default", 2, &[0x8000_0003]),
+            ],
+            &[visibility_off_record(2, &[2])],
         );
         assert!(projection.occurrences.iter().all(|o| o.visible.is_none()));
     }
 
     #[test]
     fn a_hidden_occurrence_without_a_placement_stays_unresolved() {
-        let projection = project_under_service_full(
+        let projection = project_part(
             &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(4, "part.ipt", [0, 0])],
             &[assembly_occurrence(7)],
             &[],
             super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("Default"),
                 representations: &[design_view_representation_record(
                     "Default",
@@ -2883,13 +2833,9 @@ mod tests {
     fn grounding_joins_only_through_related_references() {
         let mut occurrence = assembly_occurrence(7);
         occurrence.child_reference = 0x8000_0009;
-        let projection = project_under_service_full(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[occurrence],
-            &[assembly_placement(7)],
+        let projection = project_one(
+            occurrence,
             super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding_record(8, 0x0200_0200)],
                 ..Default::default()
             },
@@ -2899,9 +2845,6 @@ mod tests {
 
     #[test]
     fn the_hide_applies_only_in_the_view_that_lists_it() {
-        let ufrx = [ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)];
-        let occurrences = [assembly_occurrence(7), assembly_occurrence(8)];
-        let placements = [assembly_placement(7), assembly_placement(8)];
         let representations = [
             design_view_representation_record("Default", 1, &[0x8000_0004, 0x8000_0005]),
             design_view_representation_record(
@@ -2915,19 +2858,7 @@ mod tests {
             (Some("TestView"), vec![None, Some(false)]),
             (Some("Default"), vec![None, None]),
         ] {
-            let projection = project_under_service_full(
-                &ufrx,
-                &[external_reference(4, "part.ipt", [0, 0])],
-                &occurrences,
-                &placements,
-                super::OccurrenceStates {
-                    record_ordinals: Some(&every_record_stored()),
-                    active_design_view: active,
-                    representations: &representations,
-                    visibility_off: &visibility,
-                    ..Default::default()
-                },
-            );
+            let projection = project_two_in_view(active, &representations, &visibility);
             let visible: Vec<_> = projection.occurrences.iter().map(|o| o.visible).collect();
             assert_eq!(visible, hidden, "active view {active:?}");
         }
@@ -2950,22 +2881,14 @@ mod tests {
     fn a_state_record_in_another_segment_is_not_a_member() {
         let mut other_segment = visibility_off_record(2, &[2]);
         other_segment.segment_token = "other".into();
-        let projection = project_under_service_full(
-            &[ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[assembly_occurrence(7), assembly_occurrence(8)],
-            &[assembly_placement(7), assembly_placement(8)],
-            super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
-                active_design_view: Some("Default"),
-                representations: &[design_view_representation_record(
-                    "Default",
-                    1,
-                    &[0x8000_0003],
-                )],
-                visibility_off: &[other_segment],
-                ..Default::default()
-            },
+        let projection = project_two_in_view(
+            Some("Default"),
+            &[design_view_representation_record(
+                "Default",
+                1,
+                &[0x8000_0003],
+            )],
+            &[other_segment],
         );
         assert!(projection.occurrences.iter().all(|o| o.visible.is_none()));
     }
@@ -2976,13 +2899,9 @@ mod tests {
         occurrence.related_references = vec![0x8000_0009];
         let mut grounding = grounding_record(8, 0x0200_0200);
         grounding.segment_token = "other".into();
-        let projection = project_under_service_full(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[occurrence],
-            &[assembly_placement(7)],
+        let projection = project_one(
+            occurrence,
             super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
                 groundings: &[grounding],
                 ..Default::default()
             },
@@ -2994,13 +2913,9 @@ mod tests {
     fn two_representations_with_the_active_name_leave_no_active_view() {
         // Mirrors the specification: a name that selects no single record
         // hides no occurrence, including when the hide is a member of both.
-        let projection = project_under_service_full(
-            &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(4, "part.ipt", [0, 0])],
-            &[assembly_occurrence(7)],
-            &[assembly_placement(7)],
+        let projection = project_one(
+            assembly_occurrence(7),
             super::OccurrenceStates {
-                record_ordinals: Some(&every_record_stored()),
                 active_design_view: Some("TestView"),
                 representations: &[
                     design_view_representation_record("TestView", 1, &[0x8000_0003]),

@@ -4,6 +4,7 @@
 //! records of its two states only; what the evaluations use of a state
 //! after its step outlives its records.
 
+use cadmpeg_ir::topology_arenas;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
@@ -989,17 +990,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
     }
 }
 
-fn record_ref_id(reference: &RecordRef) -> &str {
-    macro_rules! id_of {
-        ($($field:ident $arm:ident),*) => {
-            match reference {
-                $(RecordRef::$arm(id) => id.as_str(),)*
-            }
-        };
-    }
-    topology_arenas!(id_of)
-}
-
 fn apply_named_delta(
     prev_named: &HashSet<String>,
     names: &HashSet<&str>,
@@ -1007,7 +997,7 @@ fn apply_named_delta(
 ) -> HashSet<String> {
     let mut named = prev_named.clone();
     for removed in &delta.removed {
-        named.remove(record_ref_id(removed));
+        named.remove(removed.id());
     }
     macro_rules! insert_added {
         ($($field:ident $arm:ident),*) => {$(

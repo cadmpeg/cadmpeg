@@ -83,7 +83,7 @@ const BLEND_SECTION_BOUNDARY_EPSILON: f64 = EPS_BLEND_EXACT_GEOMETRY;
 const BLEND_INVERSE_MIN_SWEEP: f64 = EPS_BLEND_EXACT_GEOMETRY;
 
 #[derive(Clone, Copy)]
-enum BlendSectionDomain {
+pub(super) enum BlendSectionDomain {
     Canonical,
     SourceContinuation,
 }
@@ -164,6 +164,27 @@ pub(crate) fn decoded_surface_point_with_geometry_and_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
+        cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
+    })
+}
+
+/// The point that `direct` evaluates; without a value there, the point of the
+/// model carrier, then of the blend construction.
+pub(super) fn direct_or_model_surface_point(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    direct: impl for<'slice> FnOnce(
+        cadmpeg_ir::eval::admission::EvaluationAdmission<'slice, 'slice>,
+    ) -> Result<
+        cadmpeg_ir::units::FinitePoint3,
+        EvaluationFailure<Point3>,
+    >,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
     if depth >= 32 {
         return Ok(None);
     }
@@ -171,9 +192,8 @@ pub(crate) fn decoded_surface_point_with_geometry_and_budget(
     // evaluation with no value falls back to the next route.
     let evaluated =
         match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
-            }) {
+            .within_work_slice(geometry_budget, direct)
+        {
             Err(EvaluationFailure::NoValue) => {
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
                     .within_work_slice(geometry_budget, |admission| {
@@ -777,44 +797,6 @@ fn closest_blend_surface_grid_parameters(
 }
 
 pub(super) fn blend_surface_parameters_from_grid_for_fit_and_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    point: Point3,
-    fit_tolerance: f64,
-    grid: &[(Point2, Point3)],
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
-        index,
-        surface,
-        point,
-        fit_tolerance,
-        grid,
-        BlendSectionDomain::Canonical,
-        geometry_budget,
-    )
-}
-
-pub(super) fn blend_surface_parameters_from_grid_for_fit_with_source_continuation_and_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    point: Point3,
-    fit_tolerance: f64,
-    grid: &[(Point2, Point3)],
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
-        index,
-        surface,
-        point,
-        fit_tolerance,
-        grid,
-        BlendSectionDomain::SourceContinuation,
-        geometry_budget,
-    )
-}
-
-fn blend_surface_parameters_from_grid_for_fit_with_section_domain_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     point: Point3,
@@ -3957,11 +3939,13 @@ fn rational_squared_distance_derivative<const DIMENSION: usize>(
         let squared = bernstein_product(&residual, &residual)?;
         let differentiated = bernstein_product(&residual, &derivative)?;
         residual_squared = match residual_squared {
-            Some(accumulated) => add_bernstein_polynomials(accumulated, squared),
+            Some(accumulated) => zip_bernstein_polynomials(accumulated, squared, |a, b| a + b),
             None => Some(squared),
         };
         residual_derivative = match residual_derivative {
-            Some(accumulated) => add_bernstein_polynomials(accumulated, differentiated),
+            Some(accumulated) => {
+                zip_bernstein_polynomials(accumulated, differentiated, |a, b| a + b)
+            }
             None => Some(differentiated),
         };
         if residual_squared.is_none() || residual_derivative.is_none() {
@@ -3975,7 +3959,7 @@ fn rational_squared_distance_derivative<const DIMENSION: usize>(
     };
     let first = bernstein_product(&residual_derivative, &weight)?;
     let second = bernstein_product(&residual_squared, &weight_derivative)?;
-    subtract_bernstein_polynomials(first, second)
+    zip_bernstein_polynomials(first, second, |a, b| a - b)
 }
 
 fn difference_controls(values: &[f64]) -> Vec<f64> {
@@ -4021,23 +4005,16 @@ fn binomial_coefficient(n: usize, k: usize) -> Option<f64> {
     })
 }
 
-fn add_bernstein_polynomials(first: Vec<f64>, second: Vec<f64>) -> Option<Vec<f64>> {
+/// Combine two Bernstein polynomials of one degree coefficient by coefficient.
+fn zip_bernstein_polynomials(
+    first: Vec<f64>,
+    second: Vec<f64>,
+    combine: impl Fn(f64, f64) -> f64,
+) -> Option<Vec<f64>> {
     (first.len() == second.len()).then_some(())?;
     let mut result = first;
-    for (value, addend) in result.iter_mut().zip(second) {
-        *value += addend;
-    }
-    result
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(result)
-}
-
-fn subtract_bernstein_polynomials(first: Vec<f64>, second: Vec<f64>) -> Option<Vec<f64>> {
-    (first.len() == second.len()).then_some(())?;
-    let mut result = first;
-    for (value, subtrahend) in result.iter_mut().zip(second) {
-        *value -= subtrahend;
+    for (value, other) in result.iter_mut().zip(second) {
+        *value = combine(*value, other);
     }
     result
         .iter()
@@ -4182,26 +4159,8 @@ fn subdivide_scalar_bezier_span(
 }
 
 fn scalar_bezier_value(controls: &[f64], parameter: f64, domain: [f64; 2]) -> f64 {
-    let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
-        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
-    let mut inline = [0.0_f64; INLINE_BEZIER_CONTROLS];
-    let mut spilled;
-    let values: &mut [f64] = match inline.get_mut(..controls.len()) {
-        Some(values) => {
-            values.copy_from_slice(controls);
-            values
-        }
-        None => {
-            spilled = controls.to_vec();
-            &mut spilled
-        }
-    };
-    for level in 1..values.len() {
-        for index in 0..values.len() - level {
-            values[index] = (1.0 - fraction) * values[index] + fraction * values[index + 1];
-        }
-    }
-    values[0]
+    let [value] = bezier_control(controls.as_chunks::<1>().0, parameter, domain);
+    value
 }
 
 /// The control count up to which a Bezier evaluation runs in a stack buffer.
@@ -4213,6 +4172,19 @@ pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(
     parameter: f64,
     domain: [f64; 2],
 ) -> f64 {
+    let value = bezier_control(controls, parameter, domain);
+    value[..DIMENSION - 1]
+        .iter()
+        .map(|coordinate| coordinate / value[DIMENSION - 1])
+        .fold(0.0, f64::hypot)
+}
+
+/// The de Casteljau point of the Bezier `controls` at `parameter` of `domain`.
+fn bezier_control<const DIMENSION: usize>(
+    controls: &[[f64; DIMENSION]],
+    parameter: f64,
+    domain: [f64; 2],
+) -> [f64; DIMENSION] {
     let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
     let mut inline = [[0.0_f64; DIMENSION]; INLINE_BEZIER_CONTROLS];
@@ -4234,10 +4206,7 @@ pub(crate) fn homogeneous_residual_distance<const DIMENSION: usize>(
             });
         }
     }
-    values[0][..DIMENSION - 1]
-        .iter()
-        .map(|value| value / values[0][DIMENSION - 1])
-        .fold(0.0, f64::hypot)
+    values[0]
 }
 
 fn closest_parameter_candidates(

@@ -28,7 +28,7 @@
 //! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
 //! reports no terms.
 
-use super::basis::{bspline_span_counting, bspline_span_hinted};
+use super::basis::{bspline_span_counting, bspline_span_hinted, differentiate_window_const};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::scalar::FiniteReal;
@@ -720,37 +720,6 @@ fn cox_de_boor_step(values: &mut [f64], right_d: &[f64], left_d: &[f64], j: usiz
         saved = left_term;
     }
     values[j] = saved;
-    Some(())
-}
-
-/// Replace the basis one degree below `DEGREE` with the derivative
-/// basis over the sliced knot window `[span - DEGREE ..= span + DEGREE + 1]`.
-#[inline]
-fn differentiate_window_const<const DEGREE: usize>(
-    window: &[f64],
-    level: &mut [f64],
-) -> Option<()> {
-    let degree_real = f64_from_index(DEGREE)?;
-    if !(window[DEGREE] - window[0]).is_finite()
-        || !(window[2 * DEGREE + 1] - window[DEGREE + 1]).is_finite()
-    {
-        return None;
-    }
-    let mut left = 0.0;
-    for local in 0..DEGREE {
-        let denominator = window[DEGREE + 1 + local] - window[local + 1];
-        if !denominator.is_finite() {
-            return None;
-        }
-        let right = if denominator == 0.0 {
-            0.0
-        } else {
-            degree_real * level[local] / denominator
-        };
-        level[local] = left - right;
-        left = right;
-    }
-    level[DEGREE] = left;
     Some(())
 }
 

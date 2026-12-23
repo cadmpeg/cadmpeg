@@ -59,7 +59,9 @@ use super::thread::DesignThreadConstruction;
 use super::work_axes::DesignWorkAxisConstruction;
 use super::work_geometry::{DesignWorkPlaneConstruction, DesignWorkPointConstruction};
 use crate::layout::named_parameter_scope_tail as named_scope_tail;
-use crate::records::identity::{deserialize_absent_u64_offset, DesignEntityId, ReferenceRun};
+use crate::records::identity::{
+    deserialize_absent_u64_offset, DesignEntityId, Located, ReferenceRun,
+};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
@@ -2031,20 +2033,16 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = WorkPlaneFrameWire::deserialize(deserializer)?;
-    let reference = match (wire.reference, wire.reference_offset) {
-        (None, None) => None,
-        (Some(work_plane_reference), Some(work_plane_reference_offset)) => {
-            Some(DesignWorkPlaneReference {
-                work_plane_reference,
-                work_plane_reference_offset,
-            })
-        }
-        _ => {
-            return Err(serde::de::Error::custom(
-                "work_plane_reference and work_plane_reference_offset must occur together",
-            ));
-        }
-    };
+    let reference = Located::from_wire(
+        wire.reference,
+        wire.reference_offset,
+        "work_plane_reference",
+    )
+    .map_err(serde::de::Error::custom)?
+    .map(|located| DesignWorkPlaneReference {
+        work_plane_reference: located.value,
+        work_plane_reference_offset: located.offset,
+    });
     match (wire.transform, wire.transform_offset) {
         (None, None)
             if reference.is_none()
@@ -2110,20 +2108,16 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = JointOriginFrameWire::deserialize(deserializer)?;
-    let reference = match (wire.reference, wire.reference_offset) {
-        (None, None) => None,
-        (Some(joint_origin_reference), Some(joint_origin_reference_offset)) => {
-            Some(DesignJointOriginReference {
-                joint_origin_reference,
-                joint_origin_reference_offset,
-            })
-        }
-        _ => {
-            return Err(serde::de::Error::custom(
-                "joint_origin_reference and joint_origin_reference_offset must occur together",
-            ));
-        }
-    };
+    let reference = Located::from_wire(
+        wire.reference,
+        wire.reference_offset,
+        "joint_origin_reference",
+    )
+    .map_err(serde::de::Error::custom)?
+    .map(|located| DesignJointOriginReference {
+        joint_origin_reference: located.value,
+        joint_origin_reference_offset: located.offset,
+    });
     match (wire.transform, wire.transform_offset) {
         (None, None) if reference.is_none() && wire.carrier.is_none() => Ok(None),
         (Some(joint_origin_transform), Some(joint_origin_transform_offset)) => {
