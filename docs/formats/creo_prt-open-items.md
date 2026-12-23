@@ -2218,7 +2218,7 @@ the assembly sections outside `NeuAsmSld.members`.
 
 **Need.** A model with one hole, saved once as made, once with the hole feature suppressed, and once with the hole feature failed by deleting its placement reference, so that the changed bytes show which state the row stores.
 
-### DE-4067. World-coordinate signs in the other positional surface-row productions
+### DE-4494. World-coordinate signs in the other positional surface-row productions
 
 **Question.** Do the token walk of positional surface-row bodies and the round-envelope frames give eight-byte `2d` and `46` scalars the signs that `creo_prt.md` §2.3 states for plane and cylinder envelopes?
 
