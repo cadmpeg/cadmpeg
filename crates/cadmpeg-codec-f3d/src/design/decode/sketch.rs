@@ -4609,6 +4609,7 @@ fn decode_sketch_curve_identities_with_frames(
                 None,
             ),
             |parsed| {
+                assumed_spline_layout += usize::from(parsed.assumed_layout);
                 (
                     Some(parsed.geometry),
                     parsed.geometry_offset,
@@ -4634,13 +4635,6 @@ fn decode_sketch_curve_identities_with_frames(
         });
         if geometry.is_some() && members.is_none() {
             unread_members += 1;
-        }
-        if matches!(geometry, Some(SketchCurveGeometry::Nurbs { .. }))
-            && payload
-                .get(geometry_shift..)
-                .is_some_and(|payload| sketch_nurbs_layout_is_assumed(meta, payload))
-        {
-            assumed_spline_layout += 1;
         }
         let analytic = match geometry.as_ref() {
             Some(SketchCurveGeometry::Conic { .. }) => false,
@@ -4719,7 +4713,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if assumed_spline_layout != 0 {
         losses.push(F3dLossCode::SketchSplineLayoutAssumed.note(format!(
-            "{assumed_spline_layout} sketch spline(s) in {stream} are not in the layout that f3d.md §3.1 gives for the version of their carrier type, or name no version `3` or `4` of it; each is read in the layout that its token fits."
+            "{assumed_spline_layout} sketch spline(s) in {stream} are not in the layout that f3d.md §3.1 gives for the version of their carrier type, or name no version `3` or `4` of it; each is read in the spline form that its bytes fit."
         )));
     }
     if open_construction != 0 {
@@ -5421,6 +5415,8 @@ struct DecodedSketchCurveGeometry {
     /// `None` for a conic, whose base members lie in a nested sequence.
     slots: Option<CurveSlots>,
     planar_z_noise: Option<[f64; 3]>,
+    /// Whether a spline has another form than its carrier version gives.
+    assumed_layout: bool,
 }
 
 fn decode_sketch_curve_geometry(
@@ -5436,6 +5432,7 @@ fn decode_sketch_curve_geometry(
     };
     let mut payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
     let mut planar_z_noise = None;
+    let mut assumed_layout = false;
     let decoded = match class {
         SketchCurveClass::Line => {
             if let Some((geometry, form)) = decode_line_family(geometry_payload, record_at)? {
@@ -5486,12 +5483,21 @@ fn decode_sketch_curve_geometry(
         }
         SketchCurveClass::Nurbs => {
             let carrier_version = sketch_nurbs_carrier_version(meta, geometry_payload);
-            let carried = decode_carried_sketch_nurbs(geometry_payload, carrier_version, record_at)
+            let members = sketch_nurbs_members(geometry_payload, 133, carrier_version);
+            let carried = members
+                .as_ref()
+                .and_then(|members| {
+                    decode_carried_sketch_nurbs(geometry_payload, members, record_at)
+                })
                 .transpose()?;
+            let state_word = members
+                .filter(|_| carried.is_some())
+                .map(|members| members.state_word);
             let geometry = match carried {
                 Some(geometry) => Some(geometry),
                 None => decode_sketch_nurbs(geometry_payload, record_at).transpose()?,
             };
+            assumed_layout = sketch_nurbs_layout_is_assumed(carrier_version, state_word);
             geometry.map(|(geometry, end)| {
                 payload_len = end - 133 + NURBS_CURVE_TRAILER_LEN;
                 (geometry, 133)
@@ -5528,6 +5534,7 @@ fn decode_sketch_curve_geometry(
                 count,
             }),
             planar_z_noise,
+            assumed_layout,
         }),
     )
 }
@@ -5928,27 +5935,25 @@ fn sketch_nurbs_carrier_version(
     .then_some(carrier.version)
 }
 
-/// Whether the sketch spline in the carrier sequence at offset 133 has another
-/// layout than the version of its carrier type gives.
-fn sketch_nurbs_layout_is_assumed(meta: &crate::metastream::MetaStream, payload: &[u8]) -> bool {
-    let version = sketch_nurbs_carrier_version(meta, payload);
-    let stated = match version {
-        Some(3) => Some(false),
-        Some(4) => Some(true),
-        _ => None,
-    };
-    sketch_nurbs_members(payload, 133, version)
-        .is_some_and(|members| stated != Some(members.state_word))
+/// Whether a sketch spline is read in another form than the version of its
+/// carrier type gives. `state_word` tells the layout of the carrier sequence
+/// that was read, and is `None` for the form without that sequence.
+fn sketch_nurbs_layout_is_assumed(carrier_version: Option<u32>, state_word: Option<bool>) -> bool {
+    match (carrier_version, state_word) {
+        (Some(3), Some(state_word)) => state_word,
+        (Some(4), Some(state_word)) => !state_word,
+        (None, None) => false,
+        _ => true,
+    }
 }
 
 /// Decode the sketch spline in the carrier sequence at offset 133.
 fn decode_carried_sketch_nurbs(
     payload: &[u8],
-    carrier_version: Option<u32>,
+    members: &SketchNurbsMembers,
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
     let base = 133usize;
-    let members = sketch_nurbs_members(payload, base, carrier_version)?;
     let carrier = View::u64_le_at(payload, base)?;
     let carrier_reference = (carrier != u64::MAX).then_some(carrier);
     let subtype_class_tag = std::str::from_utf8(payload.get(base + 12..base + 15)?)

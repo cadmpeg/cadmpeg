@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::placement::{
-    legacy_sketch_nurbs_payload, tested_decode_carried_sketch_nurbs,
+    legacy_sketch_nurbs_payload, push_typed_member_reference, tested_decode_carried_sketch_nurbs,
     typed_reference_run_sketch_nurbs_payload,
 };
 use crate::records::sketch_geometry::SketchCurveGeometry;
@@ -188,6 +188,52 @@ fn a_sketch_nurbs_outside_the_layout_of_its_carrier_version_reports_the_assumpti
             assert!(curve.geometry.is_some(), "{version}");
             assert_eq!(reported, assumed, "{version}");
         }
+    }
+}
+
+#[test]
+fn a_sketch_nurbs_in_neither_carrier_layout_reports_the_assumption() {
+    // The u32 before the fit tolerance is not zero, so no carrier layout
+    // fits, and the first Boolean byte gives the form without the sequence.
+    let mut payload = legacy_sketch_nurbs_payload();
+    payload[133 + 88] = 1;
+    payload[133 + 38] = 2;
+    for version in [3, 4] {
+        let (curve, reported) = identity(&payload, version);
+        assert!(curve.geometry.is_some(), "{version}");
+        assert!(reported, "{version}");
+    }
+    // A class tag that names another type gives no carrier version.
+    payload[133 + 12..133 + 15].copy_from_slice(b"258");
+    let (curve, reported) = identity(&payload, 4);
+    assert!(curve.geometry.is_some());
+    assert!(!reported);
+    payload[133 + 38] = 0;
+    let (curve, reported) = identity(&payload, 4);
+    assert!(curve.geometry.is_some());
+    assert!(reported);
+}
+
+#[test]
+fn a_sketch_nurbs_reads_references_in_both_spellings() {
+    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
+    let plain = legacy_sketch_nurbs_payload();
+    for at in [27, 55, 66, 77] {
+        let at = 133 + at;
+        let mut typed = Vec::new();
+        push_typed_member_reference(&mut typed, u32::MAX, POINT);
+        let mut payload = plain.clone();
+        payload.splice(at..at + 11, typed);
+        let (_, end) = read(&payload, Some(4)).expect("mixed spellings");
+        assert_eq!(end, payload.len());
+        // A same-segment target is a u32.
+        let mut wide = payload.clone();
+        wide[at + 5] = 1;
+        assert!(read(&wide, Some(4)).is_none(), "{at}");
+        // A reference that names another segment is no local reference.
+        let mut other = payload.clone();
+        other[at + 49] = 1;
+        assert!(read(&other, Some(4)).is_none(), "{at}");
     }
 }
 

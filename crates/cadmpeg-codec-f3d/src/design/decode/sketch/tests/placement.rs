@@ -685,7 +685,9 @@ pub(super) fn tested_decode_carried_sketch_nurbs(
     carrier_version: Option<u32>,
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
-    crate::design::decode::sketch::decode_carried_sketch_nurbs(payload, carrier_version, record_at)
+    let members =
+        crate::design::decode::sketch::sketch_nurbs_members(payload, 133, carrier_version)?;
+    crate::design::decode::sketch::decode_carried_sketch_nurbs(payload, &members, record_at)
 }
 
 fn modern_sketch_nurbs_payload() -> Vec<u8> {
@@ -1188,7 +1190,7 @@ fn sketch_member_run_counts_base_point_and_stops_at_count() {
     assert_eq!(values(&bytes), Vec::<u32>::new());
 }
 
-fn push_typed_member_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
+pub(super) fn push_typed_member_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
     bytes.push(1);
     bytes.extend_from_slice(&u64::from(target).to_le_bytes());
     bytes.extend_from_slice(&36u32.to_le_bytes());

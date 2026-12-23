@@ -172,7 +172,7 @@ pub(crate) enum F3dLossCode {
     /// have the layout of their base-type version, are read as profile geometry.
     SketchCurveTailConstructionAssumed,
     /// Sketch splines whose layout is not the one that the version of their
-    /// carrier type gives are read in the layout that their token fits.
+    /// carrier type gives are read in the spline form that their bytes fit.
     SketchSplineLayoutAssumed,
     /// Planar sketch lines that store a unit auxiliary normal and `1` in the
     /// third pad byte after two point references, and that project to a
