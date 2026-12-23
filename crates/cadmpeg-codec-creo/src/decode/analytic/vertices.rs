@@ -112,9 +112,7 @@ fn pcurve_candidate_agrees_with_fixed_points(
         fixed_points.get(&vertex).is_none_or(|known| {
             finite_model_point(*known)
                 .zip(finite_model_point(point))
-                .is_some_and(|(known, point)| {
-                    model_points_agree_within(known, point, EPS_CURVE_SAMPLE)
-                })
+                .is_some_and(|(known, point)| model_points_agree(known, point))
         })
     })
 }
@@ -126,9 +124,7 @@ fn pcurve_endpoint_is_ambiguous(candidates: &[[f64; 3]]) -> bool {
         candidates.iter().skip(1).any(|candidate| {
             !finite_model_point(*first)
                 .zip(finite_model_point(*candidate))
-                .is_some_and(|(first, candidate)| {
-                    model_points_agree_within(first, candidate, EPS_CURVE_SAMPLE)
-                })
+                .is_some_and(|(first, candidate)| model_points_agree(first, candidate))
         })
     })
 }
@@ -465,9 +461,7 @@ fn incident_analytic_vertex_domain(
         if !unique.iter().any(|candidate| {
             finite_model_point(*candidate)
                 .zip(finite_model_point(point))
-                .is_some_and(|(candidate, point)| {
-                    model_points_agree_within(candidate, point, EPS_CURVE_SAMPLE)
-                })
+                .is_some_and(|(candidate, point)| model_points_agree(candidate, point))
         }) {
             unique.push(point);
         }

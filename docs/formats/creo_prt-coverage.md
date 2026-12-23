@@ -1077,6 +1077,9 @@ Synthetic tests assert the distinct outcomes and losses.
 
 Positional pcurve endpoint paths and their analytic vertex-domain
 intersections agree at the stored positional sample precision of `1e-7`
+relative. In the analytic vertex solver, the fixed-point candidate,
+endpoint-ambiguity, and analytic-candidate dedupe gates keep the strict `1e-9`
+relative comparison, while the fixed-endpoint conflict gate uses `1e-7`
 relative. Fitted analytic carrier intersections do not discard a stored
 endpoint within that precision of every incident analytic carrier. Incident
 analytic carrier membership and endpoint-domain agreement use the stored

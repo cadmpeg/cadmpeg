@@ -109,6 +109,7 @@ pub(crate) fn read(
             sources.texts,
         )
         .with_foot_origin(sources.foot_origin),
+        sources.linear_tolerance,
     )?;
     let spatial = crate::design::sketch_project::project_spatial_sketch_design(
         ctx,
