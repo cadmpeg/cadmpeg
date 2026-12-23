@@ -31,6 +31,7 @@ mod ring_traversal;
 mod shape_placement;
 mod sketch_arc_normal;
 mod sketch_bspline;
+mod text_outlines;
 mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;

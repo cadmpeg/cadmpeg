@@ -60,6 +60,7 @@ mod ownership;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
+mod text_outlines;
 
 /// The link records of a document, its joint records, and the decoded
 /// topology the joints' element names select.
@@ -83,6 +84,9 @@ pub(crate) struct Document<'a> {
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
 ///
+/// Returns the features that the design states and that were read as native
+/// ones: the texts whose outline is a sketch.
+///
 /// # Errors
 ///
 /// A resource refusal while the restatements are stated.
@@ -94,7 +98,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -232,13 +236,13 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(());
+            return Ok(BTreeSet::new());
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let bodies = objects
         .iter()
@@ -283,7 +287,7 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let scope = sketches::Scope {
         ctx,
@@ -302,7 +306,8 @@ pub(crate) fn project(
         grouped: &grouped,
         containers: &containers,
     };
-    let sketches = sketches::project(&scope, &mut features, losses)?;
+    let mut texts = text_outlines::read(ctx, ir, &source, &history, losses)?;
+    let sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;
     let stated_features = features
         .iter()
         .map(|feature| feature.id.clone())
@@ -350,6 +355,7 @@ pub(crate) fn project(
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,
+        texts: &texts,
     };
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {
@@ -408,7 +414,7 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(())
+    Ok(texts.outlines.into_keys().collect())
 }
 
 /// List as unproduced each body that a definition the scope spans owns and

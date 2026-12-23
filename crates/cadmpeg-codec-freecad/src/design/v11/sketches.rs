@@ -50,6 +50,7 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use crate::design::sketch_curve::ReadEntity;
 use crate::design::stored::StoredParameter;
 
+use super::text_outlines::{Outline, TextOutlines};
 use super::Source;
 use crate::design::{
     EXTERNAL_GEOMETRY_DEFINING_FLAG, EXTERNAL_GEOMETRY_FROZEN_FLAG, EXTERNAL_GEOMETRY_MISSING_FLAG,
@@ -247,6 +248,7 @@ impl Targets {
 /// feature whose sketch is stated operates on it.
 pub(super) fn project(
     scope: &Scope<'_>,
+    texts: &mut TextOutlines,
     features: &mut [Feature],
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, ResourceLimit> {
@@ -291,7 +293,10 @@ pub(super) fn project(
             .filter_map(|feature| {
                 Some((
                     feature.native_ref.clone()?.as_str().to_owned(),
-                    projected(feature)?.id.clone(),
+                    projected(feature)
+                        .map(|sketch| &sketch.id)
+                        .or_else(|| texts.sketch(&feature.id))?
+                        .clone(),
                 ))
             })
             .collect(),
@@ -349,6 +354,7 @@ pub(super) fn project(
             .iter()
             .filter(|feature| {
                 feature.definition.operation.cannot_change_state()
+                    || texts.sketch(&feature.id).is_some()
                     || matches!(feature.suppressed, Some(Dimension::Literal(true)))
             })
             .map(|feature| feature.id.clone())
@@ -366,6 +372,10 @@ pub(super) fn project(
         .collect();
     let mut out = Projected::default();
     for feature in features.iter_mut() {
+        if let Some(outline) = texts.outlines.get_mut(&feature.id) {
+            text(scope, &targets, feature, outline, &mut out, losses);
+            continue;
+        }
         let Some(record) = projected(feature) else {
             continue;
         };
@@ -374,6 +384,51 @@ pub(super) fn project(
     }
     out.targets = targets;
     Ok(out)
+}
+
+/// States the text `feature` as the sketch of its outline, which holds the
+/// text's placement.
+fn text(
+    scope: &Scope<'_>,
+    targets: &Targets,
+    feature: &mut Feature,
+    outline: &mut Outline,
+    out: &mut Projected,
+    losses: &mut Vec<LossNote>,
+) {
+    let mut source_settings = NativeOptions::new();
+    let mut placed = attachment(
+        scope,
+        targets,
+        &Attached {
+            feature: &feature.id,
+            object: Some(&outline.object),
+            label: format!("sketch {}", outline.sketch),
+            sketch: true,
+            frame: Some(outline.frame.clone()),
+        },
+        &mut source_settings,
+        losses,
+    );
+    leading_offset(&mut placed, targets);
+    out.entities.append(&mut outline.entities);
+    out.sketches.push(Sketch {
+        loops: std::mem::take(&mut outline.loops),
+        id: outline.sketch.clone(),
+        owner: feature.id.clone(),
+        name: None,
+        plane: SketchPlane::Placed(Box::new(placed)),
+        origin: None,
+        solve: SketchSolve {
+            state: None,
+            status: outline.status,
+        },
+        native_options: NativeOptions::new(),
+        source_settings,
+        native_ref: native_record_id(outline.object.clone()),
+    });
+    feature.definition.operation = FeatureOperation::Sketch(outline.sketch.clone());
+    feature.placement = None;
 }
 
 fn sketch(
