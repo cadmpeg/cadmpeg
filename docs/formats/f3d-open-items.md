@@ -325,7 +325,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** None.
 
-**Note.** Such a Hole retains its native placement and reports `feature.design-operand-omitted`. The decoder reads a place between `0` and `1` as a fraction of the length of the edge, and reports `feature.hole-edge-fraction-assumed` where the point is not at that fraction of the segment between the ends of the edge.
+**Note.** Such a Hole retains its native placement and reports `feature.design-operand-omitted`. The decoder reads a place between `0` and `1` as a fraction of the length of the edge, and reports `feature.hole-edge-fraction-assumed` where the point is not at that fraction of the segment between the ends of the edge. It compares the places `0` and `1` with the ends that it knows. A point at the place from the other end states the place from the end of the edge, with the same report.
 
 ### DR-221. Primary identity of a Hole carrier selection
 

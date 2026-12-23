@@ -659,7 +659,7 @@ pub(crate) enum F3dLossCode {
     /// positions and faces against its drilling direction.
     HoleStartFaceAssumed,
     /// The place of a hole on an edge is read as a fraction of the length of
-    /// the edge.
+    /// the edge, from the end of the edge where the hole lies there.
     HoleEdgeFractionAssumed,
     /// A tapped Hole without a thread minor diameter keeps its stored diameter.
     HoleTappedDiameterStored,
