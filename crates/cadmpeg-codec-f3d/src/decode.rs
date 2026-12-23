@@ -67,6 +67,20 @@ fn index_selected_body_key(
     index.insert(name, keys);
 }
 
+/// Whether `bindings` name the BREP entry `entry` and only for bodies outside
+/// the current model. Such a blob decodes and gives no current body.
+fn names_past_bodies_only(
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    entry: &str,
+) -> bool {
+    let blob = entry.rsplit('/').next().unwrap_or(entry);
+    let mut pairs = bindings
+        .iter()
+        .filter(|binding| binding.blob_name() == blob)
+        .peekable();
+    pairs.peek().is_some() && pairs.all(|binding| binding.history_only)
+}
+
 fn body_visibility_for<'m>(
     index: &'m std::collections::HashMap<
         (String, u64),
@@ -3410,6 +3424,7 @@ fn decode_scanned_document<'a>(
         let mut brep = Brep::default();
         let mut body_visibilities = Vec::new();
         let mut decoded_brep_count = 0usize;
+        let mut past_brep_count = 0usize;
         let all_body_visibility = match all_body_visibility {
             Some(vis) => vis,
             None => crate::design::decode::body::decode_all_body_visibility(scan)?,
@@ -3460,6 +3475,12 @@ fn decode_scanned_document<'a>(
                 for (&candidate, stream) in wave_breps.iter().zip(streams) {
                     let stream = stream?;
                     brep_given_up.extend(stream.given_up);
+                    if stream.part.is_none()
+                        && !matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
+                        && names_past_bodies_only(&unbound_body_bindings, &candidate.name)
+                    {
+                        past_brep_count += 1;
+                    }
                     if matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
                         || !matches!(brep_outcome, ModelBrepOutcome::Failed { .. })
                     {
@@ -3497,7 +3518,7 @@ fn decode_scanned_document<'a>(
                 primary_ref,
                 brep,
                 body_visibilities,
-                model_breps.len() - decoded_brep_count,
+                model_breps.len() - decoded_brep_count - past_brep_count,
                 DecodeSessionState {
                     token,
                     admitted_entities,
