@@ -34,7 +34,64 @@ use cadmpeg_ir::CadIr;
 use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::{StepSchema, StepWriteOptions};
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::writer::{push_ref, refs, string, Emitter, Ref, StepEmit};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct StyleCacheKey<'a> {
+    kind: u8,
+    name: &'a str,
+    rgba_bits: [u64; 4],
+}
+
+impl<'a> StyleCacheKey<'a> {
+    #[inline]
+    fn real_key_bits(v: f64) -> u64 {
+        if v.is_finite() {
+            v.to_bits()
+        } else {
+            f64::NAN.to_bits()
+        }
+    }
+
+    fn surface(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
+        Self {
+            kind: 0,
+            name,
+            rgba_bits: [
+                Self::real_key_bits(color.r()),
+                Self::real_key_bits(color.g()),
+                Self::real_key_bits(color.b()),
+                color.a().to_bits(),
+            ],
+        }
+    }
+
+    fn curve(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
+        Self {
+            kind: 1,
+            name,
+            rgba_bits: [
+                Self::real_key_bits(color.r()),
+                Self::real_key_bits(color.g()),
+                Self::real_key_bits(color.b()),
+                0,
+            ],
+        }
+    }
+
+    fn point(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
+        Self {
+            kind: 2,
+            name,
+            rgba_bits: [
+                Self::real_key_bits(color.r()),
+                Self::real_key_bits(color.g()),
+                Self::real_key_bits(color.b()),
+                0,
+            ],
+        }
+    }
+}
 
 mod closed_surfaces;
 mod drawing;
@@ -101,7 +158,7 @@ pub(crate) struct StepWriteOutcome {
 #[cfg(test)]
 pub(crate) fn write_step_outcome_with_workers(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     recovered_edges: HashSet<EdgeId>,
@@ -110,7 +167,7 @@ pub(crate) fn write_step_outcome_with_workers(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -127,7 +184,7 @@ pub(crate) fn write_step_outcome_with_workers(
 #[cfg(test)]
 pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -136,7 +193,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -187,7 +244,7 @@ struct OverlayInput<'a> {
 #[cfg(test)]
 pub(crate) fn write_step_outcome(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     recovered_edges: HashSet<EdgeId>,
@@ -195,7 +252,7 @@ pub(crate) fn write_step_outcome(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -211,7 +268,18 @@ pub(crate) fn write_step_outcome(
 
 pub(crate) fn write_step_outcome_overlay(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    w: &mut Vec<u8>,
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: EdgeRecoveryOverlay,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_overlay_sink(ir, w, schema, opts, overlay, context)
+}
+
+pub(crate) fn write_step_outcome_overlay_sink(
+    ir: &CadIr,
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: EdgeRecoveryOverlay,
@@ -241,7 +309,7 @@ pub(crate) fn write_step_outcome_overlay(
 
 fn write_step_outcome_inner(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: OverlayInput<'_>,
@@ -286,10 +354,21 @@ fn write_step_outcome_inner(
     if let Some(limit) = b.approximations.resource_limit() {
         return Err(limit.into());
     }
+    if b.emitter.has_span_overflow() {
+        return Err(cadmpeg_core::CodecError::InvalidInput(
+            "STEP emitter offset or entity identifier exceeded u32::MAX".to_owned(),
+        ));
+    }
     b.drop_non_finite();
     b.note_written();
     let (outcome, emitter) = b.finish();
 
+    w.reserve_hint(
+        emitter
+            .estimated_output_bytes()
+            .checked_add(4096)
+            .unwrap_or(0),
+    );
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
     emitter.write_data_with_workers(run.workers, w)?;
@@ -1172,12 +1251,15 @@ impl<'a> Builder<'a> {
             pcurves,
             procedural_surfaces,
             procedural_curves,
+            surface_owners,
+            curve_owners,
             model_index,
         ) = if use_parallel_tables {
             let mut slot_coedges = None;
             let mut slot_topo_a = None;
             let mut slot_topo_b = None;
             let mut slot_geom = None;
+            let mut slot_index = None;
             std::thread::scope(|scope| {
                 scope.spawn(|| {
                     slot_coedges = Some(build_coedge_maps());
@@ -1238,11 +1320,21 @@ impl<'a> Builder<'a> {
                         face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
                         procedural_surfaces,
                         procedural_curves,
+                        surface_owners,
+                        curve_owners,
                     ));
                 });
+                scope.spawn(|| {
+                    let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                    idx.warm_geometry();
+                    slot_index = Some(idx);
+                });
             });
-            let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-            model_index.warm_geometry();
+            let model_index = slot_index.unwrap_or_else(|| {
+                let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                idx.warm_geometry();
+                idx
+            });
             let (coedge_faces, edge_coedges) = slot_coedges.unwrap_or_else(build_coedge_maps);
             let (points, bodies, shells, children, faces) = slot_topo_a.unwrap_or_else(|| {
                 (
@@ -1269,40 +1361,47 @@ impl<'a> Builder<'a> {
                     ),
                 )
             });
-            let (surfaces, curves, pcurves, procedural_surfaces, procedural_curves) = slot_geom
-                .unwrap_or_else(|| {
-                    let surface_owners = geom.procedural_surface_owners();
-                    let curve_owners = geom.procedural_curve_owners();
-                    let mut procedural_surfaces = FastMap::with_capacity_and_hasher(
-                        geom.procedural_surfaces.len(),
-                        FastBuildHasher::default(),
-                    );
-                    for surface in &geom.procedural_surfaces {
-                        if let Some(owner) = surface_owners.get(surface.id.as_str()) {
-                            procedural_surfaces.insert(owner.as_str(), surface);
-                        }
+            let (
+                surfaces,
+                curves,
+                pcurves,
+                procedural_surfaces,
+                procedural_curves,
+                surface_owners,
+                curve_owners,
+            ) = slot_geom.unwrap_or_else(|| {
+                let surface_owners = geom.procedural_surface_owners();
+                let curve_owners = geom.procedural_curve_owners();
+                let mut procedural_surfaces = FastMap::with_capacity_and_hasher(
+                    geom.procedural_surfaces.len(),
+                    FastBuildHasher::default(),
+                );
+                for surface in &geom.procedural_surfaces {
+                    if let Some(owner) = surface_owners.get(surface.id.as_str()) {
+                        procedural_surfaces.insert(owner.as_str(), surface);
                     }
-                    let mut procedural_curves = FastMap::with_capacity_and_hasher(
-                        geom.procedural_curves.len(),
-                        FastBuildHasher::default(),
-                    );
-                    for curve in &geom.procedural_curves {
-                        if let Some(owner) = curve_owners.get(curve.id.as_str()) {
-                            procedural_curves.insert(owner.as_str(), curve);
-                        }
+                }
+                let mut procedural_curves = FastMap::with_capacity_and_hasher(
+                    geom.procedural_curves.len(),
+                    FastBuildHasher::default(),
+                );
+                for curve in &geom.procedural_curves {
+                    if let Some(owner) = curve_owners.get(curve.id.as_str()) {
+                        procedural_curves.insert(owner.as_str(), curve);
                     }
-                    (
-                        face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
-                        face_emit::ArenaMap::from_slice_with_extras(
-                            &geom.curves,
-                            extra_curves,
-                            |c| c.id.as_str(),
-                        ),
-                        face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
-                        procedural_surfaces,
-                        procedural_curves,
-                    )
-                });
+                }
+                (
+                    face_emit::ArenaMap::from_slice(&geom.surfaces, |s| s.id.as_str()),
+                    face_emit::ArenaMap::from_slice_with_extras(&geom.curves, extra_curves, |c| {
+                        c.id.as_str()
+                    }),
+                    face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
+                    procedural_surfaces,
+                    procedural_curves,
+                    surface_owners,
+                    curve_owners,
+                )
+            });
             (
                 (coedge_faces, edge_coedges),
                 points,
@@ -1319,6 +1418,8 @@ impl<'a> Builder<'a> {
                 pcurves,
                 procedural_surfaces,
                 procedural_curves,
+                surface_owners,
+                curve_owners,
                 model_index,
             )
         } else {
@@ -1367,6 +1468,8 @@ impl<'a> Builder<'a> {
                 face_emit::ArenaMap::from_slice(&geom.pcurves, |p| p.id.as_str()),
                 procedural_surfaces,
                 procedural_curves,
+                surface_owners,
+                curve_owners,
                 cadmpeg_ir::index::ModelIndex::new_model_only(ir),
             )
         };
@@ -1391,9 +1494,15 @@ impl<'a> Builder<'a> {
                         .ok()
                         .map(OwnershipPart::Supports)
                 } else {
-                    ownership::ConstructionOnly::new(ir, fork_ctx, resolve_carrier)
-                        .ok()
-                        .map(OwnershipPart::Only)
+                    ownership::ConstructionOnly::new(
+                        ir,
+                        fork_ctx,
+                        resolve_carrier,
+                        &curve_owners,
+                        &surface_owners,
+                    )
+                    .ok()
+                    .map(OwnershipPart::Only)
                 }
             });
             for forked in forks {
@@ -1412,8 +1521,16 @@ impl<'a> Builder<'a> {
         };
         let construction_only = match construction_only {
             Some(o) => o,
-            None => ownership::ConstructionOnly::new(ir, context, resolve_carrier)?,
+            None => ownership::ConstructionOnly::new(
+                ir,
+                context,
+                resolve_carrier,
+                &curve_owners,
+                &surface_owners,
+            )?,
         };
+        drop(curve_owners);
+        drop(surface_owners);
 
         let tables = face_emit::ModelTables {
             ir,
@@ -1828,6 +1945,9 @@ impl<'a> Builder<'a> {
     /// Charges the carriers that the settled section does not hold, apart from
     /// those only a construction of written geometry names.
     fn charge_unwritten_carriers(&mut self) {
+        if self.unwritten_geometry_carriers.is_empty() {
+            return;
+        }
         let edge_curves: FastMap<&str, &str> = self
             .ir
             .geometry
@@ -2091,7 +2211,8 @@ impl<'a> Builder<'a> {
             }
         }
 
-        let mut face_body: HashMap<&str, &str> = HashMap::new();
+        let mut face_body: FastMap<&str, &str> =
+            FastMap::with_capacity_and_hasher(ir.geometry.faces.len(), FastBuildHasher::default());
         for region in &ir.geometry.regions {
             let body = region.body.as_str();
             for shell_id in region.stated_shells() {
@@ -2106,7 +2227,7 @@ impl<'a> Builder<'a> {
 
         // OCCT/VTK viewers read body colors from ADVANCED_FACE and ignore
         // MANIFOLD_SOLID_BREP. Bodies with no face use the shape carrier.
-        let mut style_refs: HashMap<String, Ref> = HashMap::new();
+        let mut style_refs: FastMap<StyleCacheKey<'_>, Ref> = FastMap::default();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
             let Meshed::Definition {
@@ -2142,20 +2263,18 @@ impl<'a> Builder<'a> {
             };
             // The body color is only counted as represented when a face without
             // its own override receives it.
-            if own.is_none() {
-                if let Some(b) = body {
-                    styled_bodies.insert(b);
-                }
-            }
+            let body_first_styled = own.is_none() && body.is_some_and(|b| styled_bodies.insert(b));
             if own.is_some() {
                 if let Some(binding_ids) = face_candidates.get(*face_id) {
                     self.written_appearance_bindings
                         .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
                 }
-            } else if let Some(body_id) = body {
-                if let Some(binding_ids) = body_candidates.get(body_id) {
-                    self.written_appearance_bindings
-                        .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
+            } else if body_first_styled {
+                if let Some(body_id) = body {
+                    if let Some(binding_ids) = body_candidates.get(body_id) {
+                        self.written_appearance_bindings
+                            .extend(binding_ids.iter().map(|(_, id)| (*id).clone()));
+                    }
                 }
             }
             let name = spec
@@ -2297,10 +2416,9 @@ impl<'a> Builder<'a> {
         // a face override whose face was skipped, or a body whose faces were all
         // skipped (hidden bodies or faces without an explicit STEP surface),
         // and no whole-body carrier was emitted.
-        let emitted: BTreeSet<&str> = self.face_step_refs.keys().copied().collect();
         let mut unstyled_targets = face_colors
             .keys()
-            .filter(|id| !emitted.contains(*id))
+            .filter(|id| !self.face_step_refs.contains_key(**id))
             .map(|id| (*id).to_string())
             .collect::<BTreeSet<_>>();
         unstyled_targets.extend(
@@ -2321,31 +2439,34 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_styled_item(&mut self, style: Ref, target: Ref, hidden: bool) -> Ref {
-        let item = self
-            .emitter
-            .emit("STYLED_ITEM", &format!("'color',({style}),{target}"));
+        let item = self.emitter.emit_entity("STYLED_ITEM", |out| {
+            out.push_str("'color',(");
+            push_ref(out, style);
+            out.push_str("),");
+            push_ref(out, target);
+        });
         if hidden {
             self.hidden_appearance_items.push(item);
         }
         item
     }
 
-    fn surface_style(
+    fn surface_style<'s>(
         &mut self,
         color: cadmpeg_ir::topology::Color,
-        name: &str,
-        cache: &mut HashMap<String, Ref>,
+        name: &'s str,
+        cache: &mut FastMap<StyleCacheKey<'s>, Ref>,
     ) -> Ref {
+        let key = StyleCacheKey::surface(name, color);
+        if let Some(style) = cache.get(&key) {
+            return *style;
+        }
         let rgb = format!(
             "{},{},{}",
             Emitter::real(color.r()),
             Emitter::real(color.g()),
             Emitter::real(color.b())
         );
-        let key = format!("surface:{name}:{rgb}:{}", color.a().to_bits());
-        if let Some(style) = cache.get(&key) {
-            return *style;
-        }
         let colour = self
             .emitter
             .emit("COLOUR_RGB", &format!("{},{rgb}", string(name)));
@@ -2382,22 +2503,22 @@ impl<'a> Builder<'a> {
         assignment
     }
 
-    fn curve_style(
+    fn curve_style<'s>(
         &mut self,
         color: cadmpeg_ir::topology::Color,
-        name: &str,
-        cache: &mut HashMap<String, Ref>,
+        name: &'s str,
+        cache: &mut FastMap<StyleCacheKey<'s>, Ref>,
     ) -> Ref {
+        let key = StyleCacheKey::curve(name, color);
+        if let Some(style) = cache.get(&key) {
+            return *style;
+        }
         let rgb = format!(
             "{},{},{}",
             Emitter::real(color.r()),
             Emitter::real(color.g()),
             Emitter::real(color.b())
         );
-        let key = format!("curve:{name}:{rgb}");
-        if let Some(style) = cache.get(&key) {
-            return *style;
-        }
         let colour = self
             .emitter
             .emit("COLOUR_RGB", &format!("{},{rgb}", string(name)));
@@ -2415,22 +2536,22 @@ impl<'a> Builder<'a> {
         assignment
     }
 
-    fn point_style(
+    fn point_style<'s>(
         &mut self,
         color: cadmpeg_ir::topology::Color,
-        name: &str,
-        cache: &mut HashMap<String, Ref>,
+        name: &'s str,
+        cache: &mut FastMap<StyleCacheKey<'s>, Ref>,
     ) -> Ref {
+        let key = StyleCacheKey::point(name, color);
+        if let Some(style) = cache.get(&key) {
+            return *style;
+        }
         let rgb = format!(
             "{},{},{}",
             Emitter::real(color.r()),
             Emitter::real(color.g()),
             Emitter::real(color.b())
         );
-        let key = format!("point:{name}:{rgb}");
-        if let Some(style) = cache.get(&key) {
-            return *style;
-        }
         let colour = self
             .emitter
             .emit("COLOUR_RGB", &format!("{},{rgb}", string(name)));
@@ -5026,6 +5147,23 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+        }
+
+        if self.ir.geometry.procedural_surfaces.is_empty()
+            && self.ir.geometry.procedural_curves.is_empty()
+            && self.ir.geometry.surfaces.iter().all(|s| {
+                s.geometry
+                    .solved()
+                    .is_some_and(geometry::surface_is_supported)
+            })
+            && self
+                .ir
+                .geometry
+                .curves
+                .iter()
+                .all(|c| geometry::curve_is_supported(&c.geometry))
+        {
+            return;
         }
 
         let mut walker = AheadWalker {

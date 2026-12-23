@@ -26,6 +26,7 @@ mod datums;
 mod history;
 mod operations;
 mod parameters;
+mod profiles;
 mod selections;
 mod sketches;
 mod tree;
@@ -62,10 +63,21 @@ pub(crate) fn project(
     }
     let definition = root_definition(ctx, ir)?;
     parameters::project(ctx, ir, records.parameters, &definition, losses)?;
+    let profiles = tree
+        .as_ref()
+        .and_then(|tree| {
+            let graph = native
+                .object_graphs
+                .iter()
+                .find(|graph| graph.id == tree.root.object_graph)?;
+            Some(profiles::read(graph, tree, records.operations))
+        })
+        .unwrap_or_default();
     let roots = history::project(
         ctx,
         ir,
         tree.as_ref(),
+        &profiles,
         records.constraints,
         records.operations,
         losses,

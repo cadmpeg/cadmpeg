@@ -296,6 +296,58 @@ fn non_default_configuration_and_microversion_mismatch_remain_unbound() {
     }
 }
 #[test]
+fn an_unbound_local_part_states_its_final_body_and_the_failed_condition() {
+    let mut configured = definition();
+    configured["rootAssembly"]["instances"][0]["configuration"] = json!("alternate");
+    configured["parts"][0]["configuration"] = json!("alternate");
+    let mut versioned = definition();
+    versioned["rootAssembly"]["instances"][0]["documentMicroversion"] = json!("other");
+    versioned["parts"][0]["documentMicroversion"] = json!("other");
+    let mut repeated = definition();
+    let mut twin = repeated["parts"][0].clone();
+    twin["partId"] = json!("twin");
+    repeated["parts"].as_array_mut().unwrap().push(twin);
+    let mut renamed = definition();
+    renamed["parts"][0]["name"] = json!("absent");
+    renamed["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"documentId":"document","elementId":"studio","partId":"other","configuration":"default","name":"other"}));
+    for (source, body, reason) in [
+        (
+            configured,
+            "is among its final bodies",
+            "names a configuration",
+        ),
+        (
+            versioned,
+            "is among its final bodies",
+            "names another microversion",
+        ),
+        (
+            repeated,
+            "is among its final bodies",
+            "several part records",
+        ),
+        (
+            renamed,
+            "is not among its final bodies",
+            "no final body carries",
+        ),
+    ] {
+        let (_, report) = read(source);
+        assert!(
+            report.losses().iter().any(|loss| {
+                loss.states("onshape/assembly.reference-unresolved", Charge::Any)
+                    && loss.detail.contains(body)
+                    && loss.detail.contains(reason)
+            }),
+            "{reason}: {:?}",
+            report.losses()
+        );
+    }
+}
+#[test]
 fn external_part_identity_and_manifest_microversion_remain_in_loss_detail() {
     let mut definition = definition();
     for (ordinal, instance) in definition["rootAssembly"]["instances"]

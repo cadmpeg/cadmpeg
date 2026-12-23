@@ -95,6 +95,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
         emit_opt!("swept_selection", self.swept_selection.as_ref());
         emit_opt!("mesh_tessellation", self.mesh_tessellation.as_ref());
+        emit_opt!("mesh_operation", self.mesh_operation.as_ref());
         emit_opt!("form_evidence", self.form_evidence.as_ref());
         emit_opt!("decal_prefix", self.decal_prefix.as_ref());
         emit_opt!("product_owner", self.product_owner.as_ref());
@@ -267,6 +268,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("edge_flange_construction", self.edge_flange_construction());
         emit_opt!("hem_operation", self.hem_operation());
         emit_opt!("contour_flange_operation", self.contour_flange_operation());
+        emit_opt!("bend_operation", self.bend_operation());
         emit_opt!("unfold_operation", self.unfold_operation());
         emit_opt!("refold_operation", self.refold_operation());
         emit_opt!("fixed_fillet_parameters", self.fixed_fillet_parameters());
@@ -369,6 +371,7 @@ impl Serialize for DesignParameterScope {
                 "work_plane_input_selections",
                 frame.input_selections.as_ref()
             );
+            emit_opt!("work_plane_entity", frame.work_plane_entity);
         }
         emit_opt!("work_axis_construction", self.work_axis_construction());
         if let Some(frame) = self.joint_origin_frame() {

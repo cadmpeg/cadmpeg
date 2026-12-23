@@ -11,13 +11,14 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, ProfileRef};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 
 use crate::operation::Record;
+use crate::sketch::record::SketchRecord;
 
 /// Where a feature sits in the part.
 #[derive(Clone, Copy)]
@@ -34,6 +35,16 @@ pub(super) enum Place<'a> {
 }
 
 impl Place<'_> {
+    /// Whether the place orders `feature` before the one that sits here.
+    fn orders_before(self, feature: &FeatureId) -> bool {
+        match self {
+            Self::Unordered => true,
+            Self::Body { before, .. } => before
+                .iter()
+                .any(|member| matches!(member, Member::Feature(id) if id == feature)),
+        }
+    }
+
     /// The anchor of the feature's selections.
     pub(super) const fn anchor(self) -> Anchor {
         match self {
@@ -88,6 +99,21 @@ pub(super) fn picked_record(target: PickTarget, record: &str) -> Result<Picked, 
     })
 }
 
+/// The whole of `sketch` as a profile. A pick names the sketch where the
+/// place orders its feature before the holder, and its design object
+/// elsewhere.
+pub(super) fn sketch_profile(
+    sketch: &SketchRecord,
+    place: Place<'_>,
+) -> Result<ProfileRef, CodecError> {
+    let pick = if place.orders_before(&sketch.feature) {
+        picked(PickTarget::Sketch(sketch.id.clone()))
+    } else {
+        picked_record(PickTarget::Native { within: None }, &sketch.native_ref)?
+    };
+    named(place.anchor(), vec![pick])
+}
+
 /// The body that lists the feature, or bodies the decoder does not read.
 pub(super) fn own_body<O: MemberOrder>(place: Place<'_>) -> Result<Selection<O>, CodecError> {
     match place {
@@ -129,13 +155,7 @@ pub(super) fn parents<'a>(
     lookup: impl Fn(&FeatureId) -> Option<&'a Record>,
 ) -> Result<NativeOptions, CodecError> {
     let pick = |feature: &FeatureId| {
-        let ordered = match place {
-            Place::Unordered => true,
-            Place::Body { before, .. } => before
-                .iter()
-                .any(|member| matches!(member, Member::Feature(id) if id == feature)),
-        };
-        if ordered {
+        if place.orders_before(feature) {
             return Ok(Some(picked(PickTarget::Feature(feature.clone()))));
         }
         lookup(feature)

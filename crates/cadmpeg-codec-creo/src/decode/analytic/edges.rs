@@ -829,6 +829,66 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
     }
 }
 
+/// Select the directed arc from `points[0]` to `points[1]`, or its reverse,
+/// that contains `interior`, a point stored on the arc. The returned interval
+/// increases from one endpoint toward the other; [`orient_periodic_conic_edge_carrier`]
+/// orients it from `points[0]`.
+pub(in crate::decode) fn periodic_conic_edge_parameter_range_containing(
+    geometry: &CurveGeometry,
+    points: [[f64; 3]; 2],
+    interior: [f64; 3],
+    tolerance: f64,
+) -> Option<[f64; 2]> {
+    let PeriodicConicFrame {
+        center,
+        normal,
+        x_axis,
+        y_axis,
+        radii,
+    } = periodic_conic_frame(geometry)?;
+    let scale = radii.into_iter().fold(1.0, f64::max);
+    let parameter = |point: [f64; 3]| -> Option<f64> {
+        let relative = std::array::from_fn(|index| point[index] - center[index]);
+        let plane_distance = dot(relative, normal).abs();
+        let x = dot(relative, x_axis) / radii[0];
+        let y = dot(relative, y_axis) / radii[1];
+        let residual = (x.mul_add(x, y * y) - 1.0).abs();
+        (plane_distance <= tolerance * scale && residual <= tolerance)
+            .then(|| canonical_angle(y.atan2(x)))
+    };
+    let [Some(first), Some(second), Some(interior)] =
+        [points[0], points[1], interior].map(parameter)
+    else {
+        return None;
+    };
+    let increasing = |start: f64, end: f64| {
+        [
+            start,
+            if end < start {
+                end + std::f64::consts::TAU
+            } else {
+                end
+            },
+        ]
+    };
+    let first_arc = increasing(first, second);
+    let second_arc = if (first - second).abs() <= EPS_NEAR_ZERO {
+        [first, first + std::f64::consts::TAU]
+    } else {
+        increasing(second, first)
+    };
+    let contains = |arc: [f64; 2]| {
+        let lifted =
+            interior + ((arc[0] - interior) / std::f64::consts::TAU).ceil() * std::f64::consts::TAU;
+        lifted > arc[0] + EPS_NEAR_ZERO && lifted < arc[1] - EPS_NEAR_ZERO
+    };
+    match (contains(first_arc), contains(second_arc)) {
+        (true, false) => Some(first_arc),
+        (false, true) => Some(second_arc),
+        _ => None,
+    }
+}
+
 pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
     geometry: &CurveGeometry,
     point: [f64; 3],

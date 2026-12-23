@@ -7,6 +7,7 @@ use crate::feature::maps::ProfileRead;
 use crate::feature::operation::{
     BodyBoolean, Extent, ExtrudeOrigin, Operation, PlaneSource, Side, Termination,
 };
+use crate::test_support::sketch_curves::closed_spline_profile;
 
 /// A face-surface form the decoder does not read: not the plane form 25
 /// nor the parametric forms 29 and 73.
@@ -153,6 +154,7 @@ fn placed_extent_extrusion(
             solid_input: SolidInput::None,
             plane_side_assumed: false,
             slot_count: 30,
+            closed_spline: false,
         },
         slots,
         extra,
@@ -178,6 +180,7 @@ struct ExtentCase {
     /// Property slots of the feature record, at least the highest slot in
     /// use plus one and at least 30.
     slot_count: usize,
+    closed_spline: bool,
 }
 
 /// Where the solid extrusion that stores the slot-14 wrapper stands in the
@@ -233,6 +236,7 @@ fn build_extent_extrusion(
         solid_input,
         plane_side_assumed,
         slot_count,
+        closed_spline,
     } = case;
     let raw_parameters = vec![
         raw_parameter(70),
@@ -540,6 +544,8 @@ fn build_extent_extrusion(
         work_plane_at(43, [1.0, -2.0, 0.0]),
         work_plane_tilted(44),
     ];
+    let spline = closed_spline
+        .then(|| closed_spline_profile(&raw_sketch, &transform, &directions, &mut neutral_sketch));
     let mut index = test_projection_index(
         &properties,
         &raw_parameters,
@@ -550,6 +556,15 @@ fn build_extent_extrusion(
         std::slice::from_ref(&transform),
         &[],
     );
+    if let Some((inventory, projected, links)) = &spline {
+        index.profiles = crate::feature::profile::ProfileIndex::new(
+            &[],
+            &[],
+            links,
+            &inventory.entities,
+            &projected.reads.entities,
+        );
+    }
     index.entity_style_links.insert(("generated", 51));
     for plane in &planes {
         index.work_planes.insert(
@@ -1396,6 +1411,7 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
         solid_input: SolidInput::None,
         plane_side_assumed: false,
         slot_count: 30,
+        closed_spline: false,
     };
     let reversed = || {
         vec![test_property(
@@ -1829,6 +1845,7 @@ fn work_point_extent_pins_every_slot_it_reads() {
     .is_none());
 }
 
+mod closed_spline;
 mod face_item;
 mod face_targets;
 mod from_plane_distance;
