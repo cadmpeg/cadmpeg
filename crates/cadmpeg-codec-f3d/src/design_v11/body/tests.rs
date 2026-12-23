@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::joint::Places;
+use super::super::parameters::OwnerPlace;
 use super::super::read::{Index, Scope};
 use super::super::records::Records;
 use super::*;
@@ -13,11 +14,12 @@ use crate::records::identity::{Located, ReferenceRun};
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
-    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole, DesignGroupEntity,
+    DesignConstructionOperandRole, DesignGroupEntity,
 };
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
 };
+use crate::test_support::{operand_group_frame, real};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -36,6 +38,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_spacing;
 mod named_delete_face;
+mod pipe;
 mod shell;
 mod split_compact_selection;
 mod split_sketch_tool;
@@ -45,6 +48,28 @@ mod sweep_rails;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
+
+/// Give the last parameter of `document` the owner record `record`, which
+/// states `evaluated`.
+pub(in crate::design_v11) fn place_last_parameter(
+    mut document: Document,
+    record: u32,
+    evaluated: f64,
+) -> Document {
+    let ordinal = document.parameters.len() - 1;
+    let native = format!("{STREAM}:design-parameter#{ordinal}");
+    document.parameters[ordinal].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+    document.places.insert(
+        native,
+        OwnerPlace {
+            list: (STREAM.to_owned(), SCOPE),
+            ordinal: u32::try_from(ordinal).unwrap(),
+            owner_index: record,
+            evaluated: real(evaluated),
+        },
+    );
+    document
+}
 
 pub(in crate::design_v11) fn scope_at<P>(payload: P, record: u32) -> DesignParameterScope
 where
@@ -105,24 +130,7 @@ pub(in crate::design_v11) fn group(
             })
             .collect(),
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 0,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 18,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 22,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18)).unwrap(),
         operand_role: DesignConstructionOperandRole::Other(role),
         role_offset: 0,
         paired_class_tag: "258".to_owned().try_into().unwrap(),
@@ -178,10 +186,7 @@ pub(in crate::design_v11) fn referring(
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(records.to_vec());
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope
@@ -205,6 +210,15 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) marked: bool,
     pub(in crate::design_v11) losses: Vec<LossNote>,
     pub(in crate::design_v11) marks: Vec<Mark>,
+}
+
+/// Whether a loss of kind `code` that `stated` charges has `text` in its
+/// message.
+pub(in crate::design_v11) fn noted_with(stated: &Stated, code: F3dLossCode, text: &str) -> bool {
+    stated
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
 }
 
 impl Document {
@@ -907,37 +921,13 @@ fn a_split_tool_that_selects_a_sketch_curve_or_nothing_named_or_cached_is_unreso
 
 #[test]
 fn body_split_by_an_origin_plane_alone_is_a_split_by_that_plane() {
-    use crate::test_support::origin_types::{component_row, origin_design_types};
-    use cadmpeg_ir::design::selection::PrincipalEntity;
-    let mut document = Document::new([split_scope(false)])
+    let document = Document::new([split_scope(false)])
         .groups([
             group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
             group(2, 102, &[103], DesignOperandRole::BODIES_A),
         ])
         .entities([entity(101, 44, None)]);
-    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
-    document
-        .records
-        .design_types
-        .push(component_row("f3d:Design/MetaStream.dat", [1]));
-    let stated = document.stated();
-    let FeatureOperation::Split(split) = stated.operation else {
-        panic!("expected a split")
-    };
-    let SplitMode::ByTools {
-        tools: SplitTool::Plane(tool),
-        ..
-    } = &split.mode
-    else {
-        panic!("expected a split by a plane")
-    };
-    assert_eq!(
-        picks(reference(&tool.inputs[0]))[0].target,
-        PickTarget::Principal {
-            entity: PrincipalEntity::XzPlane,
-            container: None,
-        }
-    );
+    assert_splits_by_the_origin_xz_plane(document);
 }
 
 #[test]
@@ -1551,6 +1541,76 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
     }
 }
 
+/// The face operand at `record` with the scope-reference `ordinal`, whose
+/// recipe names a face and resolves to none.
+pub(in crate::design_v11) fn face_operand_draft(
+    record: u32,
+    ordinal: u32,
+) -> crate::records::topology::face::DesignFaceOperandDraft {
+    crate::records::topology::face::DesignFaceOperandDraft {
+        id: format!("{STREAM}:face-operand#{record}"),
+        scope_record_index: SCOPE,
+        scope_reference_ordinal: ordinal,
+        group: None,
+        record_index: record,
+        byte_offset: 10,
+        class_tag: "256".to_owned().try_into().unwrap(),
+        paired_byte_offset: 30,
+        paired_class_tag: "257".to_owned().try_into().unwrap(),
+        recipe_record_index: record + 3,
+        recipe_record_byte_offset: 40,
+        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
+        recipe_prefix_offset: 51,
+        recipe_prefix_bytes: Vec::new(),
+        recipe_references: Vec::new(),
+        recipe_kind: crate::records::recipes::ConstructionRecipeKind::Face,
+        recipe_program_offset: 60,
+        recipe_program: vec![0, -1],
+        recipe_nodes: Vec::new(),
+        candidate_faces: Vec::new(),
+        unreferenced_candidate_faces: Vec::new(),
+        alternate_selector_candidate_faces: Vec::new(),
+        preceding_candidate_faces: Vec::new(),
+        changed_candidate_faces: Vec::new(),
+        historical_support_contexts: Vec::new(),
+        resolved_face_slots: Vec::new(),
+        resolved_active_face: None,
+        next_record_index: record + 4,
+        next_byte_offset: 70,
+    }
+}
+
+/// `document`, whose tool member names the origin XZ plane, states a split by
+/// that plane.
+#[track_caller]
+pub(in crate::design_v11) fn assert_splits_by_the_origin_xz_plane(mut document: Document) {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Plane(tool),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected a split by a plane")
+    };
+    assert_eq!(
+        picks(reference(&tool.inputs[0]))[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        }
+    );
+}
+
 /// The face operand at `record` that resolves to the face `slot` of the state
 /// before the feature.
 pub(in crate::design_v11) fn face_operand(
@@ -1559,35 +1619,10 @@ pub(in crate::design_v11) fn face_operand(
 ) -> crate::records::topology::face::DesignFaceOperand {
     crate::records::topology::face::DesignFaceOperand::try_new(
         crate::records::topology::face::DesignFaceOperandDraft {
-            id: format!("{STREAM}:face-operand#{record}"),
-            scope_record_index: SCOPE,
-            scope_reference_ordinal: 0,
-            group: None,
-            record_index: record,
-            byte_offset: 10,
-            class_tag: "256".to_owned().try_into().unwrap(),
-            paired_byte_offset: 30,
-            paired_class_tag: "257".to_owned().try_into().unwrap(),
-            recipe_record_index: record + 3,
-            recipe_record_byte_offset: 40,
-            recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
-            recipe_prefix_offset: 51,
-            recipe_prefix_bytes: Vec::new(),
-            recipe_references: Vec::new(),
             recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
-            recipe_program_offset: 60,
-            recipe_program: vec![0, -1],
-            recipe_nodes: Vec::new(),
-            candidate_faces: Vec::new(),
-            unreferenced_candidate_faces: Vec::new(),
-            alternate_selector_candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
-            changed_candidate_faces: Vec::new(),
-            historical_support_contexts: Vec::new(),
             resolved_face_slots: vec![slot],
-            resolved_active_face: None,
             next_record_index: record + 20,
-            next_byte_offset: 70,
+            ..face_operand_draft(record, 0)
         },
     )
     .unwrap()
@@ -1735,98 +1770,6 @@ pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> Desig
 }
 
 #[test]
-fn pipe_of_unread_section_shape_keeps_its_size() {
-    use crate::records::feature::path_features::DesignPipeConstruction;
-    let mut scope = scope(DesignFeatureKind::Pipe);
-    let DesignScopePayloadMut::Pipe(slot) = scope.payload_mut() else {
-        panic!("pipe scope")
-    };
-    *slot = Some(DesignPipeConstruction {
-        operation: crate::records::feature::extrude::DesignExtrudeOperation::NewBody,
-        operation_offset: 0,
-        is_hollow: false,
-        is_hollow_offset: 0,
-        opaque_post_operation: cadmpeg_ir::native::bytes::NativeBytes::from([0, 0]),
-        opaque_post_operation_offset: 0,
-        record_indexes: [30, 31, 32, 33],
-        point_selection: None,
-        section: None,
-    });
-    let stated = Document::new([scope])
-        .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X5)])
-        .stated();
-    assert!(stated.marked && stated.lost("the section size"));
-    let FeatureOperation::Sweep(sweep) = stated.operation else {
-        panic!("expected a sweep")
-    };
-    assert!(matches!(
-        &sweep.section,
-        SweepSection::Generated { shape: SectionShape::Native(kind), .. }
-            if kind.as_str() == "f3d:pipe-section"
-    ));
-    assert_eq!(names(&sweep.path), [101]);
-}
-
-/// A Pipe scope holds no sweep orientation, so a Pipe whose records are all
-/// read holds no operand that its sweep does not state.
-#[test]
-fn pipe_whose_records_are_all_read_is_complete() {
-    use crate::test_support::pipe::{Config, Fixture, SectionFrame};
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    for hollow in [false, true] {
-        let native = Fixture::new(Config {
-            hollow,
-            values: [0.25, 0.75, 0.6, 0.15],
-            section: Some(SectionFrame::of(0)),
-            ..Config::default()
-        })
-        .decode(&ctx)
-        .unwrap();
-        let mut document = Document::new([]);
-        document.records = native.into();
-        let stated = document.stated();
-        assert!(stated.complete());
-        let FeatureOperation::Sweep(sweep) = stated.operation else {
-            panic!("expected a sweep")
-        };
-        assert_eq!(names(&sweep.path), [410]);
-        assert_eq!(sweep.controls.orientation, None);
-        let fraction = |value| Some(Dimension::Literal(Fraction::new(value).unwrap()));
-        assert_eq!(
-            sweep.extent,
-            Some(PathExtent {
-                along: fraction(0.25),
-                against: fraction(0.75),
-            })
-        );
-        let length = |value| Some(Dimension::Literal(PositiveLength::new(value).unwrap()));
-        assert_eq!(
-            sweep.section,
-            SweepSection::Generated {
-                shape: SectionShape::Circle {
-                    diameter: length(6.0),
-                    inner_diameter: None,
-                },
-                turn: None,
-            }
-        );
-        let wall = match &sweep.output.body {
-            Some(BodyForm::Thin(wall)) => Some(&wall.thickness),
-            _ => None,
-        };
-        assert_eq!(
-            wall,
-            hollow
-                .then(|| Thickness::OneSide {
-                    value: length(1.5),
-                    side: Some(WallSide::Inside),
-                })
-                .as_ref()
-        );
-    }
-}
-
-#[test]
 fn work_plane_states_its_frame_and_names_its_reference() {
     let plane = |document: &Document| {
         let FeatureOperation::Datum(datum) = document.stated().operation else {
@@ -1854,11 +1797,8 @@ fn a_pick_carries_the_geometry_of_the_edge_that_its_record_resolves_to() {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
             draft.previous_history_state_id = Some(4);
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let interior = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();

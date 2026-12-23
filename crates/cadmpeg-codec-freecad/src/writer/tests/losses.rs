@@ -3,11 +3,12 @@
 //! one report line that names each omission.
 
 use super::patching::{
-    archive_payloads, assert_unheld_entry_reported, export_messages, native_arena, payload_spans,
-    properties_naming, replace_arena, write_and_read_back,
+    assert_unheld_entry_reported, export_messages, payload_spans, properties_naming, replace_arena,
+    write_and_read_back,
 };
 use crate::native::{EntryRecord, PropertyRecord, RetainedXml};
-use crate::test_support::test_archive::{archive_entries, CORE_DESIGN_PRODUCT};
+use crate::test_support::native_arena;
+use crate::test_support::test_archive::{archive_entries, entry_payloads, CORE_DESIGN_PRODUCT};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -65,7 +66,7 @@ fn a_stored_record_empties_the_file_name_of_a_removed_entry() {
     displace_spans(&mut ir, &ids);
 
     let (report, bytes, round_trip) = write_and_read_back(&ir);
-    assert!(!archive_payloads(&bytes).contains_key(&name));
+    assert!(!entry_payloads(&bytes).contains_key(&name));
     assert_unheld_entry_reported(&report, round_trip.ir(), &naming, &name);
     assert_eq!(export_messages(&report, "edit.dropped"), Vec::<&str>::new());
 }
@@ -93,7 +94,7 @@ fn a_property_the_patch_cannot_write_names_no_removed_optional_entry() {
     displace_spans(&mut ir, std::slice::from_ref(&payload.id));
 
     let (report, bytes, round_trip) = write_and_read_back(&ir);
-    assert!(!archive_payloads(&bytes).contains_key("Payload.bin"));
+    assert!(!entry_payloads(&bytes).contains_key("Payload.bin"));
     assert_unheld_entry_reported(&report, round_trip.ir(), &naming, "Payload.bin");
     let written = native_arena::<PropertyRecord>(round_trip.ir(), "properties")
         .into_iter()
@@ -145,7 +146,7 @@ fn write_without_payload(
         panic!("one property names Payload.bin, got {naming:?}");
     };
     let (report, bytes, round_trip) = write_and_read_back(&ir);
-    let payloads = archive_payloads(&bytes);
+    let payloads = entry_payloads(&bytes);
     assert!(!payloads.contains_key("Payload.bin"));
     let document = String::from_utf8(payloads["Document.xml"].clone()).expect("UTF-8 Document.xml");
     (report, document, round_trip.ir().clone(), payload.clone())
@@ -246,7 +247,7 @@ fn a_removed_member_is_named_on_one_line() {
     assert!(properties_naming(&ir, "Extra.bin").is_empty());
 
     let (report, bytes, _) = write_and_read_back(&ir);
-    let payloads = archive_payloads(&bytes);
+    let payloads = entry_payloads(&bytes);
     assert!(!payloads.contains_key("Payload.bin") && !payloads.contains_key("Extra.bin"));
     let omitted = export_messages(&report, "native.records-omitted");
     assert_eq!(omitted.len(), 2, "{omitted:?}");
@@ -334,7 +335,7 @@ fn the_stored_document_names_only_the_dropped_property_edits() {
         .expect("Label");
 
     let (report, bytes, round_trip) = write_and_read_back(&ir);
-    assert!(!archive_payloads(&bytes).contains_key(&name));
+    assert!(!entry_payloads(&bytes).contains_key(&name));
     let written = native_arena::<PropertyRecord>(round_trip.ir(), "properties")
         .into_iter()
         .find(|property| property.id == label.id)
@@ -375,7 +376,7 @@ fn an_unreadable_entry_is_named_once() {
     assert!(!spans.is_empty());
 
     let (report, bytes, _) = write_and_read_back(&ir);
-    assert!(!archive_payloads(&bytes).contains_key(&stale_name));
+    assert!(!entry_payloads(&bytes).contains_key(&stale_name));
     let omitted = export_messages(&report, "native.records-omitted");
     assert_eq!(
         omitted
@@ -410,7 +411,7 @@ fn an_unreadable_ledger_span_is_named() {
     replace_arena(&mut ir, "physical_ledger", &ledger);
 
     let (report, bytes, _) = write_and_read_back(&ir);
-    let payloads = archive_payloads(&bytes);
+    let payloads = entry_payloads(&bytes);
     for entry in native_arena::<EntryRecord>(&ir, "entries")
         .iter()
         .filter(|entry| entry.name() != "Document.xml")
@@ -456,7 +457,7 @@ fn a_schema_two_object_with_an_emptied_file_name_is_reported_stale() {
             .map(String::as_str),
         Some("")
     );
-    let document = String::from_utf8(archive_payloads(&bytes)["Document.xml"].clone())
+    let document = String::from_utf8(entry_payloads(&bytes)["Document.xml"].clone())
         .expect("UTF-8 Document.xml");
     assert!(!document.contains("Touched"), "{document}");
     let holder = crate::native::native_id("object", "Holder");

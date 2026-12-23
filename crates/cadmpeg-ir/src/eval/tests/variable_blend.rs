@@ -6,6 +6,7 @@ use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
 use crate::eval::tests::bilinear_surface;
 use crate::eval::tests::contact_track;
+use crate::eval::tests::overflowing_curve_arms::overflowing_placed_line;
 use crate::eval::variable_blend_is_zero_radius;
 use crate::eval::variable_blend_radius;
 use crate::eval::ConstantRollingBallSection;
@@ -1009,25 +1010,7 @@ fn both_routes_reach_no_coordinate(ir: &CadIr, surface: &SurfaceId, u: f64, v: f
 fn a_constant_rolling_ball_whose_section_center_overflows_reaches_no_coordinate() {
     // The slice line along y through (MAX, 0, 0), placed by a transform that
     // adds MAX to x, reaches x = +inf: the section has no finite center.
-    let slice = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-        crate::geometry::PlacedCurve::try_new(
-            Box::new(SolvedCurveGeometry::Line(
-                crate::geometry::analytic::LineCurve::try_new(
-                    Point3::new(f64::MAX, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                )
-                .unwrap(),
-            )),
-            Transform::affine([
-                [1.0, 0.0, 0.0, f64::MAX],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ])
-            .unwrap(),
-        )
-        .unwrap(),
-    ));
-    let (ir, blend_surface) = constant_rolling_ball_fixture(slice);
+    let (ir, blend_surface) = constant_rolling_ball_fixture(overflowing_placed_line());
     assert!(both_routes_reach_no_coordinate(
         &ir,
         &blend_surface,

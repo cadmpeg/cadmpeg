@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
+use super::assert_no_groups;
+use super::assert_sole_groups;
+use super::by_sequence;
+use super::directory_target_with_form;
+use super::property_table_entries;
 
-use super::super::{
-    analyze_trailing_pointer_groups_for_global_table, entity_primary_end, TokenValue,
-};
+use super::super::{entity_primary_end, TokenValue};
 use super::{integer_parameter_record, token_parameter_record};
 use crate::test_support::directory_target;
 
@@ -29,49 +31,28 @@ fn type406_implementor_defined_forms_use_common_count_boundary() {
             Vec::new(),
         ),
     ] {
-        let mut source = directory_target(1, 406);
-        source.form = form;
-        let directory = BTreeMap::from([(1, &source), (3, &association), (5, &property)]);
+        let source = directory_target_with_form(1, 406, form);
+        let directory = by_sequence([&source, &association, &property]);
         let record = integer_parameter_record(1, &values);
         assert_eq!(
             entity_primary_end(&record, &directory),
             Some(expected_start)
         );
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
+        assert_sole_groups(
             &record,
             &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1,
-            "Form {form}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "Form {form}");
-        let groups = analysis
-            .groups()
-            .expect("implementor-defined property table boundary");
-        assert_eq!(groups.token_start, expected_start, "Form {form}");
-        assert_eq!(
-            groups.associations().copied().collect::<Vec<_>>(),
-            expected_associations,
-            "Form {form}"
-        );
-        assert_eq!(
-            groups.properties().copied().collect::<Vec<_>>(),
-            expected_properties,
-            "Form {form}"
+            expected_start,
+            &expected_associations,
+            &expected_properties,
         );
     }
 }
 
 #[test]
 fn type406_implementor_defined_malformed_count_or_span_suppresses_generic_recovery() {
-    let mut source = directory_target(1, 406);
-    source.form = 6007;
-    let association = directory_target(3, 212);
-    let directory = BTreeMap::from([(1, &source), (3, &association)]);
+    let entries = property_table_entries(6007);
+    let directory = by_sequence(&entries);
     for (values, expected_end) in [
         (
             vec![
@@ -111,16 +92,6 @@ fn type406_implementor_defined_malformed_count_or_span_suppresses_generic_recove
     ] {
         let record = token_parameter_record(1, values);
         assert_eq!(entity_primary_end(&record, &directory), Some(expected_end));
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&record, &directory);
     }
 }

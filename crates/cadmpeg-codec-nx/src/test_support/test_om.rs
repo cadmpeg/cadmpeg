@@ -4,11 +4,8 @@
 //! Helpers hand-build `.prt` byte images and embedded-stream payloads. They
 //! construct raw bytes only; no native record type crosses in here.
 
-use super::test_bytes::shifted_f64_bytes;
-use std::io::Write;
-
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
+use super::test_bytes::{shifted_f64_bytes, transmit_preamble, zlib_compress};
+use cadmpeg_core::bytes::find;
 
 pub(crate) fn segment_index_payload() -> Vec<u8> {
     let mut payload = Vec::new();
@@ -19,24 +16,66 @@ pub(crate) fn segment_index_payload() -> Vec<u8> {
     payload
 }
 
-pub(crate) fn segment_stream_payload() -> Vec<u8> {
-    let mut payload = Vec::new();
+/// Append the zlib stream of a transmit preamble that carries `description`,
+/// and record the stream length in the four bytes at `length_at`.
+fn push_compressed_preamble(payload: &mut Vec<u8>, length_at: usize, description: &str) {
+    let compressed = zlib_compress(&transmit_preamble(description, "SCH_test"));
+    payload[length_at..length_at + 4]
+        .copy_from_slice(&u32::try_from(compressed.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(&compressed);
+}
+
+/// The segment index of one link that addresses the section at offset 32.
+fn single_link_segment_header() -> Vec<u8> {
+    let mut header = Vec::new();
     for word in [32u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
+        header.extend_from_slice(&word.to_le_bytes());
     }
-    payload.resize(32, 0);
+    header.resize(32, 0);
+    header
+}
+
+/// Add `by` to the big-endian payload length of the section at `start`.
+fn grow_section_len(bytes: &mut [u8], start: usize, by: usize) {
+    let field = &mut bytes[start + 8..start + 12];
+    let len = u32::from_be_bytes(field.try_into().expect("section length field"));
+    field.copy_from_slice(&(len + u32::try_from(by).expect("fixture length")).to_be_bytes());
+}
+
+/// Append an offset `store`, rebasing its first `offset_count` offsets from the
+/// store to `payload`.
+fn append_rebased_store(payload: &mut Vec<u8>, mut store: Vec<u8>, offset_count: usize) {
+    let base = u32::try_from(payload.len()).expect("fixture value fits u32");
+    let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
+    for index in 0..offset_count {
+        let at = index_start + index * 4;
+        let value = u32::from_le_bytes(store[at..at + 4].try_into().unwrap());
+        store[at..at + 4].copy_from_slice(&(value + base).to_le_bytes());
+    }
+    payload.extend_from_slice(&store);
+}
+
+/// `header`, then `section`, then an offset store over `store_records`.
+fn composed_payload(header: &[u8], section: &[u8], store_records: &[&[u8]]) -> Vec<u8> {
+    let mut payload = header.to_vec();
+    payload.extend_from_slice(section);
+    append_rebased_store(
+        &mut payload,
+        composed_offset_store(store_records),
+        store_records.len() + 2,
+    );
+    payload
+}
+
+pub(crate) fn segment_stream_payload() -> Vec<u8> {
+    let mut payload = single_link_segment_header();
     payload.extend_from_slice(&0x8000_0000u32.to_le_bytes());
     payload.extend_from_slice(&0u32.to_le_bytes());
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder
-        .write_all(&super::test_bytes::transmit_preamble(
-            ": TRANSMIT FILE (deltas) created by test segment stream payload",
-            "SCH_test",
-        ))
-        .unwrap();
-    let compressed = encoder.finish().unwrap();
-    payload[36..40].copy_from_slice(&u32::try_from(compressed.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&compressed);
+    push_compressed_preamble(
+        &mut payload,
+        36,
+        ": TRANSMIT FILE (deltas) created by test segment stream payload",
+    );
     payload
 }
 
@@ -48,18 +87,11 @@ pub(crate) fn segment_body_binding_payload(stream_kind: &str) -> Vec<u8> {
     payload.resize(64, 0);
     payload.extend_from_slice(&0x8000_0000u32.to_le_bytes());
     payload.extend_from_slice(&0u32.to_le_bytes());
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder
-        .write_all(&super::test_bytes::transmit_preamble(
-            &format!(
-                ": TRANSMIT FILE ({stream_kind}) created by test segment body binding payload"
-            ),
-            "SCH_test",
-        ))
-        .unwrap();
-    let compressed = encoder.finish().unwrap();
-    payload[68..72].copy_from_slice(&u32::try_from(compressed.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&compressed);
+    push_compressed_preamble(
+        &mut payload,
+        68,
+        &format!(": TRANSMIT FILE ({stream_kind}) created by test segment body binding payload"),
+    );
     payload
 }
 
@@ -87,18 +119,11 @@ pub(crate) fn segment_body_binding_repeated_link_payload() -> Vec<u8> {
     payload.resize(usize::try_from(wrapper_offset).unwrap(), 0);
     payload.extend_from_slice(&0x8000_0000u32.to_le_bytes());
     payload.extend_from_slice(&0u32.to_le_bytes());
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder
-        .write_all(&super::test_bytes::transmit_preamble(
-            ": TRANSMIT FILE (partition) created by test repeated stream-link payload",
-            "SCH_test",
-        ))
-        .unwrap();
-    let compressed = encoder.finish().unwrap();
-    let size_offset = usize::try_from(wrapper_offset).unwrap() + 4;
-    payload[size_offset..size_offset + 4]
-        .copy_from_slice(&u32::try_from(compressed.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&compressed);
+    push_compressed_preamble(
+        &mut payload,
+        usize::try_from(wrapper_offset).unwrap() + 4,
+        ": TRANSMIT FILE (partition) created by test repeated stream-link payload",
+    );
     payload
 }
 
@@ -112,25 +137,16 @@ pub(crate) fn segment_extended_wrapper_payload() -> Vec<u8> {
     payload.resize(64 + 38, 0);
     payload[72..76].copy_from_slice(&37_u32.to_le_bytes());
     payload[76..78].copy_from_slice(&4_u16.to_le_bytes());
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder
-        .write_all(&super::test_bytes::transmit_preamble(
-            ": TRANSMIT FILE (partition) created by test extended wrapper payload",
-            "SCH_test",
-        ))
-        .unwrap();
-    let compressed = encoder.finish().unwrap();
-    payload[68..72].copy_from_slice(&u32::try_from(compressed.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&compressed);
+    push_compressed_preamble(
+        &mut payload,
+        68,
+        ": TRANSMIT FILE (partition) created by test extended wrapper payload",
+    );
     payload
 }
 
 pub(crate) fn segment_om_payload(separated: bool) -> Vec<u8> {
-    let mut payload = Vec::new();
-    for word in [32u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.resize(32, 0);
+    let mut payload = single_link_segment_header();
     if separated {
         payload.extend_from_slice(&[0xc0, 0xd1, 0xf1, 0xed]);
     }
@@ -139,11 +155,7 @@ pub(crate) fn segment_om_payload(separated: bool) -> Vec<u8> {
 }
 
 pub(crate) fn segment_om_record_area_payload() -> Vec<u8> {
-    let mut payload = Vec::new();
-    for word in [32u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.resize(32, 0);
+    let mut payload = single_link_segment_header();
     payload.extend_from_slice(&size_framed_om_section_with_record_area());
     payload
 }
@@ -153,14 +165,7 @@ pub(crate) fn segment_om_record_area_with_state_counter_map() -> Vec<u8> {
     payload.extend_from_slice(&[
         0x05, 0x01, 0x83, 0x20, 0x01, 0x02, 0x4e, 0x05, 0x02, 0x90, 0x12, 0x34, 0x03, 0x04, 0x4e,
     ]);
-    let section_start = 32;
-    let section_len = u32::from_be_bytes(
-        payload[section_start + 8..section_start + 12]
-            .try_into()
-            .expect("section length field"),
-    );
-    payload[section_start + 8..section_start + 12]
-        .copy_from_slice(&(section_len + 15).to_be_bytes());
+    grow_section_len(&mut payload, 32, 15);
     payload
 }
 
@@ -169,11 +174,8 @@ pub(crate) fn segment_om_record_area_with_state_groups_and_counter_map() -> Vec<
     let section_start = 32;
     let marker = b"unframed UGS::PayloadText";
     let field = b"\x14m_rollForwardStates\xa0\x12\x8b";
-    let field_at = section_start
-        + payload[section_start..]
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .expect("registry tail marker");
+    let field_at =
+        section_start + find(&payload[section_start..], marker).expect("registry tail marker");
     let pointer_at = field_at + marker.len();
     payload.splice(field_at..field_at, field.iter().copied());
     let pointer_at = pointer_at + field.len();
@@ -196,16 +198,10 @@ pub(crate) fn segment_om_record_area_with_state_groups_and_counter_map() -> Vec<
     ];
     payload.extend(message_bytes);
     payload.extend(state_bytes);
-    let section_len = u32::from_be_bytes(
-        payload[section_start + 8..section_start + 12]
-            .try_into()
-            .expect("section length field"),
-    );
-    payload[section_start + 8..section_start + 12].copy_from_slice(
-        &(section_len
-            + u32::try_from(field.len() + message_bytes.len() + state_bytes.len())
-                .expect("fixture length"))
-        .to_be_bytes(),
+    grow_section_len(
+        &mut payload,
+        section_start,
+        field.len() + message_bytes.len() + state_bytes.len(),
     );
     payload
 }
@@ -220,38 +216,15 @@ pub(crate) fn composed_feature_history_payload_with_operation_state_statuses() -
         0x00, 0x05, 0x01, 0x83, 0x20, 0x01, 0x02, 0x4e, 0x05, 0x02, 0x90, 0x12, 0x34, 0x03, 0x04,
         0x4e,
     ];
-    let section_len = u32::from_be_bytes(section[8..12].try_into().expect("section length field"));
-    section[8..12].copy_from_slice(
-        &(section_len + u32::try_from(state_bytes.len()).expect("state fixture length"))
-            .to_be_bytes(),
-    );
+    grow_section_len(&mut section, 0, state_bytes.len());
     section.extend_from_slice(&state_bytes);
 
-    let mut payload = Vec::new();
-    for word in [32u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.resize(32, 0);
-    payload.extend_from_slice(&section);
-
-    let mut store = composed_offset_store(&[]);
-    let base = u32::try_from(payload.len()).expect("fixture value fits u32");
-    let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-    for index in 0..2 {
-        let at = index_start + index * 4;
-        let value = u32::from_le_bytes(store[at..at + 4].try_into().unwrap());
-        store[at..at + 4].copy_from_slice(&(value + base).to_le_bytes());
-    }
-    payload.extend_from_slice(&store);
-    payload
+    composed_payload(&single_link_segment_header(), &section, &[])
 }
 
 pub(crate) fn multi_section_feature_history_payload() -> Vec<u8> {
     let mut early = size_framed_om_section_with_record_area();
-    let name = early
-        .windows(b"UNITE".len())
-        .position(|window| window == b"UNITE")
-        .expect("operation label");
+    let name = find(&early, b"UNITE").expect("operation label");
     early[name..name + b"BLOCK".len()].copy_from_slice(b"BLOCK");
     let late = size_framed_om_section_with_record_area();
     let index_byte_len = 36_u32;
@@ -278,15 +251,7 @@ pub(crate) fn multi_section_feature_history_payload() -> Vec<u8> {
 
 pub(crate) fn segment_om_record_area_with_input_store_payload() -> Vec<u8> {
     let mut payload = segment_om_record_area_payload();
-    let mut store = offset_only_indexed_om_section();
-    let base = u32::try_from(payload.len()).expect("fixture value fits u32");
-    let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-    for index in 0..4 {
-        let at = index_start + index * 4;
-        let value = u32::from_le_bytes(store[at..at + 4].try_into().unwrap());
-        store[at..at + 4].copy_from_slice(&(value + base).to_le_bytes());
-    }
-    payload.extend_from_slice(&store);
+    append_rebased_store(&mut payload, offset_only_indexed_om_section(), 4);
     payload
 }
 
@@ -324,11 +289,7 @@ pub(crate) fn composed_feature_history_section_with_classes(
     }) {
         // Synthetic body writes use one-based class index 16.
         // Keep the two existing declarations first, then complete their owner registry.
-        let member = bytes
-            .windows(b"m_target".len())
-            .position(|w| w == b"m_target")
-            .unwrap()
-            - 1;
+        let member = find(&bytes, b"m_target").unwrap() - 1;
         let mut classes = Vec::new();
         for ordinal in 3..=16 {
             let name = if ordinal == 16 {
@@ -343,11 +304,7 @@ pub(crate) fn composed_feature_history_section_with_classes(
         bytes.splice(member..member, classes);
     }
     if operations.iter().any(|(_, label, _)| *label == "ENLARGE") {
-        let member = bytes
-            .windows(b"m_target".len())
-            .position(|w| w == b"m_target")
-            .unwrap()
-            - 1;
+        let member = find(&bytes, b"m_target").unwrap() - 1;
         let name = b"UGS::MODIFYSRF_isotrim_parms";
         let mut class = vec![u8::try_from(name.len() + 1).unwrap()];
         class.extend_from_slice(name);
@@ -358,11 +315,7 @@ pub(crate) fn composed_feature_history_section_with_classes(
         .iter()
         .any(|(_, label, _)| *label == "EXTRACT_FACE")
     {
-        let member = bytes
-            .windows(b"m_target".len())
-            .position(|w| w == b"m_target")
-            .unwrap()
-            - 1;
+        let member = find(&bytes, b"m_target").unwrap() - 1;
         let name = b"UGS::ModlFeature::ExtractFaceParms";
         let mut class = vec![u8::try_from(name.len() + 1).unwrap()];
         class.extend_from_slice(name);
@@ -373,11 +326,7 @@ pub(crate) fn composed_feature_history_section_with_classes(
         .iter()
         .any(|(_, label, _)| *label == "SYMBOLIC_THREAD")
     {
-        let member = bytes
-            .windows(b"m_target".len())
-            .position(|w| w == b"m_target")
-            .unwrap()
-            - 1;
+        let member = find(&bytes, b"m_target").unwrap() - 1;
         let name = b"UGS::SYMB_THD_PARMS";
         let mut class = vec![u8::try_from(name.len() + 1).unwrap()];
         class.extend_from_slice(name);
@@ -385,11 +334,7 @@ pub(crate) fn composed_feature_history_section_with_classes(
         bytes.splice(member..member, class);
     }
     if operations.iter().any(|(_, label, _)| *label == "SWP104") {
-        let member = bytes
-            .windows(b"m_target".len())
-            .position(|w| w == b"m_target")
-            .unwrap()
-            - 1;
+        let member = find(&bytes, b"m_target").unwrap() - 1;
         let mut declarations = Vec::new();
         for name in ["UGS::SWEEP_revolved_parms_mbf", "UGS::CM_profile"] {
             declarations.push(u8::try_from(name.len() + 1).unwrap());
@@ -399,11 +344,7 @@ pub(crate) fn composed_feature_history_section_with_classes(
         bytes.splice(member..member, declarations);
     }
     if !extra_classes.is_empty() {
-        let member = bytes
-            .windows(b"m_target".len())
-            .position(|w| w == b"m_target")
-            .unwrap()
-            - 1;
+        let member = find(&bytes, b"m_target").unwrap() - 1;
         let mut declarations = Vec::new();
         for name in extra_classes {
             declarations.push(u8::try_from(name.len() + 1).unwrap());
@@ -476,12 +417,11 @@ pub(crate) fn composed_feature_history_payload_with_classes(
     extra_classes: &[&str],
     store_records: &[&[u8]],
 ) -> Vec<u8> {
-    let mut header = Vec::new();
-    for word in [32u32, 9, 11, 1, 1, 24] {
-        header.extend_from_slice(&word.to_le_bytes());
-    }
-    header.resize(32, 0);
-    composed_feature_history_payload_with_header(&header, operations, extra_classes, store_records)
+    composed_payload(
+        &single_link_segment_header(),
+        &composed_feature_history_section_with_classes(operations, extra_classes),
+        store_records,
+    )
 }
 
 /// Compose the same payload under a segment index with twenty-one
@@ -497,8 +437,8 @@ pub(crate) fn composed_feature_history_payload_over_sort_scratch(
     let section_len = composed_feature_history_section(operations).len();
     let store_len = composed_offset_store(store_records).len();
     let header = over_sort_scratch_header(section_len + store_len);
-    let mut payload =
-        composed_feature_history_payload_with_header(&header, operations, &[], store_records);
+    let section = composed_feature_history_section(operations);
+    let mut payload = composed_payload(&header, &section, store_records);
     payload.extend_from_slice(&composed_feature_history_section(&[]));
     payload
 }
@@ -534,31 +474,6 @@ fn over_sort_scratch_header(body_len: usize) -> Vec<u8> {
     header
 }
 
-fn composed_feature_history_payload_with_header(
-    header: &[u8],
-    operations: &[(&[u8], &str, Vec<u8>)],
-    extra_classes: &[&str],
-    store_records: &[&[u8]],
-) -> Vec<u8> {
-    let mut payload = header.to_vec();
-    payload.extend_from_slice(&composed_feature_history_section_with_classes(
-        operations,
-        extra_classes,
-    ));
-
-    let mut store = composed_offset_store(store_records);
-    let base = u32::try_from(payload.len()).expect("fixture value fits u32");
-    let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-    let offset_count = store_records.len() + 2;
-    for index in 0..offset_count {
-        let at = index_start + index * 4;
-        let value = u32::from_le_bytes(store[at..at + 4].try_into().unwrap());
-        store[at..at + 4].copy_from_slice(&(value + base).to_le_bytes());
-    }
-    payload.extend_from_slice(&store);
-    payload
-}
-
 /// Compose a feature-history payload with two anchored state-journal groups.
 pub(crate) fn composed_feature_history_payload_with_state_journal() -> Vec<u8> {
     let input_slots: &'static [u8] = &[1, 0xff, 0xff, 0xff];
@@ -576,29 +491,9 @@ pub(crate) fn composed_feature_history_payload_with_state_journal() -> Vec<u8> {
         0x05, 0x06, 0x00, 0xe0, 0x65, 0x53, 0x4d, 0x21, 0xa0, 0x01, 0x02, 0x83, 0x11, 0x03, 0x13,
     ];
     section.splice(operation_marker..operation_marker, journal.iter().copied());
-    let section_len = u32::from_be_bytes(section[8..12].try_into().expect("section length field"));
-    section[8..12].copy_from_slice(
-        &(section_len + u32::try_from(journal.len()).expect("journal fixture length"))
-            .to_be_bytes(),
-    );
+    grow_section_len(&mut section, 0, journal.len());
 
-    let mut payload = Vec::new();
-    for word in [32u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.resize(32, 0);
-    payload.extend_from_slice(&section);
-
-    let mut store = composed_offset_store(&[]);
-    let base = u32::try_from(payload.len()).expect("fixture value fits u32");
-    let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-    for index in 0..2 {
-        let at = index_start + index * 4;
-        let value = u32::from_le_bytes(store[at..at + 4].try_into().unwrap());
-        store[at..at + 4].copy_from_slice(&(value + base).to_le_bytes());
-    }
-    payload.extend_from_slice(&store);
-    payload
+    composed_payload(&single_link_segment_header(), &section, &[])
 }
 
 type ComposedInputs = (
@@ -882,7 +777,9 @@ pub(crate) fn indexed_om_section_with_expression_tail(tail: &[u8]) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn offset_only_indexed_om_section() -> Vec<u8> {
+/// An offset-store indexed OM section that declares `UGS::ModlFeature`: the
+/// index of the control block, two records and the end, then those bytes.
+fn offset_store_section(control: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0xaa; 8];
     let class_name = b"UGS::ModlFeature";
     bytes.push(u8::try_from(class_name.len() + 1).expect("fixture value fits u8"));
@@ -892,26 +789,39 @@ pub(crate) fn offset_only_indexed_om_section() -> Vec<u8> {
     bytes.extend_from_slice(&[0; 16]);
     bytes.extend_from_slice(&2u32.to_le_bytes());
     let metadata = bytes.len();
-    bytes.extend_from_slice(&[0, 0, 0, 0, 0, 1, 0, 0]);
-    let first = bytes.len();
-    bytes.extend_from_slice(b"\x04\x01\x0eNX 2027.3102\0hostglobalvariables");
-    let second = bytes.len();
-    let text = b"(Number [mm]) length: 25; ";
-    bytes.extend_from_slice(&[0x04, 0x00, 0x2a, 0x02, 0x0b]);
-    bytes.extend_from_slice(&[
-        0x99,
-        0x04,
-        u8::try_from(text.len() + 2).expect("fixture value fits u8"),
-    ]);
-    bytes.extend_from_slice(text);
-    bytes.push(0);
+    bytes.extend_from_slice(control);
+    let first_start = bytes.len();
+    bytes.extend_from_slice(first);
+    let second_start = bytes.len();
+    bytes.extend_from_slice(second);
     let end = bytes.len();
-    for (index, offset) in [metadata, first, second, end].into_iter().enumerate() {
+    for (index, offset) in [metadata, first_start, second_start, end]
+        .into_iter()
+        .enumerate()
+    {
         bytes[index_start + index * 4..index_start + index * 4 + 4].copy_from_slice(
             &(u32::try_from(offset).expect("fixture value fits u32")).to_le_bytes(),
         );
     }
     bytes
+}
+
+/// A record that states the expression `length: 25` in millimeters.
+fn length_expression_record() -> Vec<u8> {
+    let text = b"(Number [mm]) length: 25; ";
+    let mut record = vec![0x04, 0x00, 0x2a, 0x02, 0x0b];
+    record.extend_from_slice(&[
+        0x99,
+        0x04,
+        u8::try_from(text.len() + 2).expect("fixture value fits u8"),
+    ]);
+    record.extend_from_slice(text);
+    record.push(0);
+    record
+}
+
+pub(crate) fn offset_only_indexed_om_section() -> Vec<u8> {
+    offset_only_indexed_om_section_with_control(&[0, 0, 0, 0, 0, 1, 0, 0])
 }
 
 /// An offset-store indexed OM section whose control block is replaced by
@@ -920,35 +830,11 @@ pub(crate) fn offset_only_indexed_om_section() -> Vec<u8> {
 /// persistent-handle references or an index-value array for the
 /// `data_block_control_*` extractors.
 pub(crate) fn offset_only_indexed_om_section_with_control(control_block: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0xaa; 8];
-    let class_name = b"UGS::ModlFeature";
-    bytes.push(u8::try_from(class_name.len() + 1).expect("fixture value fits u8"));
-    bytes.extend_from_slice(class_name);
-    bytes.push(0x81);
-    let index_start = bytes.len();
-    bytes.extend_from_slice(&[0; 16]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    let metadata = bytes.len();
-    bytes.extend_from_slice(control_block);
-    let first = bytes.len();
-    bytes.extend_from_slice(b"\x04\x01\x0eNX 2027.3102\0hostglobalvariables");
-    let second = bytes.len();
-    let text = b"(Number [mm]) length: 25; ";
-    bytes.extend_from_slice(&[0x04, 0x00, 0x2a, 0x02, 0x0b]);
-    bytes.extend_from_slice(&[
-        0x99,
-        0x04,
-        u8::try_from(text.len() + 2).expect("fixture value fits u8"),
-    ]);
-    bytes.extend_from_slice(text);
-    bytes.push(0);
-    let end = bytes.len();
-    for (index, offset) in [metadata, first, second, end].into_iter().enumerate() {
-        bytes[index_start + index * 4..index_start + index * 4 + 4].copy_from_slice(
-            &(u32::try_from(offset).expect("fixture value fits u32")).to_le_bytes(),
-        );
-    }
-    bytes
+    offset_store_section(
+        control_block,
+        b"\x04\x01\x0eNX 2027.3102\0hostglobalvariables",
+        &length_expression_record(),
+    )
 }
 
 /// An offset-store indexed OM section whose single product record lives inside
@@ -963,27 +849,8 @@ pub(crate) fn offset_only_indexed_om_section_with_index_values() -> Vec<u8> {
     control.extend_from_slice(&0x1020u32.to_le_bytes());
     control.extend_from_slice(b"\x04\x01\x0eNX 2027.3102\0"); // the one product record
 
-    let mut bytes = vec![0xaa; 8];
-    let class_name = b"UGS::ModlFeature";
-    bytes.push(u8::try_from(class_name.len() + 1).expect("fixture value fits u8"));
-    bytes.extend_from_slice(class_name);
-    bytes.push(0x81);
-    let index_start = bytes.len();
-    bytes.extend_from_slice(&[0; 16]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    let metadata = bytes.len();
-    bytes.extend_from_slice(&control);
-    let first = bytes.len();
-    bytes.extend_from_slice(&[0xbb; 12]); // column record, no product marker
-    let second = bytes.len();
-    bytes.extend_from_slice(&[0xcc; 12]); // column record, no product marker
-    let end = bytes.len();
-    for (index, offset) in [metadata, first, second, end].into_iter().enumerate() {
-        bytes[index_start + index * 4..index_start + index * 4 + 4].copy_from_slice(
-            &(u32::try_from(offset).expect("fixture value fits u32")).to_le_bytes(),
-        );
-    }
-    bytes
+    // Two column records, neither with a product marker.
+    offset_store_section(&control, &[0xbb; 12], &[0xcc; 12])
 }
 
 /// An offset-store indexed OM section whose first (object-id-less) record is an
@@ -1000,61 +867,35 @@ pub(crate) fn offset_only_indexed_om_section_with_named_point() -> Vec<u8> {
         0x07,
     ]);
 
-    let mut bytes = vec![0xaa; 8];
-    let class_name = b"UGS::ModlFeature";
-    bytes.push(u8::try_from(class_name.len() + 1).expect("fixture value fits u8"));
-    bytes.extend_from_slice(class_name);
-    bytes.push(0x81);
-    let index_start = bytes.len();
-    bytes.extend_from_slice(&[0; 16]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    let metadata = bytes.len();
-    bytes.extend_from_slice(b"\x04\x01\x0eNX 2027.3102\0"); // product record in control block
-    let first = bytes.len();
-    bytes.extend_from_slice(&named_point); // first record: the named point
-    let second = bytes.len();
-    bytes.extend_from_slice(&[0xbb; 8]); // trailing column record, no point payload
-    let end = bytes.len();
-    for (index, offset) in [metadata, first, second, end].into_iter().enumerate() {
-        bytes[index_start + index * 4..index_start + index * 4 + 4].copy_from_slice(
-            &(u32::try_from(offset).expect("fixture value fits u32")).to_le_bytes(),
-        );
+    offset_store_section(
+        b"\x04\x01\x0eNX 2027.3102\0", // product record in control block
+        &named_point,
+        &[0xbb; 8], // trailing column record, no point payload
+    )
+}
+
+/// The global-variable table marker, then one counted expression string for
+/// each of `texts`.
+pub(crate) fn global_variable_expressions(texts: &[&[u8]]) -> Vec<u8> {
+    let mut bytes = b"hostglobalvariables".to_vec();
+    for text in texts {
+        bytes.extend_from_slice(&[
+            0x99,
+            0x04,
+            u8::try_from(text.len() + 2).expect("fixture value fits u8"),
+        ]);
+        bytes.extend_from_slice(text);
+        bytes.push(0);
     }
     bytes
 }
 
 pub(crate) fn control_root_offset_only_indexed_om_section() -> Vec<u8> {
-    let mut bytes = vec![0xaa; 8];
-    let class_name = b"UGS::ModlFeature";
-    bytes.push(u8::try_from(class_name.len() + 1).expect("fixture value fits u8"));
-    bytes.extend_from_slice(class_name);
-    bytes.push(0x81);
-    let index_start = bytes.len();
-    bytes.extend_from_slice(&[0; 16]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    let control = bytes.len();
-    bytes.extend_from_slice(&[0xf0, 1, 0, 0]);
-    bytes.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0control-tail");
-    let first = bytes.len();
-    bytes.extend_from_slice(&[0; 32]);
-    let second = bytes.len();
-    let text = b"(Number [mm]) length: 25; ";
-    bytes.extend_from_slice(b"hostglobalvariables");
-    bytes.extend_from_slice(&[0x04, 0x00, 0x2a, 0x02, 0x0b]);
-    bytes.extend_from_slice(&[
-        0x99,
-        0x04,
-        u8::try_from(text.len() + 2).expect("fixture value fits u8"),
-    ]);
-    bytes.extend_from_slice(text);
-    bytes.push(0);
-    let end = bytes.len();
-    for (index, offset) in [control, first, second, end].into_iter().enumerate() {
-        bytes[index_start + index * 4..index_start + index * 4 + 4].copy_from_slice(
-            &(u32::try_from(offset).expect("fixture value fits u32")).to_le_bytes(),
-        );
-    }
-    bytes
+    let mut control = vec![0xf0, 1, 0, 0];
+    control.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0control-tail");
+    let mut second = b"hostglobalvariables".to_vec();
+    second.extend(length_expression_record());
+    offset_store_section(&control, &[0; 32], &second)
 }
 
 pub(crate) fn size_framed_om_section() -> Vec<u8> {

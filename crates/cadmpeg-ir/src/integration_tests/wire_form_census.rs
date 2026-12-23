@@ -9,8 +9,9 @@
 //! that each other field is written.
 //! Test files and `#[cfg(test)]` items are not wire types.
 
+use crate::test_support::sweep::rust_files;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::str::FromStr;
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
@@ -97,17 +98,6 @@ fn is_test_path(relative: &str) -> bool {
         || relative.contains("/tests/")
         || relative.contains("/test_support")
         || relative.contains("/integration_tests")
-}
-
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            out.push(path);
-        }
-    }
 }
 
 fn flatten(tokens: &TokenStream, out: &mut Vec<String>) {
@@ -1187,7 +1177,7 @@ fn index(root: &Path) -> Index {
     let mut index = Index::default();
     for crate_dir in WIRE_CRATES {
         let mut files = Vec::new();
-        rust_files(&root.join(crate_dir), &mut files);
+        rust_files(&root.join(crate_dir), &[], &mut files);
         files.sort();
         let mut sources = Vec::new();
         for path in &files {
@@ -1516,28 +1506,45 @@ fn a_field_is_read_through_a_nongeneric_alias_of_its_type() {
     );
 }
 
+/// Runs the census over `sources`, written to a temporary directory named by
+/// `label`, and removes the directory.
+fn census_of(label: &str, sources: &[(&str, &str)]) -> Vec<String> {
+    let root = std::env::temp_dir().join(format!(
+        "cadmpeg-wire-form-census{label}-{}",
+        std::process::id()
+    ));
+    for &(path, text) in sources {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let problems = census(&root);
+    std::fs::remove_dir_all(&root).unwrap();
+    problems
+}
+
 #[test]
 fn a_payload_resolves_through_imports_aliases_and_generic_parameters() {
-    let root =
-        std::env::temp_dir().join(format!("cadmpeg-wire-form-census-{}", std::process::id()));
-    let sources = [
-        ("crates/cadmpeg-core/src/lib.rs", ""),
-        (
-            "crates/cadmpeg-ir/src/one.rs",
-            "#[derive(Serialize)] pub struct Payload { pub a: u32 }\n\
+    let problems = census_of(
+        "",
+        &[
+            ("crates/cadmpeg-core/src/lib.rs", ""),
+            (
+                "crates/cadmpeg-ir/src/one.rs",
+                "#[derive(Serialize)] pub struct Payload { pub a: u32 }\n\
              pub type Alias = Payload;\n\
              pub type Shadowed = Payload;\n",
-        ),
-        (
-            "crates/cadmpeg-ir/src/two.rs",
-            "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
+            ),
+            (
+                "crates/cadmpeg-ir/src/two.rs",
+                "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
              pub enum Payload { A(u32) }\n\
              #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
              pub enum Shadowed { A(u32) }\n",
-        ),
-        (
-            "crates/cadmpeg-ir/src/user.rs",
-            "use crate::one::{Alias, Payload, Shadowed};\n\
+            ),
+            (
+                "crates/cadmpeg-ir/src/user.rs",
+                "use crate::one::{Alias, Payload, Shadowed};\n\
              #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
              pub enum Imported { Item(Payload) }\n\
              #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
@@ -1546,15 +1553,9 @@ fn a_payload_resolves_through_imports_aliases_and_generic_parameters() {
              pub enum ImportedAlias { Item(Shadowed) }\n\
              #[derive(Serialize)] #[serde(tag = \"kind\")]\n\
              pub enum Generic<T> { Item(T) }\n",
-        ),
-    ];
-    for (path, text) in sources {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-    let problems = census(&root);
-    std::fs::remove_dir_all(&root).unwrap();
+            ),
+        ],
+    );
     for (name, form) in [
         ("Imported", "Internal"),
         ("Aliased", "Internal"),
@@ -1618,36 +1619,28 @@ fn a_hand_serialize_that_writes_a_sequence_is_a_value_payload() {
 
 #[test]
 fn a_module_qualified_payload_resolves_in_the_module_it_names() {
-    let root = std::env::temp_dir().join(format!(
-        "cadmpeg-wire-form-census-qualified-{}",
-        std::process::id()
-    ));
-    let sources = [
-        ("crates/cadmpeg-core/src/lib.rs", ""),
-        (
-            "crates/cadmpeg-ir/src/user/inner.rs",
-            "#[derive(Serialize)] pub struct Payload { pub a: u32 }\n",
-        ),
-        (
-            "crates/cadmpeg-ir/src/other.rs",
-            "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
+    let problems = census_of(
+        "-qualified",
+        &[
+            ("crates/cadmpeg-core/src/lib.rs", ""),
+            (
+                "crates/cadmpeg-ir/src/user/inner.rs",
+                "#[derive(Serialize)] pub struct Payload { pub a: u32 }\n",
+            ),
+            (
+                "crates/cadmpeg-ir/src/other.rs",
+                "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
              pub enum Payload { A(u32) }\n",
-        ),
-        (
-            "crates/cadmpeg-ir/src/user.rs",
-            "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
+            ),
+            (
+                "crates/cadmpeg-ir/src/user.rs",
+                "#[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
              pub enum Qualified { Item(inner::Payload) }\n\
              #[derive(Serialize)] #[serde(tag = \"kind\", content = \"value\")]\n\
              pub enum Bare { Item(Payload) }\n",
-        ),
-    ];
-    for (path, text) in sources {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-    let problems = census(&root);
-    std::fs::remove_dir_all(&root).unwrap();
+            ),
+        ],
+    );
     assert!(
         problems
             .iter()

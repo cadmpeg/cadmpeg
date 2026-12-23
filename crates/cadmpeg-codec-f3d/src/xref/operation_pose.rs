@@ -11,6 +11,7 @@ use super::{
     decode_rigid_matrix, lp_ascii_strict, take_owned_reference, XrefReference, IDENTITY_ROWS,
 };
 use crate::layout::operation_table_header as header;
+use crate::pose_agreement::transforms_agree;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 
 const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -442,19 +443,7 @@ fn matches_pose(pose: &crate::records::xref::XrefOperationPose, target: u64) -> 
 }
 
 pub(crate) fn agree(a: Transform, b: Transform) -> bool {
-    a.rows()
-        .iter()
-        .flatten()
-        .zip(b.rows().iter().flatten())
-        .enumerate()
-        .all(|(i, (a, b))| {
-            (a - b).abs()
-                <= if i % 4 == 3 {
-                    POSE_TRANSLATION_MM
-                } else {
-                    POSE_ROTATION
-                }
-        })
+    transforms_agree(a, b, POSE_TRANSLATION_MM, POSE_ROTATION)
 }
 
 #[cfg(test)]

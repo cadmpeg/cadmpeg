@@ -8,7 +8,8 @@ use crate::writer::Held;
 
 const MEMBER: &str = "docProps/ISolidWorksInformation.xml";
 const XML:&[u8]=br#"<p:Properties xmlns:p="http://schemas.openxmlformats.org/officeDocument/2006/SolidworksInformation-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes" SW_UnitsLinear="0"><propertySection fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"><property pid="2" name="bounding_envelope"><v:lpstr/></property><property pid="3" name="SavedName"><v:r8>-0.0</v:r8></property></propertySection></p:Properties>"#;
-fn fixture() -> EditableDecodeResult {
+/// The envelope fixture with the carrier `member` of block type `type_id`.
+fn carrier_fixture(type_id: u32, member: &str, xml: &[u8]) -> EditableDecodeResult {
     let original = sldprt_with_body_and_envelope(&triangle_body());
     let scan = crate::test_support::container::scan(&original);
     let mut bytes = crate::test_support::container::outer_header();
@@ -19,10 +20,13 @@ fn fixture() -> EditableDecodeResult {
             &block.payload,
         ));
     }
-    bytes.extend(make_block(0x43, MEMBER, XML));
+    bytes.extend(make_block(type_id, member, xml));
     decode(crate::test_support::container::native_envelope_fixture(
         &bytes,
     ))
+}
+fn fixture() -> EditableDecodeResult {
+    carrier_fixture(0x43, MEMBER, XML)
 }
 
 #[test]
@@ -240,7 +244,7 @@ fn inherited_writer_keeps_the_saved_carrier_and_names_a_changed_unit_mirror() {
 /// part is written without them, and the loss names each.
 #[test]
 fn source_less_writer_writes_the_part_and_names_its_saved_properties() {
-    let mut ir = crate::test_support::ir::source_less_cube();
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
     let id = "sldprt:metadata:default_property#8:2:Saved";
     ir.model.attributes.push(SourceAttribute {
         id: AttributeId::mint(id).unwrap(),
@@ -306,18 +310,6 @@ fn a_carrier_without_retained_bytes_writes_the_part_and_names_every_property() {
     losses.assert_charged(Held::Nothing, "saved properties", &saved);
 }
 
-/// The ids of the saved properties `decoded` states.
-fn property_ids(decoded: &EditableDecodeResult) -> Vec<String> {
-    decoded
-        .ir()
-        .model
-        .attributes
-        .iter()
-        .filter(|row| crate::metadata::default_properties::is_attribute(row))
-        .map(|row| row.id.as_str().to_owned())
-        .collect()
-}
-
 /// With a digest-only source image, the carrier's block record still holds
 /// its bytes: the write emits the carrier as stored, and an unedited
 /// property is written.
@@ -325,7 +317,10 @@ fn property_ids(decoded: &EditableDecodeResult) -> Vec<String> {
 fn imageless_write_emits_the_carrier_and_charges_no_unedited_property() {
     let mut decoded = fixture();
     crate::test_support::make_source_image_unavailable(decoded.source_fidelity_mut());
-    let ids = property_ids(&decoded);
+    let ids = attribute_ids(
+        &decoded,
+        crate::metadata::default_properties::ATTRIBUTE_PREFIX,
+    );
     assert_eq!(ids.len(), 2);
     let (bytes, losses) = crate::test_support::write_with_unwritten_attributes(
         decoded.ir(),
@@ -344,7 +339,10 @@ fn imageless_write_emits_the_carrier_and_charges_no_unedited_property() {
 fn imageless_write_charges_a_removed_property_the_carrier_keeps() {
     let mut decoded = fixture();
     crate::test_support::make_source_image_unavailable(decoded.source_fidelity_mut());
-    let ids = property_ids(&decoded);
+    let ids = attribute_ids(
+        &decoded,
+        crate::metadata::default_properties::ATTRIBUTE_PREFIX,
+    );
     decoded
         .ir_mut()
         .model
@@ -367,20 +365,7 @@ const UNIT_MIRROR: &str = "sldprt:metadata:source_linear_unit_code#";
 
 /// The envelope fixture with a configuration carrier that holds a unit code.
 fn configuration_carrier_fixture() -> EditableDecodeResult {
-    let original = sldprt_with_body_and_envelope(&triangle_body());
-    let scan = crate::test_support::container::scan(&original);
-    let mut bytes = crate::test_support::container::outer_header();
-    for block in &scan.blocks {
-        bytes.extend(make_block(
-            block.type_id,
-            block.section.name().unwrap(),
-            &block.payload,
-        ));
-    }
-    bytes.extend(make_block(0x44, CONFIG_MEMBER, CONFIG_XML));
-    decode(crate::test_support::container::native_envelope_fixture(
-        &bytes,
-    ))
+    carrier_fixture(0x44, CONFIG_MEMBER, CONFIG_XML)
 }
 
 fn attribute_ids(decoded: &EditableDecodeResult, prefix: &str) -> Vec<String> {

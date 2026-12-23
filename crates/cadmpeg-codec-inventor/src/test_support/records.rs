@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History nodes and edge samples of synthetic features.
 
+use cadmpeg_asm::sab::Token;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -62,4 +63,15 @@ pub(crate) fn read(nodes: Vec<(Node, Option<Operation>)>) -> Nodes<'static> {
         ),
         operations: Box::leak(Box::new(operations)),
     }
+}
+
+/// The tokens that open an ASM entity record owned by the record `owner`.
+pub(crate) fn entity_head(owner: i64) -> Vec<Token> {
+    vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::Ref(-1),
+        Token::Ref(owner),
+    ]
 }

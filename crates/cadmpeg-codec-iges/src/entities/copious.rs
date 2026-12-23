@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Copious point, linear-path, and presentation tuple projection.
 
-use super::geometry::{resolve_transform, source_object};
+use super::geometry::{entry_transform, source_object};
 use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -328,13 +328,12 @@ pub(super) fn project(
             || (matches!(entry.form, 11..=13)
                 && tuple_count == 1
                 && matches!(global.global_table(), GlobalTable::V4_0));
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,

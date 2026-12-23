@@ -251,63 +251,65 @@ mod tests {
         r#"layers":[]},"native":{}}"#,
     );
 
-    #[test]
-    fn wire_10_refusal_names_the_wire_11_changes() {
-        let error = CadIr::from_json(WIRE_10_UNIT_CUBE).unwrap_err().to_string();
-        assert!(
-            error.contains("unsupported ir_version \"10\"; expected 11"),
-            "{error}"
-        );
-        for change in [
-            "`kind`",
-            "`value`",
-            "`null`",
-            "list, map, and set",
-            "default value",
-            "`units`",
-            "`fragment`",
-            "`geometry`",
-            "`scope`",
-            "`design`",
-        ] {
+    /// The refusal of `document` contains `refusal` and names each of `changes`.
+    #[track_caller]
+    fn assert_refusal_names(document: &str, refusal: &str, changes: &[&str]) -> String {
+        let error = CadIr::from_json(document).unwrap_err().to_string();
+        assert!(error.contains(refusal), "{error}");
+        for change in changes {
             assert!(error.contains(change), "{error}");
         }
+        error
+    }
+
+    #[test]
+    fn wire_10_refusal_names_the_wire_11_changes() {
+        assert_refusal_names(
+            WIRE_10_UNIT_CUBE,
+            "unsupported ir_version \"10\"; expected 11",
+            &[
+                "`kind`",
+                "`value`",
+                "`null`",
+                "list, map, and set",
+                "default value",
+                "`units`",
+                "`fragment`",
+                "`geometry`",
+                "`scope`",
+                "`design`",
+            ],
+        );
     }
 
     #[test]
     fn wire_9_refusal_names_the_wire_10_and_wire_11_changes() {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"9""#, 1);
-        let error = CadIr::from_json(&document).unwrap_err().to_string();
-        assert!(
-            error.contains("unsupported ir_version \"9\"; expected 11; wire 10 names"),
-            "{error}"
+        let error = assert_refusal_names(
+            &document,
+            "unsupported ir_version \"9\"; expected 11; wire 10 names",
+            &[
+                "`uv_offset`",
+                "`fragment` and `repro`",
+                "`point_clouds`",
+                "wire 11 writes",
+            ],
         );
-        for change in [
-            "`uv_offset`",
-            "`fragment` and `repro`",
-            "`point_clouds`",
-            "wire 11 writes",
-        ] {
-            assert!(error.contains(change), "{error}");
-        }
         assert!(!error.contains("wire 9 lists"), "{error}");
     }
 
     #[test]
     fn wire_8_refusal_names_each_later_wire_change() {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"8""#, 1);
-        let error = CadIr::from_json(&document).unwrap_err().to_string();
-        assert!(
-            error.contains("unsupported ir_version \"8\"; expected 11; wire 9 lists"),
-            "{error}"
+        assert_refusal_names(
+            &document,
+            "unsupported ir_version \"8\"; expected 11; wire 9 lists",
+            &[
+                "`ProductDefinition.sketches`",
+                "wire 10 names",
+                "wire 11 writes",
+            ],
         );
-        for change in [
-            "`ProductDefinition.sketches`",
-            "wire 10 names",
-            "wire 11 writes",
-        ] {
-            assert!(error.contains(change), "{error}");
-        }
     }
 
     #[test]

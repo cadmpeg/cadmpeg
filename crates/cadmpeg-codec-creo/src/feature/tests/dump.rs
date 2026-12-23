@@ -55,9 +55,7 @@ fn decode_keeps_differing_complete_round_carriers_unresolved() {
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
     design::assert_unread_round(feature);
 
@@ -69,14 +67,12 @@ fn decode_keeps_differing_complete_round_carriers_unresolved() {
             ("MdlStatus", b"Round id 4\0".to_vec()),
         ],
     );
-    let mixed = CreoCodec
-        .decode(&mut Cursor::new(mixed), &DecodeOptions::default())
-        .expect("decode");
+    let mixed = crate::test_support::decode_prt(&mixed);
     design::assert_unread_round(&mixed.ir().design.features[0]);
 }
 
-#[test]
-fn decode_transfers_strong_parents_as_ordered_dependencies() {
+/// A part whose protrusion 4 names datum plane 2 and feature 1 as strong parents.
+fn strong_parent_part(mdl_status: &[u8]) -> Vec<u8> {
     let mut datum = b"srf_array\0\xf8\x01".to_vec();
     datum.extend([4, 0x22, 1, 1, 1, 0]);
     datum.extend([0x0f; 4]);
@@ -95,18 +91,21 @@ fn decode_transfers_strong_parents_as_ordered_dependencies() {
         b"\xe0\x01parent_table\0\xf8\x01\x01\
         \xe0\x21strong_parents\0\xf8\x02\x02\x01",
     );
-    let data = build_prt(
+    build_prt(
         "c",
         &[
             ("ActDatums", datum),
             ("VisibGeom", geometry),
             ("AllFeatur", allfeatur),
-            ("MdlStatus", b"Datum Plane id 2\0Protrusion id 4\0".to_vec()),
+            ("MdlStatus", mdl_status.to_vec()),
         ],
-    );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    )
+}
+
+#[test]
+fn decode_transfers_strong_parents_as_ordered_dependencies() {
+    let data = strong_parent_part(b"Datum Plane id 2\0Protrusion id 4\0");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
 
     assert_eq!(
@@ -119,36 +118,8 @@ fn decode_transfers_strong_parents_as_ordered_dependencies() {
 
 #[test]
 fn decode_resolves_feature_dependencies_independently_of_storage_order() {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, 1, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    datum.extend([0x46, 0, 0, 0, 0, 0, 0, 0]);
-    datum.push(0x0f);
-    datum.extend([0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    datum.extend([0x2d, 0, 0, 0, 0, 0, 0, 0]);
-    datum.push(0x0f);
-    datum.extend([0x2d, 0x08, 0, 0, 0, 0, 0, 0]);
-    let mut geometry = visibgeom_payload(1, 0);
-    geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let allfeatur = allfeatur_row(
-        4,
-        [0xeb, 0x04],
-        917,
-        b"\xe0\x01parent_table\0\xf8\x01\x01\
-        \xe0\x21strong_parents\0\xf8\x02\x02\x01",
-    );
-    let data = build_prt(
-        "c",
-        &[
-            ("ActDatums", datum),
-            ("VisibGeom", geometry),
-            ("AllFeatur", allfeatur),
-            ("MdlStatus", b"Protrusion id 4\0Datum Plane id 2\0".to_vec()),
-        ],
-    );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let data = strong_parent_part(b"Protrusion id 4\0Datum Plane id 2\0");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
     assert_eq!(
         design::parents(feature),
@@ -161,10 +132,7 @@ fn decode_resolves_feature_dependencies_independently_of_storage_order() {
 #[test]
 fn decode_retains_recipe_proven_revolution_with_unresolved_operands() {
     let mdlstatus = b"\xe3icon\0cutrevolve\0K\xc3\xb6rper id 40\0".to_vec();
-    let data = build_prt("c", &[("MdlStatus", mdlstatus)]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlStatus", mdlstatus);
     let feature = design::feature(result.ir(), 40);
 
     {
@@ -185,10 +153,7 @@ fn decode_retains_recipe_proven_revolution_with_unresolved_operands() {
 #[test]
 fn decode_retains_recipe_proven_extrusion_with_unresolved_operands() {
     let mdlstatus = b"\xe3icon\0cutextrude\0K\xc3\xb6rper id 40\0".to_vec();
-    let data = build_prt("c", &[("MdlStatus", mdlstatus)]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlStatus", mdlstatus);
     let feature = design::feature(result.ir(), 40);
 
     {
@@ -209,10 +174,7 @@ fn decode_retains_recipe_proven_extrusion_with_unresolved_operands() {
 #[test]
 fn decode_recipe_supplies_reference_backed_extrusion_boolean_effect() {
     let mdlstatus = b"\xe3icon\0cutextrude\0Extrude 1 id 40\0".to_vec();
-    let data = build_prt("c", &[("MdlStatus", mdlstatus)]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlStatus", mdlstatus);
     let feature = design::feature(result.ir(), 40);
 
     assert_eq!(feature.name.as_deref(), Some("Extrude 1 id 40"));
@@ -245,11 +207,7 @@ fn decode_transfers_featdefs_sketch_variables_as_native_design_data() {
         .unwrap()
         .rows[0]
         .offset;
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
 
     let namespace = result
         .ir()
@@ -363,9 +321,7 @@ fn decode_transfers_feature_dimensions_as_owned_parameters() {
         scan.features.definitions[0].identity.owner_feature_id(),
         Some(40)
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
 
     assert_eq!(result.ir().design.parameters.len(), 3);
     let parameter = design::parameter(result.ir(), "d917_42_1");
@@ -668,9 +624,7 @@ fn decode_retains_dimensions_from_repeated_feature_definition_ids() {
         .iter()
         .all(|definition| definition.identity.id() == 917));
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let namespace = result
         .ir()
         .native
@@ -883,11 +837,7 @@ fn decode_promotes_unnamed_depdb_recipe_into_feature_history() {
         .find(|operation| operation.feature_id == 8053)
         .expect("recipe operation");
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let feature = design::feature(result.ir(), 8053);
     let rows = &result.ir().native.namespace_any("creo").unwrap().arenas()["depdb_recipe_rows"];
     assert_eq!(rows.len(), 1);
@@ -953,9 +903,7 @@ fn decode_retains_conflicting_recipe_candidates_without_projecting_one() {
         [917, 917]
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     assert!(design::find_feature(result.ir(), 8053).is_none());
     let operation_states =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_operation_states"];
@@ -991,9 +939,7 @@ fn decode_preserves_unowned_depdb_section_instances_with_unique_native_ids() {
         })
         .collect::<BTreeSet<_>>();
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let records =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_definitions"];
     let positional_ids = records

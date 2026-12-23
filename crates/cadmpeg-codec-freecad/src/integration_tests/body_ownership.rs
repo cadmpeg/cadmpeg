@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::link_list_property;
 use std::fmt::Write;
 use std::io::Cursor;
 
@@ -11,17 +12,6 @@ use crate::FcstdCodec;
 fn link(name: &str, target: &str) -> String {
     format!(
         r#"<Property name="{name}" type="App::PropertyLink"><Link value="{target}"/></Property>"#
-    )
-}
-
-fn group(name: &str, members: &[&str]) -> String {
-    let mut links = String::new();
-    for member in members {
-        write!(links, r#"<Link value="{member}"/>"#).expect("member XML");
-    }
-    format!(
-        r#"<Property name="{name}" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>"#,
-        members.len()
     )
 }
 
@@ -49,19 +39,19 @@ fn decode(
         (
             "Assembly::AssemblyObject",
             "Assembly",
-            vec![group("Group", &["LinkA", "LinkB"])],
+            vec![link_list_property("Group", &["LinkA", "LinkB"])],
         ),
         ("App::Link", "LinkA", vec![link("LinkedObject", "BodyA")]),
         ("App::Link", "LinkB", vec![link("LinkedObject", "BodyB")]),
         (
             "PartDesign::Body",
             "BodyA",
-            vec![group(membership, &members_a), link("Tip", "Extra")],
+            vec![link_list_property(membership, &members_a), link("Tip", "Extra")],
         ),
         (
             "PartDesign::Body",
             "BodyB",
-            vec![group(membership, &members_b), link("Tip", "PadB")],
+            vec![link_list_property(membership, &members_b), link("Tip", "PadB")],
         ),
         ("Sketcher::SketchObject", "SketchA", vec![r#"<Property name="ExternalGeometry" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="SketchB" sub="Edge1"/></LinkSubList></Property>"#.to_owned()]),
         ("Sketcher::SketchObject", "SketchB", vec![]),
@@ -232,13 +222,10 @@ fn bodies_without_links_own_their_history() {
 }
 
 fn component_losses(decoded: &DecodeResult) -> Vec<&str> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "design.component-unstated")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(
+        &decoded.report().losses,
+        "design.component-unstated",
+    )
 }
 
 fn assert_component_loss(decoded: &DecodeResult, sketch: &str, action: &str, bodies: &[&str]) {
@@ -275,7 +262,7 @@ fn decode_carrier(name: &str, listed: bool, dependency: bool) -> DecodeResult {
             r#"<Property name="{name}" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Sketch" sub="Edge1"/></LinkSubList></Property>"#
         )
     } else if name == "Sections" {
-        group(name, &["Sketch"])
+        link_list_property(name, &["Sketch"])
     } else {
         link(name, "Sketch")
     };
@@ -291,7 +278,7 @@ fn decode_carrier(name: &str, listed: bool, dependency: bool) -> DecodeResult {
         } else {
             ""
         },
-        group = group("Group", &members),
+        group = link_list_property("Group", &members),
         tip = link("Tip", "Member")
     );
     let decoded = FcstdCodec
