@@ -518,6 +518,57 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
 }
 
 #[test]
+fn repair_remesh_and_shell_state_the_owners_that_they_name() {
+    assert_eq!(
+        stated_settings(MeshOperationFields::Repair {
+            density_owner: 11,
+            offset_owner: 0,
+            rebuild_mode: 2,
+            method: 3,
+        }),
+        Some(DesignMeshSettings::Repair {
+            density_owner: Some(11),
+            offset_owner: None,
+            rebuild_mode: 2,
+            method: 3,
+        })
+    );
+    assert_eq!(
+        stated_settings(MeshOperationFields::Remesh {
+            density_owner: None,
+            preserve_sharp_edges: true,
+            distribution: 1,
+            shape_preservation_owner: Some(13),
+            preserve_boundaries: false,
+            edge_length_owner: Some(12),
+            target: 1,
+        }),
+        Some(DesignMeshSettings::Remesh {
+            density_owner: None,
+            preserve_sharp_edges: true,
+            distribution: 1,
+            shape_preservation_owner: Some(13),
+            preserve_boundaries: false,
+            edge_length_owner: Some(12),
+            target: 1,
+        })
+    );
+    assert_eq!(
+        stated_settings(MeshOperationFields::Shell { thickness_owner: 0 }),
+        Some(DesignMeshSettings::Shell {
+            thickness_owner: None
+        })
+    );
+    assert_eq!(
+        stated_settings(MeshOperationFields::Section {
+            section_group: 8,
+            sketch_scope: 9,
+        }),
+        None
+    );
+}
+
+#[test]
 fn combine_and_plane_cut_charge_only_the_source_fields_read() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 

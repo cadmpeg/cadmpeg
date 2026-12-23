@@ -57,6 +57,27 @@ fn combine_versions_and_flags_keep_controls_and_order() {
 }
 
 #[test]
+fn a_complete_combine_states_its_target_group_before_its_tool_groups() {
+    for version in [1, 2] {
+        let mut bytes = scope(version, false);
+        let (groups, operation) = read(&bytes, version).operation().unwrap();
+        assert_eq!(groups, [Some(42), Some(43), Some(41)]);
+        assert_eq!(operation.output_geometry, Some(51));
+        assert_eq!(operation.input_geometry, Some(52));
+        assert_eq!(
+            operation.settings,
+            DesignMeshSettings::Combine {
+                operation: 2,
+                algorithm: (version == 2).then_some(19),
+                keep_tools: 0,
+            }
+        );
+        bytes.pop();
+        assert!(read(&bytes, version).operation().is_none());
+    }
+}
+
+#[test]
 fn combine_null_tool_keeps_the_later_tool_and_tail() {
     let mut bytes = scope(2, false);
     bytes.splice(34..45, [0]);

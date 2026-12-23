@@ -192,6 +192,45 @@ fn separate_flagged_prefix_and_impossible_counts_preserve_raw_facts() {
 }
 
 #[test]
+fn separate_states_its_flags_and_type_where_the_lane_has_no_geometry() {
+    let bytes = scope();
+    let mut parsed = read(&bytes);
+    assert!(parsed.operation().is_none());
+    parsed.source = Some(Slot {
+        offset: 0,
+        raw: &[],
+        value: SlotValue::Present {
+            target: 57,
+            inline_type: None,
+            registration: Ok(0),
+        },
+    });
+    // The lane of the fixture is not zero after its first two bytes.
+    assert!(parsed.operation().is_none());
+    for (selector, lane, expected) in [
+        (0x0000_0000, &[0_u8; 8], (0, 0, 0)),
+        (0x0001_0001, &[0; 8], (1, 0, 1)),
+        (0x0001_0100, &[0; 8], (0, 1, 1)),
+        (0x0001_0000, &[2, 0, 0, 0, 0, 0, 0, 0], (0, 0, 0x0002_0001)),
+    ] {
+        parsed.selector = Some(selector);
+        parsed.lane = lane;
+        let (source, operation) = parsed.operation().unwrap();
+        assert_eq!(source, 57);
+        assert_eq!(
+            operation.settings,
+            DesignMeshSettings::Separate {
+                multiple_bodies: expected.0,
+                keep_body: expected.1,
+                separation: expected.2,
+            }
+        );
+    }
+    parsed.separator = Some(1);
+    assert!(parsed.operation().is_none());
+}
+
+#[test]
 fn separate_temporary_slots_do_not_consume_retained_budget() {
     let bytes = scope();
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(&[], &[]);

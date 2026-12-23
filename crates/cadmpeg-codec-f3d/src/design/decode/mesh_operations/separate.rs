@@ -3,6 +3,7 @@ use crate::bytes::{take_reference, Reference};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
 use crate::layout::mesh_separate_scope_tail as tail;
+use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -66,6 +67,35 @@ pub(crate) struct SeparateScope<'a> {
     pub(crate) envelope: &'a [u8],
     pub(crate) common: Run<'a>,
     pub(crate) framing: Option<MeshOperationFraming>,
+}
+
+impl SeparateScope<'_> {
+    /// The source group and the operation of a scope whose fields all parse.
+    /// The selector and the lane hold two flag bytes and the separation type,
+    /// then two null geometry references and a zero word.
+    pub(crate) fn operation(&self) -> Option<(u32, DesignMeshOperation)> {
+        let source = self.source?.admitted()?;
+        let &[low, high, 0, 0, 0, 0, 0, 0] = self.lane else {
+            return None;
+        };
+        if self.framing.is_some() || self.separator != Some(0) {
+            return None;
+        }
+        let selector = self.selector?;
+        let [multiple_bodies, keep_body, ..] = selector.to_le_bytes();
+        let operation = DesignMeshOperation {
+            prefix_word: self.prefix_word,
+            input_geometry: None,
+            output_geometry: None,
+            settings: DesignMeshSettings::Separate {
+                multiple_bodies,
+                keep_body,
+                separation: (selector >> 16) | (u32::from(low) << 16) | (u32::from(high) << 24),
+            },
+            deviations: Vec::new(),
+        };
+        Some((source, operation))
+    }
 }
 
 #[derive(Debug, Clone)]
