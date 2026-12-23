@@ -11,11 +11,12 @@ use crate::design::dimensions::{
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::loss::F3dLossCode;
 use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity, SketchPoint};
 use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
 
+mod fixed_arcs;
 mod typed_frames;
 
 fn placement(scope: &str) -> DesignSketchPlacement {
@@ -64,12 +65,20 @@ fn read_curves(
     placements: &[DesignSketchPlacement],
     curves: &[SketchCurveIdentity],
 ) -> (super::Sketches, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    read_geometry(placements, &[], curves)
+}
+
+fn read_geometry(
+    placements: &[DesignSketchPlacement],
+    points: &[SketchPoint],
+    curves: &[SketchCurveIdentity],
+) -> (super::Sketches, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let foot_origin = BTreeSet::new();
     let sources = Sources {
         features: &[],
         placements,
         foot_origin: &foot_origin,
-        points: &[],
+        points,
         curves,
         texts: &[],
         surfaces: &[],

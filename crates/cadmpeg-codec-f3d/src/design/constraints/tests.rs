@@ -21,6 +21,10 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
+use std::collections::BTreeMap;
+
+/// No circular curve that states a Fixed relation.
+const NO_CURVE: BTreeMap<(&str, u32), [f64; 3]> = BTreeMap::new();
 
 #[test]
 fn translated_nurbs_match_borrowed_rational_poles() {
@@ -1039,7 +1043,7 @@ fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
         fixed.definition
     );
     assert_eq!(fixed.native_ref.as_deref(), Some(points[0].id.as_str()));
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &entities, &[], &NO_CURVE);
     let [assumed] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1056,7 +1060,7 @@ fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
     let entities = [point_entity("generated:test:entity#other", 0.0)
         .with_native_ref(Some(format!("{scope}:sketch-point#21")))];
     assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &entities, &[], &NO_CURVE);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1072,7 +1076,7 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
     let points = [fixed_lane_point(&scope, 20, true, None)];
     let entities = points.each_ref().map(projected_point_entity);
     assert!(fixed_relations(&points, &entities).is_empty());
-    let losses = fixed_point_losses(&points, &entities, &[]);
+    let losses = fixed_point_losses(&points, &entities, &[], &NO_CURVE);
     let [unassigned] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1146,7 +1150,7 @@ fn a_fixed_point_of_a_spatial_sketch_states_a_fixed_relation_and_its_assumed_los
         relation.definition
     );
     assert_eq!(relation.native_ref.as_deref(), Some(points[0].id.as_str()));
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &fixed, &NO_CURVE);
     let [assumed] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1162,7 +1166,7 @@ fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss(
     let entities = points.each_ref().map(spatial_point);
     let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &fixed, &NO_CURVE);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1207,7 +1211,7 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
     });
     let fixed = spatial_fixed_point_constraints(&points, &[], &entities, &[native]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &fixed, &NO_CURVE);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };
@@ -1245,7 +1249,7 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
     let entities = points.each_ref().map(spatial_point);
     let fixed = spatial_fixed_point_constraints(&points, &[relation], &entities, &[]);
     assert!(fixed.is_empty(), "{fixed:#?}");
-    let losses = fixed_point_losses(&points, &[], &fixed);
+    let losses = fixed_point_losses(&points, &[], &fixed, &NO_CURVE);
     let [unprojected] = losses.as_slice() else {
         panic!("one loss: {losses:#?}");
     };

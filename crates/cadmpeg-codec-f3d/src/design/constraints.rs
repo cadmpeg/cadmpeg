@@ -1135,11 +1135,14 @@ fn point_operands(
 /// for the points of the fixed form that project to a planar sketch entity of
 /// `entities`, or that state a Fixed relation of `spatial`, one for the other
 /// points of that form, and one for the points that set lane 3 and clear
-/// lane 5 outside it.
+/// lane 5 outside it. The last leaves out the centre point of each circular
+/// curve that states a Fixed relation: `fixed_centers` gives the centre of
+/// each by its stream and record index.
 pub(crate) fn fixed_point_losses(
     points: &[SketchPoint],
     entities: &[crate::design::sketches::SketchEntity],
     spatial: &[crate::design::sketches::SpatialSketchConstraint],
+    fixed_centers: &std::collections::BTreeMap<(&str, u32), [f64; 3]>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     fn stream(point: &SketchPoint) -> &str {
         native_stream(&point.id).unwrap_or(crate::ids::DEFAULT_STREAM)
@@ -1162,6 +1165,16 @@ pub(crate) fn fixed_point_losses(
     for point in points
         .iter()
         .filter(|point| point.fixed_lane_outside_form())
+        .filter(|point| {
+            native_stream(&point.id).is_none_or(|scope| {
+                !point
+                    .companion()
+                    .incident_curves
+                    .iter()
+                    .filter_map(|curve| fixed_centers.get(&(scope, *curve)))
+                    .any(|center| point.lies_at(*center))
+            })
+        })
     {
         counts.entry(stream(point)).or_default()[2] += 1;
     }
@@ -1179,7 +1192,7 @@ pub(crate) fn fixed_point_losses(
         }
         if outside != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note(format!(
-                "{outside} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point; the reader emits no Fixed relation for them, and their native flags keep lane 3."
+                "{outside} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and are not the centre of a circular curve that states a Fixed relation; the reader emits no Fixed relation for them, and their native flags keep lane 3."
             )));
         }
     }

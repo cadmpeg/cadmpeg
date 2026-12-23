@@ -4536,6 +4536,7 @@ fn decode_sketch_curve_identities_with_frames(
     let mut conics = 0usize;
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
+    let mut short_fixed_arcs = 0usize;
     let mut typed_tails = 0usize;
     let mut pad_byte_tails = 0usize;
     let mut short_pad_byte_tails = 0usize;
@@ -4634,6 +4635,9 @@ fn decode_sketch_curve_identities_with_frames(
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
+        if planar_tail.is_some_and(|tail| tail.short && tail.fixed_circular) {
+            short_fixed_arcs += 1;
+        }
         if let Some(tail) = planar_tail.filter(|tail| tail.pad_byte_assumed) {
             if tail.short {
                 short_pad_byte_tails += 1;
@@ -4727,7 +4731,11 @@ fn decode_sketch_curve_identities_with_frames(
             planar_z_noise,
             tail_marker,
             construction,
-            fixed: fixed.filter(|_| unit_line),
+            fixed: fixed.filter(|_| unit_line).or_else(|| {
+                planar_tail
+                    .is_some_and(|tail| tail.fixed_circular)
+                    .then_some(true)
+            }),
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
@@ -4747,9 +4755,14 @@ fn decode_sketch_curve_identities_with_frames(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; the byte before the u32 lane is read as the tail marker."
         )));
     }
+    if short_fixed_arcs != 0 {
+        losses.push(F3dLossCode::SketchFixedArcAssumed.note(format!(
+            "{short_fixed_arcs} circular sketch curve(s) in {stream} store two opaque bytes in the tail and `1` in the last pad byte after one or three point references; each is read as a fixed arc or circle (DR-4486)."
+        )));
+    }
     if short_pad_byte_tails != 0 {
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
-            "{short_pad_byte_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail after two point references, a first pad byte of 1, and u32 lane 1 or a third pad byte of 1; the lane is read as the construction state (DR-898)."
+            "{short_pad_byte_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail after their point references, a first pad byte of 1, and u32 lane 1 or a last pad byte of 1; the lane is read as the construction state (DR-898)."
         )));
     }
     if pad_byte_tails != 0 {
@@ -5257,19 +5270,23 @@ pub(crate) struct PlanarCurveTail {
     /// Whether the third pad byte after two references is `1`, which a fixed
     /// line stores; `None` for one or three references.
     pub(crate) fixed: Option<bool>,
+    /// The last pad byte after one or three references of a circular profile
+    /// curve is `1`, which a fixed arc or circle stores.
+    pub(crate) fixed_circular: bool,
     /// The tail follows two inline-typed point references and is read at the
     /// DR-463 field positions.
     pub(crate) typed_assumed: bool,
     /// The first pad byte is `1` in a form whose construction state is open
     /// (DR-898): three opaque bytes, u32 `0` and flag byte `1`, read by that
-    /// byte; or two opaque bytes and lane `1` or third pad byte `1`, read by
+    /// byte; or two opaque bytes and lane `1` or last pad byte `1`, read by
     /// the lane.
     pub(crate) pad_byte_assumed: bool,
 }
 
 /// Read the planar analytic tail that follows the payload at
 /// `geometry_offset`: `N` (1 to 3) marked references, `P` pad bytes (zero,
-/// except the first and third after two references, which are `0` or `1`),
+/// except the first and third after two references, which are `0` or `1`, and
+/// the pad of [`PlanarCurveTail::fixed_circular`]),
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
 /// `1`. Two inline-typed sketch-point references can take the place of the
@@ -5315,14 +5332,28 @@ fn planar_curve_tail_for_payload(
         });
     }
     let pad = tail_pad(tail, cursor, references)?;
+    let read = planar_tail_fields(tail, &pad, references)?;
+    if references == 2 || (pad.first, pad.last) == (0, 0) {
+        return Some(read);
+    }
+    (!line && pad.last == 1 && read.construction == Some(false)).then_some(PlanarCurveTail {
+        fixed_circular: true,
+        ..read
+    })
+}
+
+/// Read the opaque bytes, marker, u32 lane, and construction flag of a tail
+/// after `references` point references and their `pad`.
+fn planar_tail_fields(tail: &[u8], pad: &TailPad, references: usize) -> Option<PlanarCurveTail> {
     if let Some(lane) = short_lane(tail, pad.fields) {
         return Some(PlanarCurveTail {
             marker: *tail.get(pad.fields + 2)?,
             construction: Some(lane == 1),
             short: true,
-            fixed: (references == 2).then_some(pad.third == 1),
+            fixed: (references == 2).then_some(pad.last == 1),
+            fixed_circular: false,
             typed_assumed: false,
-            pad_byte_assumed: pad.first == 1 && (lane == 1 || pad.third == 1),
+            pad_byte_assumed: pad.first == 1 && (lane == 1 || pad.last == 1),
         });
     }
     let fields = long_tail_fields(tail, pad.fields)?;
@@ -5334,7 +5365,8 @@ fn planar_curve_tail_for_payload(
             _ => None,
         }),
         short: false,
-        fixed: (references == 2).then_some(pad.third == 1),
+        fixed: (references == 2).then_some(pad.last == 1),
+        fixed_circular: false,
         typed_assumed: false,
         pad_byte_assumed: pad.first == 1 && (fields.lane, fields.flag) == (Some(0), Some(1)),
     })
@@ -5342,32 +5374,27 @@ fn planar_curve_tail_for_payload(
 
 /// The pad after a run of point references.
 struct TailPad {
-    /// The first pad byte after two references; `0` otherwise.
+    /// The third byte from the end of the pad.
     first: u8,
-    /// The third pad byte after two references; `0` otherwise.
-    third: u8,
+    /// The last byte of the pad.
+    last: u8,
     /// Offset in the tail of the byte after the pad.
     fields: usize,
 }
 
 /// Read the pad after `references` point references that end at `cursor`:
-/// five zero bytes after one reference, three bytes after two or three, all
-/// zero except the first and third after two references, which are `0` or
-/// `1`.
+/// two zero bytes after one reference, then three bytes after any count, of
+/// which the first and the last are `0` or `1` and the middle one is zero.
 fn tail_pad(tail: &[u8], cursor: usize, references: usize) -> Option<TailPad> {
     let len = if references == 1 { 5 } else { 3 };
-    let bytes = tail.get(cursor..cursor + len)?;
-    let (first, zeros, third) = if references == 2 {
-        (bytes[0], &bytes[1..2], bytes[2])
-    } else {
-        (0, bytes, 0)
-    };
-    if first > 1 || zeros.iter().any(|&byte| byte != 0) || third > 1 {
+    let (zeros, &[first, middle, last]) =
+        tail.get(cursor..cursor + len)?.split_last_chunk::<3>()?;
+    if zeros.iter().any(|&byte| byte != 0) || first > 1 || middle != 0 || last > 1 {
         return None;
     }
     Some(TailPad {
         first,
-        third,
+        last,
         fields: cursor + len,
     })
 }
@@ -5433,7 +5460,7 @@ fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurv
     let opaque = tail.get(pad.fields..pad.fields + 3)?;
     let fields = long_tail_fields(tail, pad.fields)?;
     let lane = fields.lane?;
-    if pad.third != 0
+    if pad.last != 0
         || opaque.iter().any(|&byte| byte > 1)
         || fields.marker != 0
         || !TYPED_TAIL_LANES.contains(&lane)
@@ -5446,6 +5473,7 @@ fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurv
         construction: (lane == 1).then_some(pad.first == 1),
         short: false,
         fixed: Some(false),
+        fixed_circular: false,
         typed_assumed: true,
         pad_byte_assumed: false,
     })
@@ -5476,6 +5504,7 @@ fn inline_guid_control_frame_tail(payload: &[u8], start: usize) -> Option<Planar
         construction: Some(true),
         short: false,
         fixed: Some(false),
+        fixed_circular: false,
         typed_assumed: false,
         pad_byte_assumed: false,
     })

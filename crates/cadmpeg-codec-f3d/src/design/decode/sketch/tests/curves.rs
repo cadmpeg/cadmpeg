@@ -930,6 +930,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 construction: Some(construction),
                 short: false,
                 fixed: Some(false),
+                fixed_circular: false,
                 typed_assumed: false,
                 pad_byte_assumed: false
             })
@@ -941,6 +942,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 construction: Some(construction),
                 short: true,
                 fixed: Some(false),
+                fixed_circular: false,
                 typed_assumed: false,
                 pad_byte_assumed: false
             })
@@ -955,6 +957,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             construction: Some(true),
             short: true,
             fixed: Some(false),
+            fixed_circular: false,
             typed_assumed: false,
             pad_byte_assumed: false
         })

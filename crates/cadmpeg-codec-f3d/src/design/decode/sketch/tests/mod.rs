@@ -8,6 +8,7 @@
 
 mod conic;
 mod curves;
+mod fixed_arcs;
 mod index;
 mod lost_edge;
 mod member_run;
