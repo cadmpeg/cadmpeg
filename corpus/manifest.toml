@@ -986,6 +986,18 @@ sha256 = "0c2e2eb25234b714bcb827e5da161d602a9dffb538e18356f7b3d5f43e2c4c1d"
 notes = "CC0 Fusion API save. Cut whose one Sketch-profile operand selects three of five profiles; then a rectangular pattern of the cut, quantity 6 at 3 mm; API-added zero-distance second direction, quantity 3."
 
 [[file]]
+filename = "f3d/mirror_component_with_removed_child.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "f1127e46ec51a52631677380f3a70a381406764c3e857aa80088fd4e4f8dee70"
+notes = "CC0 Fusion API save. Component Outer holds Inner and Inner2. Inner is copied to the root and removed from Outer, then a component mirror of Outer creates Outer(Mirror) with Inner2(Mirror) and without a copy of Inner."
+
+[[file]]
 filename = "f3d/mirror_remove.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

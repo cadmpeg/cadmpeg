@@ -52,11 +52,44 @@ fn browser_identity_selects_one_of_two_bodies() {
         ],
         ..Records::default()
     };
-    let selected = collect(&records, &[tail(&[8])]);
+    let selected = collect(&records, &[tail(&[8])], &HeadConsumed::new());
     assert_eq!(
         selected.get(&("f3d:Design/BulkStream.dat".into(), 10)),
-        Some(&Some(BodyId::mint("f3d:brep:entity#2").unwrap()))
+        Some(&Some(StoredBody::Held(
+            BodyId::mint("f3d:brep:entity#2").unwrap()
+        )))
     );
+}
+
+#[test]
+fn browser_identity_selects_a_body_that_a_later_item_consumes() {
+    let stream = "f3d:Design/BulkStream.dat";
+    let mut consumed = pair(stream, 0, 7, "f3d:brep:entity#1");
+    consumed.history_only = true;
+    consumed.body = None;
+    let records = Records {
+        design_body_bindings: vec![consumed, pair(stream, 1, 8, "f3d:brep:entity#2")],
+        ..Records::default()
+    };
+    let body = BodyId::mint("f3d:brep:entity#1").unwrap();
+    let unread = StoredBody::Unread {
+        blob: "BREP.a.smbh".into(),
+        key: 1,
+    };
+    for (blob, key, expected) in [
+        ("BREP.a.smbh", 1, StoredBody::Held(body.clone())),
+        ("BREP.a.smbh", 2, unread.clone()),
+        ("BREP.b.smbh", 1, unread),
+    ] {
+        let head_consumed = HeadConsumed::from([((blob.to_owned(), key), body.clone())]);
+        assert_eq!(
+            collect(&records, &[tail(&[7])], &head_consumed)
+                .values()
+                .next(),
+            Some(&Some(expected)),
+            "{blob} {key}"
+        );
+    }
 }
 
 #[test]
@@ -66,7 +99,9 @@ fn an_equal_entity_number_in_another_stream_does_not_bind() {
         ..Records::default()
     };
     assert_eq!(
-        collect(&records, &[tail(&[7])]).values().next(),
+        collect(&records, &[tail(&[7])], &HeadConsumed::new())
+            .values()
+            .next(),
         Some(&None)
     );
 }
@@ -81,7 +116,9 @@ fn duplicate_body_map_rows_do_not_choose_one() {
         ..Records::default()
     };
     assert_eq!(
-        collect(&records, &[tail(&[7])]).values().next(),
+        collect(&records, &[tail(&[7])], &HeadConsumed::new())
+            .values()
+            .next(),
         Some(&None)
     );
 }
@@ -96,7 +133,9 @@ fn a_multi_body_operand_does_not_collapse_to_one_body() {
         ..Records::default()
     };
     assert_eq!(
-        collect(&records, &[tail(&[7, 8])]).values().next(),
+        collect(&records, &[tail(&[7, 8])], &HeadConsumed::new())
+            .values()
+            .next(),
         Some(&None)
     );
 }
@@ -134,7 +173,8 @@ fn a_superseded_design_link_does_not_select_a_current_body() {
         design_body_bindings: vec![pair("f3d:Design/BulkStream.dat", 0, 7, "f3d:brep:entity#1")],
         ..Records::default()
     };
-    let current = CurrentBodies::new(&records);
+    let head_consumed = HeadConsumed::new();
+    let current = StoredBodies::new(&records, &head_consumed);
     let body = BodyId::mint("f3d:brep:entity#1").unwrap();
     let design = "f3d:Design/BulkStream.dat";
     assert!(current.linked(design, "11", 3).is_empty());

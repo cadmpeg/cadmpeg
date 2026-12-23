@@ -793,26 +793,42 @@ function or pattern feature in the feature order (§4) creates the part body.
 
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
 value `14` ends at the next face, value `15` runs between two limiting
-planes or a start plane and an end face, and value `16` is an extent through
-all material. For kind `15`, slot +268 names the start
+planes, or from a start plane to an end face or an end body, and value `16` is
+an extent through all material. For kind `15`, slot +268 names the start
 `ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names
 an end reference plane, which can be tilted to the profile plane. Otherwise,
-+296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. Slot +128 holds
-side `1` or `2`. All these
++296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. That proxy can
+pick a whole body, which includes a construction body (§7.6). Slot +128 holds
+side `1` or `2`, or names no object. All these
 offsets count from the function-name end, before the multiple-profile shift.
 
 Extent kind `17` is a full turn of a revolved feature (§6.4).
 
-A missing slot, a zero start reference, a reference outside the cluster, or
-a limiting plane or end face of another class leaves the feature unresolved
-with `feature.extent-unread`. The decoder requires exactly one end operand. For two planes, it compares
-intersection heights along the profile normal over the sketch curves. A
-perpendicular plane, coincident limits, or an order change inside the profile
-leaves the feature unresolved with `feature.extent-unread`. Otherwise the
-lower plane starts the span. For an end face without a plane comparison,
-side `2` keeps the start plane first; side `1` reverses the limits. The face
-limit keeps a native pick with the proxy identifier. Both forms charge
-`feature.limit-planes-assumed` for the limit reading and native face pick.
+A missing slot, another side value, a zero start reference, a reference
+outside the cluster, or a limiting plane or end face of another class leaves
+the feature unresolved with `feature.extent-unread`. The decoder requires
+exactly one end operand. For two planes, it compares intersection heights along
+the profile normal over the sketch curves that read. A spline counts with its
+poles, because it lies in their convex hull. The lower plane starts the span. Planes that touch at the edge of the profile keep this order.
+The side does not order two planes: with side `2` the end plane can be the
+lower one, and the side can be empty. When the planes cross inside the
+profile or among the poles of a spline, or no curve establishes the order, the
+decoder assumes that the span runs from the stored start plane to the stored
+end plane and charges `feature.limit-order-assumed`.
+A plane perpendicular to the profile plane, or limits that coincide over the
+profile, leave the feature unresolved with `feature.extent-unread`.
+
+For an end face or an end body, there is no plane comparison. Side `2` keeps
+the start plane first; side `1` reverses the limits. An empty side leaves the
+feature unresolved with `feature.extent-unread`. An end face keeps a native
+pick with the proxy identifier and the surface of its first geometry record.
+When that record does not state a surface, or the proxy holds several records,
+the feature charges `feature.selection-unread`. An end body keeps a native pick
+with its body identifier and resolves to the stored body with that identifier.
+The decoder assumes that the extent ends where the profile sweep meets the
+body and charges `feature.limit-body-assumed`. An identifier without a stored
+body charges `feature.selection-unread`. All forms charge
+`feature.limit-planes-assumed` for the limit reading and the native pick.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -1231,6 +1247,47 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+| `A0 09 1D 96 16 3A` | face with another surface | `u8` `24`, then for a spline surface the spline record |
+
+A proxy starts with these fields:
+
+| Object offset | Field |
+| ---: | --- |
+| 16 | `u8` `0xC8` |
+| 17 | `u8` entity kind: `1` one face, `2` one edge, `6` vertex, `10` several faces, `15` whole body |
+| 21 | `u32` body identifier (§12.1) for entity kind `15` |
+| 30 | `u32` count of named faces, `0` for entity kind `15` |
+
+A proxy of entity kind `15` holds no geometry record. The `u32` count of
+geometry records is 9 bytes before the first geometry class identifier.
+
+The spline record holds a tensor-product surface. Its offsets are relative to
+the kind byte:
+
+| Record offset | Field |
+| ---: | --- |
+| 0 | `u8` `24` |
+| 1 | `u32` pole count `nu` in the u direction |
+| 5 | `u32` pole count `nv` in the v direction |
+| 9 | `nu` × `nv` poles of three `f64`, with the u index running fastest |
+
+The `u32` rational flag follows the poles. Flag `1` puts `nu` × `nv` `f64`
+weights after it, in pole order; flag `0` stores no weight. The poles are not
+multiplied by their weights. The u knot vector and then the v knot vector
+follow. Each is a `u32` knot count and that number of `f64` knots, with every
+repeated knot written out. The degree of a direction is its knot count less its
+pole count less one. A record with another flag, a non-finite value, a weight
+that is not positive, or knots that do not form a knot vector does not state a
+surface.
+
+A proxy that selects several faces holds one geometry class identifier and one
+geometry record for each face. Two records can state the same cylinder, because
+two faces can lie on one cylinder. The decoder states one pick for each record,
+named by the object identifier of the proxy and the zero-based index of the
+record. A record that does not state a surface is a pick without geometry. A
+record of an edge or a vertex leaves the face selection unread. A face
+selection is complete when every record states a surface and the number of
+records equals the stored count.
 
 A proxy that selects several edges holds one geometry class identifier and one
 geometry record for each edge, one after the other. Each record is one selected
@@ -2203,12 +2260,13 @@ The face reference must have class `CLSID_JMTopologyProxy`. The distance
 reference must resolve to a finite dimension or scalar through the measure
 reader. A missing or invalid operand leaves the operation unresolved and
 charges `feature.construction-offset-unread`. The feature has unstated
-members when an operand or face membership is unresolved. The
+members when an operand is unresolved or the face selection is incomplete
+(§7.6). An incomplete face selection charges `feature.selection-unread`. The
 reader retains the source and proxy as a native selection. It reads the
 dimension in metres as the offset distance along the surface normals and
 the operation as a copy offset. This reading charges
-`feature.construction-offset-assumed`: face membership, direction selection
-and output closure remain unresolved.
+`feature.construction-offset-assumed`: the output closure remains unresolved,
+and so does face membership when the face selection is incomplete.
 
 ### 12.2 Body entries of PartsLiteData
 
@@ -3074,6 +3132,7 @@ these object identifiers after the end of its function name:
 | Bytes after the name | Object |
 | ---: | --- |
 | 68 | the `CLSID_JProfile` open profile (§5.3) |
+| 96 | `Double Value Object` sheet thickness |
 | 124 | `Double Value Object` thickness side |
 | 152 | `Double Value Object` extent kind, `13` for a finite extent (§6.2) |
 | 180 | `Double Value Object` projection side |
@@ -3086,12 +3145,8 @@ flange against the profile normal, `2` along it, and `3` to both sides of the
 profile plane. The extent distance is the distance from the profile plane for
 a one-sided extent and the total extent for the symmetric extent `3`.
 
-The thickness side at offset 124 is `1` or `2`. It selects the side of the
-open profile on which the sheet thickness lies: value `2` places the
-thickness on the other side of the profile from value `1`. The thickness side
-and the projection side are independent: each of the four combinations of
-thickness side `1` or `2` with projection side `1` or `2` is stored, and
-projection side `3` is stored with either thickness side.
+The thickness side at offset 124 is `1` or `2`. It selects the side of the open
+profile on which the thickness lies.
 
 The decoder resolves the stored profile identifier to a sketch owned by the
 feature or to a listed standalone sketch. It states a readable profile, inside
@@ -3099,7 +3154,33 @@ bend radius and finite extent as a typed contour flange. The extent amount is
 always positive. Projection side `1` puts it at the start of the span, against
 the profile normal, side `2` at the end, along the normal, and side `3` gives a
 symmetric total amount.
-The stored scalar fields also remain native options. Thickness side, neutral
+
+The decoder states a one-sided thickness, with the side relative to the
+direction of the first curve of the sketch. The value is the sheet thickness at
+offset 96.
+
+The decoder assumes that the member list of the profile (§5.1) gives the
+direction of a walk along the open chain of lines and arcs, and that value `1`
+is the left of the walk, with the profile normal towards the viewer, and value
+`2` the right (DR-4247). It assumes that the projection side does not change the
+thickness side. The start of the walk is read in this way:
+
+- The walk starts at the free end of the first listed member and goes towards
+  the other members.
+- When the profile has one member, the walk follows its stored direction.
+- When the first listed member has a neighbour at each end, the walk goes
+  towards the neighbour that is listed first.
+
+The decoder charges `sheet-metal.contour-thickness-assumed` for each stated
+thickness side. It charges the code also when the slot at offset 96 does not
+read and the value is the thickness of the sheet-metal rule (§15.1). Without a
+rule, the value stays unstated with `sheet-metal.contour-flange-unread`.
+
+A closed or branched profile, separate chains, an unread member or a curve that
+is not a line or an arc leaves the side unstated with
+`sheet-metal.contour-flange-unread`.
+
+The stored scalar fields also remain native options. Neutral
 factor, relief and width semantics remain incomplete and retain
 `sheet-metal.contour-flange-unread`. A field that does not read adds the same
 loss code and names the field.
