@@ -128,22 +128,13 @@ fn base_feature_construction_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn base_feature_construction_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a DesignBaseFeatureConstruction,
-    }
     let value: DesignBaseFeatureConstruction =
         json::from_value(construction_wires().remove(3)).unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:base-feature#0",
-        value: &value,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:base-feature#0",
+        &value,
         "design_parameter_scopes",
-        || super::BASE_FEATURE_CONSTRUCTION_CLONE_COUNT.with(|count| count.set(0)),
-        || super::BASE_FEATURE_CONSTRUCTION_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::BASE_FEATURE_CONSTRUCTION_CLONE_COUNT,
     );
 }
 

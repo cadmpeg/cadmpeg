@@ -2,14 +2,14 @@
 //! Blends whose supports share several edges along the blend axis.
 
 use super::{
-    bind_unbound, blends, faces, history_between, input, line, native, output, proven, slots,
-    transition, x, y, z, SCOPE_ID,
+    bind_unbound, blend_cylinder, blends, faces, history_between, input, line, native, output,
+    proven, slots, transition, x, y, z, SCOPE_ID,
 };
 use crate::history::fillet_blends::{
     consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
 };
 use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
+    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint,
     AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
@@ -302,16 +302,7 @@ fn second_blend_on_18() -> AsmHistoricalTopology {
         (21, &[33, 34]),
     ]);
     for surface in [120, 121] {
-        output.surface_cylinders.push(AsmHistoricalCylinder {
-            surface,
-            origin: Point3::new(3.0, 3.0, 0.0),
-            axis: z(),
-            radius: 3.0,
-        });
-        output.surface_radii.push(AsmHistoricalSurfaceRadius {
-            surface,
-            radius: 3.0,
-        });
+        blend_cylinder(&mut output, surface, Point3::new(3.0, 3.0, 0.0), z(), 3.0);
     }
     output.edge_samples = spanned_output().edge_samples;
     output
@@ -512,16 +503,7 @@ fn disjoint_blends_on_one_axis_replace_separate_shared_edges() {
         (21, &[33, 34]),
     ]);
     for surface in [120, 121] {
-        output.surface_cylinders.push(AsmHistoricalCylinder {
-            surface,
-            origin: Point3::new(3.0, 3.0, 0.0),
-            axis: z(),
-            radius: 3.0,
-        });
-        output.surface_radii.push(AsmHistoricalSurfaceRadius {
-            surface,
-            radius: 3.0,
-        });
+        blend_cylinder(&mut output, surface, Point3::new(3.0, 3.0, 0.0), z(), 3.0);
     }
     for (edge, height) in [(30, 0.0), (31, 4.0), (33, 6.0), (34, 10.0)] {
         output.edge_samples.push(AsmHistoricalEdgeSample {

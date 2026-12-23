@@ -2825,6 +2825,19 @@ mod tests {
         container_with_registry_and_groups(vertices, corners, registry, extra, 0)
     }
 
+    /// [`container_with_registry`] of the one-triangle mesh, decoded.
+    fn decode_triangle(
+        registry: &[u8],
+        extra: &[(&str, Vec<u8>, Vec<u8>)],
+    ) -> Result<MeshContainer, CodecError> {
+        decode_mesh_container(&container_with_registry(
+            &TRIANGLE_VERTICES,
+            &TRIANGLE_CORNERS,
+            registry,
+            extra,
+        ))
+    }
+
     fn container_with_registry_and_groups(
         vertices: &[f32],
         corners: &[i32],
@@ -2907,13 +2920,8 @@ mod tests {
             .flat_map(f32::to_le_bytes)
             .collect::<Vec<_>>();
         let registry = channel_entry(REGISTRY_VERTEX_CHANNEL, Some(3), ELEMENT_PAIR, "r0", None);
-        let mesh = decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
-            &registry,
-            &[("r0", float_descriptor(2), uv.clone())],
-        ))
-        .expect("mesh container");
+        let mesh = decode_triangle(&registry, &[("r0", float_descriptor(2), uv.clone())])
+            .expect("mesh container");
         let attribute = &mesh.attributes[0];
         assert_eq!(attribute.addressing.domain(), MeshAttributeDomain::Vertex);
         assert_eq!(attribute.role, 3);
@@ -2944,9 +2952,7 @@ mod tests {
             "r0",
             Some("r0i"),
         );
-        let mesh = decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        let mesh = decode_triangle(
             &registry,
             &[
                 ("r0", float_descriptor(4), colors),
@@ -2956,7 +2962,7 @@ mod tests {
                     [1i32, 1].into_iter().flat_map(i32::to_le_bytes).collect(),
                 ),
             ],
-        ))
+        )
         .expect("mesh container");
         let attribute = &mesh.attributes[0];
         assert_eq!(attribute.item_size(), Some(16));
@@ -3030,9 +3036,7 @@ mod tests {
             "r0",
             Some("r0i"),
         );
-        let mesh = decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        let mesh = decode_triangle(
             &registry,
             &[
                 (
@@ -3042,7 +3046,7 @@ mod tests {
                 ),
                 ("r0i", delta_descriptor(), terminal_delta_values(&[1])),
             ],
-        ))
+        )
         .expect("mesh container");
         assert_eq!(
             mesh.corner_normals,
@@ -3068,26 +3072,22 @@ mod tests {
             None,
         );
         let valid = packed_directions(&[[0.0, 0.0]; 3]);
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        assert_malformed(decode_triangle(
             &registry,
             &[("r0", float_descriptor(3), valid)],
-        )));
+        ));
 
         for invalid in [[f32::NAN, 0.0], [1.000_001, 0.0]] {
             let mut values = [[0.0, 0.0]; 3];
             values[0] = invalid;
-            assert_malformed(decode_mesh_container(&container_with_registry(
-                &TRIANGLE_VERTICES,
-                &TRIANGLE_CORNERS,
+            assert_malformed(decode_triangle(
                 &registry,
                 &[(
                     "r0",
                     packed_direction_descriptor(),
                     packed_directions(&values),
                 )],
-            )));
+            ));
         }
 
         let registry = channel_entry(
@@ -3097,31 +3097,27 @@ mod tests {
             "r0",
             None,
         );
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        assert_malformed(decode_triangle(
             &registry,
             &[(
                 "r0",
                 packed_direction_descriptor(),
                 packed_directions(&[[0.0, 0.0]]),
             )],
-        )));
+        ));
     }
 
     #[test]
     fn feature_edges_use_terminal_deltas_and_canonical_ir_order() {
         let registry = feature_edge_entry("edges");
-        let mesh = decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        let mesh = decode_triangle(
             &registry,
             &[(
                 "edges",
                 delta_descriptor(),
                 terminal_delta_values(&[1, 2, 0, 1]),
             )],
-        ))
+        )
         .expect("mesh container");
         assert_eq!(mesh.feature_edges, [[0, 1], [1, 2]]);
     }
@@ -3129,13 +3125,8 @@ mod tests {
     #[test]
     fn an_empty_feature_edge_stream_is_an_empty_classification() {
         let registry = feature_edge_entry("edges");
-        let mesh = decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
-            &registry,
-            &[("edges", delta_descriptor(), Vec::new())],
-        ))
-        .expect("mesh container");
+        let mesh = decode_triangle(&registry, &[("edges", delta_descriptor(), Vec::new())])
+            .expect("mesh container");
         assert!(mesh.feature_edges.is_empty());
     }
 
@@ -3149,16 +3140,14 @@ mod tests {
             vec![0, 3],
             vec![0, 1, 0, 1],
         ] {
-            assert_malformed(decode_mesh_container(&container_with_registry(
-                &TRIANGLE_VERTICES,
-                &TRIANGLE_CORNERS,
+            assert_malformed(decode_triangle(
                 &registry,
                 &[(
                     "edges",
                     delta_descriptor(),
                     terminal_delta_values(&endpoints),
                 )],
-            )));
+            ));
         }
 
         let four_vertices = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 2.0, 2.0, 0.0];
@@ -3173,28 +3162,19 @@ mod tests {
     #[test]
     fn feature_edge_declarations_require_one_existing_delta_stream() {
         let registry = feature_edge_entry("absent");
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
-            &registry,
-            &[],
-        )));
+        assert_malformed(decode_triangle(&registry, &[]));
 
         let registry = [feature_edge_entry("edges"), feature_edge_entry("edges")].concat();
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        assert_malformed(decode_triangle(
             &registry,
             &[("edges", delta_descriptor(), Vec::new())],
-        )));
+        ));
 
         let registry = feature_edge_entry("edges");
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        assert_malformed(decode_triangle(
             &registry,
             &[("edges", float_descriptor(2), Vec::new())],
-        )));
+        ));
     }
 
     /// The role-0 code-7 channel maps each triangle to one face-group record.
@@ -3338,12 +3318,10 @@ mod tests {
     #[test]
     fn vertex_domain_channel_rejects_a_contradicted_count() {
         let registry = channel_entry(REGISTRY_VERTEX_CHANNEL, Some(3), ELEMENT_PAIR, "r0", None);
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        assert_malformed(decode_triangle(
             &registry,
             &[("r0", float_descriptor(2), vec![0; 8 * 4])],
-        )));
+        ));
     }
 
     /// The registry declares the channel; its value stream supplies the data.
@@ -3357,12 +3335,7 @@ mod tests {
             "absent",
             None,
         );
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
-            &registry,
-            &[],
-        )));
+        assert_malformed(decode_triangle(&registry, &[]));
 
         let registry = channel_entry(
             REGISTRY_VERTEX_CHANNEL,
@@ -3371,12 +3344,10 @@ mod tests {
             "r0",
             Some("absent"),
         );
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
+        assert_malformed(decode_triangle(
             &registry,
             &[("r0", float_descriptor(4), vec![0; 3 * 16])],
-        )));
+        ));
     }
 
     #[test]
@@ -3391,20 +3362,10 @@ mod tests {
         ));
 
         let registry = varint_field(REGISTRY_VERTEX_CHANNEL, 0);
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
-            &registry,
-            &[],
-        )));
+        assert_malformed(decode_triangle(&registry, &[]));
 
         let undefined = varint_field(10, 1);
-        assert_malformed(decode_mesh_container(&container_with_registry(
-            &TRIANGLE_VERTICES,
-            &TRIANGLE_CORNERS,
-            &undefined,
-            &[],
-        )));
+        assert_malformed(decode_triangle(&undefined, &[]));
     }
 
     #[test]

@@ -1294,3 +1294,35 @@ pub(crate) fn dangle_last_reference(smbh: &mut [u8], index: usize) {
     let reference = record.iter().rposition(|byte| *byte == 0x0c).unwrap();
     record[reference + 1..reference + 9].copy_from_slice(&999i64.to_le_bytes());
 }
+
+/// [`synthetic_mixed_smbh`] with record 9 replaced by a `spline` surface record
+/// of `subtype`, whose subtype body `body` writes.
+pub(crate) fn mixed_smbh_with_spline_surface(
+    subtype: &str,
+    body: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
+    let mut bytes = synthetic_mixed_smbh();
+    let start = asm_header::record_stream_start(&bytes).unwrap();
+    let limit = asm_header::solved_record_limit(&bytes).unwrap();
+    let records = cadmpeg_asm::test_support::sab::frame(
+        &bytes,
+        start,
+        limit,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .unwrap();
+    let old = &records[9];
+    let mut surface = Vec::new();
+    t_subident(&mut surface, "spline");
+    t_ident(&mut surface, "surface");
+    t_ref(&mut surface, -1);
+    t_long(&mut surface, -1);
+    t_ref(&mut surface, -1);
+    surface.push(0x0f);
+    t_ident(&mut surface, subtype);
+    body(&mut surface);
+    surface.push(0x10);
+    t_end(&mut surface);
+    bytes.splice(old.offset..old.offset + old.len, surface);
+    bytes
+}

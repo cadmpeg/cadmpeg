@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-profile operands and profile region members.
 
+use crate::test_support::assert_wire_preserved;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
@@ -41,21 +42,12 @@ fn sketch_profile_operand_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn sketch_profile_operand_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignSketchProfileOperand,
-    }
     let operand = sketch_profile_operand();
-    let record = NestedRecord {
-        id: "f3d:native:sketch-profile#0",
-        value: &operand,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:sketch-profile#0",
+        &operand,
         "design_parameter_scopes",
-        || super::SKETCH_PROFILE_OPERAND_CLONE_COUNT.with(|count| count.set(0)),
-        || super::SKETCH_PROFILE_OPERAND_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::SKETCH_PROFILE_OPERAND_CLONE_COUNT,
     );
 }
 
@@ -70,9 +62,7 @@ fn profile_region_member_preserves_fixed_words_and_nonzero_incidence_values() {
                 for first in [1, 2, 3, 11, u32::MAX] {
                     for second in [1, 2, 3, 12, u32::MAX] {
                         let json = wire(kind, identity, [0, 0, 0, flag, first, second, 0, 0]);
-                        let member: super::DesignSketchProfileRegionMember =
-                            serde_json::from_str(&json).expect("region member");
-                        assert_eq!(json::to_string(&member).expect("region member wire"), json);
+                        assert_wire_preserved::<super::DesignSketchProfileRegionMember>(&json);
                     }
                 }
             }
@@ -98,13 +88,11 @@ fn profile_region_member_preserves_fixed_words_and_nonzero_incidence_values() {
     }
     // The word at index 1 is the secondary curve identity.
     let json = wire(3, 1, [0, 3, 0, 0, 1, 1, 0, 0]);
-    let member: super::DesignSketchProfileRegionMember =
-        serde_json::from_str(&json).expect("region member with a secondary identity");
+    let member: super::DesignSketchProfileRegionMember = assert_wire_preserved(&json);
     assert_eq!(
         member.curve_secondary_id.map(std::num::NonZeroU32::get),
         Some(3)
     );
-    assert_eq!(json::to_string(&member).expect("region member wire"), json);
     for index in [0, 2, 3, 4, 5, 6, 7] {
         let mut words = [0, 0, 0, 0, 1, 1, 0, 0];
         words[index] = if matches!(index, 4 | 5) { 0 } else { 3 };

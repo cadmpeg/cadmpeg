@@ -16,20 +16,12 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 fn state(history: &str, state_id: i64, previous_state_id: Option<i64>) -> State {
     (
         AsmDeltaState {
-            id: format!("{history}:asm-delta-state#{state_id}"),
-            parent: history.into(),
-            byte_offset: 0,
-            state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
             next_ref: previous_state_id,
-            node_index: state_id,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
+            ..crate::test_support::history::delta_state(
+                format!("{history}:asm-delta-state#{state_id}"),
+                history,
+                state_id,
+            )
         },
         Some(AsmHistoricalTopology::default()),
         Vec::new(),

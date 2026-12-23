@@ -4,7 +4,9 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
-use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
+use crate::design::profiles::{
+    NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
+};
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -263,12 +265,18 @@ fn bound_fixture_with_losses(
     (extrusion.profile, work.losses())
 }
 
-#[test]
-fn counted_partial_curves_select_the_clipped_polygon_region() {
-    let members = [2, 2, 4, 2, 6, 3, 5, 2];
-    let profile = bound_profile(&members);
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
-        panic!("trimmed region: {profile:?}");
+/// The outer and hole boundaries of the one trimmed region that `profile`
+/// selects; `expected` names that region in the failure message.
+#[track_caller]
+fn one_trimmed_region<'a>(
+    profile: &'a ProfileRef,
+    expected: &str,
+) -> (
+    &'a NonEmpty<SketchProfileBoundaryUse>,
+    &'a [NonEmpty<SketchProfileBoundaryUse>],
+) {
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
+        panic!("{expected}: {profile:?}");
     };
     let [SketchProfileRegion::Trimmed {
         outer_boundary,
@@ -277,6 +285,14 @@ fn counted_partial_curves_select_the_clipped_polygon_region() {
     else {
         panic!("one atomic region");
     };
+    (outer_boundary, hole_boundaries)
+}
+
+#[test]
+fn counted_partial_curves_select_the_clipped_polygon_region() {
+    let members = [2, 2, 4, 2, 6, 3, 5, 2];
+    let profile = bound_profile(&members);
+    let (outer_boundary, hole_boundaries) = one_trimmed_region(&profile, "trimmed region");
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 8);
     let (sketch, entities, _, _) = fixture(&members);
@@ -339,16 +355,7 @@ fn counted_members_name_each_fragment_of_a_curve_split_on_the_region_boundary() 
         &[&[0, 1, 2, 3]],
         &[1, 1, 2, 3, 4],
     ));
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
-        panic!("square region: {profile:?}");
-    };
-    let [SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    }] = regions.as_slice()
-    else {
-        panic!("one atomic region");
-    };
+    let (outer_boundary, hole_boundaries) = one_trimmed_region(&profile, "square region");
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 5);
     let (_, entities, _, _) = fixture_with(geometry.clone(), &[&[0, 1, 2, 3]], &[]);
@@ -365,9 +372,10 @@ fn counted_members_name_each_fragment_of_a_curve_split_on_the_region_boundary() 
     ));
 }
 
-#[test]
-fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
-    let geometry = vec![
+/// Two squares of side two, offset so that the top of the first and the bottom
+/// of the second overlap along one stretch.
+fn squares_sharing_a_stretch() -> Vec<SketchGeometry> {
+    vec![
         line((-1.0, -1.0), (1.0, -1.0)),
         line((1.0, -1.0), (1.0, 1.0)),
         line((1.0, 1.0), (-1.0, 1.0)),
@@ -376,27 +384,31 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
         line((2.0, 1.0), (2.0, 2.0)),
         line((2.0, 2.0), (0.0, 2.0)),
         line((0.0, 2.0), (0.0, 1.0)),
-    ];
-    let loops: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
-    let full_members = [
-        (1, false, [1, 1]),
-        (2, false, [1, 1]),
-        (3, false, [1, 2]),
-        (3, false, [2, 2]),
-        (5, false, [1, 2]),
-        (4, false, [1, 1]),
-    ];
-    let profile = bound_fixture(fixture_with_pieces(geometry.clone(), loops, &full_members));
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
-        panic!("square region: {profile:?}");
-    };
-    let [SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    }] = regions.as_slice()
-    else {
-        panic!("one atomic region");
-    };
+    ]
+}
+
+const SHARED_STRETCH_LOOPS: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
+
+/// The counted members that name both curves of the shared stretch.
+const SHARED_STRETCH_MEMBERS: [(u32, bool, [u32; 2]); 6] = [
+    (1, false, [1, 1]),
+    (2, false, [1, 1]),
+    (3, false, [1, 2]),
+    (3, false, [2, 2]),
+    (5, false, [1, 2]),
+    (4, false, [1, 1]),
+];
+
+#[test]
+fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
+    let geometry = squares_sharing_a_stretch();
+    let loops = SHARED_STRETCH_LOOPS;
+    let profile = bound_fixture(fixture_with_pieces(
+        geometry.clone(),
+        loops,
+        &SHARED_STRETCH_MEMBERS,
+    ));
+    let (outer_boundary, hole_boundaries) = one_trimmed_region(&profile, "square region");
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 5);
     assert!(matches!(
@@ -417,28 +429,12 @@ fn counted_members_name_both_curves_of_a_coincident_boundary_stretch() {
 
 #[test]
 fn a_selection_through_a_coincident_edge_reports_the_direction_assumption() {
-    let geometry = vec![
-        line((-1.0, -1.0), (1.0, -1.0)),
-        line((1.0, -1.0), (1.0, 1.0)),
-        line((1.0, 1.0), (-1.0, 1.0)),
-        line((-1.0, 1.0), (-1.0, -1.0)),
-        line((0.0, 1.0), (2.0, 1.0)),
-        line((2.0, 1.0), (2.0, 2.0)),
-        line((2.0, 2.0), (0.0, 2.0)),
-        line((0.0, 2.0), (0.0, 1.0)),
-    ];
-    let loops: &[&[usize]] = &[&[0, 1, 2, 3], &[4, 5, 6, 7]];
+    let geometry = squares_sharing_a_stretch();
+    let loops = SHARED_STRETCH_LOOPS;
     let (profile, losses) = bound_fixture_with_losses(fixture_with_pieces(
         geometry,
         loops,
-        &[
-            (1, false, [1, 1]),
-            (2, false, [1, 1]),
-            (3, false, [1, 2]),
-            (3, false, [2, 2]),
-            (5, false, [1, 2]),
-            (4, false, [1, 1]),
-        ],
+        &SHARED_STRETCH_MEMBERS,
     ));
     assert!(matches!(
         profile,
@@ -496,15 +492,7 @@ fn a_selection_beside_an_outside_curve_reports_the_island_absence_assumption() {
     ];
     let (profile, losses) =
         bound_fixture_with_losses(fixture_with(geometry, &[&[0, 1, 2, 3]], &[1, 1, 2, 3, 4]));
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
-        panic!("square region: {profile:?}");
-    };
-    let [SketchProfileRegion::Trimmed {
-        hole_boundaries, ..
-    }] = regions.as_slice()
-    else {
-        panic!("one atomic region");
-    };
+    let (_, hole_boundaries) = one_trimmed_region(&profile, "square region");
     assert!(hole_boundaries.is_empty());
     let [loss] = losses.as_slice() else {
         panic!("expected one loss, got {losses:?}");
@@ -531,12 +519,7 @@ fn counted_members_match_a_region_whose_edge_two_profiles_share() {
         &[&[0, 1, 2, 3], &[1, 4, 5, 6]],
         &[1, 2, 3, 4],
     ));
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
-        panic!("left square region: {profile:?}");
-    };
-    let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions.as_slice() else {
-        panic!("one atomic region");
-    };
+    let (outer_boundary, _) = one_trimmed_region(&profile, "left square region");
     assert_eq!(outer_boundary.len(), 4);
 }
 
@@ -551,15 +534,7 @@ fn counted_members_name_an_uncut_circle_once() {
     ];
     let loops: &[&[usize]] = &[&[0], &[1, 2, 3, 4]];
     let profile = bound_fixture(fixture_with(geometry.clone(), loops, &[1]));
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
-        panic!("disk region: {profile:?}");
-    };
-    let [SketchProfileRegion::Trimmed {
-        hole_boundaries, ..
-    }] = regions.as_slice()
-    else {
-        panic!("one atomic region");
-    };
+    let (_, hole_boundaries) = one_trimmed_region(&profile, "disk region");
     assert!(hole_boundaries.is_empty());
     assert!(matches!(
         bound_fixture(fixture_with(geometry, loops, &[1, 1])),
@@ -583,15 +558,7 @@ fn counted_members_name_each_coincident_uncut_circle_once() {
         loops,
         &[(1, false, [1, 1]), (2, false, [1, 1])],
     ));
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
-        panic!("disk region: {profile:?}");
-    };
-    let [SketchProfileRegion::Trimmed {
-        hole_boundaries, ..
-    }] = regions.as_slice()
-    else {
-        panic!("one atomic region");
-    };
+    let (_, hole_boundaries) = one_trimmed_region(&profile, "disk region");
     assert!(hole_boundaries.is_empty());
     assert!(matches!(
         bound_fixture(fixture_with_pieces(
@@ -617,16 +584,8 @@ fn a_counted_member_flag_states_a_traversal_against_the_curve_direction() {
     let loops: &[&[usize]] = &[&[0, 1, 2, 3]];
     let members = |diagonal_reversed| [(1, false), (2, false), (3, false), (5, diagonal_reversed)];
     let profile = bound_fixture(fixture_with_flags(geometry.clone(), loops, &members(true)));
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profile else {
-        panic!("the region right of the diagonal: {profile:?}");
-    };
-    let [SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    }] = regions.as_slice()
-    else {
-        panic!("one atomic region");
-    };
+    let (outer_boundary, hole_boundaries) =
+        one_trimmed_region(&profile, "the region right of the diagonal");
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 4);
     assert!(matches!(

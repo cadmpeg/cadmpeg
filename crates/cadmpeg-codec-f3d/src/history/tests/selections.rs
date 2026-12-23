@@ -1080,13 +1080,17 @@ fn insert_only_history_rejects_gaps_and_updates() {
     assert_eq!(insert_only_active_record_count(&[state]), None);
 }
 
-#[test]
-fn materialized_record_table_normalizes_revision_references() {
-    let mut archived_bytes = vec![0x0d, 4];
-    archived_bytes.extend_from_slice(b"edge");
-    archived_bytes.push(0x0c);
-    archived_bytes.extend_from_slice(&2i64.to_le_bytes());
-    archived_bytes.push(0x11);
+/// State 1, whose one change revises entity 1 from record revision 2, and the
+/// record archive built from it over `archived_bytes` and the active records
+/// `asmheader` and `active_name`.
+fn revised_record_archive(
+    archived_bytes: &[u8],
+    record_name: &str,
+    active_name: &str,
+) -> (
+    crate::test_support::history::State,
+    Option<crate::history_records::archive::HistoricalRecordArchive>,
+) {
     let state_id = "state".to_string();
     let board_id = "board".to_string();
     let state = (
@@ -1122,10 +1126,10 @@ fn materialized_record_table_normalizes_revision_references() {
                 byte_offset: 0,
                 framing: crate::history_records::AsmHistoryRecordFraming::Framed {
                     index: 0,
-                    name: "edge".into(),
+                    name: record_name.into(),
                     entity_references: vec![2],
                 },
-                raw_bytes: archived_bytes.clone().into(),
+                raw_bytes: archived_bytes.to_vec().into(),
             }],
             transition: None,
         },
@@ -1141,7 +1145,7 @@ fn materialized_record_table_normalizes_revision_references() {
             },
         ],
     );
-    let active = ["asmheader", "edge"]
+    let active = ["asmheader", active_name]
         .into_iter()
         .enumerate()
         .map(|(index, name)| cadmpeg_asm::sab::Record {
@@ -1155,7 +1159,7 @@ fn materialized_record_table_normalizes_revision_references() {
         .collect::<Vec<_>>();
 
     let [framed]: [_; 1] = cadmpeg_asm::test_support::sab::frame(
-        &archived_bytes,
+        archived_bytes,
         0,
         archived_bytes.len(),
         cadmpeg_asm::kernel_header::RefWidth::Eight,
@@ -1167,8 +1171,19 @@ fn materialized_record_table_normalizes_revision_references() {
         std::slice::from_ref(&state.0),
         &active,
         HashMap::from([(2, framed)]),
-    )
-    .expect("complete historical record archive");
+    );
+    (state, archive)
+}
+
+#[test]
+fn materialized_record_table_normalizes_revision_references() {
+    let mut archived_bytes = vec![0x0d, 4];
+    archived_bytes.extend_from_slice(b"edge");
+    archived_bytes.push(0x0c);
+    archived_bytes.extend_from_slice(&2i64.to_le_bytes());
+    archived_bytes.push(0x11);
+    let (state, archive) = revised_record_archive(&archived_bytes, "edge", "edge");
+    let archive = archive.expect("complete historical record archive");
     let table = materialize_record_table(
         &state
             .2
@@ -1198,88 +1213,9 @@ fn qualified_history_marker_remains_an_archived_record() {
     archived_bytes.push(0x0c);
     archived_bytes.extend_from_slice(&2i64.to_le_bytes());
     archived_bytes.push(0x11);
-    let state_id = "state".to_string();
-    let board_id = "board".to_string();
-    let state = (
-        AsmDeltaState {
-            id: state_id.clone(),
-            parent: "history".into(),
-            byte_offset: 0,
-            state_id: 1,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
-            next_ref: None,
-            node_index: 0,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: vec![AsmBulletinBoard {
-                id: board_id.clone().into(),
-                parent: state_id.clone().into(),
-                byte_offset: 0,
-                owner_ref: 0,
-                number: 2,
-                changes: vec![AsmEntityChange {
-                    id: "change".into(),
-                    parent: board_id.into(),
-                    byte_offset: 0,
-                    kind: AsmEntityChangeKind::Update { old: 2, new: 1 },
-                }],
-            }],
-            records: vec![AsmHistoryRecord {
-                id: "record".into(),
-                parent: state_id.into(),
-                revision_id: Some(2),
-                byte_offset: 0,
-                framing: crate::history_records::AsmHistoryRecordFraming::Framed {
-                    index: 0,
-                    name: "End-of-ASM-History-Section".into(),
-                    entity_references: vec![2],
-                },
-                raw_bytes: archived_bytes.clone().into(),
-            }],
-            transition: None,
-        },
-        None::<AsmHistoricalTopology>,
-        vec![
-            AsmEntityVersion {
-                entity_ref: 0,
-                record_ref: 0,
-            },
-            AsmEntityVersion {
-                entity_ref: 1,
-                record_ref: 2,
-            },
-        ],
-    );
-    let active = ["asmheader", "body"]
-        .into_iter()
-        .enumerate()
-        .map(|(index, name)| cadmpeg_asm::sab::Record {
-            index,
-            name: name.into(),
-
-            tokens: Vec::new().into(),
-            offset: 0,
-            len: 0,
-        })
-        .collect::<Vec<_>>();
-
-    let [framed]: [_; 1] = cadmpeg_asm::test_support::sab::frame(
-        &archived_bytes,
-        0,
-        archived_bytes.len(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .expect("archived record frames")
-    .try_into()
-    .expect("one archived record");
-    let archive = historical_record_archive(
-        std::slice::from_ref(&state.0),
-        &active,
-        HashMap::from([(2, framed)]),
-    )
-    .expect("qualified history marker is an archived record");
+    let (_, archive) =
+        revised_record_archive(&archived_bytes, "End-of-ASM-History-Section", "body");
+    let archive = archive.expect("qualified history marker is an archived record");
     let record = archive.get(2).expect("marker revision is retained");
     assert_eq!(record.name, "body");
     assert_eq!(record.index, 1);

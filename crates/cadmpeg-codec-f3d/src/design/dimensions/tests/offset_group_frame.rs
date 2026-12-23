@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A one-operand annotation frame beside the locus group of its parameter.
 
+use super::frame_fixtures::{class_tag, companion, owner, placement, STREAM};
 use super::project_dimension_constraints;
 use crate::design::sketches::{
     SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchOffsetPair,
@@ -10,45 +11,20 @@ use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
     DesignDimensionAnnotationOperand, DesignDimensionLocus, DesignDimensionLocusGroup,
 };
-use crate::records::identity::{DesignEntityId, Located, RecordedValue};
+use crate::records::identity::{Located, RecordedValue};
 use crate::records::parameters::{
-    DesignCompanionPayload, DesignParameter, DesignParameterCompanion,
-    DesignParameterDiscriminator, DesignParameterDraft, DesignParameterOwner,
-    DesignParameterOwnerWire, DesignParameterSource,
+    DesignCompanionPayload, DesignParameter, DesignParameterDiscriminator, DesignParameterDraft,
+    DesignParameterSource,
 };
-use crate::records::references::DesignClassTag;
 use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::{
-    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
-};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
-
-const STREAM: &str = "f3d:A";
-
-fn tag(value: &str) -> DesignClassTag {
-    DesignClassTag::try_from(value.to_owned()).unwrap()
-}
-
-fn placement() -> DesignSketchPlacement {
-    DesignSketchPlacement {
-        display_name: None,
-        frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
-        id: format!("{STREAM}:design-sketch-placement#0"),
-        scope_record_index: Some(10),
-        entity_id: DesignEntityId::try_from("0_100".to_owned()).unwrap(),
-        visibility: None,
-        class_tag: tag("356"),
-        record_index: 11,
-        paired_class_tag: tag("259"),
-    }
-}
 
 fn parameter() -> DesignParameter {
     DesignParameter::try_from(DesignParameterDraft {
         id: format!("{STREAM}:design-parameter#20"),
         byte_offset: 0,
-        class_tag: tag("305"),
+        class_tag: class_tag("305"),
         record_index: 20,
         source_ordinal: 4,
         source: DesignParameterSource::new(
@@ -75,38 +51,6 @@ fn parameter() -> DesignParameter {
     .unwrap()
 }
 
-fn owner() -> DesignParameterOwner {
-    DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        id: format!("{STREAM}:design-parameter-owner#21"),
-        byte_offset: 0,
-        frame_length: 104,
-        class_tag: tag("292"),
-        record_index: 21,
-        scope_record_index: 10,
-        local_ordinal: 0,
-        evaluated_value: 0.2,
-        evaluated_value_offset: 40,
-        parameter_record_index: 20,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: 22,
-    })
-    .unwrap()
-}
-
-fn companion() -> DesignParameterCompanion {
-    DesignParameterCompanion::unbound(
-        format!("{STREAM}:design-parameter-companion#22"),
-        0,
-        tag("408"),
-        22,
-        21,
-        std::num::NonZeroU64::new(1).unwrap(),
-        42,
-    )
-    .bound(DesignCompanionPayload::new(58, 0, Vec::new()))
-}
-
 /// The frame of source curve `40`, governed by the companion of the group.
 fn frame() -> DesignDimensionAnnotationFrame {
     let source = std::num::NonZeroU32::new(40).unwrap();
@@ -115,7 +59,7 @@ fn frame() -> DesignDimensionAnnotationFrame {
         companion_record_index: Some(22),
         governing_companion_record_index: 22,
         byte_offset: 0,
-        class_tag: tag("256"),
+        class_tag: class_tag("256"),
         record_index: 14,
         frame_length: 100,
         operands: vec![DesignDimensionAnnotationOperand {
@@ -134,7 +78,7 @@ fn frame() -> DesignDimensionAnnotationFrame {
             value: source,
             offset: 112,
         }],
-        paired_class_tag: tag("256"),
+        paired_class_tag: class_tag("256"),
         paired_byte_offset: 100,
         owner_reference: 100,
         owner_reference_offset: 120,
@@ -158,7 +102,7 @@ fn group() -> DesignDimensionLocusGroup {
         id: format!("{STREAM}:design-dimension-locus-group#30"),
         companion_record_index: 22,
         byte_offset: 0,
-        class_tag: tag("277"),
+        class_tag: class_tag("277"),
         record_index: 30,
         frame_length: 100,
         loci: vec![
@@ -173,7 +117,7 @@ fn group() -> DesignDimensionLocusGroup {
         owner_role_offset: 0,
         state: 0x20,
         state_offset: 0,
-        next_class_tag: tag("273"),
+        next_class_tag: class_tag("273"),
         next_record_index: 31,
         next_byte_offset: 100,
     }
@@ -185,7 +129,7 @@ fn curve(record_index: u32, secondary_id: u64) -> SketchCurveIdentity {
         record_index,
         owner_reference: Some(100),
         geometry_group: None,
-        class_tag: tag("262"),
+        class_tag: class_tag("262"),
         byte_offset: 0,
         geometry_offset: 0,
         entity_genesis: None,
@@ -224,12 +168,12 @@ fn offsets(
         &crate::design::dimensions::DimensionConstraintInputs {
             placements: &[placement],
             parameters: &[parameter()],
-            owners: &[owner()],
+            owners: &[owner(0.2)],
             pairs: &[],
             groups,
             annotation_frames: &[frame()],
             null_pairs: &[],
-            companions: &[companion()],
+            companions: &[companion().bound(DesignCompanionPayload::new(58, 0, Vec::new()))],
             recipe_records: &[],
             points: &[],
             curves: &curves,
@@ -303,12 +247,12 @@ fn a_covered_annotation_frame_does_not_emit_a_redundant_native_constraint() {
         &crate::design::dimensions::DimensionConstraintInputs {
             placements: &[placement],
             parameters: &[parameter()],
-            owners: &[owner()],
+            owners: &[owner(0.2)],
             pairs: &[],
             groups: &[group()],
             annotation_frames: &[frame()],
             null_pairs: &[],
-            companions: &[companion()],
+            companions: &[companion().bound(DesignCompanionPayload::new(58, 0, Vec::new()))],
             recipe_records: &[],
             points: &[],
             curves: &curves,

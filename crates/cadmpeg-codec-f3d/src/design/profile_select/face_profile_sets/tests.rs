@@ -1107,33 +1107,15 @@ fn group() -> DesignConstructionOperandGroup {
 }
 
 fn group_at(record_index: u32, ordinal: u32, members: &[u32]) -> DesignConstructionOperandGroup {
-    let member_offsets: Vec<u64> = (0..members.len())
-        .map(|index| 11 * u64_from_index(index))
-        .collect();
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}"),
-        "scope_record_index": 42,
-        "scope_reference_ordinal": ordinal,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "308",
-        "members": members,
-        "member_offsets": member_offsets,
-        "frame": {
-            "member_count_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "variant": false
-        },
-        "role": 279_172_874_240_u64,
-        "extrude_role": "profile",
-        "role_offset": 0,
-        "paired_class_tag": "266",
-        "paired_byte_offset": 0
-    }))
-    .unwrap()
+    let id = format!("f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}");
+    let mut wire = crate::test_support::history::operand_group_wire(&id, 42, members);
+    wire["record_index"] = record_index.into();
+    wire["scope_reference_ordinal"] = ordinal.into();
+    wire["class_tag"] = "308".into();
+    wire["role"] = 279_172_874_240_u64.into();
+    wire["extrude_role"] = "profile".into();
+    wire["paired_byte_offset"] = 0.into();
+    json::from_value(wire).unwrap()
 }
 
 fn operand(record_index: u32, ordinal: u32, slots: Vec<i64>) -> DesignFaceOperand {
@@ -1146,35 +1128,11 @@ fn operand_in(
     ordinal: u32,
     slots: Vec<i64>,
 ) -> DesignFaceOperand {
-    let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:Design/BulkStream.dat:design-face-operand#{record_index}"),
-        "scope_record_index": 42,
-        "scope_reference_ordinal": ordinal + 1,
-        "group_record_index": group_record_index,
-        "group_member_ordinal": ordinal,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "310",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "259",
-        "recipe_record_index": record_index + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": format!(
-            "f3d:Design/BulkStream.dat:construction-recipe#{}",
-            record_index + 3
-        ),
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_kind": "bounded_face",
-        "recipe_program_offset": 0,
-        "recipe_program": [0],
-        "recipe_node_offsets": [],
-        "recipe_nodes": [],
-        "next_record_index": record_index + 4,
-        "next_byte_offset": 160
-    }))
-    .unwrap();
+    let mut operand = crate::test_support::history::bounded_face_member(
+        group_record_index,
+        record_index,
+        ordinal,
+    );
     operand.resolved_face_slots = slots;
     operand
 }
@@ -1186,20 +1144,12 @@ fn state(
 ) -> crate::test_support::history::State {
     (
         AsmDeltaState {
-            id: format!("f3d:history:state#{state_id}"),
-            parent: "f3d:history".into(),
-            byte_offset: 0,
-            state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
             next_ref,
-            node_index: state_id,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
+            ..crate::test_support::history::delta_state(
+                format!("f3d:history:state#{state_id}"),
+                "f3d:history",
+                state_id,
+            )
         },
         Some(topology),
         Vec::new(),

@@ -74,34 +74,12 @@ fn configuration_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn configuration_native_retained_limit_refuses_before_record_clone() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
     let record: DesignConfiguration = json::from_value(wire("table", &populated())).unwrap();
-    let arena_name = "design_configurations";
-    let needed = json::to_vec(&record).unwrap().len();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    CONFIGURATION_CLONE_COUNT.with(|count| count.set(0));
-    let error = namespace
-        .set_arena(&limited, arena_name, std::slice::from_ref(&record))
-        .unwrap_err();
-    CONFIGURATION_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-    assert!(matches!(
-        cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"
-    ));
-
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    namespace
-        .set_arena(&service, arena_name, std::slice::from_ref(&record))
-        .unwrap();
-    assert_eq!(namespace.arenas()[arena_name].len(), 1);
+    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+        &record,
+        "design_configurations",
+        &CONFIGURATION_CLONE_COUNT,
+    );
 }
 
 #[test]

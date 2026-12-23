@@ -533,6 +533,33 @@ pub(crate) mod scan_counts;
 
 pub(crate) mod multiple_profiles;
 
+/// Asserts that `wire` reads as a `T` that writes the same text back.
+#[track_caller]
+pub(crate) fn assert_wire_preserved<T>(wire: &str) -> T
+where
+    T: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let value: T = serde_json::from_str(wire).unwrap_or_else(|error| panic!("{error}: {wire}"));
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_string(&value).expect("the value serializes"),
+        wire
+    );
+    value
+}
+
+/// Asserts that `wire` does not read as a `T` and that the refusal names each
+/// of `fields`.
+#[track_caller]
+pub(crate) fn assert_wire_refused<T: serde::de::DeserializeOwned>(wire: &str, fields: &[&str]) {
+    let Err(error) = serde_json::from_str::<T>(wire) else {
+        panic!("admitted {wire}");
+    };
+    let error = error.to_string();
+    for field in fields {
+        assert!(error.contains(field), "{error:?} names {field:?}: {wire}");
+    }
+}
+
 /// The loss codes of `losses`, in order.
 pub(crate) fn loss_codes(
     losses: &[cadmpeg_ir::report::loss::LossNote],
@@ -606,4 +633,38 @@ pub(crate) fn assert_pinned_acceptance(bytes: Vec<u8>) {
     F3dCodec
         .decode(&mut std::io::Cursor::new(bytes), &options)
         .expect("a pinned decode accepts the undecoded give-ups");
+}
+
+/// Gives an emboss `scope` its nine reference members and the construction that
+/// names them, with `control_words`.
+pub(crate) fn read_emboss_construction(
+    scope: &mut crate::records::feature::scope::DesignParameterScope,
+    control_words: [u32; 2],
+) {
+    let construction = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "control_words": control_words,
+        "native_pair": [17, 23],
+        "depth_owner": {"value": 60, "offset": 29},
+        "auxiliary_group": {"value": 72, "offset": 40},
+        "horizontal_owner": {"value": 63, "offset": 51},
+        "rotation_owner": {"value": 69, "offset": 82},
+        "face_group": {"value": 48, "offset": 93},
+        "vertical_owner": {"value": 66, "offset": 104},
+        "profile_group": {"value": 41, "offset": 119}
+    }))
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 430;
+            draft.paired_byte_offset = 430;
+            draft.reference_count_offset = 235;
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
+                41, 44, 48, 51, 60, 63, 66, 69, 72,
+            ]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+            draft.payload =
+                crate::records::feature::scope::DesignScopePayload::Emboss(Some(construction));
+        })
+        .unwrap();
 }

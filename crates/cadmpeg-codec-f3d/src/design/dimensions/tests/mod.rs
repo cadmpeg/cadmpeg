@@ -8,6 +8,7 @@
 
 mod ellipse_radius;
 mod ellipse_relations;
+mod frame_fixtures;
 mod linear;
 mod offset;
 mod offset_binding;

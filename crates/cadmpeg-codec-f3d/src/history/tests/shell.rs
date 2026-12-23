@@ -5,6 +5,7 @@ use crate::history_records::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::test_support::history::operand_group_wire;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -118,39 +119,7 @@ fn scope(record_index: u32) -> DesignParameterScope {
 }
 
 fn group(scope_record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
-    group_in(GROUP_ID, scope_record_index, members)
-}
-
-fn group_in(id: &str, scope_record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
-    let member_offsets: Vec<u64> = (0..u64::try_from(members.len()).unwrap())
-        .map(|ordinal| ordinal * 11)
-        .collect();
-    json::from_value(cadmpeg_core::json!({
-        "id": id,
-        "byte_offset": 0,
-        "class_tag": "261",
-        "record_index": 43,
-        "scope_record_index": scope_record_index,
-        "scope_reference_ordinal": 0,
-        "members": members,
-        "member_offsets": member_offsets,
-        "role": 68_719_476_736_u64,
-        "role_offset": 0,
-        "paired_byte_offset": 200,
-        "paired_class_tag": "266",
-        "frame": {
-            "member_count_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "trailing_flags": [],
-            "trailing_record_indices": [],
-            "trailing_record_offsets": [],
-            "variant": false
-        }
-    }))
-    .unwrap()
+    json::from_value(operand_group_wire(GROUP_ID, scope_record_index, members)).unwrap()
 }
 
 const TOP: &[i64] = &[2];
