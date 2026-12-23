@@ -214,7 +214,7 @@ pub(super) fn exact_position_operand_path(
     if !types
         .get(&u64::from(target.value))
         .is_some_and(|(guid, version)| {
-            *version == layout.locator_version()
+            layout.admits_locator_version(*version)
                 && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
         })
     {

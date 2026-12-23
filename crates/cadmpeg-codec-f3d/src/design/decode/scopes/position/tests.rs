@@ -1,7 +1,7 @@
 use super::super::assembly_operand_paths::POSITION_PATH_WRAPPER_TYPE_GUID;
 use super::*;
 use crate::layout::{captured_position_v4_path_wrapper as wrapper, indexed_design_record_header};
-use crate::test_support::position::{append_locator, fixture, OCCURRENCE_KEY};
+use crate::test_support::position::{append_locator, fixture, reference, Record, OCCURRENCE_KEY};
 use cadmpeg_core::serde_erase::json;
 
 fn read(
@@ -326,4 +326,214 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
     .unwrap();
     identities.finish().unwrap();
     assert_eq!(rewritten, wire);
+}
+
+const MOVED: [[f64; 4]; 4] = [
+    [0.0, -1.0, 0.0, 2.0],
+    [1.0, 0.0, 0.0, -3.0],
+    [0.0, 0.0, 1.0, 4.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+fn admit(bytes: &[u8]) -> Option<DesignParameterScope> {
+    super::super::parameter_scope::parse_parameter_scope_with_type_guid(
+        bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+        500,
+        &"257".to_owned().try_into().unwrap(),
+        0,
+        Some(TYPE_GUID),
+    )
+    .unwrap()
+}
+
+#[test]
+fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version() {
+    // A first joint reference that names a record of a different document.
+    let mut external = vec![1];
+    external.extend_from_slice(&800_u64.to_le_bytes());
+    external.push(1);
+    external.extend_from_slice(&7_u32.to_le_bytes());
+    crate::test_support::lp_utf16(&mut external, "asset");
+    external.push(0);
+    crate::test_support::lp_ascii(&mut external, OCCURRENCE_KEY);
+    crate::test_support::lp_utf16(&mut external, "link");
+    external.push(0);
+    let rows = [(0, 700, Some(MOVED)), (1, 700, None), (0, 703, Some(MOVED))];
+    for (version, typed) in [(4, false), (4, true), (5, false), (6, false)] {
+        for flag in [false, true] {
+            for (joint_count, rows) in [(0, &rows[..]), (2, &rows[..]), (2, &[]), (0, &[])] {
+                let context = format!("{version} {typed} {flag} {joint_count} {}", rows.len());
+                let local = reference(801, typed);
+                let first = if typed { &local } else { &external };
+                let freedoms = [(Some(810), 2, 6, 0.5), (None, 3, 7, -1.5)];
+                let joints = [
+                    (first.as_slice(), 802, 2, &freedoms[..]),
+                    (local.as_slice(), 803, 0, &[]),
+                ];
+                let record = Record {
+                    version,
+                    flag,
+                    typed,
+                    joints: &joints[..joint_count],
+                    rows,
+                };
+                let (bytes, _) = record.bytes();
+                let mut scope = admit(&bytes).unwrap_or_else(|| panic!("no scope: {context}"));
+                assert!(scope.reference_members().is_empty(), "{context}");
+                let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+                let positions =
+                    read(&bytes, &scope, &types).unwrap_or_else(|| panic!("no rows: {context}"));
+                assert_eq!(positions.prefix_flag, flag, "{context}");
+                assert_eq!(
+                    positions
+                        .rows
+                        .iter()
+                        .map(|row| (u8::from(row.flag), row.target.value, row.matrix.is_some()))
+                        .collect::<Vec<_>>(),
+                    rows.iter()
+                        .map(|(flag, target, matrix)| (*flag, *target, matrix.is_some()))
+                        .collect::<Vec<_>>(),
+                    "{context}"
+                );
+                for matrix in positions.rows.iter().filter_map(|row| row.matrix.as_ref()) {
+                    assert_eq!(
+                        matrix.value.map(FiniteReal::get).as_slice(),
+                        MOVED.as_flattened(),
+                        "{context}"
+                    );
+                }
+                assert_eq!(positions.joints.len(), joint_count, "{context}");
+                if let [first, second] = positions.joints.as_slice() {
+                    let target =
+                        |reference: &ReferenceFields<_, _>| reference.target.value().copied();
+                    assert_eq!(
+                        first.references.each_ref().map(target),
+                        [Some(if typed { 801 } else { 800 }), Some(802)]
+                    );
+                    assert_eq!(
+                        first.references[0].cross_document.value(),
+                        Some(&u8::from(!typed))
+                    );
+                    assert_eq!(
+                        first
+                            .freedoms
+                            .iter()
+                            .map(|freedom| (
+                                target(&freedom.reference),
+                                freedom.reference_word,
+                                freedom.code,
+                                freedom.value.get()
+                            ))
+                            .collect::<Vec<_>>(),
+                        freedoms
+                            .map(|(at, word, code, value)| (at.map(u64::from), word, code, value))
+                            .to_vec()
+                    );
+                    for freedom in &first.freedoms {
+                        assert_eq!(freedom.leading_word, 2);
+                        assert_eq!(freedom.leading_value.get(), std::f64::consts::PI);
+                        assert_eq!(freedom.trailing_byte, 1);
+                    }
+                    assert_eq!([first.selector, second.selector], [2, 0]);
+                    assert!(second.freedoms.is_empty());
+                }
+                scope.captured_positions = Some(positions);
+                let decoded: DesignParameterScope =
+                    json::from_value(json::to_value(&scope).unwrap()).unwrap();
+                assert_eq!(decoded, scope, "{context}");
+            }
+        }
+    }
+}
+
+#[test]
+fn position_refuses_a_joint_list_that_does_not_end_at_its_rows() {
+    let local = reference(801, false);
+    let joints = [(local.as_slice(), 802, 2, &[(None, 1, 6, 0.5)][..])];
+    for version in [4, 5] {
+        let record = Record {
+            version,
+            flag: true,
+            typed: false,
+            joints: &joints,
+            rows: &[(0, 700, Some(MOVED))],
+        };
+        let (bytes, joint_count_at) = record.bytes();
+        let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+        let scope = admit(&bytes).unwrap();
+        assert!(read(&bytes, &scope, &types).is_some());
+        // The other version orders the joint fields differently.
+        let other = std::collections::HashMap::from([(500, (TYPE_GUID, 9 - version))]);
+        assert!(read(&bytes, &scope, &other).is_none());
+        for (at, value) in [
+            (joint_count_at, 0),
+            (joint_count_at, 2),
+            (joint_count_at + 3, 0xff),
+            (joint_count_at - 1, 1),
+            (joint_count_at - 5, 2),
+            (joint_count_at - 6, 1),
+        ] {
+            let mut changed = bytes.clone();
+            changed[at] = value;
+            assert!(read(&changed, &scope, &types).is_none(), "{version} {at}");
+        }
+    }
+}
+
+#[test]
+fn an_empty_reference_table_needs_the_position_suffix() {
+    let record = Record {
+        version: 5,
+        flag: false,
+        typed: false,
+        joints: &[],
+        rows: &[(0, 700, Some(MOVED))],
+    };
+    let (bytes, _) = record.bytes();
+    let scope = admit(&bytes).unwrap();
+    let count_at = usize::try_from(scope.reference_count_offset()).unwrap();
+    // The GUID length, one GUID unit, and the zero run before the count.
+    for at in [count_at - 79, count_at - 75, count_at - 1] {
+        let mut changed = bytes.clone();
+        changed[at] ^= 1;
+        assert!(admit(&changed).is_none(), "{at}");
+    }
+}
+
+#[test]
+fn position_kind_of_nine_letters_is_not_ambiguous_with_the_null_guid() {
+    let record = Record {
+        version: 5,
+        flag: false,
+        typed: false,
+        joints: &[],
+        rows: &[(0, 700, Some(MOVED))],
+    };
+    let (bytes, _) = record.bytes();
+    let kind_at = usize::try_from(admit(&bytes).unwrap().kind_offset()).unwrap() - 4;
+    let mut renamed = bytes[..kind_at].to_vec();
+    crate::test_support::lp_utf16(&mut renamed, "Posizione");
+    let tail = renamed.len();
+    renamed.extend_from_slice(&1_u32.to_le_bytes());
+    renamed.resize(tail + 77, 0);
+    renamed[tail + 31..tail + 35].copy_from_slice(&u32::MAX.to_le_bytes());
+    crate::test_support::indexed_header(&mut renamed, *b"258", 500);
+    let scope = admit(&renamed).unwrap();
+    assert_eq!(scope.source_kind_name(), "Posizione");
+    assert_eq!(scope.kind_name(), "Position");
+}
+
+#[test]
+fn each_position_record_without_a_scope_has_one_loss() {
+    let (_, scope, _) = fixture(&[]);
+    let losses = records_without_scope([501, 500, 502, 501].into_iter(), &[scope], "stream");
+    assert_eq!(losses.len(), 2);
+    for (loss, record) in losses.iter().zip([501, 502]) {
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::PositionEnvelopeUnparsed.kind()
+        );
+        assert!(loss.message.contains(&format!("record {record} of stream")));
+    }
 }

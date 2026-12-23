@@ -487,6 +487,24 @@ fn read_streams(
         );
         bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
+        if mode == PrereqMode::FullDesign {
+            losses.extend(super::position::records_without_scope(
+                headers
+                    .iter()
+                    .filter(|header| {
+                        class_types
+                            .get(&header.class_tag.code())
+                            .is_some_and(|row| {
+                                row.type_guid
+                                    .as_str()
+                                    .eq_ignore_ascii_case(super::position::TYPE_GUID)
+                            })
+                    })
+                    .map(|header| header.record_index),
+                &out[stream_scope_start..],
+                &entry.name,
+            ));
+        }
     }
     Ok(DecodedParameterScopes {
         given_up,
@@ -2410,6 +2428,14 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             };
             let kind = kind_view.to_owned_string();
             let selected = scope_feature_kind(&kind, type_family.as_ref());
+            // The null GUID of a Position suffix is not the scope's kind.
+            if kind == super::position::NULL_GUID
+                && selected
+                    .as_ref()
+                    .is_some_and(|kind| kind.as_str() == super::position::KIND)
+            {
+                continue;
+            }
             let kind = selected
                 .as_ref()
                 .map_or(kind.as_str(), scope::DesignFeatureKind::as_str);
@@ -2562,14 +2588,19 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let mut reference_table = None;
         for count_at in start + 11..reference_table_end {
             let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-            if !scope_reference_table_ends_at(
-                kind.as_str(),
-                start,
-                count_at,
-                count,
-                stride,
-                reference_table_end,
-            ) {
+            let empty_position_table = kind.as_str() == super::position::KIND
+                && count_at.checked_add(4) == Some(reference_table_end)
+                && super::position::empty_reference_table_at(bytes, count_at);
+            if !empty_position_table
+                && !scope_reference_table_ends_at(
+                    kind.as_str(),
+                    start,
+                    count_at,
+                    count,
+                    stride,
+                    reference_table_end,
+                )
+            {
                 continue;
             }
             let first = count_at.checked_add(4)?;

@@ -4386,15 +4386,25 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-550. Captured component-position semantics and frame
 
-**Question.** Do Position version-six row matrices represent captured occurrence poses in each occurrence's assembly context? Does marker 1 select identity? How do nested contexts and occurrence identity lists affect the frame?
+**Question.** Do Position row matrices represent captured occurrence poses in each occurrence's assembly context? Does marker 1 select identity? How do nested contexts and occurrence identity lists affect the frame?
 
-**Known.** `f3d.md` §3.1 "A Position scope has type GUID" defines the counted rows, matrix omission marker, suffix, and typed locator backlinks. [Capture Position](https://help.autodesk.com/view/fusion360/ENU/?contextId=ASM-CAPTURE-POSITION) captures the positions of moved or rotated components. [Snapshots](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Snapshots.htm) creates snapshots when transforms are pending. [Occurrence.transform2](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Occurrence_transform2.htm) gives orientation and position in the occurrence's assembly context. The design states no operation for a Position scope and reports `feature.native-value-omitted`. The native records keep the selectors and the matrices. Final assembly placement remains the stored placement.
+**Known.** `f3d.md` §3.1 "A Position scope has type GUID" defines the counted rows, matrix omission marker, suffix, and typed locator backlinks. [Capture Position](https://help.autodesk.com/view/fusion360/ENU/?contextId=ASM-CAPTURE-POSITION) captures the positions of moved or rotated components. [Snapshots](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Snapshots.htm) creates snapshots when transforms are pending. [Occurrence.transform2](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Occurrence_transform2.htm) gives orientation and position in the occurrence's assembly context. The design states no operation for a Position scope and reports `feature.native-value-omitted`. The native operation states the record number and the matrix of each row, and the native records keep the locator paths. Final assembly placement remains the stored placement.
 
 **Need.** Controlled saves with one translated occurrence, one rotated occurrence, two independent poses, nested occurrences, a repeated selector, and a return to identity. Compare the row matrices with API snapshots and `transform2` values at each timeline state. Vary an occurrence identity list independently.
 
 **Conflict.** None.
 
 **Note.** Native rows retain the source coefficients and selector references. Neutral rows retain source order, repeated selectors, and unresolved occurrences.
+
+### DR-4471. Joint list and flags of a captured Position
+
+**Question.** What do the flag byte of a Position prefix, the flag byte of a row, and the values of a listed joint state?
+
+**Known.** `f3d.md` §3.1 "A Position scope has type GUID" defines the frame of the prefix, the joints, and the rows. The native records keep each value. The design operation states the rows and not the joints, and reports `feature.native-value-omitted`.
+
+**Need.** Controlled captures after one driven joint of each motion type, with the joint value set to a known number. Compare the freedom code and the last f64 with the motion type and the driven value. Capture once with a joint limit set and once with a locked joint. Compare the flag bytes of a capture that the user makes with one that a joint edit makes.
+
+**Conflict.** None.
 
 ### DR-490. Operand containers of unqualified Assemble connectors
 

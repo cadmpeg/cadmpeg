@@ -1,5 +1,6 @@
 use super::assembly::DesignAssemblyOperandPath;
 use super::scope::DesignParameterScope;
+use crate::bytes::reference_fields::ReferenceFields;
 use crate::layout::{
     captured_position_matrix as matrix, captured_position_prefix as prefix,
     captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
@@ -21,9 +22,33 @@ cadmpeg_core::named_optional_field!(
     "occurrence"
 );
 
+/// A joint that a captured Position lists before its rows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignCapturedJoint {
+    pub(crate) references: [ReferenceFields<String, String>; 2],
+    pub(crate) selector: u32,
+    pub(crate) freedoms: Vec<DesignCapturedFreedom>,
+}
+
+/// One stored freedom of a captured joint. Its fields keep the stored order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignCapturedFreedom {
+    pub(crate) leading_word: u32,
+    pub(crate) leading_value: FiniteReal,
+    pub(crate) reference: ReferenceFields<String, String>,
+    pub(crate) reference_word: u32,
+    pub(crate) code: u32,
+    pub(crate) value: FiniteReal,
+    pub(crate) trailing_byte: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignCapturedPosition {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) flag: bool,
     pub(crate) target: Located<u32>,
     #[serde(
         default,
@@ -48,6 +73,10 @@ pub(crate) struct DesignCapturedPosition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignCapturedPositions {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) prefix_flag: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) joints: Vec<DesignCapturedJoint>,
     pub(crate) rows: Vec<DesignCapturedPosition>,
     pub(crate) paths: Vec<DesignAssemblyOperandPath>,
 }
@@ -57,31 +86,85 @@ impl DesignCapturedPositions {
         if scope.kind_name() != "Position" {
             return false;
         }
-        let (start, suffix_length) = if scope.byte_offset().checked_add(u64_from_index(v4::LEN))
-            == Some(scope.reference_count_offset())
-        {
-            match self.rows.as_slice() {
-                [position] if position.target.value != 0 && position.matrix.is_some() => {}
-                _ => return false,
-            }
-            (v4::ROW, v4::LEN - v4::IDENTITY_LENGTH)
-        } else {
-            (prefix::LEN, suffix::LEN)
-        };
-        let Some(mut at) = scope.byte_offset().checked_add(u64_from_index(start)) else {
+        let Some(start) = self.rows_start(scope) else {
             return false;
         };
+        // Every reference of one scope has the same spelling.
+        [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN]
+            .into_iter()
+            .any(|reference| {
+                self.rows_end(start, reference).is_some_and(|end| {
+                    [suffix::LEN, suffix::LEN - suffix::IDENTITY_LENGTH]
+                        .into_iter()
+                        .any(|length| {
+                            end.checked_add(u64_from_index(length))
+                                == Some(scope.reference_count_offset())
+                        })
+                })
+            })
+            && self.paths_valid(scope)
+    }
+
+    /// The offset of the first row, or of the suffix when there is no row.
+    fn rows_start(&self, scope: &DesignParameterScope) -> Option<u64> {
+        let Some(first) = self.rows.first() else {
+            // Without a row, only the suffix places the end of the prefix.
+            return [suffix::LEN, suffix::LEN - suffix::IDENTITY_LENGTH]
+                .into_iter()
+                .filter_map(|length| {
+                    scope
+                        .reference_count_offset()
+                        .checked_sub(u64_from_index(length))
+                })
+                .find(|start| self.start_admitted(scope, *start));
+        };
+        first
+            .target
+            .offset
+            .checked_sub(u64_from_index(row::TARGET))
+            .filter(|start| self.start_admitted(scope, *start))
+    }
+
+    fn start_admitted(&self, scope: &DesignParameterScope, start: u64) -> bool {
+        let Some(relative) = start.checked_sub(scope.byte_offset()) else {
+            return false;
+        };
+        let word = u64_from_index(prefix::JOINT_COUNT - prefix::ZERO_WORD);
+        let long = u64_from_index(prefix::LEN);
+        if !self.joints.is_empty() {
+            return relative > long - word;
+        }
+        relative == long
+            || relative == long - word
+            || (relative == u64_from_index(v4::ROW)
+                && scope.byte_offset().checked_add(u64_from_index(v4::LEN))
+                    == Some(scope.reference_count_offset())
+                && matches!(self.rows.as_slice(), [position] if position.matrix.is_some()))
+    }
+
+    /// The end of the rows when each row reference spans `reference` bytes.
+    fn rows_end(&self, start: u64, reference: usize) -> Option<u64> {
+        let fixed = row::LEN - 11 + reference;
+        self.rows.iter().try_fold(start, |at, position| {
+            let matrix_at = at.checked_add(u64_from_index(fixed))?;
+            (position.target.value != 0
+                && at.checked_add(u64_from_index(row::TARGET)) == Some(position.target.offset)
+                && position
+                    .matrix
+                    .as_ref()
+                    .is_none_or(|matrix| matrix.offset == matrix_at))
+            .then_some(())?;
+            matrix_at.checked_add(u64_from_index(
+                position.matrix.as_ref().map_or(0, |_| matrix::LEN),
+            ))
+        })
+    }
+
+    fn paths_valid(&self, scope: &DesignParameterScope) -> bool {
         let mut next_path = 0;
         let mut targets = std::collections::BTreeSet::new();
         for position in &self.rows {
             if position.occurrence.is_some() && position.path_index.is_none() {
-                return false;
-            }
-            if at.checked_add(u64_from_index(row::TARGET)) != Some(position.target.offset)
-                || position.matrix.as_ref().is_some_and(|value| {
-                    at.checked_add(u64_from_index(row::LEN)) != Some(value.offset)
-                })
-            {
                 return false;
             }
             if let Some(index) = position.path_index {
@@ -107,16 +190,12 @@ impl DesignCapturedPositions {
                     next_path += 1;
                 }
             }
-            let length = row::LEN + position.matrix.as_ref().map_or(0, |_| matrix::LEN);
-            let Some(next) = at.checked_add(u64_from_index(length)) else {
-                return false;
-            };
-            at = next;
         }
         next_path == self.paths.len()
-            && at.checked_add(u64_from_index(suffix_length)) == Some(scope.reference_count_offset())
     }
 }
 
-rewrite_native_record!(DesignCapturedPosition, []; {target, matrix, path_index, occurrence});
-rewrite_native_record!(DesignCapturedPositions, []; {rows, paths});
+rewrite_native_record!(DesignCapturedFreedom, []; {leading_word, leading_value, reference, reference_word, code, value, trailing_byte});
+rewrite_native_record!(DesignCapturedJoint, []; {references, selector, freedoms});
+rewrite_native_record!(DesignCapturedPosition, []; {flag, target, matrix, path_index, occurrence});
+rewrite_native_record!(DesignCapturedPositions, []; {prefix_flag, joints, rows, paths});
