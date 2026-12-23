@@ -87,7 +87,13 @@ fn visible_nodes_and_other_scope_types_supply_no_consumption() {
 #[test]
 fn a_consumed_node_names_its_body_and_creating_scope() {
     let (bytes, meta) = source(COMBINE_TYPE_GUID, true, true, false);
-    let consumed = consumed_nodes(View::over_retained(&bytes), &meta, |_| false).unwrap();
+    let consumed = consumed_nodes(
+        View::over_retained(&bytes),
+        &meta,
+        |_| false,
+        &HashMap::new(),
+    )
+    .unwrap();
     let [consumed] = &consumed[..] else {
         panic!("one consumed node");
     };
@@ -273,8 +279,14 @@ const LISTS_40: Item = (FEATURE_TIMELINE_TYPE_GUID, 69, 40);
 type Consumption = (HashMap<u64, BTreeSet<u64>>, BTreeSet<(u64, u64)>);
 
 fn consumption(bytes: &[u8], meta: &MetaStream) -> Consumption {
+    consumption_of(bytes, meta, &HashMap::new())
+}
+
+/// The consumption where `owners` gives the item that creates the component
+/// of a scope.
+fn consumption_of(bytes: &[u8], meta: &MetaStream, owners: &HashMap<u64, u64>) -> Consumption {
     let root = View::over_retained(bytes);
-    let assumed = consumed_nodes(root, meta, |_| false)
+    let assumed = consumed_nodes(root, meta, |_| false, owners)
         .unwrap()
         .into_iter()
         .filter(|node| node.assumed)
@@ -559,6 +571,27 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
     assert_eq!(consumption(&bytes, &meta), by(&[40, 41], &[40]));
     append_items(&mut bytes, &mut meta, &[TIMELINE]);
     assert_eq!(consumption(&bytes, &meta), by(&[41], &[41]));
+}
+
+#[test]
+fn a_join_of_a_component_that_a_listed_item_creates_ends_an_omitted_body_by_assumption() {
+    let runs = Runs {
+        prologue: JOIN_PROLOGUE,
+        created: &[],
+        consumed: &[],
+        typed: false,
+    };
+    let (mut bytes, mut meta) = extrude_source(8, &runs, false);
+    select(&mut bytes, &mut meta, &[(17, 30, 40), (16, 31, 40)]);
+    append_items(&mut bytes, &mut meta, &[TIMELINE]);
+    let assumed = |owners: &[(u64, u64)]| {
+        let (consumed, assumed) = consumption_of(&bytes, &meta, &owners.iter().copied().collect());
+        assert_eq!(consumed, HashMap::from([(50, BTreeSet::from([40]))]));
+        assumed
+    };
+    assert_eq!(assumed(&[(40, 41)]), BTreeSet::from([(40, 50)]));
+    assert_eq!(assumed(&[(40, 42)]), BTreeSet::new());
+    assert_eq!(assumed(&[]), BTreeSet::new());
 }
 
 /// A `RemoveBody` scope belongs to the `Combine`, Boundary Fill, paste, or

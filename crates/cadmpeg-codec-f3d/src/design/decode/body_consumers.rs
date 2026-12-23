@@ -51,7 +51,7 @@ pub(super) fn consumed_body_entities(
     listed: impl Fn(u64) -> bool,
 ) -> Result<HashMap<u64, BTreeSet<u64>>, CodecError> {
     let mut consumed = HashMap::<u64, BTreeSet<u64>>::new();
-    for node in consumed_nodes(root, meta, listed)? {
+    for node in consumed_nodes(root, meta, listed, &HashMap::new())? {
         consumed.entry(node.entity).or_default().insert(node.scope);
     }
     Ok(consumed)
@@ -92,7 +92,15 @@ pub(crate) fn mark_join_consumed_bodies(
             })
         };
         let mut assumed = BTreeMap::<u64, BTreeSet<u64>>::new();
-        for consumed in consumed_nodes(root, &meta, listed)? {
+        let owners = scopes
+            .iter()
+            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
+            .filter_map(|scope| {
+                let created = scope.component_item?;
+                Some((u64::from(scope.record_index), u64::from(created.item.value)))
+            })
+            .collect();
+        for consumed in consumed_nodes(root, &meta, listed, &owners)? {
             if !consumers
                 .get(&consumed.entity)
                 .is_some_and(|scopes| scopes.contains(&consumed.scope))
@@ -157,9 +165,9 @@ struct ConsumedNode {
     /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
-    /// Whether a timeline lists the scope, its consumed-node run omits the
-    /// node, and it consumes the body because no other timeline item is known
-    /// to.
+    /// Whether a timeline lists the scope or the item that creates its
+    /// component, its consumed-node run omits the node, and it consumes the
+    /// body because no other timeline item is known to.
     assumed: bool,
 }
 
@@ -169,11 +177,13 @@ struct ConsumedNode {
 /// hidden flag `0` or is `listed` in a Body container. A `Combine` or a join
 /// whose runs read ends a named body that its consumed-node run omits only
 /// where no other scope that is a timeline item ends the body. Each
-/// `RemoveBody` scope consumes for the item that owns it too.
+/// `RemoveBody` scope consumes for the item that owns it too. `owners` gives
+/// the item that creates the component of a scope.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
     listed: impl Fn(u64) -> bool,
+    owners: &HashMap<u64, u64>,
 ) -> Result<Vec<ConsumedNode>, CodecError> {
     let mut consumers = entities_of(meta, |guid| {
         [COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID]
@@ -335,7 +345,10 @@ fn consumed_nodes(
             })
         })
         .map(|omitted| ConsumedNode {
-            assumed: timeline.contains(&omitted.scope)
+            assumed: (timeline.contains(&omitted.scope)
+                || owners
+                    .get(&omitted.scope)
+                    .is_some_and(|item| timeline.contains(item)))
                 && !consumed
                     .iter()
                     .any(|other| other.entity == omitted.entity && other.scope == omitted.scope),

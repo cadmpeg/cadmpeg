@@ -4,6 +4,7 @@
 
 use cadmpeg_ir::design::evaluation::StateContent;
 
+use super::super::owned::Items;
 use super::super::{evaluation_id, omitted, unheld, unresolved_consumers};
 use super::*;
 
@@ -241,7 +242,7 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
 }
 
 /// The Design stream of the body map of [`consumed_pair`].
-const PAIR_STREAM: &str = "f3d:Design/BulkStream.dat";
+pub(super) const PAIR_STREAM: &str = "f3d:Design/BulkStream.dat";
 
 /// The scope records `consumers` select the body of a history-only pair, and
 /// the timeline holds the records 10 and 11. A body without a known owner is
@@ -288,7 +289,7 @@ fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_l
         (&[11][..], true, &stating, Some(Some(1)), false, false),
         (&[][..], true, &stating, Some(None), false, false),
     ] {
-        let consumed = consumed_pair(&design, consumers, owned);
+        let consumed = consumed_pair(&design, consumers, owned, &Items::default());
         assert_eq!(consumed.placed.get(&7).copied(), placed, "{consumers:?}");
         assert_eq!(consumed.unlisted_scope, unlisted_scope, "{consumers:?}");
         let mut head = read(2, Topology::default(), Vec::new());
@@ -358,7 +359,13 @@ fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_l
 /// The consumed bodies of the one history of `design`, whose body map has one
 /// history-only pair of key 7 that `consumers` select. The current bodies of
 /// the history have one owner where `owned`.
-fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
+/// The items of `items` own scopes.
+pub(super) fn consumed_pair(
+    design: &Design,
+    consumers: &[u64],
+    owned: bool,
+    items: &Items<'_>,
+) -> Consumed {
     let mut wire = cadmpeg_core::json!({
         "id": format!("{PAIR_STREAM}:design-body-binding#100"),
         "stream": PAIR_STREAM.strip_prefix("f3d:").expect("an F3D stream"),
@@ -404,7 +411,7 @@ fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
             fidelity: &fidelity,
             scope: &design.scope,
             tails: &tails,
-            owned: &crate::design_v11::states::owned::Items::default(),
+            owned: items,
             unread: &mut BTreeMap::new(),
             pairs: &pairs,
             bindings: &bindings,
@@ -539,7 +546,7 @@ fn head_reads(
         fidelity: &no_fidelity(),
         scope: &design.scope,
         tails: &tails,
-        owned: &crate::design_v11::states::owned::Items::default(),
+        owned: &Items::default(),
         unread: &mut BTreeMap::new(),
         pairs: &pairs,
         bindings: &[],
@@ -766,7 +773,7 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
                 fidelity: &no_fidelity(),
                 scope: &design.scope,
                 tails: &Tails::new(),
-                owned: &crate::design_v11::states::owned::Items::default(),
+                owned: &Items::default(),
                 unread: &mut BTreeMap::new(),
                 pairs: &std::collections::HashMap::new(),
                 bindings: &[],
@@ -847,7 +854,7 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
                 fidelity: &no_fidelity(),
                 scope: &design.scope,
                 tails: &Tails::new(),
-                owned: &crate::design_v11::states::owned::Items::default(),
+                owned: &Items::default(),
                 unread: &mut BTreeMap::new(),
                 pairs: &std::collections::HashMap::new(),
                 bindings: &[],
@@ -950,7 +957,7 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
                 fidelity: &no_fidelity(),
                 scope: &design.scope,
                 tails: &Tails::new(),
-                owned: &crate::design_v11::states::owned::Items::default(),
+                owned: &Items::default(),
                 unread: &mut BTreeMap::new(),
                 pairs: &std::collections::HashMap::new(),
                 bindings: &[],

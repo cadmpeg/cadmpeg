@@ -1560,8 +1560,9 @@ struct Consumed {
 /// For each of the histories whose blobs have the basenames `names`, by
 /// index, the histories that share a body with it: an item of `entries` whose
 /// state lies in one consumes a body of the other, or one entity suffix
-/// occurs in the body maps of both. `prefix` is that of the document of the
-/// scope.
+/// occurs in the body maps of both. An item consumes the bodies that the
+/// scopes of the components it creates in `owned` select. `prefix` is that of
+/// the document of the scope.
 ///
 /// The cluster peers of a body-map pair give its body an owner from the
 /// current state and join no states, so they link no histories.
@@ -1570,6 +1571,7 @@ fn history_links(
     prefix: &str,
     names: &[&str],
     entries: &[Entry<'_>],
+    owned: &owned::Items<'_>,
 ) -> Vec<BTreeSet<usize>> {
     let mut items = HashMap::<_, BTreeSet<usize>>::new();
     for entry in entries {
@@ -1603,6 +1605,7 @@ fn history_links(
             .or_insert(history);
         link(first, history);
         for &consumer in &binding.consumers {
+            let consumer = owned.consumer(stream, consumer);
             for &found in items.get(&(stream, consumer)).into_iter().flatten() {
                 link(found, history);
             }
@@ -2563,7 +2566,7 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|history| history.name)
             .collect::<Vec<_>>();
-        let links = history_links(self.bindings, &prefix, &blobs, &entries);
+        let links = history_links(self.bindings, &prefix, &blobs, &entries, self.owned);
         let (
             Plan {
                 planned,
@@ -2847,15 +2850,15 @@ impl<'r> Reader<'r, '_> {
                     .or_default()
                     .extend(scopes.map(|scope| (stream.to_owned(), *scope)));
             }
-            let consumer = binding
-                .consumers
-                .iter()
-                .filter_map(|consumer| positions.get(&(stream, *consumer)).copied())
-                .min();
+            let position = |consumer: &u64| {
+                let item = self.owned.consumer(stream, *consumer);
+                positions.get(&(stream, item)).copied()
+            };
+            let consumer = binding.consumers.iter().filter_map(position).min();
             out[at].unlisted_scope |= binding
                 .consumers
                 .iter()
-                .any(|consumer| !positions.contains_key(&(stream, *consumer)));
+                .any(|consumer| position(consumer).is_none());
             let first = out[at].placed.entry(key).or_insert(consumer);
             *first = match (*first, consumer) {
                 (Some(first), Some(consumer)) => Some(first.min(consumer)),

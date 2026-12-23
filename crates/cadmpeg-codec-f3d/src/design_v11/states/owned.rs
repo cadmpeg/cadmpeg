@@ -54,6 +54,9 @@ impl Owned<'_> {
 #[derive(Default)]
 pub(super) struct Items<'a> {
     owned: HashMap<(&'a str, u64), Vec<Owned<'a>>>,
+    /// The item that creates the component of a scope, by stream and record
+    /// index of the scope.
+    created: HashMap<(&'a str, u64), u64>,
     /// Why no owned state of a history is taken, by history index.
     pub(super) unread: BTreeMap<usize, String>,
 }
@@ -124,6 +127,15 @@ impl<'a> Items<'a> {
                     .keys()
                     .any(|part| unread.contains(&(stream, matches!(part, Component::Derived(_)))))
             };
+        let created = scopes
+            .iter()
+            .filter_map(|scope| {
+                let key = (stream_of(scope), u64::from(scope.record_index));
+                let item = u64::from(scope.component_item?.item.value);
+                (!items.contains(&key) && components.contains_key(&(key.0, item)))
+                    .then_some((key, item))
+            })
+            .collect();
         let mut owned = HashMap::new();
         if !components.is_empty() {
             for ((stream, owner), group) in derived_base_groups(scopes) {
@@ -163,6 +175,7 @@ impl<'a> Items<'a> {
         }));
         Self {
             owned,
+            created,
             unread: BTreeMap::new(),
         }
     }
@@ -194,6 +207,15 @@ impl<'a> Items<'a> {
             }
         }
         Ok(None)
+    }
+
+    /// The record that consumes the bodies which the scope `record` selects:
+    /// the item that creates the component of the scope, or the scope.
+    pub(super) fn consumer(&self, stream: &str, record: u64) -> u64 {
+        self.created
+            .get(&(stream, record))
+            .copied()
+            .unwrap_or(record)
     }
 
     pub(super) fn is_empty(&self) -> bool {
