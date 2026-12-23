@@ -635,3 +635,23 @@ fn a_definition_names_its_principal_plane() {
     }
     assert!(origins(0x3b, 0x3b).is_empty());
 }
+
+#[test]
+fn an_unpaired_compact_principal_plane_is_charged() {
+    let mut native = CatiaNative::decode(&stream_with_catalog(
+        &[(2, vec![0x00, 0x08, 0x39, 0x38], vec![0xfe])],
+        &[
+            "CATCatalogManager",
+            "catalogManager",
+            "catalogLinks",
+            "",
+            "xy-plane",
+            "GSMPlane",
+        ],
+    ));
+    native.object_graphs[0].records.clear();
+    let transfer = crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native))
+        .expect("transfer design features");
+    assert!(transfer.operations.is_empty());
+    assert_eq!(transfer.unpaired_compact_count, 1);
+}

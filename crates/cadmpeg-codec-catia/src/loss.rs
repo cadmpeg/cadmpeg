@@ -316,8 +316,9 @@ pub(crate) enum CatiaLossCode {
     /// read in units of the metre and the kilogram. Open item DI-4565C records
     /// the evidence.
     HistoryParameterUnitAssumed,
-    /// The stored value of a named parameter has no reading. The parameter
-    /// transfers without a value.
+    /// The stored value of a named parameter has no reading, or a parameter-set
+    /// member or legacy inline value cannot be transferred because its value
+    /// has no reading or is not finite.
     HistoryParameterValueUnread,
     /// Inactive rules and laws, those whose signature does not name their
     /// outputs, and those that do not reproduce a stored output do not
@@ -350,8 +351,8 @@ pub(crate) enum CatiaLossCode {
     HistoryObjectListEndAssumed,
     /// Object lists carry a nonzero opener selector that the payload field drops.
     HistoryObjectListOpenerAssumed,
-    /// Legacy values do not transfer: the role of an inline value, or a string,
-    /// is a reference that the string table does not resolve.
+    /// Legacy values do not transfer: a role, name, identity, text, or reading
+    /// is absent or unresolved.
     HistoryLegacyNamesUnresolved,
     /// A legacy value whose role or type does not establish a physical
     /// quantity transfers as its stored real number without a unit.

@@ -90,8 +90,9 @@ pub(crate) fn transfer_parameters<'a>(
         scope: graph_scope,
         product_graph,
     };
-    knowledge.admit_sets(&mut candidates)?;
+    let unread_set_member_count = knowledge.admit_sets(&mut candidates)?;
     let mut transfer = FormulaTransfer {
+        unread_set_member_count,
         knowledge_expressions: knowledge.expressions(),
         ..FormulaTransfer::default()
     };
@@ -325,6 +326,8 @@ pub(crate) struct FormulaTransfer {
     pub(crate) native_quantity_count: usize,
     /// Parameters of entity records whose stored value has no reading.
     pub(crate) unread_value_count: usize,
+    /// Non-set members of parameter sets whose record holds no read named value.
+    pub(crate) unread_set_member_count: usize,
     /// Parameters whose stored number has an assumed unit.
     pub(crate) assumed_unit_count: usize,
     /// Resolved parameter references in source expressions dropped because their
@@ -894,8 +897,10 @@ pub(crate) struct LegacyParameterTransfer {
     /// Legacy values whose role or type states no known quantity.
     pub(crate) unitless: usize,
     /// Legacy values that no text states: an inline value without a role, or a
-    /// typed value that does not read.
+    /// typed value without a name, identity, or reading.
     pub(crate) unnamed: usize,
+    /// Legacy inline values whose stored real number is not finite.
+    pub(crate) unread: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -1017,6 +1022,7 @@ fn admit_legacy_run(
     let typed_values = run.typed_values.iter().filter(|_| restated.is_none());
     for typed in typed_values {
         let Some(name) = &typed.name else {
+            transfer.unnamed += 1;
             continue;
         };
         let record = run
@@ -1025,6 +1031,7 @@ fn admit_legacy_run(
             .ok()
             .and_then(|index| run.identities.get(index));
         let Some(record) = record else {
+            transfer.unnamed += 1;
             continue;
         };
         let Some((value_type, stored, reading)) = legacy_typed_value(typed) else {
@@ -1051,6 +1058,7 @@ fn admit_legacy_run(
         };
         let value = f64::from_bits(bits);
         if !value.is_finite() {
+            transfer.unread += 1;
             continue;
         }
         let value_type = inline_value_type(role);

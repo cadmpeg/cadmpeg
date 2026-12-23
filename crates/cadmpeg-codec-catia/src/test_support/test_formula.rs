@@ -174,6 +174,19 @@ impl FormulaStream {
         table
     }
 
+    /// A `String` value with an empty suffix class slot and an unread value.
+    pub(crate) fn unread_string(&mut self, name: &str) {
+        let class = self.field("String");
+        let second = self.field(name);
+        self.push(
+            2,
+            (class, second),
+            &[0xfe],
+            &[0x85, 0x93, 0x82, 0xfe],
+            &[0xfe],
+        );
+    }
+
     /// A `String` value with `properties`.
     pub(crate) fn string(&mut self, name: &str, text: &str, properties: &[(&str, Stored<'_>)]) {
         self.typed_text(("String", name), text, properties);

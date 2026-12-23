@@ -304,6 +304,23 @@ fn a_named_value_record_is_a_parameter_of_its_type() {
         loss.code.local_code() == "history.legacy-inline-quantity-unread"
             && loss.message.starts_with("2 legacy value(s)")
     }));
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "history.legacy-names-unresolved" && loss.count == Some(1)
+    }));
+    assert!(validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
+fn a_non_finite_inline_real_is_charged_as_unread() {
+    let mut run = Run::new(&[]);
+    run.identity(1).field_real("Depth", f64::NAN);
+    let decoded = decode(&run);
+    assert!(decoded.ir().design.parameters.is_empty());
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "history.parameter-value-unread" && loss.count == Some(1)
+    }));
     assert!(validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());

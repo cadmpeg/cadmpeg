@@ -1629,3 +1629,27 @@ fn reference_tokens_counts_dropped_parameter_references() {
         super::super::reference_tokens("#1_ + 1", &[(0, "#1_".to_owned())], &symbols);
     assert_eq!(dropped_ok, 0);
 }
+
+#[test]
+fn a_legacy_typed_value_without_an_identity_is_charged_as_unresolved() {
+    let mut run = crate::test_support::test_legacy_run::Run::new(&[]);
+    run.identity(1).value_head("LENGTH", 10);
+    run.identity(2)
+        .text("name", "Width")
+        .real_value("LENGTH", 12.5);
+    let mut native = crate::native::CatiaNative::decode(&run.closed());
+    native.legacy_entity_runs[0].identities.clear();
+    let named = crate::native::named_records::NamedRecords::new(&[], &native);
+    let transfer = crate::test_support::with_service_context(|ctx| {
+        super::super::transfer_parameters(
+            ctx,
+            &named,
+            &native,
+            &crate::decode::ModelingGraphScope::Unscoped,
+            None,
+        )
+    })
+    .expect("transfer parameters");
+    assert!(transfer.parameters.is_empty());
+    assert_eq!(transfer.legacy.unnamed, 1);
+}

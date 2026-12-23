@@ -1161,3 +1161,94 @@ fn an_inner_state_that_does_not_transfer_is_counted() {
         );
     }
 }
+
+#[test]
+fn a_missing_child_definition_charges_unread_instances_and_keeps_the_root() {
+    use super::structure::{Activation, Component, Placement, Store, StoredDefinition, Texts};
+    use cadmpeg_core::CodecError;
+
+    struct MissingChild(bool);
+    impl Store for MissingChild {
+        fn root(&self) -> Option<u32> {
+            Some(1)
+        }
+        fn definition(&self, entity_id: u32) -> Result<Option<StoredDefinition>, CodecError> {
+            if self.0 && entity_id == 1 {
+                return Ok(None);
+            }
+            Ok(match entity_id {
+                1 => Some(StoredDefinition {
+                    name: Some("Root".to_owned()),
+                    part_number: None,
+                    texts: Texts::default(),
+                    user_values: Vec::new(),
+                    components: vec![Some(2), Some(4)],
+                }),
+                3 => Some(StoredDefinition {
+                    name: Some("Child".to_owned()),
+                    part_number: None,
+                    texts: Texts::default(),
+                    user_values: Vec::new(),
+                    components: Vec::new(),
+                }),
+                _ => None,
+            })
+        }
+        fn instance(
+            &self,
+            entity_id: u32,
+        ) -> Result<Option<super::structure::Instance>, CodecError> {
+            let component = match entity_id {
+                2 => Component::Embedded(3),
+                4 => Component::Embedded(5),
+                _ => return Ok(None),
+            };
+            Ok(Some(super::structure::Instance {
+                entity_id,
+                name: None,
+                component,
+                recorded_part_number: None,
+                document_kind: None,
+                placement: Placement::AssemblyFrame,
+                visible: None,
+                activation: Activation::default(),
+                attributes: Vec::new(),
+                external_values: 0,
+            }))
+        }
+    }
+
+    assert_eq!(
+        Structure::of(&MissingChild(true)).expect("missing root"),
+        None
+    );
+    let structure = Structure::of(&MissingChild(false))
+        .expect("missing child")
+        .expect("root survives");
+    assert!(structure.unread_instances);
+    assert_eq!(
+        structure
+            .definitions
+            .iter()
+            .map(|definition| definition.entity_id)
+            .collect::<Vec<_>>(),
+        [1, 3]
+    );
+    assert_eq!(
+        structure.definitions[0]
+            .instances
+            .iter()
+            .map(|instance| instance.entity_id)
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    let mut losses = Vec::new();
+    record_losses(
+        &mut losses,
+        super::admitted(&structure),
+        V5DocumentKind::CatProduct,
+    );
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == CatiaLossCode::AssemblyInstancesNotTransferred.kind()));
+}

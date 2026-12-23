@@ -1931,3 +1931,25 @@ fn a_set_below_the_deepest_stated_set_is_an_unread_member() {
         assert_eq!(design_findings(&result), Vec::<String>::new());
     }
 }
+
+#[test]
+fn an_absent_udf_component_is_charged_as_unstated() {
+    let records = [
+        NamedEntity::new(2, "MechanicalPart")
+            .named("Part1")
+            .list("_FtrList", &[3])
+            .one("MainTool", 3),
+        NamedEntity::new(3, "MechanicalTool").list("_FtrList", &[4]),
+        NamedEntity::new(4, "UdfFeature").list("UdfComponents", &[9]),
+    ];
+    let result = decode(
+        outer_container_catpart(&named_stream(&records)).0,
+        &DecodeOptions::default(),
+    );
+    assert!(has_loss(
+        &result,
+        CatiaLossCode::DesignTreeRecordsUnstated,
+        "UdfComponents member of entity 4 is absent"
+    ));
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+}

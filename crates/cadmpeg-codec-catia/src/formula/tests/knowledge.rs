@@ -834,3 +834,23 @@ fn tolerance_transfers_deviations_and_keeps_other_values_native() {
         CatiaLossCode::HistoryParameterDomainsNative
     ));
 }
+
+#[test]
+fn a_parameter_set_member_without_a_named_value_is_charged() {
+    let mut stream = FormulaStream::new();
+    stream.record(
+        ("ParameterSet", "ParameterSet"),
+        &[("Components", Field::List(&[2]))],
+        &[],
+    );
+    stream.unread_string("Note");
+    let decoded = decode(stream);
+    assert!(decoded.ir().design.parameters.is_empty());
+    let loss = decoded
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == CatiaLossCode::HistoryParameterValueUnread.kind())
+        .expect("expected history.parameter-value-unread");
+    assert_eq!(loss.count, Some(1));
+}
