@@ -489,19 +489,23 @@ fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
     .then(|| source.read.feature(seed))?
 }
 
-/// Whether `path` is one line of a planar sketch.
-fn is_straight(path: &PathRef, read: &read::Read<'_>) -> bool {
+/// The length of the one line of a planar sketch that `path` picks.
+fn picked_line_length(path: &PathRef, read: &read::Read<'_>) -> Option<f64> {
     let Picks::Named(picks) = &path.picks else {
-        return false;
+        return None;
     };
     let [pick] = picks.as_slice() else {
-        return false;
+        return None;
     };
     let PickTarget::SketchEntity(id) = &pick.target else {
-        return false;
+        return None;
     };
-    read.planar_curves(&[id])
-        .is_some_and(|curves| matches!(curves.as_slice(), [PlanarCurve::Line { .. }]))
+    let curves = read.planar_curves(&[id])?;
+    let [PlanarCurve::Line { start, end }] = curves.as_slice() else {
+        return None;
+    };
+    let (start, end) = (start.get(), end.get());
+    Some((end.u - start.u).hypot(end.v - start.v))
 }
 
 /// A path pattern stores its path in its group of role 0x5 and its seeds in
@@ -526,9 +530,12 @@ pub(super) fn path(
         matches!(parameter.value, Some(ParameterValue::Integer(count)) if count % 2 == 0)
     });
     let count = count.map(|parameter| parameter.id.clone());
-    let distance = source
-        .role("PathPatternDelta", &ValueKind::Quantity(Quantity::LENGTH))
-        .map(|parameter| parameter.id.clone());
+    let distance = source.role("PathPatternDelta", &ValueKind::Quantity(Quantity::LENGTH));
+    let spacing = distance.and_then(|parameter| match parameter.value {
+        Some(ParameterValue::Number(value)) => Some(value.get()),
+        _ => None,
+    });
+    let distance = distance.map(|parameter| parameter.id.clone());
     let read = |value: fn(&DesignPathPatternSettings) -> &Option<Located<bool>>| {
         stored
             .and_then(|stored| value(stored).as_ref())
@@ -562,14 +569,21 @@ pub(super) fn path(
         );
     }
     if displaced {
-        let straight = is_straight(&path, source.read);
+        // The picked line is the whole path where the spacing, the step and the
+        // start fraction give its length.
+        let straight = total == Some(false)
+            && (|| {
+                let length = picked_line_length(&path, source.read)?;
+                let fraction = start_fraction?.get();
+                let path_length = (spacing? - step?.get()) / fraction;
+                Some((path_length - length).abs() <= source.read.tolerances.linear.get())
+            })() == Some(true);
         if step.is_none() || !straight {
             source.unstated(
                 "the placement of the instances from a start point that is not the start of the path",
             );
         }
-        let settled =
-            straight && symmetric == Some(false) && flipped == Some(false) && total == Some(false);
+        let settled = straight && symmetric.is_some() && flipped.is_some();
         if step.is_some() && !settled {
             source.assume(
                 F3dLossCode::FeaturePathPatternStartPlacementAssumed,

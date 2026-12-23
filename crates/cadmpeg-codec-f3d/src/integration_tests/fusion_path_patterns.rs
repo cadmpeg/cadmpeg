@@ -10,9 +10,8 @@ use crate::test_support::design_facts::{feature, operation, picks, scalar, wire}
 use crate::F3dCodec;
 
 /// The IR of a corpus file whose path pattern has the second Extrude as its
-/// seed and the Adjust method, and whether the placement from its start point
-/// is assumed.
-fn path_pattern(bytes: &[u8]) -> (serde_json::Value, bool) {
+/// seed and the Adjust method, with a settled placement.
+fn path_pattern(bytes: &[u8]) -> serde_json::Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
@@ -31,7 +30,9 @@ fn path_pattern(bytes: &[u8]) -> (serde_json::Value, bool) {
         loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
             && loss.message.contains("a start point that is not the start")
     }));
-    let start = charged(F3dLossCode::FeaturePathPatternStartPlacementAssumed);
+    assert!(!charged(
+        F3dLossCode::FeaturePathPatternStartPlacementAssumed
+    ));
     let ir = wire(result.ir());
     let pattern = operation(feature(&ir, "PathPattern1"), "pattern");
     assert_eq!(pattern["seeds"]["kind"], "features", "{pattern}");
@@ -42,15 +43,14 @@ fn path_pattern(bytes: &[u8]) -> (serde_json::Value, bool) {
     assert_eq!(seed["target"]["value"], feature(&ir, "Extrude2")["id"]);
     assert_eq!(pattern["seeds"]["method"]["kind"], "adjust", "{pattern}");
     assert_eq!(pattern["layout"]["kind"], "path", "{pattern}");
-    (ir, start)
+    ir
 }
 
 #[test]
 fn a_path_pattern_of_four_instances_follows_its_path() {
-    let (ir, start) = path_pattern(include_bytes!(
+    let ir = path_pattern(include_bytes!(
         "../../../../corpus/f3d/path_pattern_oriented.f3d"
     ));
-    assert!(!start);
     let layout = &operation(feature(&ir, "PathPattern1"), "pattern")["layout"]["value"];
     let spacing = &layout["run"]["spacing"];
     assert_eq!(spacing["kind"], "pitch", "{layout}");
@@ -65,10 +65,9 @@ fn a_path_pattern_of_four_instances_follows_its_path() {
 /// of 10 mm less the 15 mm from the start of the path to the start point.
 #[test]
 fn a_symmetric_path_pattern_from_a_start_point_steps_by_its_first_distance() {
-    let (ir, start) = path_pattern(include_bytes!(
+    let ir = path_pattern(include_bytes!(
         "../../../../corpus/f3d/path_pattern_symmetric.f3d"
     ));
-    assert!(start);
     let pattern = operation(feature(&ir, "PathPattern1"), "pattern");
     let layout = &pattern["layout"]["value"];
     let run = &layout["run"];

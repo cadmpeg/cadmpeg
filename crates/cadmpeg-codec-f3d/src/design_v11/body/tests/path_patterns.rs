@@ -72,6 +72,8 @@ fn follow_a_line(document: &mut Document) {
 /// The settings of a path pattern with a start point.
 #[derive(Clone, Copy)]
 struct Start {
+    /// The spacing in millimetres.
+    distance: f64,
     /// The stored distance to the first instance, in centimetres.
     first: Option<f64>,
     fraction: Option<f64>,
@@ -81,7 +83,9 @@ struct Start {
     line: bool,
 }
 
+/// A step of 12 mm less a quarter of a path of 30 mm.
 const ONE_SIDED: Start = Start {
+    distance: 12.0,
     first: Some(0.45),
     fraction: Some(0.25),
     flipped: false,
@@ -109,6 +113,9 @@ fn start_document(start: Start) -> Document {
     settings.symmetric.as_mut().unwrap().value = start.symmetric;
     settings.total_extent = start.total.map(|value| Located { value, offset: 0 });
     document.parameters[0].value = Some(ParameterValue::Integer(5));
+    document.parameters[1].value = Some(ParameterValue::Number(crate::test_support::real(
+        start.distance,
+    )));
     document
 }
 
@@ -122,12 +129,24 @@ fn both_sides() -> RunSides<Length> {
 const START_POINT: &str = "a start point that is not the start of the path";
 
 /// Instance `k` lies at `k` times the stored first distance in the run
-/// direction, and a negative distance turns the run around.
+/// direction, and a negative distance turns the run around. The reading is
+/// settled where the settings give the length of the picked line.
 #[test]
 fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
-    let assumed = [
+    let settled = [
+        (ONE_SIDED, 4.5, RunSides::One),
         (
             Start {
+                distance: 5.0,
+                first: Some(-0.25),
+                ..ONE_SIDED
+            },
+            2.5,
+            RunSides::Against,
+        ),
+        (
+            Start {
+                distance: 5.0,
                 first: Some(-1.75),
                 fraction: Some(0.75),
                 flipped: true,
@@ -138,6 +157,7 @@ fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
         ),
         (
             Start {
+                distance: 5.0,
                 first: Some(-0.25),
                 symmetric: true,
                 ..ONE_SIDED
@@ -145,42 +165,41 @@ fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
             2.5,
             both_sides(),
         ),
+    ];
+    let assumed = [
+        // The path is 37.5 mm long and the picked line 30 mm.
         (
             Start {
-                first: Some(0.25),
+                fraction: Some(0.2),
+                ..ONE_SIDED
+            },
+            4.5,
+            RunSides::One,
+        ),
+        (
+            Start {
                 total: Some(true),
                 ..ONE_SIDED
             },
-            2.5,
+            4.5,
             RunSides::One,
         ),
         (
             Start {
-                first: Some(0.25),
                 total: None,
                 ..ONE_SIDED
             },
-            2.5,
+            4.5,
             RunSides::One,
         ),
         (
             Start {
+                distance: 5.0,
                 first: Some(-0.285),
                 line: false,
                 ..ONE_SIDED
             },
             2.85,
-            RunSides::Against,
-        ),
-    ];
-    let settled = [
-        (ONE_SIDED, 4.5, RunSides::One),
-        (
-            Start {
-                first: Some(-0.25),
-                ..ONE_SIDED
-            },
-            2.5,
             RunSides::Against,
         ),
     ];
@@ -194,7 +213,7 @@ fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
             stated.noted(F3dLossCode::FeaturePathPatternStartPlacementAssumed),
             assumption
         );
-        assert_eq!(stated.lost(START_POINT), !start.line);
+        assert_eq!(stated.lost(START_POINT), assumption);
         let FeatureOperation::Pattern(pattern) = &stated.operation else {
             panic!("expected a pattern")
         };
