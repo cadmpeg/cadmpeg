@@ -17,7 +17,7 @@ fn revolve_axis_reference_selects_the_named_sketch_line() {
         .unwrap();
     let placements = [placement()];
     let sketch = neutral_sketch_id(&placements[0]);
-    let curves = [curve(31, 11, 0)];
+    let curves = [stream_sketch_curve(31, 11, 0)];
     let entities = [SketchEntity::new(
         neutral_sketch_curve_id(&sketch, 11, 0),
         sketch.clone(),

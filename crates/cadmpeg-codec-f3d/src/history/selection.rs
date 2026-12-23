@@ -15,7 +15,8 @@ use crate::history_records::{
     states::{
         effective_scope_previous_history_state_id, history_state_reaches, unique_history_state_pair,
     },
-    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope, FamilySlots,
+    AsmHistoricalCoedge, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
+    FamilySlots,
 };
 use crate::records::{
     bodies::DesignBodyBinding,
@@ -784,6 +785,14 @@ fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
     ambiguous
 }
 
+/// Whether the BREP stream with the basename `blob` stores `history`.
+pub(super) fn history_of_blob(history: &AsmHistory, blob: &str) -> bool {
+    crate::ids::native_stream(&history.id)
+        .and_then(|stream| stream.strip_prefix(crate::ids::SCHEME_PREFIX))
+        .and_then(|entry| entry.rsplit('/').next())
+        .is_some_and(|basename| crate::ids::encoded_identity_key_component_matches(basename, blob))
+}
+
 /// Select the complete BREP-history set owned by one component context.
 /// `None` means the stream predates component naming-space registrations and
 /// retains the aggregate compatibility path. `Some(empty)` is a known
@@ -831,21 +840,7 @@ fn component_histories<'a>(
     }
     let mut selected = Vec::new();
     for history in histories {
-        let Some(encoded_basename) = crate::ids::native_stream(&history.id)
-            .and_then(|stream| stream.strip_prefix(crate::ids::SCHEME_PREFIX))
-            .and_then(|entry| entry.rsplit('/').next())
-        else {
-            continue;
-        };
-        let mut matches_blob = false;
-        for blob in &blobs {
-            {}
-            if crate::ids::encoded_identity_key_component_matches(encoded_basename, blob) {
-                matches_blob = true;
-                break;
-            }
-        }
-        if matches_blob {
+        if blobs.iter().any(|blob| history_of_blob(history, blob)) {
             selected.push(history);
         }
     }
@@ -1892,10 +1887,11 @@ fn historical_mirror_plane_for_face_slot(
     historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
-fn historical_mirror_plane_for_face_slot_in_topology(
-    face_slot: i64,
+/// The plane of the one surface that the face at `face_slot` is bound to.
+pub(super) fn unique_face_plane(
     topology: &AsmHistoricalTopology,
-) -> Option<HistoricalMirrorPlane> {
+    face_slot: i64,
+) -> Option<&AsmHistoricalPlane> {
     let mut bindings = topology
         .face_surfaces
         .iter()
@@ -1909,7 +1905,15 @@ fn historical_mirror_plane_for_face_slot_in_topology(
         .iter()
         .filter(|plane| plane.surface == binding.carrier);
     let plane = planes.next()?;
-    planes.next().is_none().then_some(HistoricalMirrorPlane {
+    planes.next().is_none().then_some(plane)
+}
+
+fn historical_mirror_plane_for_face_slot_in_topology(
+    face_slot: i64,
+    topology: &AsmHistoricalTopology,
+) -> Option<HistoricalMirrorPlane> {
+    let plane = unique_face_plane(topology, face_slot)?;
+    Some(HistoricalMirrorPlane {
         origin: plane.origin,
         normal: plane.normal,
     })

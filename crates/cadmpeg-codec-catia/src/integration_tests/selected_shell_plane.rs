@@ -1,4 +1,5 @@
 use crate::layout::b5_plane_payload;
+use crate::test_support::test_b5::append_b5_record;
 use cadmpeg_ir::topology::Sense;
 
 use super::{assert_valid, decode};
@@ -51,23 +52,12 @@ fn baseline_source() -> Vec<u8> {
     standard_catpart_from_streams(&main, &surfaces)
 }
 
-fn record(bytes: &mut Vec<u8>, class: u8, identity: u32, payload: &[u8]) {
-    bytes.extend_from_slice(&[
-        0xb5,
-        0x03,
-        class,
-        u8::try_from(payload.len()).expect("short record"),
-    ]);
-    bytes.extend_from_slice(&identity.to_le_bytes());
-    bytes.extend_from_slice(payload);
-}
-
 fn selected_plane_source(ambiguous: bool, invalid_sign: bool, reverse_chart: bool) -> Vec<u8> {
     let (mut main, surfaces) = complete_streams();
-    record(&mut main, 0x65, 10, &[0x81, 0x8b, 0x05, 0x0d]);
-    record(&mut main, 0x60, 11, &[0x81, 0x8c]);
+    append_b5_record(&mut main, 0x65, 10, &[0x81, 0x8b, 0x05, 0x0d]);
+    append_b5_record(&mut main, 0x60, 11, &[0x81, 0x8c]);
     let sign = u8::from(!invalid_sign);
-    record(
+    append_b5_record(
         &mut main,
         0x61,
         12,
@@ -77,7 +67,7 @@ fn selected_plane_source(ambiguous: bool, invalid_sign: bool, reverse_chart: boo
         ],
     );
     for (face, carrier, terminal) in [(1, 30, 3), (2, 31, 5), (3, 32, 3), (4, 33, 3)] {
-        record(
+        append_b5_record(
             &mut main,
             0x5f,
             face,
@@ -122,9 +112,9 @@ fn selected_plane_source(ambiguous: bool, invalid_sign: bool, reverse_chart: boo
     ] {
         plane[offset..offset + 8].copy_from_slice(&1.0_f64.to_le_bytes());
     }
-    record(&mut main, 0x27, 31, &plane);
+    append_b5_record(&mut main, 0x27, 31, &plane);
     if ambiguous {
-        record(&mut main, 0x65, 13, &[0x81, 0x8b, 0x05, 0x0d]);
+        append_b5_record(&mut main, 0x65, 13, &[0x81, 0x8b, 0x05, 0x0d]);
     }
     standard_catpart_from_streams(&main, &surfaces)
 }

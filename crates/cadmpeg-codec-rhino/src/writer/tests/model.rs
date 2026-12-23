@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the writable brep model the encoder builds from CADIR.
 
-use super::{adjacent_quad_sheet, polygon_sheet};
+use super::{adjacent_quad_sheet, right_triangle_sheet};
 use crate::writer::model::{TrimEdge, WritableFaceSurface, WritableModel};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -9,13 +9,23 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::EdgeCarrier;
 
+/// The writer refuses the model of `ir` as not implemented.
+#[track_caller]
+fn assert_writer_limit(ir: &cadmpeg_ir::document::CadIr, expectation: &str) {
+    let error = WritableModel::try_new(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        ir,
+        &std::collections::BTreeSet::new(),
+        true,
+    )
+    .err()
+    .expect(expectation);
+    assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+}
+
 #[test]
 fn zero_length_edge_parameter_range_is_a_writer_limit() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
+    let mut ir = right_triangle_sheet();
     let curve = ir.geometry.edges[0]
         .curve()
         .expect("polygon edge has a curve")
@@ -23,24 +33,12 @@ fn zero_length_edge_parameter_range_is_a_writer_limit() {
     ir.geometry.edges[0].carrier =
         EdgeCarrier::new(Some(curve), Some([0.0, 0.0])).expect("equal endpoints are admitted");
 
-    let error = WritableModel::try_new(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &std::collections::BTreeSet::new(),
-        true,
-    )
-    .err()
-    .expect("Rhino cannot write a zero-length domain");
-    assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+    assert_writer_limit(&ir, "Rhino cannot write a zero-length domain");
 }
 
 #[test]
 fn admitted_unit_direction_outside_rhino_bound_is_a_writer_limit() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
+    let mut ir = right_triangle_sheet();
     ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -49,24 +47,12 @@ fn admitted_unit_direction_outside_rhino_bound_is_a_writer_limit() {
         .expect("the IR unit-direction bound admits this direction"),
     ));
 
-    let error = WritableModel::try_new(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &std::collections::BTreeSet::new(),
-        true,
-    )
-    .err()
-    .expect("Rhino uses a tighter direction bound");
-    assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+    assert_writer_limit(&ir, "Rhino uses a tighter direction bound");
 }
 
 #[test]
 fn admitted_frame_outside_rhino_bound_is_a_writer_limit() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
+    let mut ir = right_triangle_sheet();
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
@@ -76,24 +62,12 @@ fn admitted_frame_outside_rhino_bound_is_a_writer_limit() {
         .expect("the IR orthonormal-frame bound admits this frame"),
     ));
 
-    let error = WritableModel::try_new(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &std::collections::BTreeSet::new(),
-        true,
-    )
-    .err()
-    .expect("Rhino uses a tighter frame bound");
-    assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+    assert_writer_limit(&ir, "Rhino uses a tighter frame bound");
 }
 
 #[test]
 fn single_face_resolves_arena_permutations_in_traversal_order() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
+    let mut ir = right_triangle_sheet();
     let expected = super::super::brep_payload(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &WritableModel::try_new(

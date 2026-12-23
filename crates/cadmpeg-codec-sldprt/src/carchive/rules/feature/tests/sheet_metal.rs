@@ -1,6 +1,6 @@
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::group_absent;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::{read_with, read_with_classes};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -34,11 +34,7 @@ fn absent(bytes: &[u8]) -> Result<bool, Stop> {
         (0x21, Arc::<str>::from("moDisplayDim_c")),
         (0x22, Arc::<str>::from("moThing")),
     ]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, known, 0, None);
-    group_absent(&reader, WINDOW)
+    read_with_classes(bytes, known, 0, None, |reader| group_absent(reader, WINDOW))
 }
 
 #[test]
@@ -93,17 +89,14 @@ fn sheet_metal_2027_strings_follow_an_additional_zero_word() {
             for _ in 0..4 {
                 bytes.extend([0xff, 0xfe, 0xff, 0]);
             }
-            let arena = DecodeArena::new();
-            let (ctx, _root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-                    .expect("context");
-            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
-            super::super::sheet_metal_flags(&mut reader).expect("flag words");
-            assert_eq!(reader.p, if extra { 12 } else { 8 });
-            for _ in 0..4 {
-                assert_eq!(reader.cstring().expect("string"), "");
-            }
-            assert_eq!(reader.p, bytes.len());
+            read_with(&bytes, Some(version), |reader| {
+                super::super::sheet_metal_flags(reader).expect("flag words");
+                assert_eq!(reader.p, if extra { 12 } else { 8 });
+                for _ in 0..4 {
+                    assert_eq!(reader.cstring().expect("string"), "");
+                }
+                assert_eq!(reader.p, bytes.len());
+            });
         }
     }
 }

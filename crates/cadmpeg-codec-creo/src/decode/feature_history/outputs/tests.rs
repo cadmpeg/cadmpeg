@@ -3,6 +3,7 @@
 use super::{
     evaluated_sweep_body_kind, evaluated_sweep_output_bodies, FeatureOutputIndex, TopologyOwners,
 };
+use crate::test_support::surface_row;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
@@ -234,15 +235,9 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
 #[test]
 fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 10,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(7, crate::surface::SurfaceKind::Plane, 10, 0));
     let mut ir = CadIr::empty();
     ir.geometry.bodies.push(Body {
         id: BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar"),

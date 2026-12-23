@@ -14,6 +14,10 @@ use crate::records::{
     FeatureInputGeneratedSurfaceIdentity, FeatureInputLane, FeatureInputName, FeatureInputScalar,
     FeatureInputScalarRole, SketchInputEntity, SketchInputKind,
 };
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::history;
+use crate::test_support::sketch_records::lane_marker;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{BTreeMap, HashSet};
 
@@ -97,10 +101,7 @@ fn dissected_profile_scalar_tail_belongs_to_parent_extrusion() {
         archive_object_id: None,
     };
     let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: vec![0; 500].into(),
-        classes: Vec::new(),
         names: vec![
             name("extrusion-name", 100, 10, "Cut-Extrude-Thin"),
             name("child-name", 200, 11, "Sketch4<3>"),
@@ -117,13 +118,6 @@ fn dissected_profile_scalar_tail_belongs_to_parent_extrusion() {
             scalar("d7", 330, "d7-name"),
             scalar("later", 450, "later-name"),
         ],
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![{
             let marker_id: String = "sketch-marker".into();
             let marker_parent: String = "lane".into();
@@ -136,6 +130,7 @@ fn dissected_profile_scalar_tail_belongs_to_parent_extrusion() {
             constructed_marker.links = None;
             constructed_marker
         }],
+        ..bare_lane("lane")
     };
 
     bind_scalar_operands(
@@ -211,10 +206,7 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         features: vec![pattern_native, seed_native],
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: vec![0; 256].into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
             id: "pattern-name".into(),
             parent: "lane".into(),
@@ -223,12 +215,6 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
             object_id: ObjectId::from_value(228),
             value: "CirPattern1".into(),
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
         generated_surface_identities: vec![FeatureInputGeneratedSurfaceIdentity {
             id: "identity".into(),
             parent: "lane".into(),
@@ -250,8 +236,7 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
                 },
             ],
         }],
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     let operands = crate::resolved_features::patterns::pattern_operands(
         &[],
@@ -371,10 +356,7 @@ fn circular_pattern_axis_binds_from_unique_temporary_axis() {
         features: vec![native_pattern],
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
             id: "pattern-name".into(),
             parent: "lane".into(),
@@ -383,15 +365,7 @@ fn circular_pattern_axis_binds_from_unique_temporary_axis() {
             object_id: ObjectId::from_value(228),
             value: "CirPattern1".into(),
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     let operands = crate::resolved_features::patterns::pattern_operands(
         &[],
@@ -428,32 +402,11 @@ fn indexed_curve_vertex_binding_follows_the_resolved_coordinate_roster() {
     }
     payload[104..].copy_from_slice(LEGACY_SKETCH_MARKER);
     let entity = |id: &str, offset, object_index, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("profile".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "profile", 0, offset, kind, coordinates_m)
+            .with_test_identity(object_index, None)
     };
     let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![
             entity("curve", 0, Some(1), SketchInputKind::Arc, None),
             entity("handle", 1, None, SketchInputKind::Point, Some([-1.0, 0.0])),
@@ -473,6 +426,7 @@ fn indexed_curve_vertex_binding_follows_the_resolved_coordinate_roster() {
                 Some([1.0, 0.0]),
             ),
         ],
+        ..bare_lane("lane")
     };
 
     normalize_indexed_curve_entities(&mut lane);
@@ -500,32 +454,13 @@ fn local_link_promotes_a_coordinate_bearing_curve_to_a_profile_vertex() {
     payload[102..106].copy_from_slice(&(-2i32).to_le_bytes());
     payload[152..].copy_from_slice(SKETCH_MARKER);
     let entity = |id: &str, offset, local_id, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, local_id);
+        let mut constructed_marker = lane_marker(id, "feature", 0, offset, kind, coordinates_m)
+            .with_test_identity(None, local_id);
         constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
         constructed_marker
     };
     let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![
             entity(
                 "line",
@@ -542,6 +477,7 @@ fn local_link_promotes_a_coordinate_bearing_curve_to_a_profile_vertex() {
                 Some([4.0, 5.0]),
             ),
         ],
+        ..bare_lane("lane")
     };
 
     bind_resolved_curve_vertices(&mut lane);
@@ -619,7 +555,6 @@ fn detached_spatial_relation_group_binds_by_its_complete_dimension_signature() {
         constructed_marker
     };
     let mut lane = FeatureInputLane {
-        id: "sldprt:feature-input:config-objects#1".into(),
         configuration: Some("0".into()),
         native_payload: vec![0; 700].into(),
         classes: vec![
@@ -629,14 +564,8 @@ fn detached_spatial_relation_group_binds_by_its_complete_dimension_signature() {
         ],
         names: vec![name(0, "D1"), name(1, "D2"), name(2, "D3")],
         scalars: vec![scalar(0, 0.01), scalar(1, 0.02), scalar(2, 0.03)],
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![entity("inside", 150), entity("outside", 550)],
+        ..bare_lane("sldprt:feature-input:config-objects#1")
     };
     let history = FeatureHistory {
         id: "history".into(),
@@ -692,32 +621,13 @@ const CONFIG_LANE: &str = "sldprt:feature-input:config-objects#1";
 
 fn user_sketch(id: &str, source: u32, ordinal: u32, name: &str) -> NativeFeature {
     NativeFeature {
-        id: id.into(),
-        parent: "history".into(),
         xml_tag: "Sketch".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(source),
         ordinal,
         name: name.into(),
         kind: "ProfileFeature".into(),
         input_class: Some("moProfileFeature_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    }
-}
-
-fn sketch_history(features: Vec<NativeFeature>) -> FeatureHistory {
-    FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features,
+        ..bare_feature(id)
     }
 }
 
@@ -741,88 +651,76 @@ fn feature_input_lane(
     sketch_entities: Vec<SketchInputEntity>,
 ) -> FeatureInputLane {
     FeatureInputLane {
-        id: id.into(),
-        configuration: None,
         native_payload: vec![0; length].into(),
         classes,
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..bare_lane(id)
     }
 }
 
-#[test]
-fn detached_runs_after_the_first_dimension_handle_pair_where_only_with_them_the_counts_match() {
-    let history = sketch_history(vec![
-        user_sketch("first", 3, 0, "Sketch2"),
-        user_sketch("second", 4, 1, "Sketch4"),
-    ]);
-    let mut lane = feature_input_lane(
+/// A configuration lane with a dimension handle at `handle` and a detached point
+/// at each named offset.
+fn handle_lane(length: usize, handle: u64, points: &[(&str, u64)]) -> FeatureInputLane {
+    feature_input_lane(
         CONFIG_LANE,
-        12_000,
+        length,
         vec![FeatureInputClass {
             id: "handle".into(),
             parent: CONFIG_LANE.into(),
             ordinal: 0,
-            offset: 5_000,
+            offset: handle,
             name: "moFeatureDimHandle_c".into(),
         }],
         Vec::new(),
-        vec![
-            detached_point(CONFIG_LANE, "a", 100),
-            detached_point(CONFIG_LANE, "b", 200),
-            detached_point(CONFIG_LANE, "c", 6_000),
-        ],
-    );
+        points
+            .iter()
+            .map(|&(id, offset)| detached_point(CONFIG_LANE, id, offset))
+            .collect(),
+    )
+}
 
+/// The owner of each entity of `lane` after its detached runs bind.
+fn detached_owners(
+    history: &FeatureHistory,
+    represented: &HashSet<String>,
+    mut lane: FeatureInputLane,
+) -> Vec<Option<String>> {
     bind_detached_legacy_sketch_objects(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        std::slice::from_ref(&history),
-        &HashSet::new(),
+        std::slice::from_ref(history),
+        represented,
         &mut lane,
     )
     .unwrap();
-
-    let owners = lane
-        .sketch_entities
+    lane.sketch_entities
         .iter()
-        .map(|entity| entity.feature_ref.as_deref())
-        .collect::<Vec<_>>();
-    assert_eq!(owners, [Some("first"), Some("first"), Some("second")]);
+        .map(|entity| entity.feature_ref.clone())
+        .collect()
+}
+
+#[test]
+fn detached_runs_after_the_first_dimension_handle_pair_where_only_with_them_the_counts_match() {
+    let history = history(vec![
+        user_sketch("first", 3, 0, "Sketch2"),
+        user_sketch("second", 4, 1, "Sketch4"),
+    ]);
+    let lane = handle_lane(12_000, 5_000, &[("a", 100), ("b", 200), ("c", 6_000)]);
+
+    let owners = detached_owners(&history, &HashSet::new(), lane);
+    assert_eq!(
+        owners,
+        ["first", "first", "second"].map(|owner| Some(owner.to_owned()))
+    );
 }
 
 #[test]
 fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs() {
     let history = |alias: &str| {
-        sketch_history(vec![
+        history(vec![
             user_sketch("drawn", 3, 0, "Sketch1"),
             user_sketch("alias", 5, 1, alias),
         ])
-    };
-    let lane = || {
-        feature_input_lane(
-            CONFIG_LANE,
-            12_000,
-            vec![FeatureInputClass {
-                id: "handle".into(),
-                parent: CONFIG_LANE.into(),
-                ordinal: 0,
-                offset: 50,
-                name: "moFeatureDimHandle_c".into(),
-            }],
-            Vec::new(),
-            vec![
-                detached_point(CONFIG_LANE, "a", 100),
-                detached_point(CONFIG_LANE, "b", 200),
-            ],
-        )
     };
     let owners = |history: &FeatureHistory, bases: Vec<NativeFeature>| {
         let mut history = history.clone();
@@ -831,18 +729,8 @@ fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs
             .map(|base| base.id.clone())
             .collect::<HashSet<_>>();
         history.features.extend(bases);
-        let mut lane = lane();
-        bind_detached_legacy_sketch_objects(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            std::slice::from_ref(&history),
-            &represented,
-            &mut lane,
-        )
-        .unwrap();
-        lane.sketch_entities
-            .iter()
-            .map(|entity| entity.feature_ref.clone())
-            .collect::<Vec<_>>()
+        let lane = handle_lane(12_000, 50, &[("a", 100), ("b", 200)]);
+        detached_owners(&history, &represented, lane)
     };
     let base = |id: &str, source: u32| user_sketch(id, source, 2, "Sketch3");
     let drawn = Some("drawn".to_owned());
@@ -881,7 +769,7 @@ fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs
 #[test]
 fn a_sketch_that_a_main_lane_represents_owns_no_detached_run() {
     const MAIN_LANE: &str = "sldprt:feature-input:resolved-features#1";
-    let history = sketch_history(vec![
+    let history = history(vec![
         user_sketch("drawn", 3, 0, "Sketch2"),
         user_sketch("detached", 4, 1, "Sketch3"),
     ]);
@@ -933,7 +821,7 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
     use crate::design_read::nodes::{Node, Role};
     use cadmpeg_ir::design::ids::{FeatureId, SketchId};
     const MAIN_LANE: &str = "sldprt:feature-input:resolved-features#1";
-    let history = sketch_history(vec![
+    let history = history(vec![
         user_sketch("drawn", 3, 0, "Sketch2"),
         user_sketch("detached", 4, 1, "Sketch3"),
     ]);
@@ -1009,36 +897,9 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
 
 #[test]
 fn detached_runs_after_a_dimension_handle_before_every_marker_pair_with_the_owners() {
-    let history = sketch_history(vec![user_sketch("only", 3, 0, "Sketch2")]);
-    let mut lane = feature_input_lane(
-        CONFIG_LANE,
-        8_000,
-        vec![FeatureInputClass {
-            id: "handle".into(),
-            parent: CONFIG_LANE.into(),
-            ordinal: 0,
-            offset: 50,
-            name: "moFeatureDimHandle_c".into(),
-        }],
-        Vec::new(),
-        vec![
-            detached_point(CONFIG_LANE, "a", 100),
-            detached_point(CONFIG_LANE, "b", 200),
-        ],
-    );
+    let history = history(vec![user_sketch("only", 3, 0, "Sketch2")]);
+    let lane = handle_lane(8_000, 50, &[("a", 100), ("b", 200)]);
 
-    bind_detached_legacy_sketch_objects(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        std::slice::from_ref(&history),
-        &HashSet::new(),
-        &mut lane,
-    )
-    .unwrap();
-
-    let owners = lane
-        .sketch_entities
-        .iter()
-        .map(|entity| entity.feature_ref.as_deref())
-        .collect::<Vec<_>>();
-    assert_eq!(owners, [Some("only"), Some("only")]);
+    let owners = detached_owners(&history, &HashSet::new(), lane);
+    assert_eq!(owners, ["only", "only"].map(|owner| Some(owner.to_owned())));
 }

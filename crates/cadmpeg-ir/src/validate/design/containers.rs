@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use super::records::{members, DesignRecords, MemberKey};
-use crate::design::container::{Container, Folder, Rollback};
+use super::records::{DesignRecords, MemberKey};
+use crate::design::container::{Container, Rollback};
 use crate::report::check::Finding;
 
 pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
@@ -13,7 +13,7 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     let mut listings: BTreeMap<MemberKey<'_>, usize> = BTreeMap::new();
     for container in &design.containers {
         let id = container.id().as_str();
-        for member in members(container) {
+        for member in container.members() {
             let key = MemberKey::of(member);
             *listings.entry(key).or_default() += 1;
             if !index.member_exists(key) {
@@ -125,7 +125,7 @@ fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
             index
                 .containers
                 .get(root.as_str())
-                .is_some_and(|container| !members(container).is_empty())
+                .is_some_and(|container| !container.members().is_empty())
         });
         if scope.unstated.is_none()
             && !filled_root
@@ -200,7 +200,7 @@ fn check_order(container: &Container, findings: &mut Vec<Finding>) {
     }
     for (at, first) in folders.iter().enumerate() {
         for second in &folders[at + 1..] {
-            if overlap_without_nesting(first, second) {
+            if first.crosses(second) {
                 super::error(
                     findings,
                     id,
@@ -216,13 +216,6 @@ fn check_order(container: &Container, findings: &mut Vec<Finding>) {
             }
         }
     }
-}
-
-fn overlap_without_nesting(first: &Folder, second: &Folder) -> bool {
-    let overlap = first.first <= second.last && second.first <= first.last;
-    let first_holds = first.first <= second.first && second.last <= first.last;
-    let second_holds = second.first <= first.first && first.last <= second.last;
-    overlap && !first_holds && !second_holds
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use super::super::{
 };
 use super::{push_genesis_block, push_reference, UNREGISTERED};
 use crate::design::decode::meta::AssetSettingsRegistration;
+use crate::test_support::{counted_reference_record, put_reference};
 use std::collections::{HashMap, HashSet};
 
 const REGISTERED: NullLocus = NullLocus(AssetSettingsRegistration::Record(4));
@@ -125,17 +126,9 @@ fn an_annotation_operand_that_stores_registered_geometry_stays_geometry() {
 
 /// A two-operand null-locus pair whose null operand stores `null_slot`.
 fn null_locus_pair(null_slot: u32) -> Vec<u8> {
-    let mut bytes = vec![0; 74];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"277");
-    bytes[7..11].copy_from_slice(&1394u32.to_le_bytes());
-    bytes[19] = 1;
-    bytes[20..24].copy_from_slice(&2u32.to_le_bytes());
-    bytes[24] = 1;
-    bytes[25..29].copy_from_slice(&null_slot.to_le_bytes());
+    let mut bytes = counted_reference_record(74, *b"277", 1394, 2, null_slot);
     bytes[35..39].copy_from_slice(&10u32.to_le_bytes());
-    bytes[39] = 1;
-    bytes[40..44].copy_from_slice(&1109u32.to_le_bytes());
+    put_reference(&mut bytes, 39, 1109);
     bytes[50..54].copy_from_slice(&7u32.to_le_bytes());
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"273");
@@ -162,19 +155,10 @@ fn a_null_locus_pair_reads_the_registered_settings_record_as_its_null_locus() {
 
 /// A three-operand locus pair whose null operand stores `null_slot`.
 fn locus_pair(null_slot: u32) -> Vec<u8> {
-    let mut bytes = vec![0; 69];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"280");
-    bytes[7..11].copy_from_slice(&233u32.to_le_bytes());
-    bytes[19] = 1;
-    bytes[20..24].copy_from_slice(&3u32.to_le_bytes());
-    bytes[24] = 1;
-    bytes[25..29].copy_from_slice(&null_slot.to_le_bytes());
+    let mut bytes = counted_reference_record(69, *b"280", 233, 3, null_slot);
     bytes[35..39].copy_from_slice(&4u32.to_le_bytes());
-    bytes[39] = 1;
-    bytes[40..44].copy_from_slice(&192u32.to_le_bytes());
-    bytes[54] = 1;
-    bytes[55..59].copy_from_slice(&194u32.to_le_bytes());
+    put_reference(&mut bytes, 39, 192);
+    put_reference(&mut bytes, 54, 194);
     bytes[65..69].copy_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 11]);
     bytes.extend_from_slice(&3u32.to_le_bytes());

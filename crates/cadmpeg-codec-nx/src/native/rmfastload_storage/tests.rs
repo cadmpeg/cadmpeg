@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{admit, collect, RmFastLoadStorage};
-use crate::test_support::{rmfastload, with_decode_context_over};
+use crate::test_support::decode_prt;
+use crate::test_support::native_findings;
+use crate::test_support::rmfastload;
+use crate::test_support::test_wire::with_member;
+use cadmpeg_core::decode::test_support::with_decode_context_over;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -70,10 +74,13 @@ fn rmfastload_native_wire_rejects_missing_arrays_and_inconsistent_source_positio
                 "table_count_source_offset",
                 "byte_len",
             ] {
-                let mut bad = value.clone();
-                bad[field] = cadmpeg_core::json!(u64::MAX);
                 assert!(
-                    json::from_value::<RmFastLoadStorage>(bad).is_err(),
+                    json::from_value::<RmFastLoadStorage>(with_member(
+                        &value,
+                        field,
+                        cadmpeg_core::json!(u64::MAX)
+                    ))
+                    .is_err(),
                     "{field}"
                 );
             }
@@ -92,23 +99,10 @@ fn rmfastload_native_wire_rejects_missing_arrays_and_inconsistent_source_positio
 
 #[test]
 fn rmfastload_native_admission_checks_the_owning_section_class_count() {
-    use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
-    let result = crate::NxCodec
-        .decode(
-            &mut std::io::Cursor::new(rmfastload::prt()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_prt(rmfastload::prt());
     let (mut ir, _, _) = result.into_parts();
     crate::test_support::with_decode_context(|ctx| {
-        assert!(<crate::NxCodec as CodecBackend>::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None
-        )
-        .unwrap()
-        .is_empty());
+        assert!(native_findings(ctx, &ir).is_empty());
         let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx"));
         let original =
             json::to_value(&namespace.arenas()["rmfastload_physical_storages"][0]).unwrap();

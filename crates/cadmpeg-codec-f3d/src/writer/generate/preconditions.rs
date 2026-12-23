@@ -220,15 +220,6 @@ fn source_less_design_record_type<'a>(
     Ok(design_type)
 }
 
-fn design_type_matches(design_type: &SegmentType, expected: (&str, u32, &str)) -> bool {
-    design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(expected.0)
-        && design_type.version == expected.1
-        && design_type.module == expected.2
-}
-
 /// The record indices that a sketch-module entity header names in its
 /// reference list and its base-record slot.
 fn sketch_header_indices(native: &F3dNative) -> BTreeSet<u32> {
@@ -1045,10 +1036,8 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             unregistered.insert(id);
             continue;
         };
-        if !design_type_matches(
-            point_type,
-            crate::design::decode::sketch::CURRENT_SKETCH_POINT_TYPE,
-        ) || point.record_form().class_version() != point_type.version
+        if !point_type.is_registered_as(crate::design::decode::sketch::CURRENT_SKETCH_POINT_TYPE)
+            || point.record_form().class_version() != point_type.version
             || !matches!(
                 point.record_form(),
                 crate::records::sketch_geometry::SketchPointRecordForm::Version11 {
@@ -1085,10 +1074,8 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             || typed.contains(&companion)
             || paired.get(&companion) != Some(&1)
             || registrations(companion, &|design_type: &SegmentType| {
-                design_type_matches(
-                    design_type,
-                    crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE,
-                )
+                design_type
+                    .is_registered_as(crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE)
             }) != 1
         {
             companions.insert(id);
@@ -1122,7 +1109,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             }
             Some(SketchCurveGeometry::Ellipse { .. }) | None => None,
         };
-        if !expected.is_some_and(|expected| design_type_matches(curve_type, expected)) {
+        if !expected.is_some_and(|expected| curve_type.is_registered_as(expected)) {
             other_form.insert(id);
             continue;
         }

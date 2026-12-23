@@ -574,11 +574,10 @@ fn a_cylinder_band_with_stated_rings_is_not_a_torus_band() {
     );
 }
 
-/// A loop whose one trim climbs in `v` as it runs a turn of `u` is not a
-/// ring: a band of two such loops that run the same way is not refused as a
-/// torus band.
-#[test]
-fn a_trim_that_climbs_in_v_is_not_a_ring() {
+/// Runs each trim of a torus band along `direction` and writes the band. No
+/// loss refuses it as a torus band.
+#[track_caller]
+fn assert_band_along_is_not_a_ring(direction: Point2) {
     let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), true);
     let mut ir = with_ring_lines(
         ir,
@@ -590,8 +589,7 @@ fn a_trim_that_climbs_in_v_is_not_a_ring() {
             continue;
         };
         pcurve.geometry = PcurveGeometry::Line(
-            LinePcurve::try_new(line.origin().get(), Point2::new(1.0, 0.01))
-                .expect("a line pcurve"),
+            LinePcurve::try_new(line.origin().get(), direction).expect("a line pcurve"),
         );
     }
     let (_, losses) = written(&ir);
@@ -601,27 +599,17 @@ fn a_trim_that_climbs_in_v_is_not_a_ring() {
     );
 }
 
+/// A loop whose one trim climbs in `v` as it runs a turn of `u` is not a
+/// ring: a band of two such loops that run the same way is not refused as a
+/// torus band.
+#[test]
+fn a_trim_that_climbs_in_v_is_not_a_ring() {
+    assert_band_along_is_not_a_ring(Point2::new(1.0, 0.01));
+}
+
 /// A loop whose one trim runs half a turn of `u` is not a ring: a band of
 /// two such loops that run the same way is not refused as a torus band.
 #[test]
 fn a_trim_that_runs_half_a_turn_is_not_a_ring() {
-    let ir = band_between(torus(), ring(0.0), ring(FRAC_PI_2), true);
-    let mut ir = with_ring_lines(
-        ir,
-        [Point2::new(0.0, 0.0), Point2::new(0.0, FRAC_PI_2)],
-        [None, None],
-    );
-    for pcurve in &mut ir.geometry.pcurves {
-        let PcurveGeometry::Line(line) = &pcurve.geometry else {
-            continue;
-        };
-        pcurve.geometry = PcurveGeometry::Line(
-            LinePcurve::try_new(line.origin().get(), Point2::new(0.5, 0.0)).expect("a line pcurve"),
-        );
-    }
-    let (_, losses) = written(&ir);
-    assert!(
-        !losses.iter().any(|loss| loss.contains(SAME_SIDE)),
-        "{losses:#?}"
-    );
+    assert_band_along_is_not_a_ring(Point2::new(0.5, 0.0));
 }

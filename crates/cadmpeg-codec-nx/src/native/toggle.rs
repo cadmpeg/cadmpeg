@@ -2,8 +2,6 @@
 //! Typed records from the saved toggle-information stream.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
-
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_core::decode::View;
@@ -96,11 +94,7 @@ struct EntryIds(u32);
 
 impl Serialize for EntryIds {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut entries = serializer.serialize_seq(usize::try_from(self.0).ok())?;
-        for ordinal in 0..self.0 {
-            entries.serialize_element(&EntryId(ordinal))?;
-        }
-        entries.end()
+        serializer.collect_seq((0..self.0).map(EntryId))
     }
 }
 
@@ -352,11 +346,8 @@ fn saved_toggle_bytes<'a>(container: &'a Container<'_>) -> Option<(&'a [u8], u64
     if candidates.next().is_some() || entry.name != ENTRY_NAME {
         return None;
     }
-    let (source_offset, byte_len) = entry.file_span()?;
-    let start = usize::try_from(source_offset).ok()?;
-    let byte_len = usize::try_from(byte_len).ok()?;
-    let end = start.checked_add(byte_len)?;
-    Some((container.data.get(start..end)?, source_offset))
+    let (source_offset, payload) = entry.payload_in(&container.data)?;
+    Some((payload, source_offset))
 }
 
 /// Whether the canonical saved-toggle entry has a complete admitted grammar.
@@ -478,6 +469,7 @@ mod tests {
         SavedToggleEntryWire, SavedToggleState, SavedToggleStreamWire, ENTRY_CLONE_COUNT,
         ENTRY_INTO_WIRE_COUNT, STREAM_INTO_WIRE_COUNT,
     };
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     fn stream(members: &[&str], trailer: [u8; 4]) -> Vec<u8> {
@@ -535,9 +527,11 @@ mod tests {
             json::to_vec(&old).unwrap()
         );
         let expected = json::to_value(&old).unwrap();
-        STREAM_INTO_WIRE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(&parsed.stream, expected);
-        STREAM_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
+        crate::test_support::test_wire::assert_native_limit_without_copy(
+            &parsed.stream,
+            expected,
+            &STREAM_INTO_WIRE_COUNT,
+        );
     }
 
     #[test]
@@ -555,9 +549,12 @@ mod tests {
             ["other", "nx:saved-toggle:entry#1"],
             ["nx:saved-toggle:entry#00", "nx:saved-toggle:entry#1"],
         ] {
-            let mut invalid = wire.clone();
-            invalid["entries"] = cadmpeg_core::json!(entries);
-            assert!(json::from_value::<super::SavedToggleStream>(invalid).is_err());
+            assert!(json::from_value::<super::SavedToggleStream>(with_member(
+                &wire,
+                "entries",
+                cadmpeg_core::json!(entries)
+            ))
+            .is_err());
         }
     }
 
@@ -596,9 +593,12 @@ mod tests {
             ("raw_byte_len", cadmpeg_core::json!("2300")),
             ("value_source_offset", cadmpeg_core::json!(108)),
         ] {
-            let mut wire = entry_wire.clone();
-            wire[field] = invalid;
-            assert!(json::from_value::<super::SavedToggleEntry>(wire).is_err());
+            assert!(json::from_value::<super::SavedToggleEntry>(with_member(
+                &entry_wire,
+                field,
+                invalid
+            ))
+            .is_err());
         }
         let stream_wire = json::to_value(&parsed.stream).unwrap();
         assert_eq!(
@@ -610,9 +610,12 @@ mod tests {
             ("version", cadmpeg_core::json!(2)),
             ("raw_count", cadmpeg_core::json!("02000000")),
         ] {
-            let mut wire = stream_wire.clone();
-            wire[field] = invalid;
-            assert!(json::from_value::<super::SavedToggleStream>(wire).is_err());
+            assert!(json::from_value::<super::SavedToggleStream>(with_member(
+                &stream_wire,
+                field,
+                invalid
+            ))
+            .is_err());
         }
         assert_eq!(
             super::SavedToggleEntryWire::from(parsed.entries[0].clone()).value_source_offset,

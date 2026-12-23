@@ -532,25 +532,38 @@ fn consumption_conflicts(blends: &[Blend], replaced: &HashSet<i64>) -> bool {
     })
 }
 
-/// The edges each group rounds, sorted, by the constant radius of its blends,
-/// or `None` when a blend matches no group radius or more than one.
-fn group_edges(radii: &[Option<f64>], blends: &[Blend]) -> Option<Vec<Vec<i64>>> {
-    let mut edges = vec![Vec::new(); radii.len()];
-    for blend in blends {
-        let mut owners = radii.iter().enumerate().filter(|(_, radius)| {
-            radius.is_some_and(|radius| {
-                (radius - blend.radius).abs() <= FILLET_BLEND_RADIUS_TOLERANCE
-            })
-        });
+/// The sorted edges of each spec, where exactly one spec `owns` each edge's
+/// value.
+pub(super) fn edges_by_sole_spec<S, V: Copy>(
+    specs: &[Option<S>],
+    edges: impl IntoIterator<Item = (i64, V)>,
+    owns: impl Fn(&S, V) -> bool,
+) -> Option<Vec<Vec<i64>>> {
+    let mut groups = vec![Vec::new(); specs.len()];
+    for (edge, value) in edges {
+        let mut owners = specs
+            .iter()
+            .enumerate()
+            .filter(|(_, spec)| spec.as_ref().is_some_and(|spec| owns(spec, value)));
         let (Some((owner, _)), None) = (owners.next(), owners.next()) else {
             return None;
         };
-        edges.get_mut(owner)?.push(blend.edge);
+        groups.get_mut(owner)?.push(edge);
     }
-    for group in &mut edges {
+    for group in &mut groups {
         group.sort_unstable();
     }
-    Some(edges)
+    Some(groups)
+}
+
+/// The edges each group rounds, sorted, by the constant radius of its blends,
+/// or `None` when a blend matches no group radius or more than one.
+fn group_edges(radii: &[Option<f64>], blends: &[Blend]) -> Option<Vec<Vec<i64>>> {
+    edges_by_sole_spec(
+        radii,
+        blends.iter().map(|blend| (blend.edge, blend.radius)),
+        |radius, have| (radius - have).abs() <= FILLET_BLEND_RADIUS_TOLERANCE,
+    )
 }
 
 /// Whether the edges of a set agree with the blend edges `slots` at its

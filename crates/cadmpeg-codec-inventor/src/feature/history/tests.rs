@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::feature::history::History;
 use crate::feature::node::NodeKind;
 use crate::feature::operation::{Operation, SplitTool};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -6,13 +7,14 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use super::{build, HistoryNodeKind, WorkGeometryHolder};
 use crate::design::scope::{BrepSegmentName, BrepSegmentRole, PmDcModelRoot, PmDcModelRootPayload};
 use crate::design::DesignInventory;
-use crate::feature::tests::{reference, reference_list, segment, test_feature, test_header};
+use crate::feature::tests::{
+    label_payload, reference, reference_list, segment, test_feature, test_header, work_axis,
+    work_point,
+};
 use crate::feature::{
-    ClassId, FeatureInventory, PmDcFeatureLabel, PmDcFeatureLabelPayload,
-    PmDcFeatureLabelPayloadWire, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeaturePropertyPayload, PmDcFeatureTerminator, PmDcFeatureTerminatorPayload,
-    PmDcLinkedHeader, FEATURE_LABEL_TYPE, FEATURE_TYPE, ORIGIN_FOLDER_TYPE,
-    USER_COORDINATE_SYSTEM_TYPE, WORK_AXIS_TYPE, WORK_POINT_TYPE,
+    ClassId, FeatureInventory, PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureTerminator,
+    PmDcFeatureTerminatorPayload, FEATURE_LABEL_TYPE, FEATURE_TYPE, ORIGIN_FOLDER_TYPE,
+    USER_COORDINATE_SYSTEM_TYPE,
 };
 use crate::record_identity::{Located, RecordIdentity, RecordTypeId};
 
@@ -86,24 +88,7 @@ fn label(
 ) -> PmDcFeatureLabel {
     let one_based = parts.iter().map(|ordinal| ordinal + 1).collect::<Vec<_>>();
     Located::new(
-        PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
-            save_version_major: 19,
-            header: PmDcLinkedHeader {
-                header_value: 0,
-                header_id: 0,
-                values: [0; 2],
-                flags_extension: None,
-                owner: reference(owner + 1),
-                parent: reference(0),
-                next: reference(0),
-            },
-            index: record,
-            participants: reference_list(&one_based),
-            name: name.to_owned(),
-            name_units: None,
-            class_id: class_id.into(),
-        })
-        .expect("valid label fixture"),
+        label_payload(19, owner, record, &one_based, name.to_owned(), class_id),
         RecordTypeId::from_bytes(FEATURE_LABEL_TYPE),
         token(),
         record,
@@ -212,13 +197,22 @@ fn inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
     (inventory, vec![sketch(7), sketch(10)])
 }
 
-#[test]
-fn history_follows_browser_order_and_end_of_part() {
-    let (inventory, sketches) = inventory();
+/// The history of `inventory` with the records of `design`.
+fn history_of(
+    inventory: &FeatureInventory,
+    design: &DesignInventory,
+    sketches: &[crate::sketch::PmDcSketch],
+) -> History {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    build(&ctx, "generated", inventory, design, sketches, &[]).expect("history")
+}
+
+#[test]
+fn history_follows_browser_order_and_end_of_part() {
+    let (inventory, sketches) = inventory();
+    let history = history_of(&inventory, &design(), &sketches);
     assert_eq!(history.order, vec![7, 2, 10, 11, 4, 6, 21]);
     let placement = |ordinal| history.placement(ordinal).expect("placed record");
     assert_eq!(placement(7).kind, HistoryNodeKind::Sketch);
@@ -248,10 +242,7 @@ fn history_visits_a_repeated_member_once() {
         ClassId::try_from("0".repeat(32)).expect("class"),
         &[3, 11],
     );
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    let history = history_of(&inventory, &design(), &sketches);
     assert_eq!(history.order, vec![7, 2, 11, 21]);
 }
 
@@ -262,10 +253,7 @@ fn history_keeps_distinct_flat_pattern_model_roots() {
     design.model_roots.push(model_root(30, "MbBRepSegment"));
     inventory.features.push(feature(31, 0));
     inventory.labels.push(label(130, 30, "", EXTRUSION, &[31]));
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design, &sketches, &[]).expect("history");
+    let history = history_of(&inventory, &design, &sketches);
     let first = history.placement(21).expect("first flat-pattern feature");
     let second = history.placement(31).expect("second flat-pattern feature");
     assert!(!first.model_history);
@@ -371,10 +359,7 @@ fn work_plane_inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) 
 #[test]
 fn history_places_browser_work_planes() {
     let (inventory, sketches) = work_plane_inventory();
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    let history = history_of(&inventory, &design(), &sketches);
     assert_eq!(history.order, vec![42, 40, 44, 7, 2, 10, 11, 4, 6, 21]);
     for ordinal in [40, 42, 44] {
         assert_eq!(
@@ -528,10 +513,7 @@ fn a_work_plane_built_from_a_nested_work_plane_follows_it() {
         [1.0, 0.0, 0.0],
         [0.0, 1.0, 0.0],
     ));
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    let history = history_of(&inventory, &design(), &sketches);
     assert_eq!(history.order[..4], [45, 40, 42, 44]);
     assert_eq!(
         history.placement(45).expect("nested work plane").kind,
@@ -596,49 +578,6 @@ fn solid_split_binds_its_plane_to_the_placed_work_plane_feature() {
     }
 }
 
-fn finite(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
-    values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite"))
-}
-
-fn work_axis_property(ordinal: u32, origin: [f64; 3], span: [f64; 3]) -> PmDcFeatureProperty {
-    Located::new(
-        PmDcFeaturePropertyPayload {
-            save_version_major: 19,
-            header: test_header(),
-            kind: PmDcFeaturePropertyKind::WorkAxis {
-                entity_flags: 0,
-                values: vec![0; 3],
-                references: reference_list(&[]),
-                marker: false,
-                origin: finite(origin),
-                span: finite(span),
-                state: 0,
-            },
-        },
-        RecordTypeId::from_bytes(WORK_AXIS_TYPE),
-        token(),
-        ordinal,
-    )
-}
-
-fn work_point_property(ordinal: u32, origin: [f64; 3]) -> PmDcFeatureProperty {
-    Located::new(
-        PmDcFeaturePropertyPayload {
-            save_version_major: 19,
-            header: test_header(),
-            kind: PmDcFeaturePropertyKind::WorkPoint {
-                entity_flags: 0,
-                values: vec![0; 3],
-                origin: finite(origin),
-                references: [reference_list(&[]), reference_list(&[])],
-            },
-        },
-        RecordTypeId::from_bytes(WORK_POINT_TYPE),
-        token(),
-        ordinal,
-    )
-}
-
 fn folder_identity(ordinal: u32, type_id: [u8; 16]) -> RecordIdentity {
     RecordIdentity {
         segment_token: token(),
@@ -678,14 +617,14 @@ fn work_geometry_inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch
         work_plane(63, [1.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
     ];
     inventory.properties = vec![
-        work_axis_property(50, [0.0, 0.0, 1.0], [0.0, 0.0, 2.0]),
-        work_axis_property(52, [-1.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
-        work_axis_property(64, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
-        work_axis_property(65, [0.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
-        work_axis_property(66, [0.0, 0.0, 0.0], [0.0, 0.0, 2.0]),
-        work_point_property(51, [1.0, 2.0, 3.0]),
-        work_point_property(53, [0.0; 3]),
-        work_point_property(67, [1.0; 3]),
+        work_axis(50, [0.0, 0.0, 1.0], [0.0, 0.0, 2.0]),
+        work_axis(52, [-1.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+        work_axis(64, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+        work_axis(65, [0.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
+        work_axis(66, [0.0, 0.0, 0.0], [0.0, 0.0, 2.0]),
+        work_point(51, [1.0, 2.0, 3.0]),
+        work_point(53, [0.0; 3]),
+        work_point(67, [1.0; 3]),
     ];
     inventory.origin_folders = vec![folder_identity(41, ORIGIN_FOLDER_TYPE)];
     inventory.user_coordinate_systems = vec![folder_identity(60, USER_COORDINATE_SYSTEM_TYPE)];
@@ -695,10 +634,7 @@ fn work_geometry_inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch
 #[test]
 fn history_places_work_axes_points_and_coordinate_systems_with_their_holders() {
     let (inventory, sketches) = work_geometry_inventory();
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    let history = history_of(&inventory, &design(), &sketches);
     assert_eq!(
         history.order,
         vec![50, 51, 40, 52, 53, 61, 62, 63, 64, 65, 66, 67, 60, 7, 2, 10, 11, 4, 6, 21]
@@ -740,11 +676,8 @@ fn a_work_axis_listed_in_a_work_plane_label_precedes_the_plane() {
         .push(work_plane(70, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
     inventory
         .properties
-        .push(work_axis_property(71, [0.0; 3], [1.0, 0.0, 0.0]));
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+        .push(work_axis(71, [0.0; 3], [1.0, 0.0, 0.0]));
+    let history = history_of(&inventory, &design(), &sketches);
     assert_eq!(history.order[..2], [71, 70]);
     assert_eq!(
         history.placement(71).expect("placed axis").kind,
@@ -773,10 +706,7 @@ fn origin_membership_wins_wherever_else_a_label_lists_the_item() {
         [1.0, 0.0, 0.0],
         [0.0, 1.0, 0.0],
     ));
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    let history = history_of(&inventory, &design(), &sketches);
     assert_eq!(history.order[..3], [40, 72, 52]);
     let placed = history.placement(40).expect("placed origin plane");
     assert_eq!(placed.holder, WorkGeometryHolder::OriginFolder);

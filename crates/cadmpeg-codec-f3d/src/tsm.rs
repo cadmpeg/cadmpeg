@@ -2,6 +2,7 @@
 //! Decode `TSplines.BlobParts/*.tsm` Form control cages.
 
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::text::write_separated;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -114,12 +115,9 @@ impl std::fmt::Display for UntypedRecords<'_> {
             out,
             "{count} T-spline record(s) were retained without typed semantics: "
         )?;
-        for (index, (kind, count)) in self.0.iter().enumerate() {
-            if index != 0 {
-                out.write_str(", ")?;
-            }
-            write!(out, "{kind}={count}")?;
-        }
+        write_separated(out, self.0, ", ", |out, (kind, count)| {
+            write!(out, "{kind}={count}")
+        })?;
         out.write_str(".")
     }
 }

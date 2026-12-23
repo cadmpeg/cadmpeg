@@ -201,7 +201,7 @@ pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end
 const FEATURE: u8 = 90;
 
 /// Parasolid `MEMBER_OF_FEATURE` record tag.
-const MEMBER_OF_FEATURE: u8 = 91;
+pub(crate) const MEMBER_OF_FEATURE: u8 = 91;
 
 /// Parasolid `CHART` record tag.
 const CHART: u8 = 40;
@@ -229,14 +229,27 @@ fn chart_header(stream: &[u8], pos: usize) -> bool {
 
 /// Return whether a complete `FEATURE` frame with a non-null owner starts at `pos`.
 fn feature_frame(stream: &[u8], pos: usize) -> bool {
+    owned_frame::<4>(stream, pos, |at| {
+        *at = at.checked_add(1)?;
+        pointer::read_at(stream, at).map(|_| ())
+    })
+}
+
+/// Return whether a complete frame with a non-null owner starts at `pos`: an
+/// identity, four bytes, `N` references with a non-null owner second, then what
+/// `tail` reads.
+pub(crate) fn owned_frame<const N: usize>(
+    stream: &[u8],
+    pos: usize,
+    tail: impl Fn(&mut usize) -> Option<()>,
+) -> bool {
     let frame = |identity_at: usize| -> Option<()> {
         let (xmt, extra) = read_xmt(stream, identity_at)?;
         NonNullXmt::try_from(xmt).ok()?;
         let mut at = identity_at.checked_add(2 + extra + 4)?;
-        let references = read_sequence_at::<4>(stream, &mut at)?;
+        let references = read_sequence_at::<N>(stream, &mut at)?;
         NonNullXmt::try_from(references[1]).ok()?;
-        at = at.checked_add(1)?;
-        pointer::read_at(stream, &mut at)?;
+        tail(&mut at)?;
         stream.get(pos..at).map(|_| ())
     };
     let identity_at = pos + 2;

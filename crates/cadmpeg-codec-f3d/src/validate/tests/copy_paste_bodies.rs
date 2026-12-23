@@ -90,18 +90,11 @@ fn native() -> crate::native::F3dNative {
 }
 
 fn invalid(native: &crate::native::F3dNative) -> bool {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
-        findings.iter().any(|finding| finding.message == INVALID)
+    super::findings_of(native, |ctx, findings| {
+        super::super::parameter_scopes::validate_parameter_scopes(ctx, findings).unwrap();
     })
+    .iter()
+    .any(|finding| finding.message == INVALID)
 }
 
 #[test]

@@ -32,6 +32,7 @@ use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Vertex};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::brep::attrib::NativeIdentity;
+use crate::design_v11::break_corner::{Carrier, Corner};
 use crate::resolved_features::hops::face_lists;
 
 /// The faces and edges of a state, by the lists of its faces.
@@ -194,6 +195,39 @@ impl<'a> Records<'a> {
         })
     }
 
+    /// The straight edge `edge` between two plane faces of `state`.
+    fn corner(&self, state: &HeldState, edge: &EdgeId) -> Result<Option<Corner>, ResourceLimit> {
+        let Some(&[first, second]) = self.beside.get(edge).map(Vec::as_slice) else {
+            return Ok(None);
+        };
+        let normal = |id: &FaceId| {
+            let face = state.records.faces.iter().find(|face| &face.id == id)?;
+            let mut surfaces = state.records.surfaces.iter();
+            let surface = surfaces.find(|surface| surface.id == face.surface)?;
+            match Carrier::of(surface.geometry.solved()?)? {
+                Carrier::Plane { normal, .. } => Some(normal),
+                Carrier::Cylinder { .. } => None,
+            }
+        };
+        let (Some(first), Some(second)) = (normal(first), normal(second)) else {
+            return Ok(None);
+        };
+        let Some(witness) = self.edge_witness(edge)? else {
+            return Ok(None);
+        };
+        let [InlineCurve::Line(_)] = witness.curves.as_slice() else {
+            return Ok(None);
+        };
+        Ok(witness
+            .point
+            .zip(witness.direction)
+            .map(|(point, along)| Corner {
+                point: point.get(),
+                along: *along.as_raw(),
+                normals: [first, second],
+            }))
+    }
+
     /// The one vertex that `lists` name: the end, at a face of the third, of
     /// the edges between a face of the first and a face of the second.
     fn vertex(&self, lists: &[&[i64]]) -> Option<&'a VertexId> {
@@ -291,7 +325,7 @@ impl<'a> Records<'a> {
             }
         }
         let curves = solved
-            .and_then(solved_curve_to_inline)
+            .and_then(InlineCurve::from_solved)
             .into_iter()
             .collect::<Vec<_>>();
         let witness = Witness {
@@ -316,25 +350,6 @@ fn is_line_geometry(mut geometry: &SolvedCurveGeometry) -> bool {
     matches!(geometry, SolvedCurveGeometry::Line(_))
 }
 
-fn solved_curve_to_inline(curve: &SolvedCurveGeometry) -> Option<InlineCurve> {
-    match curve {
-        SolvedCurveGeometry::Line(c) => Some(InlineCurve::Line(*c)),
-        SolvedCurveGeometry::Circle(c) => Some(InlineCurve::Circle(*c)),
-        SolvedCurveGeometry::Ellipse(c) => Some(InlineCurve::Ellipse(*c)),
-        SolvedCurveGeometry::Parabola(c) => Some(InlineCurve::Parabola(*c)),
-        SolvedCurveGeometry::Hyperbola(c) => Some(InlineCurve::Hyperbola(*c)),
-        SolvedCurveGeometry::Nurbs(c) => Some(InlineCurve::Nurbs(c.clone())),
-        SolvedCurveGeometry::Polyline(c) => Some(InlineCurve::Polyline(c.clone())),
-        SolvedCurveGeometry::Transformed(placed) => Some(InlineCurve::Transformed {
-            basis: Box::new(solved_curve_to_inline(placed.basis())?),
-            transform: *placed.transform(),
-        }),
-        SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Unknown { .. } => None,
-    }
-}
-
 fn one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
     items.next().filter(|_| items.next().is_none())
 }
@@ -346,6 +361,9 @@ pub(super) fn has_source_geometry(witness: &Witness) -> bool {
 pub(super) struct Resolution {
     pub(super) resolved: Option<(FeatureOperation, Vec<FieldName>)>,
     pub(super) blend_unavailable: Vec<&'static str>,
+    /// The corner edges of a break corner between two plane faces of `state`,
+    /// one for each pick; empty where a pick joins no such edge.
+    pub(super) corners: Vec<Corner>,
 }
 
 /// `operation` with the records of `state`, the state it reads, that its picks
@@ -364,11 +382,13 @@ pub(super) fn resolve_operation(
         stated: false,
         derived: Vec::new(),
         blend_unavailable: Vec::new(),
+        corners: Vec::new(),
     };
     resolve.operation(&mut operation)?;
     Ok(Resolution {
         resolved: resolve.stated.then_some((operation, resolve.derived)),
         blend_unavailable: resolve.blend_unavailable,
+        corners: resolve.corners,
     })
 }
 
@@ -379,6 +399,7 @@ struct Resolve<'a> {
     stated: bool,
     derived: Vec<FieldName>,
     blend_unavailable: Vec<&'static str>,
+    corners: Vec<Corner>,
 }
 
 impl Resolve<'_> {
@@ -512,6 +533,46 @@ impl Resolve<'_> {
         Ok(())
     }
 
+    /// Resolve the corner edges of a break corner, all of them or none: each
+    /// is the one edge that lies between its two bounding faces.
+    fn corners<O: MemberOrder>(
+        &mut self,
+        selection: &mut Selection<O>,
+    ) -> Result<(), ResourceLimit> {
+        let Picks::Named(members) = &selection.picks else {
+            return Ok(());
+        };
+        let records = self
+            .records
+            .get_or_init(|| Records::new(self.state, self.identities));
+        let mut corners = Vec::new();
+        for pick in members.as_slice() {
+            let Some(NativeNameValue::Integers(values)) =
+                pick.native.as_ref().map(|native| &native.value)
+            else {
+                return Ok(());
+            };
+            let Some(lists) = face_lists(values) else {
+                return Ok(());
+            };
+            let [first, second, ..] = lists.as_slice() else {
+                return Ok(());
+            };
+            let Some(edge) = one(records
+                .between(records.faces(first), records.faces(second))
+                .into_iter())
+            else {
+                return Ok(());
+            };
+            corners.push(records.corner(self.state, edge)?);
+        }
+        self.corners = corners
+            .into_iter()
+            .collect::<Option<_>>()
+            .unwrap_or_default();
+        self.picks("kind.value.corners", selection)
+    }
+
     /// Resolve the vertex that `selection`, the field `at` of the operation,
     /// names by the faces that meet at it.
     fn vertex<O: MemberOrder>(&mut self, at: &str, selection: &mut Selection<O>) {
@@ -623,11 +684,13 @@ impl Resolve<'_> {
                     self.picks("face", face)?;
                 }
             }
-            FeatureOperation::SheetMetal(sheet) => {
-                if let SheetMetalKind::Convert(convert) = &mut sheet.kind {
+            FeatureOperation::SheetMetal(sheet) => match &mut sheet.kind {
+                SheetMetalKind::Convert(convert) => {
                     self.picks("kind.value.fixed", &mut convert.fixed)?;
                 }
-            }
+                SheetMetalKind::BreakCorner { corners, .. } => self.corners(corners)?,
+                _ => {}
+            },
             FeatureOperation::Hole(hole) => {
                 if let Some(start) = &mut hole.start {
                     self.picks("start", start)?;

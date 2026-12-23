@@ -2,6 +2,7 @@
 //! Light nodes that only the `DisplayLists` scene binding identifies.
 
 use super::*;
+use crate::test_support::history::with_history;
 
 const SCENE_MARKER: [u8; 12] = [0, 0, 0, 0, 0, 0, 0x30, 0x40, 0, 0, 0, 0];
 
