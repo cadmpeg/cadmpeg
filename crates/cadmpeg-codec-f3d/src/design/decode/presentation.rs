@@ -1330,7 +1330,7 @@ mod tests {
         let current = BROWSER_NODE_TYPE_VERSION;
         let guids = |type_guid: &'static str, version, lead: &[u8], tail: &[u8]| {
             let mut bytes = Vec::new();
-            push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1]);
+            push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1], 42);
             let second = primary_record(50, bytes.len());
             lp_ascii(&mut bytes, "257");
             bytes.extend_from_slice(&50u32.to_le_bytes());
@@ -1420,6 +1420,7 @@ mod tests {
             43,
             "{AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE}",
             [0, 1, 1],
+            42,
         );
         let base = Some(BROWSER_NODE_BASE_TYPE_GUID);
         let version = BROWSER_NODE_TYPE_VERSION;
