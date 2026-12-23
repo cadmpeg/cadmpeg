@@ -8,23 +8,14 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::NativeOption;
 
 use super::*;
-use crate::feature::history::WorkGeometryHolder;
 use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::test_support::design_node;
 
 fn node(key: &str, ordinal: u64) -> Node {
     Node {
-        id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("feature id"),
-        record: format!("inventor:pmdc:feature#{key}"),
-        ordinal,
         name: None,
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
         kind: NodeKind::Feature("Extrude".to_owned()),
+        ..design_node(key, ordinal)
     }
 }
 

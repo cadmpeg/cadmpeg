@@ -19,7 +19,7 @@
 //! default.
 
 use cadmpeg_ir::report::{
-    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
+    loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
 };
 
@@ -1342,12 +1342,7 @@ impl InventorLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
-            const {
-                match LossNamespace::new("inventor") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("inventor"),
             self.code(),
             self.shared_taxonomy(),
         )
@@ -1376,7 +1371,6 @@ impl InventorLossCode {
 #[cfg(test)]
 mod tests {
     use super::InventorLossCode;
-    use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
     #[test]
@@ -1659,18 +1653,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in InventorLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            InventorLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     #[test]

@@ -598,25 +598,15 @@ mod tests {
     use crate::records::FeatureInputClassRole;
     use crate::records::FeatureInputRelationFamily;
     use crate::records::FeatureSource;
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_feature;
 
     fn feature(xml_tag: &str, name: &str, kind: &str, input_class: Option<&str>) -> Feature {
         Feature {
-            id: "feature".into(),
-            parent: "history".into(),
             xml_tag: xml_tag.into(),
-            tree_parent: None,
-            source_id: None,
-            ordinal: 0,
             name: name.into(),
             kind: kind.into(),
             input_class: input_class.map(str::to_owned),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature("feature")
         }
     }
 

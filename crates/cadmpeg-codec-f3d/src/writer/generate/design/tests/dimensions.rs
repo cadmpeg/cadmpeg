@@ -22,11 +22,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
-use super::roster::{segment, Segment};
+use super::roster::{records_of, segment, Segment};
 use super::sketch::{constraint_id, fixed_clock_tables, frame, picked, point2, principal, Source};
 use super::{
-    loss, neutral, number, parameter, parameter_id, reference, scoped_cube, u32_at, u64_at, write,
-    write_bytes,
+    loss, neutral, number, parameter, parameter_id, reference, residual_note, scoped_cube, u32_at,
+    u64_at, utf16_at, write, write_bytes,
 };
 use crate::loss::F3dLossCode;
 
@@ -443,27 +443,13 @@ struct WrittenFrame {
 }
 
 fn utf16(bytes: &[u8], at: &mut usize) -> String {
-    let units = usize::try_from(u32_at(bytes, *at)).expect("length");
-    let text = bytes[*at + 4..*at + 4 + 2 * units]
-        .chunks_exact(2)
-        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-        .collect::<Vec<_>>();
-    *at += 4 + 2 * units;
-    String::from_utf16(&text).expect("UTF-16")
+    let (text, end) = utf16_at(bytes, *at);
+    *at = end;
+    text
 }
 
 fn f64_at(bytes: &[u8], at: usize) -> f64 {
     f64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
-}
-
-/// The records of the types whose GUID starts with `prefix`.
-fn records_of(design: &Segment, prefix: &str) -> Vec<u64> {
-    design
-        .primary
-        .iter()
-        .map(|(index, _)| *index)
-        .filter(|index| design.type_of(*index).0.starts_with(prefix))
-        .collect()
 }
 
 /// Every dimension frame: the measurement of its type (f3d.md §3.1: 129
@@ -793,13 +779,7 @@ fn a_failure_in_the_dimension_records_keeps_the_sketches() {
 #[test]
 fn the_residual_note_names_the_ordinals_suffixes_and_angular_point_order() {
     let (report, _) = write(&on_xy());
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("DR-917"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one sketch dimension note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "DR-917", "one sketch dimension note");
     for named in [
         "each angular line's point positions, end then start",
         "relation ordinals",

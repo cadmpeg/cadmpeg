@@ -1789,22 +1789,7 @@ fn indexed_edge_context_reads_the_first_matching_rows() {
 mod identity;
 
 fn change_state(state_id: i64) -> crate::history_records::AsmDeltaState {
-    AsmDeltaState {
-        id: format!("state-{state_id}"),
-        parent: "history".into(),
-        byte_offset: 0,
-        state_id,
-        version_flag: 1,
-        state_flag: 0,
-        previous_ref: None,
-        next_ref: None,
-        node_index: state_id,
-        partner_ref: None,
-        owner_ref: 0,
-        bulletin_boards: Vec::new(),
-        records: Vec::new(),
-        transition: None,
-    }
+    crate::test_support::history::delta_state(format!("state-{state_id}"), "history", state_id)
 }
 
 fn edge_recipe_scope_binding(

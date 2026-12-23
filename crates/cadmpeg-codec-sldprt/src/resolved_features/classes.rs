@@ -652,26 +652,17 @@ mod idless_history_binding_tests {
     use crate::records::FeatureSource;
     use crate::records::ObjectId;
     use crate::records::{Feature, FeatureContent, FeatureHistory, FeatureInputName};
+    use crate::test_support::history::bare_feature;
+    use crate::test_support::history::bare_lane;
     use cadmpeg_core::decode::u64_from_index;
     use std::collections::{BTreeMap, HashMap, HashSet};
 
     fn feature(ordinal: u32, kind: &str) -> Feature {
         Feature {
-            id: format!("feature-{ordinal}"),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
             ordinal,
             name: format!("name-{ordinal}"),
             kind: kind.into(),
-            input_class: None,
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature(&format!("feature-{ordinal}"))
         }
     }
 
@@ -720,10 +711,7 @@ mod idless_history_binding_tests {
             features: vec![offset, principal],
         }];
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
-            classes: Vec::new(),
             names: vec![
                 FeatureInputName {
                     id: "offset-name".into(),
@@ -742,15 +730,7 @@ mod idless_history_binding_tests {
                     value: "name-1".into(),
                 },
             ],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
 
         let planes = reference_planes(
@@ -818,10 +798,6 @@ mod idless_history_binding_tests {
             features: vec![profile, metadata, extrusion],
         };
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
             names: vec![
                 FeatureInputName {
                     id: "profile-name".into(),
@@ -848,15 +824,7 @@ mod idless_history_binding_tests {
                     value: "name-2".into(),
                 },
             ],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         (history, lane)
     }
@@ -959,8 +927,6 @@ mod idless_history_binding_tests {
         payload[98..100].copy_from_slice(&0x82a4u16.to_le_bytes());
         payload[198..200].copy_from_slice(&0x82a4u16.to_le_bytes());
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
             classes: vec![FeatureInputClass {
                 id: "class".into(),
@@ -987,15 +953,7 @@ mod idless_history_binding_tests {
                     value: "hole B".into(),
                 },
             ],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
 
         let histories = [history];
@@ -1167,20 +1125,8 @@ mod idless_history_binding_tests {
         })
         .collect();
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
             classes,
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let mut borrowed = histories.clone();
 
@@ -1245,20 +1191,9 @@ mod idless_history_binding_tests {
             name(1, &classes[1], "duplicate name"),
         ];
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
             classes,
             names,
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
 
         bind_history_classes(&mut histories, &[lane]);
@@ -1325,20 +1260,10 @@ mod idless_history_binding_tests {
         payload[298..300].copy_from_slice(&0x82a4_u16.to_le_bytes());
         payload[398..400].copy_from_slice(&0x82a4_u16.to_le_bytes());
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
             classes: vec![class],
             names,
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
 
         bind_history_classes(&mut histories, &[lane]);
@@ -1438,20 +1363,10 @@ mod idless_history_binding_tests {
                         })
                         .collect();
                     FeatureInputLane {
-                        id: (*lane_id).into(),
-                        configuration: None,
                         native_payload: payload.into(),
                         classes,
                         names,
-                        scalars: Vec::new(),
-                        relation_bindings: Vec::new(),
-                        relation_instances: Vec::new(),
-                        body_selections: Vec::new(),
-                        edge_selections: Vec::new(),
-                        surface_selections: Vec::new(),
-                        generated_surface_identities: Vec::new(),
-                        references: Vec::new(),
-                        sketch_entities: Vec::new(),
+                        ..bare_lane(lane_id)
                     }
                 })
                 .collect::<Vec<_>>();
@@ -1532,20 +1447,10 @@ mod idless_history_binding_tests {
             payload[offset - 2..offset].copy_from_slice(&0x82a4_u16.to_le_bytes());
         }
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
             classes: vec![class],
             names,
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
 
         bind_history_classes(&mut histories, &[lane]);

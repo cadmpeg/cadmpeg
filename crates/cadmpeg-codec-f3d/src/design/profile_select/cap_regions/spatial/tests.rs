@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
@@ -10,12 +8,10 @@ use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::profiles_agree;
-use crate::history_records::{
-    AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmStateSnapshot,
-};
+use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use crate::ids::neutral_spatial_sketch_curve_id;
 
-use super::super::tests::{plane_faces, PlaneFace};
+use crate::test_support::history::{history_of_topologies, plane_faces, PlaneFace};
 
 const TOLERANCE: f64 = 1e-6;
 
@@ -78,36 +74,11 @@ fn square(x: f64) -> Vec<(f64, f64)> {
 
 /// A history whose state 1 follows the empty state 0 and holds `faces`.
 fn extrusion(faces: &[PlaneFace]) -> AsmHistory {
-    let topologies = [AsmHistoricalTopology::default(), plane_faces(faces)];
-    let versions = BTreeMap::new();
-    let mut states = Vec::new();
-    for index in 0..topologies.len() {
-        let snapshot = |i: usize| AsmStateSnapshot {
-            state_id: i64::try_from(i).unwrap(),
-            topology: &topologies[i],
-            versions: &versions,
-        };
-        let transition =
-            AsmHistoricalTransition::between(index.checked_sub(1).map(snapshot), snapshot(index))
-                .unwrap();
-        states.push(AsmDeltaState {
-            id: format!("synthetic:test:state#{index}"),
-            parent: "synthetic:test:history".into(),
-            byte_offset: 0,
-            state_id: i64::try_from(index).unwrap(),
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: (index + 1 < topologies.len()).then(|| i64::try_from(index + 1).unwrap()),
-            next_ref: index.checked_sub(1).map(|i| i64::try_from(i).unwrap()),
-            node_index: i64::try_from(index).unwrap(),
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: Some(transition),
-        });
-    }
-    AsmHistory::new("synthetic:test:history".into(), 0, None, false, states)
+    history_of_topologies(
+        "synthetic:test",
+        "synthetic:test:history",
+        [AsmHistoricalTopology::default(), plane_faces(faces)],
+    )
 }
 
 #[test]

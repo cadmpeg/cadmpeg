@@ -3,10 +3,7 @@
 //! selections, and native options.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue,
-    InputReference, InputRole, PlaneValue, Relation, Subject,
-};
+use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SketchConstraintId, SketchEntityId, SketchId,
@@ -15,16 +12,15 @@ use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
-use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
-};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use serde_json::Value;
 
-use super::sketch::{cross, Frame, V3};
+use super::sketch::{Frame, V3};
 
 macro_rules! minter {
     ($name:ident, $ty:ty, $kind:literal) => {
@@ -92,18 +88,6 @@ pub(super) fn angle(value: f64) -> Option<Dimension<Angle>> {
     Angle::new(value).map(Dimension::Literal)
 }
 
-/// A construction that states nothing; a builder fills what it knows.
-pub(super) fn empty<K: ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: std::collections::BTreeMap::new(),
-    }
-}
-
 /// The right-handed frame of a sketch plane.
 pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
     Some(FrameValue {
@@ -124,34 +108,24 @@ pub(super) fn frame_of(origin: V3, x: V3, z: V3) -> Option<FrameValue> {
     })
 }
 
-/// Whether `frame` is the model frame.
-pub(super) fn is_identity(frame: &FrameValue) -> bool {
-    let origin = frame.origin.get();
-    let [x, y, z] = [frame.x_axis, frame.y_axis, frame.z_axis].map(Vector3::from);
-    [origin.x, origin.y, origin.z] == [0.0; 3]
-        && x == Vector3::new(1.0, 0.0, 0.0)
-        && y == Vector3::new(0.0, 1.0, 0.0)
-        && z == Vector3::new(0.0, 0.0, 1.0)
-}
-
 pub(super) fn frame(value: FrameValue) -> Construction<kinds::Frame> {
     Construction {
         resolved: Some(value),
-        ..empty()
+        ..Construction::default()
     }
 }
 
 pub(super) fn point(position: V3) -> Option<Construction<kinds::Point>> {
     Some(Construction {
         resolved: Some(point3(position)?),
-        ..empty()
+        ..Construction::default()
     })
 }
 
 pub(super) fn direction(value: V3) -> Option<Construction<kinds::Direction>> {
     Some(Construction {
         resolved: Some(unit3(value)?),
-        ..empty()
+        ..Construction::default()
     })
 }
 
@@ -161,7 +135,7 @@ pub(super) fn axis(origin: V3, direction: V3) -> Option<Construction<kinds::Axis
             origin: point3(origin)?,
             direction: unit3(direction)?,
         }),
-        ..empty()
+        ..Construction::default()
     })
 }
 
@@ -176,23 +150,8 @@ pub(super) fn plane_value(plane: &Frame) -> Option<PlaneValue> {
 pub(super) fn plane(value: &Frame) -> Option<Construction<kinds::Plane>> {
     Some(Construction {
         resolved: Some(plane_value(value)?),
-        ..empty()
+        ..Construction::default()
     })
-}
-
-/// A construction input that coincides with the picks of `reference`.
-pub(super) fn coincident(
-    reference: Selection<cadmpeg_ir::design::selection::Ordered>,
-) -> ConstructionInput {
-    ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(reference)),
-        value: None,
-        reversed: None,
-    }
 }
 
 pub(super) fn picked(target: PickTarget) -> Picked {
@@ -210,11 +169,7 @@ pub(super) fn picked(target: PickTarget) -> Picked {
 /// A selection of `picks` at the state entering the feature; `None` for a
 /// list that names one target twice.
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks).ok()
 }
 
 pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selection<O>> {

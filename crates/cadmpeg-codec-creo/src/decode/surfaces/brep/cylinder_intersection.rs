@@ -14,7 +14,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
-use crate::vecmath::{add, cross, dot, normalize, scale};
+use crate::vecmath::{add, cross, dot, normalize, points_agree_within, scale};
 
 const EPS_AXIS: f64 = 1.0e-9;
 const EPS_POSITION: f64 = 1.0e-9;
@@ -726,7 +726,7 @@ fn general_cylinder_curve_on(
                 break;
             };
             let point = point.get();
-            if !agrees_within([point.x, point.y, point.z], *sample, EPS_STORED_SAMPLE) {
+            if !points_agree_within([point.x, point.y, point.z], *sample, EPS_STORED_SAMPLE) {
                 accepted = false;
                 break;
             }
@@ -770,18 +770,6 @@ fn general_cylinder_curve_on(
         }
     }
     Ok(None)
-}
-
-fn agrees_within(first: [f64; 3], second: [f64; 3], tolerance: f64) -> bool {
-    let scale = first
-        .iter()
-        .chain(second.iter())
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    first
-        .iter()
-        .zip(second)
-        .all(|(first, second)| (first - second).abs() <= tolerance * scale)
 }
 
 fn parallel_axis_cone_carrier(
@@ -852,7 +840,7 @@ fn parallel_axis_cone_carrier(
             };
             values[index] = value.get().into();
         }
-        if !agrees_within(
+        if !points_agree_within(
             values[cylinder_index],
             values[1 - cylinder_index],
             EPS_STORED_SAMPLE,
@@ -931,7 +919,7 @@ fn parallel_axis_cone_carrier(
     for sigma in [1.0, -1.0] {
         let matches = angles.iter().zip(&mapped).all(|(angle, sample)| {
             branch_point(*angle, sigma)
-                .is_some_and(|point| agrees_within(point, *sample, EPS_STORED_SAMPLE))
+                .is_some_and(|point| points_agree_within(point, *sample, EPS_STORED_SAMPLE))
         });
         if matches {
             if selected.is_some() {
@@ -1058,7 +1046,7 @@ fn parallel_axis_cone_carrier(
                 break;
             };
             let point = point.get();
-            if !agrees_within([point.x, point.y, point.z], *sample, EPS_STORED_SAMPLE) {
+            if !points_agree_within([point.x, point.y, point.z], *sample, EPS_STORED_SAMPLE) {
                 accepted = false;
                 break;
             }
@@ -1201,6 +1189,66 @@ mod tests {
     use cadmpeg_ir::geometry::analytic::ConeSurface;
     use cadmpeg_ir::math::Vector3;
 
+    fn curve_at(geometry: &CurveGeometry, parameter: f64) -> Point3 {
+        crate::decode::with_service_context(|ctx| {
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::curve_point(ctx, geometry, parameter),
+            )?)
+        })
+        .expect("evaluate curve")
+        .expect("finite point")
+        .get()
+    }
+
+    /// The point of `surface` that `pcurve` names at `parameter`.
+    fn mapped_at(surface: &SurfaceGeometry, pcurve: &PcurveGeometry, parameter: f64) -> Point3 {
+        crate::decode::with_service_context(|ctx| {
+            let uv = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
+            )?)?
+            .expect("finite parameter")
+            .get();
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.u, uv.v),
+            )?)
+        })
+        .expect("evaluate projection")
+        .expect("finite point")
+        .get()
+    }
+
+    /// Asserts that `geometry` runs between `ends` and that its projections onto
+    /// both `cylinders` map back to it.
+    #[track_caller]
+    fn assert_traces_cylinders(
+        geometry: &CurveGeometry,
+        cylinders: [CylinderSurface; 2],
+        ends: [[f64; 3]; 2],
+        assert_on_intersection: impl Fn(Point3),
+    ) {
+        let surfaces = cylinders
+            .map(|cylinder| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)));
+        let pcurves = surfaces
+            .each_ref()
+            .map(|surface| projected_pcurve(surface, geometry).expect("projection"));
+        for parameter in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let point = curve_at(geometry, parameter);
+            assert_on_intersection(point);
+            for (surface, pcurve) in surfaces.iter().zip(&pcurves) {
+                assert!(agrees(
+                    point.into(),
+                    mapped_at(surface, pcurve, parameter).into()
+                ));
+            }
+            if parameter == 0.0 {
+                assert!(agrees(point.into(), ends[0]));
+            }
+            if parameter == 1.0 {
+                assert!(agrees(point.into(), ends[1]));
+            }
+        }
+    }
+
     #[test]
     fn projected_cylinder_pcurve_crosses_zero_angle_without_a_seam() {
         let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -1227,28 +1275,8 @@ mod tests {
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
         let pcurve = projected_pcurve(&surface, &geometry).expect("continuous angle chart");
         for parameter in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let (point, mapped) = crate::decode::with_service_context(|ctx| {
-                let point =
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point(ctx, &geometry, parameter),
-                    )?)?
-                    .expect("point")
-                    .get();
-                let uv =
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pcurve, parameter),
-                    )?)?
-                    .expect("uv")
-                    .get();
-                let mapped =
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::surface_point(ctx, &surface, uv.u, uv.v),
-                    )?)?
-                    .expect("mapped point")
-                    .get();
-                Ok::<_, CodecError>((point, mapped))
-            })
-            .expect("evaluate pcurve");
+            let point = curve_at(&geometry, parameter);
+            let mapped = mapped_at(&surface, &pcurve, parameter);
             assert!((point.vector_from(mapped)).norm() < 1.0e-12);
         }
         let negative_weight = NurbsCurve::from_lanes(
@@ -1345,14 +1373,7 @@ mod tests {
                 .expect("oblique ellipse");
             let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
             for parameter in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let point = crate::decode::with_service_context(|ctx| {
-                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point(ctx, &geometry, parameter),
-                    )?)
-                })
-                .expect("evaluate curve")
-                .expect("finite point")
-                .get();
+                let point = curve_at(&geometry, parameter);
                 let first_radius = point.y.hypot(point.z);
                 let second_transverse = -sine * point.x + 0.5 * point.y;
                 let second_radius = second_transverse.hypot(point.z);
@@ -1399,54 +1420,10 @@ mod tests {
                 };
                 let curve = equal_cylinder_curve(&first, &second, &samples, ends).expect("ellipse");
                 let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
-                let surfaces = [first, second].map(|cylinder| {
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder))
-                });
-                let pcurves = surfaces
-                    .each_ref()
-                    .map(|surface| projected_pcurve(surface, &geometry).expect("projection"));
-                for parameter in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                    let point = crate::decode::with_service_context(|ctx| {
-                        cadmpeg_ir::eval::finite_or_refusal(
-                            cadmpeg_ir::eval::decode::outer_refusal(
-                                cadmpeg_ir::eval::decode::curve_point(ctx, &geometry, parameter),
-                            )?,
-                        )
-                    })
-                    .expect("evaluate curve")
-                    .expect("finite point")
-                    .get();
+                assert_traces_cylinders(&geometry, [first, second], ends, |point| {
                     assert!((point.x * point.x + point.z * point.z - 1.0).abs() < 1.0e-10);
                     assert!((point.y - branch * point.x).abs() < 1.0e-10);
-                    for (surface, pcurve) in surfaces.iter().zip(&pcurves) {
-                        let mapped = crate::decode::with_service_context(|ctx| {
-                            let uv = cadmpeg_ir::eval::finite_or_refusal(
-                                cadmpeg_ir::eval::decode::outer_refusal(
-                                    cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
-                                )?,
-                            )?
-                            .expect("parameter")
-                            .get();
-                            cadmpeg_ir::eval::finite_or_refusal(
-                                cadmpeg_ir::eval::decode::outer_refusal(
-                                    cadmpeg_ir::eval::decode::surface_point(
-                                        ctx, surface, uv.u, uv.v,
-                                    ),
-                                )?,
-                            )
-                        })
-                        .expect("evaluate projection")
-                        .expect("finite point")
-                        .get();
-                        assert!(agrees(point.into(), mapped.into()));
-                    }
-                    if parameter == 0.0 {
-                        assert!(agrees(point.into(), ends[0]));
-                    }
-                    if parameter == 1.0 {
-                        assert!(agrees(point.into(), ends[1]));
-                    }
-                }
+                });
             }
             let mut inconsistent = samples;
             inconsistent[1][1] *= -1.0;
@@ -1528,57 +1505,10 @@ mod tests {
                     let curve =
                         bounded_curve(&small, &large, &samples, ends).expect("bounded curve");
                     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
-                    let surfaces = [small, large].map(|cylinder| {
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder))
+                    assert_traces_cylinders(&geometry, [small, large], ends, |point| {
+                        assert!(((point.x - 1.0).powi(2) + point.z.powi(2) - 1.0).abs() < 1.0e-10);
+                        assert!((point.x.powi(2) + point.y.powi(2) - 4.0).abs() < 1.0e-10);
                     });
-                    let projections = surfaces.each_ref().map(|surface| {
-                        projected_pcurve(surface, &geometry).expect("polar projection")
-                    });
-                    for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                        let evaluated = crate::decode::with_service_context(|ctx| {
-                            cadmpeg_ir::eval::finite_or_refusal(
-                                cadmpeg_ir::eval::decode::outer_refusal(
-                                    cadmpeg_ir::eval::decode::curve_point(ctx, &geometry, t),
-                                )?,
-                            )
-                        })
-                        .expect("evaluate")
-                        .expect("point")
-                        .get();
-                        assert!(
-                            ((evaluated.x - 1.0).powi(2) + evaluated.z.powi(2) - 1.0).abs()
-                                < 1.0e-10
-                        );
-                        assert!((evaluated.x.powi(2) + evaluated.y.powi(2) - 4.0).abs() < 1.0e-10);
-                        for (surface, pcurve) in surfaces.iter().zip(&projections) {
-                            let projected = crate::decode::with_service_context(|ctx| {
-                                let uv = cadmpeg_ir::eval::finite_or_refusal(
-                                    cadmpeg_ir::eval::decode::outer_refusal(
-                                        cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, t),
-                                    )?,
-                                )?
-                                .expect("finite parameter")
-                                .get();
-                                cadmpeg_ir::eval::finite_or_refusal(
-                                    cadmpeg_ir::eval::decode::outer_refusal(
-                                        cadmpeg_ir::eval::decode::surface_point(
-                                            ctx, surface, uv.u, uv.v,
-                                        ),
-                                    )?,
-                                )
-                            })
-                            .expect("evaluate projection")
-                            .expect("point")
-                            .get();
-                            assert!(agrees(evaluated.into(), projected.into()));
-                        }
-                        if t == 0.0 {
-                            assert!(agrees(evaluated.into(), ends[0]));
-                        }
-                        if t == 1.0 {
-                            assert!(agrees(evaluated.into(), ends[1]));
-                        }
-                    }
                 }
             }
         }
@@ -1639,54 +1569,7 @@ mod tests {
             let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)) = &geometry else {
                 panic!("expected a NURBS intersection carrier");
             };
-            let pcurves = surfaces
-                .each_ref()
-                .map(|surface| projected_pcurve(surface, &geometry).expect("polar projection"));
-            for parameter in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let (point, mapped) = crate::decode::with_service_context(|ctx| {
-                    let point = cadmpeg_ir::eval::finite_or_refusal(
-                        cadmpeg_ir::eval::decode::outer_refusal(
-                            cadmpeg_ir::eval::decode::curve_point(ctx, &geometry, parameter),
-                        )?,
-                    )?
-                    .expect("curve point")
-                    .get();
-                    let mut mapped = [[0.0; 3]; 2];
-                    for (index, pcurve) in pcurves.iter().enumerate() {
-                        let uv = cadmpeg_ir::eval::finite_or_refusal(
-                            cadmpeg_ir::eval::decode::outer_refusal(
-                                cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
-                            )?,
-                        )?
-                        .expect("pcurve parameter")
-                        .get();
-                        let surface_point = cadmpeg_ir::eval::finite_or_refusal(
-                            cadmpeg_ir::eval::decode::outer_refusal(
-                                cadmpeg_ir::eval::decode::surface_point(
-                                    ctx,
-                                    &surfaces[index],
-                                    uv.u,
-                                    uv.v,
-                                ),
-                            )?,
-                        )?
-                        .expect("surface point")
-                        .get();
-                        mapped[index] = [surface_point.x, surface_point.y, surface_point.z];
-                    }
-                    Ok::<_, cadmpeg_core::CodecError>(([point.x, point.y, point.z], mapped))
-                })
-                .expect("evaluate carrier and projections");
-                for surface in mapped {
-                    assert!(agrees(point, surface));
-                }
-                if parameter == 0.0 {
-                    assert!(agrees(point, ordered[0]));
-                }
-                if parameter == 1.0 {
-                    assert!(agrees(point, ordered[1]));
-                }
-            }
+            assert_traces_cylinders(&geometry, [large, small], ordered, |_| {});
         }
     }
 
@@ -1865,30 +1748,9 @@ mod tests {
                 let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder));
                 let pcurve = projected_pcurve(&surface, &geometry).expect("polar projection");
                 for parameter in [0.0, 0.5, 1.0] {
-                    let (point, projected) = crate::decode::with_service_context(|ctx| {
-                        let point = cadmpeg_ir::eval::finite_or_refusal(
-                            cadmpeg_ir::eval::decode::outer_refusal(
-                                cadmpeg_ir::eval::decode::curve_point(ctx, &geometry, parameter),
-                            )?,
-                        )?
-                        .expect("curve point");
-                        let uv = cadmpeg_ir::eval::finite_or_refusal(
-                            cadmpeg_ir::eval::decode::outer_refusal(
-                                cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pcurve, parameter),
-                            )?,
-                        )?
-                        .expect("surface parameter")
-                        .get();
-                        let projected = cadmpeg_ir::eval::finite_or_refusal(
-                            cadmpeg_ir::eval::decode::outer_refusal(
-                                cadmpeg_ir::eval::decode::surface_point(ctx, &surface, uv.u, uv.v),
-                            )?,
-                        )?
-                        .expect("surface point");
-                        Ok::<_, cadmpeg_core::decode::ResourceLimit>((point, projected))
-                    })
-                    .expect("evaluate curve and pcurve");
-                    assert!(agrees(point.get().into(), projected.get().into()));
+                    let point = curve_at(&geometry, parameter);
+                    let projected = mapped_at(&surface, &pcurve, parameter);
+                    assert!(agrees(point.into(), projected.into()));
                 }
             }
         }
@@ -1952,29 +1814,9 @@ mod tests {
             ));
             for surface in surfaces {
                 let pcurve = projected_pcurve(surface, &geometry).expect("projected pcurve");
-                let (point, projected) = crate::decode::with_service_context(|ctx| {
-                    let point = cadmpeg_ir::eval::finite_or_refusal(
-                        cadmpeg_ir::eval::decode::outer_refusal(
-                            cadmpeg_ir::eval::decode::curve_point(ctx, &geometry, 0.5),
-                        )?,
-                    )?
-                    .expect("curve point");
-                    let uv = cadmpeg_ir::eval::finite_or_refusal(
-                        cadmpeg_ir::eval::decode::outer_refusal(
-                            cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pcurve, 0.5),
-                        )?,
-                    )?
-                    .expect("pcurve parameter");
-                    let projected = cadmpeg_ir::eval::finite_or_refusal(
-                        cadmpeg_ir::eval::decode::outer_refusal(
-                            cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.u, uv.v),
-                        )?,
-                    )?
-                    .expect("surface point");
-                    Ok::<_, cadmpeg_core::decode::ResourceLimit>((point, projected))
-                })
-                .expect("evaluate curve and pcurve");
-                assert!(agrees(point.get().into(), projected.get().into()));
+                let point = curve_at(&geometry, 0.5);
+                let projected = mapped_at(surface, &pcurve, 0.5);
+                assert!(agrees(point.into(), projected.into()));
             }
         }
         record.samples[1][1][1] += 5.0e-7;

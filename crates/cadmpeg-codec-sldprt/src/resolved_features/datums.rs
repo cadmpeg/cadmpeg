@@ -781,7 +781,7 @@ impl<'a> Nodes<'a> {
             *distance = sided;
         }
         let along = sided.get() / normal.norm();
-        frames.insert(index, (moved(origin, normal, along), normal, u_axis));
+        frames.insert(index, (origin + normal.scale(along), normal, u_axis));
         true
     }
 
@@ -814,7 +814,7 @@ impl<'a> Nodes<'a> {
     fn placements(&self) -> Vec<Option<PlaneFrame>> {
         let placed = |(origin, normal, u_axis): PlaneFrame, distance: Length| {
             (
-                moved(origin, normal, distance.get() / normal.norm()),
+                origin + normal.scale(distance.get() / normal.norm()),
                 normal,
                 u_axis,
             )
@@ -884,15 +884,6 @@ impl UnboundPlane {
         }
         Some((plane, Length::new(distance)?))
     }
-}
-
-/// `origin` moved along `direction` by `distance` times its length.
-fn moved(origin: Point3, direction: Vector3, distance: f64) -> Point3 {
-    Point3::new(
-        origin.x + direction.x * distance,
-        origin.y + direction.y * distance,
-        origin.z + direction.z * distance,
-    )
 }
 
 /// The plane that the chain of zero-distance offsets `aliases` makes of the

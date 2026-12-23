@@ -3,18 +3,14 @@
 
 use super::{DesignParameterScope, DesignScopePayload};
 use crate::records::identity::{MaybeRecordedValue, ReferenceRun};
-use serde::ser::{SerializeMap, SerializeSeq};
+use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
 struct ReferenceValues<'a>(&'a ReferenceRun<u32>);
 
 impl Serialize for ReferenceValues<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for value in self.0.values() {
-            sequence.serialize_element(value)?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.values())
     }
 }
 
@@ -22,11 +18,7 @@ struct ReferenceOffsets<'a>(&'a ReferenceRun<u32>);
 
 impl Serialize for ReferenceOffsets<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.offsets().len()))?;
-        for offset in self.0.offsets() {
-            sequence.serialize_element(offset)?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.offsets())
     }
 }
 

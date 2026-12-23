@@ -48,13 +48,7 @@ fn side_one_ordinals(
         return None;
     }
     let side = structure.sides.first()?;
-    let mut ordinals = BTreeSet::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        ordinals.insert(usize::try_from(value).ok()?.checked_sub(1)?);
-    }
+    let ordinals = side.reference_ordinals().collect::<Option<BTreeSet<_>>>()?;
     if ordinals.len() < 2 {
         return None;
     }

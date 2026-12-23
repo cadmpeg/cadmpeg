@@ -3,24 +3,19 @@
 
 #![allow(clippy::unwrap_used)]
 
+use cadmpeg_core::bytes::find;
 use cadmpeg_parasolid::xt::topology::Graph;
 
-use crate::test_support::test_bytes::{put_f64, put_ref, record};
-use crate::test_support::test_deltas::bspline_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, record};
+use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
 fn dimension_four_rational_curve_stream(weights: [f64; 2]) -> Vec<u8> {
     let mut stream = bspline_partition_stream();
-    let descriptor = stream
-        .windows(4)
-        .position(|window| window == [0, 136, 0, 40])
-        .expect("curve descriptor");
+    let descriptor = find(&stream, &[0, 136, 0, 40]).expect("curve descriptor");
     put_ref(&mut stream, descriptor + 10, 4);
     stream[descriptor + 19] = 1;
-    let payload = stream
-        .windows(4)
-        .position(|window| window == [0, 135, 0, 41])
-        .expect("curve payload");
+    let payload = find(&stream, &[0, 135, 0, 41]).expect("curve payload");
     let old_payload_len = 15 + 6 * 8;
     let mut rational_payload = record(135, 15 + 8 * 8);
     put_ref(&mut rational_payload, 2, 41);

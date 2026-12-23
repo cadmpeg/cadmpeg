@@ -107,7 +107,7 @@ fn read_group(
     let mut curves = Vec::new();
     let mut entities = Vec::new();
     for (id, shape, record) in shapes {
-        let mut identity = curve(record, id, 0);
+        let mut identity = stream_sketch_curve(record, id, 0);
         identity.id = format!("stream:curve-{id}");
         let mut entity = SketchEntity::new(
             neutral_sketch_curve_id(&sketch_id, id, 0),
@@ -137,7 +137,10 @@ fn read_group(
         profiles: Vec::new(),
         native_ref: None,
     }];
-    let mut selections = [selection(10, 0, 1, true), selection(11, 1, 1, true)];
+    let mut selections = [
+        loop_selection(10, 0, &[1], true),
+        loop_selection(11, 1, &[1], true),
+    ];
     for value in &mut selections {
         let mut cursor = 536;
         value.groups[0].region = stored_region(first, &mut cursor);

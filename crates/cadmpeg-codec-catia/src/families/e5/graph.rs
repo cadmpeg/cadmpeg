@@ -3,12 +3,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 use super::support::E5CurveSupport;
+use super::{expand_knots, finite_f64_le, read_lane};
 use crate::wire;
 
 const EPS_PARAMETER_ENDPOINT: f64 = 1.0e-9;
@@ -837,10 +838,6 @@ fn parse_pcurve(record: &Record<'_>) -> Option<E5Pcurve> {
 
 const E5_NURBS_PCURVE_TAIL_BYTES: usize = super::limit_program::CurveLimits::LEN;
 
-fn finite_f64_le(view: &mut View<'_>) -> Option<FiniteReal> {
-    FiniteReal::new(view.f64_le()?)
-}
-
 fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5Pcurve> {
     let mut view = View::over_retained(payload);
     if view.seek(position).is_none() || view.u16_le() != Some(0) {
@@ -877,7 +874,9 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
         .checked_sub(E5_NURBS_PCURVE_TAIL_BYTES)
         .map(|remaining| remaining / 16)?;
     let (expanded_knots, control_count) =
-        expand_nurbs_knots_limited(degree, &knots, &multiplicities, max_control_count)?;
+        expand_knots(degree, &knots, &multiplicities, |_, control_count| {
+            control_count <= max_control_count
+        })?;
     let control_count_u64 = u64_from_index(control_count);
     view.counted(control_count_u64, 16)?;
 
@@ -916,64 +915,6 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
     })
 }
 
-fn expand_nurbs_knots_limited(
-    degree: u32,
-    knots: &[FiniteReal],
-    multiplicities: &[u32],
-    max_control_count: usize,
-) -> Option<(Vec<FiniteReal>, usize)> {
-    if knots.len() != multiplicities.len()
-        || knots.is_empty()
-        || knots.windows(2).any(|pair| pair[0] >= pair[1])
-        || multiplicities.contains(&0)
-    {
-        return None;
-    }
-
-    let total = multiplicities
-        .iter()
-        .try_fold(0usize, |total, &multiplicity| {
-            total.checked_add(index_from_u32(multiplicity))
-        })?;
-    let (degree, control_count) = usize::try_from(degree)
-        .ok()
-        .and_then(|degree| Some((degree, total.checked_sub(degree.checked_add(1)?)?)))?;
-    if control_count <= degree || control_count > max_control_count {
-        return None;
-    }
-
-    let mut expanded = Vec::new();
-
-    for (knot, multiplicity) in knots.iter().zip(multiplicities) {
-        expanded.extend(std::iter::repeat_with(|| *knot).take(index_from_u32(*multiplicity)));
-    }
-    (expanded.len() == total).then_some((expanded, control_count))
-}
-
-fn read_finite_lane(view: &mut View<'_>, count: usize) -> Option<Vec<FiniteReal>> {
-    let count_u64 = u64_from_index(count);
-    view.counted(count_u64, 8)?;
-    let mut values = Vec::new();
-
-    for _ in 0..count {
-        let value = finite_f64_le(view)?;
-        values.push(value);
-    }
-    Some(values)
-}
-
-fn read_u32_lane(view: &mut View<'_>, count: usize) -> Option<Vec<u32>> {
-    let count_u64 = u64_from_index(count);
-    view.counted(count_u64, 4)?;
-    let mut values = Vec::new();
-
-    for _ in 0..count {
-        let value = view.u32_le()?;
-        values.push(value);
-    }
-    Some(values)
-}
-
 fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5Pcurve> {
     let mut view = View::over_retained(payload);
     view.seek(position)?;
@@ -992,24 +933,24 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
         return None;
     }
     let knot_tail_count = site_count.checked_sub(1)?;
-    let knot_tail = read_finite_lane(&mut view, knot_tail_count)?;
+    let knot_tail = read_lane(&mut view, knot_tail_count, 8, finite_f64_le)?;
     let mut knots = Vec::new();
 
     knots.push(FiniteReal::ZERO);
     knots.extend(knot_tail);
-    let multiplicities = read_u32_lane(&mut view, site_count)?;
+    let multiplicities = read_lane(&mut view, site_count, 4, View::u32_le)?;
     if view.u32_le().and_then(|count| usize::try_from(count).ok()) != Some(site_count) {
         return None;
     }
-    let x = read_finite_lane(&mut view, site_count)?;
-    let y = read_finite_lane(&mut view, site_count)?;
-    let dx = read_finite_lane(&mut view, site_count)?;
-    let dy = read_finite_lane(&mut view, site_count)?;
+    let x = read_lane(&mut view, site_count, 8, finite_f64_le)?;
+    let y = read_lane(&mut view, site_count, 8, finite_f64_le)?;
+    let dx = read_lane(&mut view, site_count, 8, finite_f64_le)?;
+    let dy = read_lane(&mut view, site_count, 8, finite_f64_le)?;
     if view.u16_le() != Some(1) {
         return None;
     }
-    let ddx = read_finite_lane(&mut view, site_count)?;
-    let ddy = read_finite_lane(&mut view, site_count)?;
+    let ddx = read_lane(&mut view, site_count, 8, finite_f64_le)?;
+    let ddy = read_lane(&mut view, site_count, 8, finite_f64_le)?;
     let range_values = (|| Some([finite_f64_le(&mut view)?, finite_f64_le(&mut view)?]))()?;
     let final_knot = knots.last().map(|knot| knot.get())?;
     let expected_sum = u32::try_from(site_count)
@@ -1631,17 +1572,19 @@ mod tests {
         }
     }
 
+    /// The unit pcurve along u on surface 10.
+    fn unit_line_pcurve() -> E5Pcurve {
+        E5Pcurve::Line {
+            surface: 10,
+            origin: finite_pair([0.0, 0.0]),
+            direction: finite_pair([1.0, 0.0]),
+            range: finite_pair([0.0, 1.0]),
+        }
+    }
+
     #[test]
     fn curve_support_wrapper_cycles_are_rejected() {
-        let pcurves = BTreeMap::from([(
-            3,
-            E5Pcurve::Line {
-                surface: 10,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        )]);
+        let pcurves = BTreeMap::from([(3, unit_line_pcurve())]);
         let support = |pcurves: [u32; 2]| affine_support(pcurves, finite_pair([0.0, 1.0]));
         let supports = BTreeMap::from([(1, support([2, 3])), (2, support([1, 3]))]);
         assert!(!curve_support_reference_closes(
@@ -1655,15 +1598,7 @@ mod tests {
     #[test]
     fn doubled_curve_support_chain_walks_each_support_once() {
         const DEPTH: u32 = 20;
-        let pcurves = BTreeMap::from([(
-            1_000,
-            E5Pcurve::Line {
-                surface: 10,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        )]);
+        let pcurves = BTreeMap::from([(1_000, unit_line_pcurve())]);
         let support = |pcurves: [u32; 2]| E5CurveSupport {
             kind: E5CurveSupportKind::Intersection {
                 curves: pcurves,
@@ -2238,15 +2173,7 @@ mod tests {
 
     #[test]
     fn intersection_support_on_one_line_pcurve_closes() {
-        let pcurves = BTreeMap::from([(
-            3,
-            E5Pcurve::Line {
-                surface: 10,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        )]);
+        let pcurves = BTreeMap::from([(3, unit_line_pcurve())]);
         let supports = BTreeMap::from([(
             1,
             E5CurveSupport {

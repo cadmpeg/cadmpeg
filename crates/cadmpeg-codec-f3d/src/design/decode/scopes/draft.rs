@@ -3,6 +3,8 @@
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
+use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -22,7 +24,6 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteReal;
 
 const MODE_SINGLE_ANGLE: u32 = 1;
-const MARKED_REFERENCE_LEN: usize = 11;
 
 pub(super) fn exact_draft_operation_with_owners(
     bytes: &[u8],
@@ -229,22 +230,8 @@ fn parting_groups(
 }
 
 pub(super) fn contains_consecutive_guid_pair(bytes: &[u8]) -> bool {
-    let relaxed_guid_end = |at: usize| {
-        let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-        if !(36..=38).contains(&count) {
-            return None;
-        }
-        let start = at.checked_add(4)?;
-        let end = start.checked_add(count.checked_mul(2)?)?;
-        let units = bytes.get(start..end)?;
-        units
-            .chunks_exact(2)
-            .all(|unit| {
-                unit[1] == 0 && (unit[0].is_ascii_alphanumeric() || matches!(unit[0], b'-' | b'_'))
-            })
-            .then_some(end)
-    };
     (0..bytes.len()).any(|at| {
-        relaxed_guid_end(at).is_some_and(|after_first| relaxed_guid_end(after_first).is_some())
+        relaxed_guid_end(bytes, at)
+            .is_some_and(|after_first| relaxed_guid_end(bytes, after_first).is_some())
     })
 }

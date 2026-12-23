@@ -2,7 +2,7 @@ use super::{bend_block_and_flange_block, declaration, name_and_id};
 use crate::carchive::reader::{Reader, Stop};
 use crate::carchive::rules::feature::{bend_displays_at, bend_later_tail};
 use crate::test_support::carchive::flange_display;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -26,13 +26,11 @@ fn known() -> HashMap<u32, Arc<str>> {
 /// Runs `read` on a reader over `bytes` at the depth of a display object inside a bend: the result, the map counter and
 /// the position after the read.
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> (T, u32, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, known(), 0x30, None);
-    reader.depth = 2;
-    let result = read(&mut reader);
-    (result, reader.counter, reader.p)
+    read_with_classes(bytes, known(), 0x30, None, |reader| {
+        reader.depth = 2;
+        let result = read(reader);
+        (result, reader.counter, reader.p)
+    })
 }
 
 /// A bend's block of `length` bytes whose head holds `word` after its first u32 `0`, the flange's feature-object block

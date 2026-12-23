@@ -67,7 +67,7 @@ fn read_offset(
     }
     let proxy = slot(object, end, construction_offset_slots::FACES)?;
     let (proxy_object, proxy_class) = named(cluster, types, proxy, "offset faces")?;
-    if proxy_class != "CLSID_JMTopologyProxy" {
+    if proxy_class != PROXY_CLASS {
         return Err("the offset faces object is not a topology proxy".into());
     }
     let native = Some(

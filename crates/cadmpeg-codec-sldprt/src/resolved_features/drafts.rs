@@ -760,6 +760,8 @@ fn draft_operand_candidates(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::history::bare_feature;
+    use crate::test_support::history::bare_lane;
     mod declared_neutral;
 
     use super::super::selections::COMPACT_EDGE_VECTOR_MARKER;
@@ -816,21 +818,12 @@ mod tests {
 
     fn draft_feature() -> Feature {
         Feature {
-            id: "draft".into(),
-            parent: "history".into(),
             xml_tag: "Draft".into(),
-            tree_parent: None,
             source_id: FeatureSource::from_value(7),
-            ordinal: 0,
             name: "Draft1".into(),
             kind: "Draft".into(),
             input_class: Some("moDraft_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature("draft")
         }
     }
 
@@ -922,10 +915,7 @@ mod tests {
         let object_end = payload.len();
         let feature = draft_feature();
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
-            classes: Vec::new(),
             names: vec![FeatureInputName {
                 id: "name".into(),
                 parent: "lane".into(),
@@ -934,15 +924,7 @@ mod tests {
                 value: "Draft1".into(),
                 object_id: ObjectId::from_value(7),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
 
         let super::CompactDraftSelection(_, parting_paths, parsed_parting_end) =
@@ -1006,8 +988,6 @@ mod tests {
         payload.extend(token.to_le_bytes());
         let feature = draft_feature();
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
             classes: vec![FeatureInputClass {
                 id: "plane-ref".into(),
@@ -1024,15 +1004,7 @@ mod tests {
                 value: "Draft1".into(),
                 object_id: ObjectId::from_value(7),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let neutral = draft_plane_reference_at(&lane.native_payload, object_start, class_offset)
             .expect("neutral-plane record");

@@ -34,13 +34,10 @@ use cadmpeg_ir::design::selection::{
     PickTarget, Picked, Picks, Selection, StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{JointId, Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::assembly::operand_keys::OperandKeys;
 use crate::design::assembly::{
@@ -965,7 +962,11 @@ impl<'a> Site<'_, 'a> {
             after,
             solution: None,
             mode: None,
-            resolved: if resolved { frame_value(&frame) } else { None },
+            resolved: if resolved {
+                FrameValue::from_transform(&frame)
+            } else {
+                None
+            },
             resolved_in: BTreeMap::new(),
         }))
     }
@@ -1586,18 +1587,6 @@ fn unturned(frame: Transform) -> Option<Transform> {
         row[2] = -turned_y;
     }
     Transform::affine(rows)
-}
-
-/// The frame value of a rigid transform.
-fn frame_value(frame: &Transform) -> Option<FrameValue> {
-    let [r0, r1, r2] = frame.affine_rows();
-    let column = |c: usize| UnitVector3::normalized(Vector3::new(r0[c], r1[c], r2[c]));
-    Some(FrameValue {
-        origin: FinitePoint3::new(Point3::new(r0[3], r1[3], r2[3]))?,
-        x_axis: column(0)?,
-        y_axis: column(1)?,
-        z_axis: column(2)?,
-    })
 }
 
 /// The affine rows of a frame, row by row, as text.

@@ -229,75 +229,58 @@ fn parser_exposes_the_detached_signature_contract() {
     );
 }
 
-#[test]
-fn parser_does_not_verify_detached_content_during_structural_admission() {
-    let source = include_bytes!("tests/data/sg01_signature_method_selection.p21");
+/// Overwrites the first byte of `marker` in `source` with `byte`. Fails unless
+/// both texts parse without a diagnostic, keep one CMS payload and sign
+/// different content. Returns that payload.
+#[track_caller]
+fn assert_tampering_keeps_cms(source: &[u8], marker: &[u8], byte: u8) -> Vec<u8> {
     let (original, original_diagnostics) =
         crate::test_support::with_service_context(source, crate::parse::parse_inner)
             .expect("original signature");
     let mut tampered_source = source.to_vec();
-    let marker = b"SG-01 CMS method witness";
     let marker_start = tampered_source
         .windows(marker.len())
         .position(|window| window == marker)
         .expect("signature witness marker");
-    tampered_source[marker_start] = b'T';
+    tampered_source[marker_start] = byte;
     let (tampered, tampered_diagnostics) =
         crate::test_support::with_service_context(&tampered_source, crate::parse::parse_inner)
             .expect("structural signature admission");
 
     assert!(original_diagnostics.is_empty());
     assert!(tampered_diagnostics.is_empty());
-    assert_eq!(
-        sections(&original, source)[0].cms,
-        sections(&tampered, &tampered_source)[0].cms
-    );
+    let original = sections(&original, source);
+    let tampered = sections(&tampered, &tampered_source);
+    assert_eq!(original[0].cms, tampered[0].cms);
     assert_ne!(
-        sections(&original, source)[0]
+        original[0]
             .signed_alphabet_bytes(source)
             .expect("original signed content"),
-        sections(&tampered, &tampered_source)[0]
+        tampered[0]
             .signed_alphabet_bytes(&tampered_source)
             .expect("tampered signed content")
+    );
+    original[0].cms.clone()
+}
+
+#[test]
+fn parser_does_not_verify_detached_content_during_structural_admission() {
+    assert_tampering_keeps_cms(
+        include_bytes!("tests/data/sg01_signature_method_selection.p21"),
+        b"SG-01 CMS method witness",
+        b'T',
     );
 }
 
 #[test]
 fn real_detached_cms_witness_remains_structural_after_source_tampering() {
-    let source = include_bytes!("tests/data/sg04_openssl_detached.p21");
-    let (original, original_diagnostics) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("real CMS witness");
-    let mut tampered_source = source.to_vec();
-    let marker = b"SG-04 OpenSSL detached CMS witness";
-    let marker_start = tampered_source
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .expect("real CMS witness marker");
-    tampered_source[marker_start] = b'X';
-    let (tampered, tampered_diagnostics) =
-        crate::test_support::with_service_context(&tampered_source, crate::parse::parse_inner)
-            .expect("tampered CMS structure");
-
-    assert!(original_diagnostics.is_empty());
-    assert!(tampered_diagnostics.is_empty());
-    assert_eq!(sections(&original, source)[0].cms.len(), 1324);
-    assert_eq!(
-        super::validate_detached_cms(&sections(&original, source)[0].cms),
-        Ok(())
+    let cms = assert_tampering_keeps_cms(
+        include_bytes!("tests/data/sg04_openssl_detached.p21"),
+        b"SG-04 OpenSSL detached CMS witness",
+        b'X',
     );
-    assert_eq!(
-        sections(&original, source)[0].cms,
-        sections(&tampered, &tampered_source)[0].cms
-    );
-    assert_ne!(
-        sections(&original, source)[0]
-            .signed_alphabet_bytes(source)
-            .expect("original signed content"),
-        sections(&tampered, &tampered_source)[0]
-            .signed_alphabet_bytes(&tampered_source)
-            .expect("tampered signed content")
-    );
+    assert_eq!(cms.len(), 1324);
+    assert_eq!(super::validate_detached_cms(&cms), Ok(()));
 }
 
 #[test]

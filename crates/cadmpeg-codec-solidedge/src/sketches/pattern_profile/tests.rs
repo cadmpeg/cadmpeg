@@ -14,6 +14,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::Vector3;
 
 use crate::sketches::sketch_id;
+use crate::test_support::messages;
 use crate::test_support::pattern_profile::{
     document, document_with_replaced_member, Pattern, PATTERN,
 };
@@ -30,16 +31,6 @@ fn decode(bytes: Vec<u8>) -> DecodeResult {
     SolidEdgeCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap()
-}
-
-fn messages(result: &DecodeResult, code: &str) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.clone())
-        .collect()
 }
 
 /// A frame on the plane y = 0.03, parallel to no source profile.

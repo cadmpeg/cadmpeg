@@ -6,17 +6,13 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::ProductDefinitionId;
-
-fn lp(bytes: &mut Vec<u8>, value: &str) {
-    bytes.extend(u32::try_from(value.len()).unwrap().to_le_bytes());
-    bytes.extend(value.as_bytes());
-}
+use cadmpeg_test_support::bytes::push_lp;
 
 fn reference(bytes: &mut Vec<u8>, target: u64, typed: bool) {
     bytes.push(1);
     bytes.extend(target.to_le_bytes());
     if typed {
-        lp(bytes, "11111111-2222-4333-8444-555555555555");
+        push_lp(bytes, "11111111-2222-4333-8444-555555555555");
     }
     bytes.extend([0, 0]);
 }
@@ -32,8 +28,8 @@ fn collection_links_support_both_versions_and_local_reference_forms() {
             bytes.extend([0; 5]);
             bytes.push(1);
             bytes.extend(1u32.to_le_bytes());
-            lp(&mut bytes, "crv_tag_id_idx");
-            lp(&mut bytes, "IntrinsicMetaTypeuint64");
+            push_lp(&mut bytes, "crv_tag_id_idx");
+            push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
             bytes.extend(0u64.to_le_bytes());
             if version == 3 {
                 bytes.extend([0; 6]);
@@ -75,8 +71,8 @@ fn typed_member_collection(
     bytes.extend([0; 5]);
     bytes.push(1);
     bytes.extend(1u32.to_le_bytes());
-    lp(&mut bytes, "crv_tag_id_idx");
-    lp(&mut bytes, "IntrinsicMetaTypeuint64");
+    push_lp(&mut bytes, "crv_tag_id_idx");
+    push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
     bytes.extend(0u64.to_le_bytes());
     if version == 3 {
         bytes.extend([2, 0, 0, 0, 1, 0]);
@@ -86,7 +82,7 @@ fn typed_member_collection(
         bytes.push(1);
         bytes.extend(target.to_le_bytes());
         if let Some(member_type) = member_type {
-            lp(&mut bytes, member_type);
+            push_lp(&mut bytes, member_type);
         }
         bytes.extend([0, 0]);
     }
