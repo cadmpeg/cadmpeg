@@ -49,7 +49,7 @@ fn plane(name: &str, normal: Vector3) -> Surface {
 }
 
 /// A degree-one chart through `points` at the parameters `0, 10, ...`.
-fn chart(points: &[Point3]) -> SolvedCurveGeometry {
+pub(super) fn chart(points: &[Point3]) -> SolvedCurveGeometry {
     let mut knots = vec![0.0];
     knots.extend((0..points.len()).map(|index| 10.0 * f64::from(u32::try_from(index).unwrap())));
     knots.push(*knots.last().unwrap());
@@ -60,15 +60,13 @@ fn chart(points: &[Point3]) -> SolvedCurveGeometry {
 
 /// The centre of the unit ball between the floor `z = 0` and the pipe of
 /// radius 5 about the line `y = 0, z = 6`, at `x`.
-fn centre(x: f64) -> Point3 {
+pub(super) fn centre(x: f64) -> Point3 {
     Point3::new(x, 11.0_f64.sqrt(), 1.0)
 }
 
-/// A unit blend between the floor `z = 0` and the pipe of radius 5 about the
-/// line `y = 0, z = 6` over `0 <= x <= 10`, whose spine is `spine`, and one
-/// face on it bounded by its two contact lines and the chords of its end
-/// sections.
-fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
+/// A unit blend surface between the floor `z = 0` and the pipe of radius 5
+/// about the line `y = 0, z = 6`, whose spine is `spine`, with no face.
+pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
     let floor = plane("floor", Vector3::new(0.0, 0.0, 1.0));
     let wall = Surface {
         id: SurfaceId::mint(key("pipe")).unwrap(),
@@ -127,23 +125,37 @@ fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
         parameter_range: None,
         source_object: None,
     });
+    (brep, spine_id)
+}
+
+/// The corners of a face on the blend over `low <= x <= high`: on its two
+/// contact lines at its end sections. `side` is `1.0` on the blend and `-1.0`
+/// on its image in the plane `y = 0`, which the spine does not run along.
+pub(super) fn corners([low, high]: [f64; 2], side: f64) -> [Point3; 4] {
     let on_pipe = |x: f64| {
         let toward = centre(x).vector_from(Point3::new(x, 0.0, 6.0));
-        Point3::new(x, toward.y * 5.0 / 6.0, 6.0 + toward.z * 5.0 / 6.0)
+        Point3::new(x, side * toward.y * 5.0 / 6.0, 6.0 + toward.z * 5.0 / 6.0)
     };
-    let on_floor = |x: f64| Point3::new(x, centre(x).y, 0.0);
-    let corners = [on_floor(0.0), on_floor(10.0), on_pipe(10.0), on_pipe(0.0)];
+    let on_floor = |x: f64| Point3::new(x, side * centre(x).y, 0.0);
+    [on_floor(low), on_floor(high), on_pipe(high), on_pipe(low)]
+}
+
+/// Add to the last surface of `brep` a face bounded by the contact lines and
+/// the chords of the end sections at `corners([low, high], side)`.
+pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 2], side: f64) {
+    let corners = corners([low, high], side);
+    let surface = brep.surfaces.last().unwrap().id.clone();
     let vertices: Vec<_> = corners
         .iter()
         .enumerate()
         .map(|(index, corner)| {
-            let point = PointId::mint(key(&format!("point-{index}"))).unwrap();
+            let point = PointId::mint(key(&format!("{name}-point-{index}"))).unwrap();
             brep.points.push(Point::new(
                 point.clone(),
                 FinitePoint3::new(*corner).unwrap(),
                 None,
             ));
-            let vertex = VertexId::mint(key(&format!("vertex-{index}"))).unwrap();
+            let vertex = VertexId::mint(key(&format!("{name}-vertex-{index}"))).unwrap();
             brep.vertices.push(Vertex {
                 id: vertex.clone(),
                 point,
@@ -152,13 +164,13 @@ fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
             vertex
         })
         .collect();
-    let face = FaceId::mint(key("face")).unwrap();
-    let lp = LoopId::mint(key("loop")).unwrap();
+    let face = FaceId::mint(key(&format!("{name}-face"))).unwrap();
+    let lp = LoopId::mint(key(&format!("{name}-loop"))).unwrap();
     let mut coedges = Vec::new();
     for index in 0..4 {
         let (start, end) = (corners[index], corners[(index + 1) % 4]);
         let chord = end.vector_from(start);
-        let curve = CurveId::mint(key(&format!("edge-curve-{index}"))).unwrap();
+        let curve = CurveId::mint(key(&format!("{name}-edge-curve-{index}"))).unwrap();
         brep.curves.push(Curve {
             id: curve.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
@@ -168,7 +180,7 @@ fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
             parameter_range: None,
             source_object: None,
         });
-        let edge = EdgeId::mint(key(&format!("edge-{index}"))).unwrap();
+        let edge = EdgeId::mint(key(&format!("{name}-edge-{index}"))).unwrap();
         brep.edges.push(Edge {
             id: edge.clone(),
             carrier: EdgeCarrier::new(Some(curve), Some([0.0, chord.norm()])).unwrap(),
@@ -178,7 +190,7 @@ fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
             )),
             tolerance: None,
         });
-        let coedge = CoedgeId::mint(key(&format!("coedge-{index}"))).unwrap();
+        let coedge = CoedgeId::mint(key(&format!("{name}-coedge-{index}"))).unwrap();
         brep.coedges.push(Coedge {
             id: coedge.clone(),
             owner_loop: lp.clone(),
@@ -205,6 +217,12 @@ fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
         face,
         boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).unwrap()),
     });
+}
+
+/// A [`bare_corner_blend`] with one face over `0 <= x <= 10`.
+fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
+    let (mut brep, spine_id) = bare_corner_blend(spine);
+    add_face(&mut brep, "face", [0.0, 10.0], 1.0);
     (brep, spine_id)
 }
 
