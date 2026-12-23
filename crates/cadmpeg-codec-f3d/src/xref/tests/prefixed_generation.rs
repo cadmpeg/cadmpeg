@@ -359,6 +359,8 @@ fn placement_below_a_repeated_component() -> Vec<u8> {
     )
 }
 
+/// The owner definition states the placement once, and each placement of the
+/// owner instances it.
 #[test]
 fn each_instance_of_the_owner_holds_the_prefixed_placement_and_names_its_record() {
     let decoded = crate::F3dCodec
@@ -367,26 +369,48 @@ fn each_instance_of_the_owner_holds_the_prefixed_placement_and_names_its_record(
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 2"]);
+    assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 1"]);
     let reference =
         &crate::test_support::native_fixture::f3d_native(decoded.ir()).xref_references[0];
     let model = &decoded.ir().model;
-    let parents = crate::tree::parent_ids(&model.product_definitions, &model.occurrences);
-    let mut owners = std::collections::BTreeSet::new();
-    for occurrence in model.occurrences.iter().filter(|occurrence| {
-        occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
-    }) {
-        assert_eq!(
-            occurrence.transform.unwrap().affine_rows(),
-            [
-                [0.0, -1.0, 0.0, 20.0],
-                [1.0, 0.0, 0.0, 30.0],
-                [0.0, 0.0, 1.0, 40.0],
-            ]
-        );
-        owners.insert(parents[&occurrence.id].clone());
+    let placed = model
+        .occurrences
+        .iter()
+        .find(|occurrence| {
+            occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
+        })
+        .unwrap();
+    assert_eq!(
+        placed.transform.unwrap().affine_rows(),
+        [
+            [0.0, -1.0, 0.0, 20.0],
+            [1.0, 0.0, 0.0, 30.0],
+            [0.0, 0.0, 1.0, 40.0],
+        ]
+    );
+    let owner = crate::tree::owner_of(model, &placed.id).unwrap();
+    assert!(!owner.is_root());
+    let expanded = crate::tree::expand(
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &model.product_definitions,
+        &model.occurrences,
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    let holders = expanded
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.prototype == placed.prototype)
+        .map(|occurrence| expanded.parents[&occurrence.id].clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(holders.len(), 2);
+    for holder in expanded
+        .occurrences
+        .iter()
+        .filter(|o| holders.contains(&o.id))
+    {
+        assert_eq!(holder.prototype, owner.id);
     }
-    assert_eq!(owners.len(), 2);
     assert!(!charged(&decoded, F3dLossCode::XrefOwnerUnresolved));
 }
 
@@ -419,7 +443,7 @@ fn a_merged_member_keeps_the_record_of_its_prefixed_placement() {
         .unwrap();
     assert_eq!(
         occurrences_by_reference(&decoded),
-        ["part.f3d: 2", "root.f3d: 1"]
+        ["part.f3d: 1", "root.f3d: 1"]
     );
     assert!(!charged(&decoded, F3dLossCode::XrefMemberMissing));
     assert!(!charged(&decoded, F3dLossCode::XrefPlacementUndecoded));
