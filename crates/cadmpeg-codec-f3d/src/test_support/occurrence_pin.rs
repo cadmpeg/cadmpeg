@@ -21,12 +21,21 @@ pub(crate) enum Extension {
     Counted,
 }
 
-/// A pin and the state that its item tail stores.
+/// A pin and its state.
 #[derive(Clone, Copy)]
 pub(crate) struct Pin {
     pub(crate) keys: &'static [&'static str],
-    pub(crate) suppressed: bool,
-    pub(crate) rolled_back: bool,
+    pub(crate) state: PinState,
+}
+
+/// The state that the item tail of a pin stores.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinState {
+    Active,
+    Suppressed,
+    RolledBack,
+    /// The pin has no item tail.
+    Unread,
 }
 
 /// One record: its type, its type version, its index, and its bytes after the
@@ -48,7 +57,12 @@ fn pin_record(pin: Pin, extension: Extension) -> Vec<u8> {
     bytes.push(1);
     push_reference_u64(&mut bytes, LOCATOR);
     lp_utf16(&mut bytes, "Pin");
-    bytes.extend_from_slice(&[u8::from(pin.suppressed), 0, 0]);
+    if pin.state == PinState::Unread {
+        return bytes;
+    }
+    let suppressed = u8::from(pin.state == PinState::Suppressed);
+    let rolled_back = u8::from(pin.state == PinState::RolledBack);
+    bytes.extend_from_slice(&[0, suppressed, 0]);
     push_reference_u64(&mut bytes, RESULTS);
     bytes.push(0);
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
@@ -57,7 +71,7 @@ fn pin_record(pin: Pin, extension: Extension) -> Vec<u8> {
     bytes.extend_from_slice(&260_u32.to_le_bytes());
     push_reference_u64(&mut bytes, COMPANION);
     bytes.push(1);
-    bytes.extend_from_slice(&[u8::from(pin.suppressed), u8::from(pin.rolled_back)]);
+    bytes.extend_from_slice(&[suppressed, rolled_back]);
     push_reference_u64(&mut bytes, TIMESTAMPS);
     bytes.extend_from_slice(&[0, 0]);
     bytes

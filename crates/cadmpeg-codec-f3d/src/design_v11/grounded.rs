@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::selection::{
@@ -29,8 +30,9 @@ const PINNED_OCCURRENCE: &str = "occurrence";
 /// The pins of every merged document.
 #[derive(Default)]
 struct Pins {
-    /// The occurrences of the pins' own documents that a pin fixes.
-    fixed: BTreeSet<OccurrenceId>,
+    /// The occurrences of the pins' own documents that a pin fixes. An
+    /// occurrence below another one has the feature of its pin.
+    fixed: BTreeMap<OccurrenceId, Option<FeatureId>>,
     /// The number of pins in each document whose occurrence is not known, by
     /// document prefix.
     unread: BTreeMap<String, usize>,
@@ -47,7 +49,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
         .model
         .occurrences
         .iter()
-        .filter(|occurrence| pins.fixed.contains(&occurrence.id))
+        .filter(|occurrence| pins.fixed.contains_key(&occurrence.id))
         .filter_map(|occurrence| occurrence.native_ref.as_ref())
         .map(cadmpeg_ir::ids::Identity::as_str)
         .collect::<BTreeSet<_>>();
@@ -79,7 +81,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
         .occurrences
         .iter()
         .filter_map(|occurrence| {
-            if pins.fixed.contains(&occurrence.id) {
+            if pins.fixed.contains_key(&occurrence.id) {
                 return Some((occurrence.id.clone(), true));
             }
             let native = occurrence.native_ref.as_ref()?;
@@ -88,6 +90,29 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
         .collect::<BTreeMap<_, _>>();
     if grounded.is_empty() {
         return;
+    }
+    let unframed = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .and_then(|native| stored.get(native.as_str()))
+                != Some(&true)
+        })
+        .filter_map(|occurrence| {
+            let pin = pins.fixed.get(&occurrence.id)?.as_ref()?;
+            Some(format!("{} (pin {pin})", occurrence.id))
+        })
+        .collect::<Vec<_>>();
+    if !unframed.is_empty() {
+        losses.push(F3dLossCode::AssemblyOccurrencePinFrameNative.note(format!(
+            "{} nested occurrence(s) are stated grounded because a pin holds each one in place against the whole design, along the occurrence path of the pin's native option; they are not grounded to their parent component, and the grounding states no frame: {}",
+            unframed.len(),
+            unframed.join(", ")
+        )));
     }
     let spans = ir.spanned_definitions_of_scopes();
     for scope in &mut ir.design.scopes {
@@ -189,15 +214,12 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                 *read.entry(document_prefix(stream)).or_default() += 1;
                 let state = timeline.item_tail(pin.record_index);
                 let released = state.is_some_and(|state| state.suppressed() || state.rolled_back);
-                if released || state.is_none() {
+                if state.is_none() {
                     assumed.push(feature_id.to_string());
                 }
                 below = rest;
-                if below.is_empty() {
-                    if !released {
-                        pins.fixed.insert(occurrence.clone());
-                    }
-                } else {
+                let fixes = below.is_empty() && !released;
+                if !below.is_empty() {
                     places.keys.descend(
                         &ir.model.occurrences,
                         &places.parents,
@@ -206,6 +228,14 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                     );
                 }
                 path = scope.and_then(|scope| places.path(&occurrence, scope));
+                if fixes {
+                    let nested = path.as_ref().map_or_else(
+                        || places.parents.contains_key(&occurrence),
+                        |path| path.0.len() > 1,
+                    );
+                    pins.fixed
+                        .insert(occurrence, nested.then(|| feature_id.clone()));
+                }
             }
             let Some(FeatureOperation::Native { native_options, .. }) = ir
                 .design
@@ -234,7 +264,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     });
     if !assumed.is_empty() {
         losses.push(F3dLossCode::AssemblyOccurrencePinStateAssumed.note(format!(
-            "{} pin feature(s) are suppressed, rolled back or without a read state: a suppressed or rolled-back pin is assumed to fix no occurrence, and a pin without a read state is assumed to be in force (open item DR-4242): {}",
+            "{} pin feature(s) have no read state and are assumed to be in force: {}",
             assumed.len(),
             assumed.join(", ")
         )));

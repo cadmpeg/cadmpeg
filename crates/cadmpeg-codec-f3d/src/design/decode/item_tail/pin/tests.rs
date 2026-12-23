@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::test_support::occurrence_pin::{records, tagged, Extension, Pin, PinRecord, PIN};
+use crate::test_support::occurrence_pin::{
+    records, tagged, Extension, Pin, PinRecord, PinState, PIN,
+};
 
 const OUTER: &str = "00000000-0000-4000-8001-000000000401";
 const INNER: &str = "00000000-0000-4000-8001-000000000402";
@@ -11,8 +13,7 @@ const INNER: &str = "00000000-0000-4000-8001-000000000402";
 fn active(keys: &'static [&'static str]) -> Pin {
     Pin {
         keys,
-        suppressed: false,
-        rolled_back: false,
+        state: PinState::Active,
     }
 }
 

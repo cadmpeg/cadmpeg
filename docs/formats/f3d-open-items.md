@@ -1770,13 +1770,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
-### DR-4242. State in which a pin releases its occurrence
+### DR-4242. Pin on an occurrence of a linked design
 
-**Question.** Does a suppressed or a rolled-back pin leave its occurrence free, and is an occurrence inside a linked design that a pin of the host design fixes also fixed in the linked design?
+**Question.** Is an occurrence inside a linked design that a pin of the host design fixes also fixed in the linked design?
 
-**Known.** `f3d.md` §3.1 "**Occurrence pins.**" gives the pin record and the occurrence it names. The decoder reads a suppressed or a rolled-back pin as one that fixes no occurrence, and charges `assembly.occurrence-pin-state-assumed`. A pin whose path continues inside a linked design states its target on the pin feature and leaves the grounding that the linked design states.
+**Known.** `f3d.md` §3.1 "**Occurrence pins.**" gives the pin record and the occurrence it names. A pin whose path continues inside a linked design states its target on the pin feature and leaves the grounding that the linked design states.
 
-**Need.** Saves of a pin that is active, suppressed, and after the timeline marker, and of a pin on an occurrence of a linked design, each with the application's grounding of every occurrence.
+**Need.** A save of a host design with a pin on an occurrence of a linked design, with the application's grounding of every occurrence.
 
 ### DR-83. Attributed occurrence members
 
