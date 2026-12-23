@@ -273,6 +273,16 @@ impl Read<'_> {
         })
     }
 
+    /// Where the macro feature `record` takes its mesh from.
+    pub(in crate::design_v11) fn mesh_source(
+        &self,
+        record: &records::Feature,
+    ) -> Option<crate::carchive::reader::MeshSource> {
+        let (lane, ..) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.mesh_source(&lane.id, record.source_value()?)
+    }
+
     /// The bodies that the object of `record` selects, each by the
     /// `FACE_ID_2001` list of a face of it.
     pub(in crate::design_v11) fn walked_bodies(
