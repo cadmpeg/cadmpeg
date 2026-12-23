@@ -176,6 +176,20 @@ absent and a body feature at or after that index exists, the reader reads the
 input state as the final snapshot topology and charges
 `snapshot.input-state-assumed` once for that feature.
 
+### Legacy symmetric extrusion bound
+
+`endBound = SYMMETRIC` uses the same symmetric span as `BLIND` with
+`symmetric = true`. `depth` is the total distance between the two caps,
+half on each side of the sketch plane. Without confirming topology immediately
+after the feature, this reading charges `history.symmetric-depth-assumed`
+once per feature (ONSHAPE-044). For `operationType` NEW, exactly two stored planes parallel
+to the sketch plane are the caps: a separation equal to `depth` removes the
+assumption loss and another separation causes a named refusal. Other
+operations keep the loss, because the planes can belong to the input body. A
+surface extrude has no caps and keeps the loss for each operation. Active
+`hasSecondDirection` and `hasOffset` cause named refusals. Direction flags
+are read and accounted for; they have no effect on the symmetric span.
+
 ## 3. Features and consistency
 
 The feature response has a `features` array in timeline order and can have
@@ -1713,3 +1727,26 @@ decode, with the subject `Part Studio rollback states`, when a state uses it:
 
 An unreadable state reports
 `onshape/history.evaluation-unresolved`. The existing response row limits apply.
+
+### Suppressed selections
+
+A suppressed feature keeps its typed operation, its parameters and its
+suppression flag. Its selections refer to the state before the feature, which
+is found as for an active feature: the rollback response at its index, or the
+final snapshot topology with `onshape/snapshot.input-state-assumed`.
+A deterministic id that names an entity of that state carries the witness of
+that entity. An id that names none stays a native pick without a witness.
+
+In the selections of a fillet, chamfer, shell, sheet-metal feature or surface
+feature, in the `scope` of a hole and in the `booleanScope` of a Boolean, a
+query with an expression and no deterministic id is a native pick named by the
+stored query text; the decoder does not select an entity for it. Another
+selection with such a query is unresolved, as it is for an active feature: a
+split, a face deletion and a construction plane stay native operations.
+
+A suppressed feature makes no result, so a control or a selection that the
+history replay cannot resolve is not a failed step. Where the operation is
+typed, the loss is `onshape/history.parameter-not-projected`, and it names the
+unresolved id or the parameter. A parameter that the operation needs and the
+feature does not store charges the same loss. Later features read the body without a change
+from the suppressed feature, and no entity has it as its producer.

@@ -69,6 +69,9 @@ pub(super) struct Lineage {
     /// A pattern allocated bodies this writer does not list in `active_bodies`.
     /// A later pick must not fall back to the one body that is still listed.
     pub has_untracked_bodies: bool,
+    /// A feature that the writer left out made or changed a body, so the one
+    /// body in `active_bodies` can be another than an unread pick means.
+    pub omits_bodies: bool,
     /// Bodies each feature modifies, when the writer recorded them.
     pub feature_targets: BTreeMap<FeatureId, Vec<String>>,
 }
@@ -187,11 +190,22 @@ impl Lineage {
                 "SolidCraft body set is untracked after a pattern that allocates bodies",
             ));
         }
+        self.refuse_omitted_candidate()?;
         let [body] = self.active_bodies.as_slice() else {
             return Ok(None);
         };
         self.require_body(body)?;
         Ok(Some(body))
+    }
+
+    /// An unread body can be one that the writer left out.
+    pub(super) fn refuse_omitted_candidate(&self) -> Result<(), CodecError> {
+        if self.omits_bodies {
+            return Err(refuse(
+                "the target body is unread and an omitted component has a body that it can be",
+            ));
+        }
+        Ok(())
     }
 
     /// An emitted feature that does not name its bodies. `SolidCraft` then

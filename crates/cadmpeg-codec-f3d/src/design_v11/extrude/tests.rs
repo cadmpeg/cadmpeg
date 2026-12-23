@@ -1827,6 +1827,7 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
 }
 
 mod cut_taper;
+mod opaque_walls;
 mod plane_targets;
 mod side_controls;
 mod symmetric_measure;

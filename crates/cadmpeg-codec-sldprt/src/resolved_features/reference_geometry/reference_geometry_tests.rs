@@ -98,7 +98,7 @@ fn reference_point_history() -> FeatureHistory {
 
 #[test]
 fn solved_reference_point_layouts_project_to_a_datum_point() {
-    for (layout, form) in [(243, 4), (259, 5)] {
+    for (layout, form) in [(243, 4), (247, 4), (247, 5), (259, 5)] {
         let lane = reference_point_lane(layout, form, [0.125, -0.25, 0.0]);
         let histories = vec![reference_point_history()];
         let datums = Datums {
@@ -163,6 +163,61 @@ fn solved_reference_point_requires_one_complete_layout() {
         ),
         None
     );
+}
+
+#[test]
+fn the_middle_reference_point_layout_requires_its_form_and_its_whole_record() {
+    let read = |lane: &FeatureInputLane, end: usize| {
+        resolved_reference_point(&lane.native_payload, &lane.names[0], end)
+    };
+    let mut lane = reference_point_lane(247, 4, [0.125, -0.25, 0.5]);
+    let end = lane.native_payload.len();
+    assert_eq!(read(&lane, end), Some(Point3::new(125.0, -250.0, 500.0)));
+    assert_eq!(read(&lane, end - 1), None);
+
+    let form = REFERENCE_POINT_NAME_END + 271;
+    lane.native_payload[form..form + 2].copy_from_slice(&6_u16.to_le_bytes());
+    assert_eq!(read(&lane, end), None);
+}
+
+#[test]
+fn a_reference_point_header_has_either_schema_byte_and_no_other() {
+    let mut lane = reference_point_lane(259, 5, [0.125, -0.25, 0.5]);
+    let end = lane.native_payload.len();
+    for (schema, expected) in [
+        (0xc0, Some(Point3::new(125.0, -250.0, 500.0))),
+        (0x40, Some(Point3::new(125.0, -250.0, 500.0))),
+        (0x80, None),
+        (0, None),
+    ] {
+        lane.native_payload[REFERENCE_POINT_NAME_END + 7] = schema;
+        assert_eq!(
+            resolved_reference_point(&lane.native_payload, &lane.names[0], end),
+            expected
+        );
+    }
+
+    lane.native_payload[REFERENCE_POINT_NAME_END + 7] = 0x40;
+    lane.native_payload[REFERENCE_POINT_NAME_END + 6] = 1;
+    assert_eq!(
+        resolved_reference_point(&lane.native_payload, &lane.names[0], end),
+        None
+    );
+}
+
+#[test]
+fn a_reference_point_that_two_layouts_place_apart_has_no_position() {
+    let mut lane = reference_point_lane(247, 4, [0.0, -0.25, 0.5]);
+    let end = REFERENCE_POINT_NAME_END + 293;
+    lane.native_payload.resize(end, 0);
+    let read = |lane: &FeatureInputLane| {
+        resolved_reference_point(&lane.native_payload, &lane.names[0], end)
+    };
+    assert_eq!(read(&lane), Some(Point3::new(0.0, -250.0, 500.0)));
+
+    let long_form = REFERENCE_POINT_NAME_END + 283;
+    lane.native_payload[long_form..long_form + 2].copy_from_slice(&5_u16.to_le_bytes());
+    assert_eq!(read(&lane), None);
 }
 
 #[test]

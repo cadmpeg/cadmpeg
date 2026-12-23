@@ -211,10 +211,7 @@ pub(crate) fn with_source_image_native(
     let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
     let needs_history_children =
         arena_len("asm_histories") != 0 && arena_len("asm_history_records") == 0;
-    let maybe_compacted = !crate::native::F3D_ARENA_NAMES.iter().any(|name| {
-        crate::native::F3dNative::is_never_linked_source_backed(name)
-            && namespace.arenas().contains_key(*name)
-    });
+    let maybe_compacted = crate::native::F3dNative::is_namespace_compacted(namespace);
     if !needs_history_children && !maybe_compacted {
         return Ok(None);
     }
