@@ -591,6 +591,9 @@ pub(crate) enum Member2d {
     Arc([f64; 5]),
     /// An arc with its direction byte.
     DirectedArc([f64; 5], u8),
+    /// An elliptical arc by centre x, y, axis vector x, y, ratio, start angle
+    /// and end angle, with its direction byte.
+    EllipticalArc([f64; 7], u8),
     /// A keypoint.
     Keypoint,
     /// A constraint.
@@ -669,6 +672,9 @@ pub(crate) fn profile_group(
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values, 1)),
             Member2d::DirectedArc(values, direction) => (10, arc_body(values, *direction)),
+            Member2d::EllipticalArc(values, direction) => {
+                (18, elliptical_arc_body(values, *direction))
+            }
             Member2d::Keypoint => (11, vec![0; 8]),
             Member2d::Deleted => (DELETED_FORM, Vec::new()),
             Member2d::Constraint => (12, vec![0; 8]),
@@ -728,6 +734,14 @@ fn arc_body(values: &[f64; 5], direction: u8) -> Vec<u8> {
     put_reals(&mut body, 10, &values[..3]);
     body[34 - 8] = direction;
     put_reals(&mut body, 35, &values[3..]);
+    body
+}
+
+fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
+    let mut body = vec![0_u8; 71 - 8];
+    put_reals(&mut body, 10, &values[..5]);
+    body[50 - 8] = direction;
+    put_reals(&mut body, 51, &values[5..]);
     body
 }
 
@@ -1115,7 +1129,11 @@ pub(crate) fn extent_document_with_streams(
 /// Adds to `classes` the classes that a profile group numbers by another class
 /// list than [`EXTENT_CLASSES`], and renumbers their `objects`.
 fn number_profile_classes(objects: &mut [Object], classes: &mut Vec<&str>) {
-    for (code, class) in [(14, "CLSID_JBspCurve2d"), (17, "CLSID_JHole2d")] {
+    for (code, class) in [
+        (14, "CLSID_JBspCurve2d"),
+        (17, "CLSID_JHole2d"),
+        (18, "Elliptical Arc Object"),
+    ] {
         let index = classes.len();
         let mut used = false;
         for object in objects.iter_mut().filter(|object| object.form == code) {
@@ -1595,7 +1613,7 @@ use profiles::{put_reals, put_words};
 mod patterns;
 pub(crate) use patterns::{
     fast_mirror_document, mirror_document, mirror_document_listing, mirror_of_mirror_document,
-    pattern_document, MirrorSpec, PatternSpec, FIRST_COPY, SECOND_MIRROR,
+    older_pattern_document, pattern_document, MirrorSpec, PatternSpec, FIRST_COPY, SECOND_MIRROR,
 };
 
 mod assembly;

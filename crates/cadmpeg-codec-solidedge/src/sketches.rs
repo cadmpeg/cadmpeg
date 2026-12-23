@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketches (`docs/formats/solidedge.md` §5): the profile a feature consumes,
 //! stated as one planar design sketch on the stored frame with its lines,
-//! circles, arcs and hole positions. Constraints and dimensions are not read.
+//! circles, arcs, elliptical arcs and hole positions. Constraints and
+//! dimensions are not read.
 //!
 //! A profile that does not read is a loss and the rest of the document still
 //! projects. Stored lengths are metres; the design states millimetres.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -26,15 +28,15 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::construction;
 use crate::construction_features::EXTRUDE_FUNCTION;
 use crate::extents::profile_selection;
 use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
 use crate::layout::{
-    arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, extent_slots, helix_options,
-    hole_2d, hole_slots, line_2d, loft_slots, profile, profile_2d, profile_extended,
+    arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
+    helix_options, hole_2d, hole_slots, line_2d, loft_slots, profile, profile_2d, profile_extended,
     sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
 use crate::loss::SolidEdgeLossCode;
@@ -57,6 +59,7 @@ const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
+const ELLIPTICAL_ARC_CLASS: &str = "Elliptical Arc Object";
 /// Direction of an arc that runs clockwise from its start angle.
 const CLOCKWISE: u8 = 0;
 /// Direction of an arc that runs counterclockwise from its start angle.
@@ -403,12 +406,50 @@ fn arc_direction(bytes: &[u8]) -> Option<u8> {
     bytes.get(arc_2d::DIRECTION).copied()
 }
 
+/// An elliptical arc (§5.2). The model ellipse has its major axis first, so a
+/// ratio above one turns the stored axis and the angles by a quarter turn.
+fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
+    let axis = point(bytes, elliptical_arc_2d::AXIS_X)?.get();
+    let ratio = View::f64_le_at(bytes, elliptical_arc_2d::RATIO)?;
+    let along = axis.u.hypot(axis.v);
+    let first = PositiveLength::new(along)?;
+    let second = PositiveLength::new(along * ratio)?;
+    let direction = UnitVector2::new([axis.u / along, axis.v / along])?;
+    let (major, radii, turn) = if ratio > 1.0 {
+        (direction.quarter_turn(), [second, first], FRAC_PI_2)
+    } else {
+        (direction, [first, second], 0.0)
+    };
+    let angle = |at: usize| Angle::new(View::f64_le_at(bytes, at)? - turn);
+    let mut range = [
+        angle(elliptical_arc_2d::START_ANGLE)?,
+        angle(elliptical_arc_2d::END_ANGLE)?,
+    ];
+    if *bytes.get(elliptical_arc_2d::DIRECTION)? == CLOCKWISE {
+        range.reverse();
+    }
+    Some(PlanarCurve::Ellipse {
+        center: point(bytes, elliptical_arc_2d::CENTER_X)?,
+        major,
+        radii,
+        range: Some(range),
+    })
+}
+
+/// The direction byte of the arc or elliptical arc `id`.
+fn curve_direction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u8> {
+    let object = cluster.object(id)?;
+    match types.class_name(object.form, object.flags)? {
+        ARC_CLASS => arc_direction(object.bytes),
+        ELLIPTICAL_ARC_CLASS => object.bytes.get(elliptical_arc_2d::DIRECTION).copied(),
+        _ => None,
+    }
+}
+
 /// Whether an arc stores a direction that is neither clockwise nor
 /// counterclockwise.
-fn direction_assumed(cluster: &Cluster<'_>, id: u32) -> bool {
-    cluster
-        .object(id)
-        .and_then(|object| arc_direction(object.bytes))
+fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
+    curve_direction(cluster, types, id)
         .is_some_and(|direction| !matches!(direction, CLOCKWISE | COUNTERCLOCKWISE))
 }
 
@@ -484,6 +525,7 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
         LINE_CLASS => line(object.bytes),
         CIRCLE_CLASS => circle(object.bytes),
         ARC_CLASS => arc(object.bytes),
+        ELLIPTICAL_ARC_CLASS => elliptical_arc(object.bytes),
         HOLE_2D_CLASS => hole_position(object.bytes),
         SPLINE_CLASS => spline(object.bytes),
         KEYPOINT_CLASS => return Member::Keypoint,
@@ -508,6 +550,7 @@ struct Profile {
     /// The stated curves that only the second member table names.
     current: BTreeSet<u32>,
     polynomial_assumed: usize,
+    elliptical_assumed: usize,
     /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
     extended_members: bool,
@@ -577,6 +620,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         deleted: 0,
         current: BTreeSet::new(),
         polynomial_assumed: 0,
+        elliptical_assumed: 0,
         direction_assumed: 0,
         extended_members,
         plane_reference: extended_members
@@ -611,9 +655,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 if matches!(&curve, PlanarCurve::Nurbs(_)) {
                     profile.polynomial_assumed += 1;
                 }
-                if matches!(&curve, PlanarCurve::Arc { .. })
-                    && direction_assumed(cluster, member_id)
-                {
+                if matches!(&curve, PlanarCurve::Ellipse { .. }) {
+                    profile.elliptical_assumed += 1;
+                }
+                if direction_assumed(cluster, types, member_id) {
                     profile.direction_assumed += 1;
                 }
                 if replacement.is_some() {
@@ -644,11 +689,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
     Ok(profile)
 }
 
-pub(crate) fn clockwise_member(cluster: &Cluster<'_>, key: u32) -> bool {
-    cluster
-        .object(key)
-        .and_then(|object| arc_direction(object.bytes))
-        == Some(CLOCKWISE)
+pub(crate) fn clockwise_member(cluster: &Cluster<'_>, types: &TypeTable, key: u32) -> bool {
+    curve_direction(cluster, types, key) == Some(CLOCKWISE)
 }
 
 pub(crate) fn profile_side_curves(
@@ -658,11 +700,15 @@ pub(crate) fn profile_side_curves(
 ) -> Result<(Vec<(u32, PlanarCurve)>, bool), String> {
     let mut profile = read_profile(cluster, types, id)?;
     for (key, curve) in &mut profile.curves {
-        if let PlanarCurve::Arc { start, end, .. } = curve {
-            let object = cluster.object(*key).ok_or("arc member does not read")?;
-            if arc_direction(object.bytes) == Some(CLOCKWISE) {
-                std::mem::swap(start, end);
-            }
+        if !clockwise_member(cluster, types, *key) {
+            continue;
+        }
+        match curve {
+            PlanarCurve::Arc { start, end, .. } => std::mem::swap(start, end),
+            PlanarCurve::Ellipse {
+                range: Some(range), ..
+            } => range.reverse(),
+            _ => {}
         }
     }
     Ok((profile.curves, profile.unread > 0))
@@ -974,6 +1020,13 @@ pub(crate) fn project(
                     "profile object {profile_id:#x} has {} spline member(s) read as polynomial; \
                      no weight field is known",
                     profile.polynomial_assumed
+                )));
+            }
+            if profile.elliptical_assumed > 0 {
+                losses.push(SolidEdgeLossCode::SketchEllipticalArcAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} elliptical arc member(s); their start angles \
+                     are read with the rule of their end angles",
+                    profile.elliptical_assumed
                 )));
             }
             if profile.deleted > 0 {

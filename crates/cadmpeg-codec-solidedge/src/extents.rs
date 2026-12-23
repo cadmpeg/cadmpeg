@@ -118,7 +118,7 @@ fn shape(function: &str) -> Option<Shape> {
 }
 
 /// The sketch a feature owns: its identifier, frame, the model-space end
-/// points of its lines and its circular curves, in millimetres.
+/// points of its lines and its circular and elliptical curves, in millimetres.
 pub(crate) struct Profile {
     pub(crate) id: SketchId,
     frame: FrameValue,
@@ -155,7 +155,7 @@ impl Profile {
     }
 }
 
-/// A circle or arc in model space: the points `centre + u cos t + v sin t`
+/// A circle, ellipse or arc in model space: the points `centre + u cos t + v sin t`
 /// for `t` from `start` through `sweep` radians.
 struct ModelArc {
     centre: Vector3,
@@ -1010,6 +1010,33 @@ fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
                     v: scaled(y, r),
                     start: start.get(),
                     sweep: (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
+                });
+            }
+            PlanarCurve::Ellipse {
+                center,
+                major,
+                radii: [first, second],
+                range,
+            } => {
+                let (c, [du, dv]) = (center.get(), major.get());
+                let (first, second) = (first.get(), second.get());
+                let [start, sweep] = range.map_or([0.0, std::f64::consts::TAU], |[start, end]| {
+                    let sweep = (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
+                    [start.get(), sweep]
+                });
+                let combined = |across: f64, up: f64| {
+                    Vector3::new(
+                        x.x * across + y.x * up,
+                        x.y * across + y.y * up,
+                        x.z * across + y.z * up,
+                    )
+                };
+                arcs.push(ModelArc {
+                    centre: model_point(&frame, c.u, c.v),
+                    u: combined(first * du, first * dv),
+                    v: combined(-second * dv, second * du),
+                    start,
+                    sweep,
                 });
             }
             PlanarCurve::Nurbs(spline) => poles.extend(
