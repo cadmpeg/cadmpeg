@@ -111,7 +111,7 @@ fn composed(ir: &CadIr, id: &EvaluationId) -> State {
         let removed = delta
             .removed
             .iter()
-            .map(|record| record_ref_id(record).to_owned())
+            .map(|record| record.id().to_owned())
             .collect();
         remove(&mut state.records, &removed);
         upsert(&mut state.records, delta.records.clone());

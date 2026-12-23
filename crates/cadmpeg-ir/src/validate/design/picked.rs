@@ -25,6 +25,7 @@ use crate::design::ops::sheet_metal::{
 };
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use crate::disjoint_set;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::ids::VertexId;
 use crate::math::Point3;
@@ -924,13 +925,6 @@ fn shared_sheet<'a>(topology: &StateTopology<'a>, edge: &str) -> Shared<'a> {
 /// The number of pieces the faces of `sheet` form, joined across every edge
 /// they share but those in `cut`.
 fn pieces(topology: &StateTopology<'_>, sheet: &str, cut: &BTreeSet<&str>) -> usize {
-    fn root(parent: &mut [usize], mut at: usize) -> usize {
-        while parent[at] != at {
-            parent[at] = parent[parent[at]];
-            at = parent[at];
-        }
-        at
-    }
     let faces: Vec<&str> = topology
         .faces
         .keys()
@@ -952,12 +946,11 @@ fn pieces(topology: &StateTopology<'_>, sheet: &str, cut: &BTreeSet<&str>) -> us
             .filter_map(|face| slot.get(face).copied())
             .collect();
         for pair in slots.windows(2) {
-            let (first, second) = (root(&mut parent, pair[0]), root(&mut parent, pair[1]));
-            parent[first] = second;
+            disjoint_set::union(&mut parent, pair[1], pair[0]);
         }
     }
     (0..faces.len())
-        .filter(|&at| root(&mut parent, at) == at)
+        .filter(|&at| disjoint_set::root(&mut parent, at) == at)
         .count()
 }
 

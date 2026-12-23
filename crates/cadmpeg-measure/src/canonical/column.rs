@@ -2,7 +2,7 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
-use cadmpeg_ir::eval::bspline_span_counting;
+use cadmpeg_ir::eval::{bspline_span_counting, differentiate_window_const};
 use std::cell::{Cell, RefCell};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -2635,32 +2635,6 @@ pub(super) const fn curve_second_work(degree: usize, steps: usize, replay_total:
         + sized * (3 * 5 + replay_total)
 }
 
-#[inline]
-fn differentiate_window_exact<const DEGREE: usize>(window: &[f64], level: &mut [f64]) -> bool {
-    let degree_real = const { [0.0, 1.0, 2.0, 3.0, 4.0, 5.0][DEGREE] };
-    if !(window[DEGREE] - window[0]).is_finite()
-        || !(window[2 * DEGREE + 1] - window[DEGREE + 1]).is_finite()
-    {
-        return false;
-    }
-    let mut left = 0.0;
-    for local in 0..DEGREE {
-        let denominator = window[DEGREE + 1 + local] - window[local + 1];
-        if !denominator.is_finite() {
-            return false;
-        }
-        let right = if denominator == 0.0 {
-            0.0
-        } else {
-            degree_real * level[local] / denominator
-        };
-        level[local] = left - right;
-        left = right;
-    }
-    level[DEGREE] = left;
-    true
-}
-
 fn eval_basis_second_fixed<const N: usize, const P: usize>(
     knots: &[f64],
     span: usize,
@@ -2703,7 +2677,7 @@ fn eval_basis_second_fixed<const N: usize, const P: usize>(
                 values[0] = if right0 == 0.0 { 0.0 } else { ratio * right0 };
                 values[1] = if left0 == 0.0 { 0.0 } else { ratio * left0 };
             }
-            differentiate_window_exact::<1>(window, slopes)
+            differentiate_window_const::<1>(window, slopes).is_some()
                 && values[..2]
                     .iter()
                     .chain(&slopes[..2])
@@ -2874,14 +2848,14 @@ fn eval_basis_second_fixed<const N: usize, const P: usize>(
             }
             let diff_ok = match P {
                 2 => {
-                    differentiate_window_exact::<2>(window, slopes)
-                        && differentiate_window_exact::<1>(&window[1..], curvs)
-                        && differentiate_window_exact::<2>(window, curvs)
+                    differentiate_window_const::<2>(window, slopes).is_some()
+                        && differentiate_window_const::<1>(&window[1..], curvs).is_some()
+                        && differentiate_window_const::<2>(window, curvs).is_some()
                 }
                 3 => {
-                    differentiate_window_exact::<3>(window, slopes)
-                        && differentiate_window_exact::<2>(&window[1..], curvs)
-                        && differentiate_window_exact::<3>(window, curvs)
+                    differentiate_window_const::<3>(window, slopes).is_some()
+                        && differentiate_window_const::<2>(&window[1..], curvs).is_some()
+                        && differentiate_window_const::<3>(window, curvs).is_some()
                 }
                 _ => return false,
             };

@@ -148,7 +148,7 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
                 break;
             }
             if points[first].vector_from(points[second]).norm() <= tolerance {
-                join(&mut parent, first, second);
+                disjoint_set::union(&mut parent, second, first);
             }
         }
     }
@@ -161,7 +161,7 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
         );
         degree[start] += 1;
         degree[end] += 1;
-        join(&mut pieces, start, end);
+        disjoint_set::union(&mut pieces, end, start);
     }
     let node: Vec<usize> = (0..points.len())
         .map(|at| disjoint_set::root(&mut parent, at))
@@ -185,14 +185,6 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
         node,
         degree,
     }
-}
-
-fn join(parent: &mut [usize], first: usize, second: usize) {
-    let (first, second) = (
-        disjoint_set::root(parent, first),
-        disjoint_set::root(parent, second),
-    );
-    parent[first] = second;
 }
 
 /// The one vertex `selection` resolves to in the state.

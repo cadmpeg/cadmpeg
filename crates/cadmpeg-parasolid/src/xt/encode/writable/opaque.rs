@@ -556,13 +556,7 @@ fn connected_faces(faces: &[FaceId], touches: &BTreeMap<&FaceId, Vec<String>>) -
     for (index, face) in faces.iter().enumerate() {
         for key in touches.get(face).into_iter().flatten() {
             match owner.get(key.as_str()) {
-                Some(&other) => {
-                    let (left, right) = (
-                        disjoint_set::root(&mut parent, index),
-                        disjoint_set::root(&mut parent, other),
-                    );
-                    parent[left.max(right)] = left.min(right);
-                }
+                Some(&other) => disjoint_set::union_to_least(&mut parent, index, other),
                 None => {
                     owner.insert(key.as_str(), index);
                 }

@@ -853,7 +853,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
         }
     }
     for edge in &topology.singular_edges {
-        union(&mut parent, 2 * edge, 2 * edge + 1);
+        disjoint_set::union_to_least(&mut parent, 2 * edge, 2 * edge + 1);
     }
     for (edge, (class, same)) in &topology.partners {
         let (start, end) = if *same {
@@ -861,8 +861,8 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
         } else {
             (2 * class + 1, 2 * class)
         };
-        union(&mut parent, 2 * edge, start);
-        union(&mut parent, 2 * edge + 1, end);
+        disjoint_set::union_to_least(&mut parent, 2 * edge, start);
+        disjoint_set::union_to_least(&mut parent, 2 * edge + 1, end);
     }
     let mut split = 0;
     for face in &topology.faces {
@@ -881,7 +881,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
                     _ => true,
                 };
                 if joined {
-                    union(&mut parent, here.end, there.start);
+                    disjoint_set::union_to_least(&mut parent, here.end, there.start);
                 } else {
                     split += 1;
                 }
@@ -924,16 +924,6 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     topology.vertices = positions;
     topology.vertex_spread = spread;
     topology.split_junctions = split;
-}
-
-fn union(parent: &mut [usize], a: usize, b: usize) {
-    let (a, b) = (
-        disjoint_set::compressed_root(parent, a),
-        disjoint_set::compressed_root(parent, b),
-    );
-    if a != b {
-        parent[a.max(b)] = a.min(b);
-    }
 }
 
 #[cfg(test)]

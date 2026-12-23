@@ -202,14 +202,6 @@ fn mapped_normalized_endpoint_options(
     Some(normalized_endpoint_options(&mapped))
 }
 
-fn coordinate_union(parent: &mut [usize], left: usize, right: usize) {
-    let left = disjoint_set::compressed_root(parent, left);
-    let right = disjoint_set::compressed_root(parent, right);
-    if left != right {
-        parent[right] = left;
-    }
-}
-
 /// List every order of `points`. The caller admits only classes whose
 /// factorial fits [`MAX_COORDINATE_GAUGE_PERMUTATIONS`], which bounds the depth.
 fn enumerate_coordinate_permutations(
@@ -340,7 +332,7 @@ pub(super) fn build_mesh_coordinate_gauge(
                 };
                 *active_point = true;
                 if let Some(anchor) = first {
-                    coordinate_union(&mut parent, anchor, point);
+                    disjoint_set::union(&mut parent, anchor, point);
                 } else {
                     first = Some(point);
                 }

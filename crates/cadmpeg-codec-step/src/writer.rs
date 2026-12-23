@@ -11,6 +11,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use cadmpeg_core::text::maybe_halfway_tie_f64;
 use cadmpeg_ir::index::FastBuildHasher;
 use hashbrown::HashTable;
 
@@ -1604,28 +1605,6 @@ fn push_intern_key(key: &mut String, type_: &str, params: &str) {
     key.push_str(type_);
     key.push('|');
     key.push_str(params);
-}
-
-/// Returns true when `value` could be an exact decimal halfway midpoint at
-/// `text`'s final digit, where `zmij` (round-half-to-even) and Rust's
-/// `std::fmt` (round-half-away-from-zero) disagree.
-#[inline]
-fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let Some(&last) = bytes.last() else {
-        return false;
-    };
-    if (last & 1) != 0 {
-        return false;
-    }
-    let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
-        return false;
-    };
-    let bits = value.to_bits();
-    let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
-    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
-    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
-    exp - 52 + tz == -frac - 1
 }
 
 /// Appends the Part 21 real literal of a finite `v` to `out`, or returns

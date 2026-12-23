@@ -54,40 +54,26 @@ impl<'a> StyleCacheKey<'a> {
     }
 
     fn surface(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
-        Self {
-            kind: 0,
-            name,
-            rgba_bits: [
-                Self::real_key_bits(color.r()),
-                Self::real_key_bits(color.g()),
-                Self::real_key_bits(color.b()),
-                color.a().to_bits(),
-            ],
-        }
+        Self::of(0, name, color, color.a().to_bits())
     }
 
     fn curve(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
-        Self {
-            kind: 1,
-            name,
-            rgba_bits: [
-                Self::real_key_bits(color.r()),
-                Self::real_key_bits(color.g()),
-                Self::real_key_bits(color.b()),
-                0,
-            ],
-        }
+        Self::of(1, name, color, 0)
     }
 
     fn point(name: &'a str, color: cadmpeg_ir::topology::Color) -> Self {
+        Self::of(2, name, color, 0)
+    }
+
+    fn of(kind: u8, name: &'a str, color: cadmpeg_ir::topology::Color, alpha_bits: u64) -> Self {
         Self {
-            kind: 2,
+            kind,
             name,
             rgba_bits: [
                 Self::real_key_bits(color.r()),
                 Self::real_key_bits(color.g()),
                 Self::real_key_bits(color.b()),
-                0,
+                alpha_bits,
             ],
         }
     }

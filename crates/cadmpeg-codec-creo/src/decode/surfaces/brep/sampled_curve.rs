@@ -10,6 +10,7 @@ use cadmpeg_ir::math::Point2;
 
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::sweep::nurbs::interpolation_nurbs_curve;
+use crate::vecmath::points_agree_within;
 
 const EPS_STORED_SAMPLE: f64 = 2.0e-5;
 const EPS_VALIDATION: f64 = 1.0e-4;
@@ -35,10 +36,6 @@ fn agrees_within_scaled(
         .iter()
         .zip(second)
         .all(|(first, second)| (first - second).abs() <= tolerance * scale)
-}
-
-fn agrees_within(first: [f64; 3], second: [f64; 3], tolerance: f64) -> bool {
-    agrees_within_scaled(first, second, tolerance, 1.0)
 }
 
 fn endpoint_derivatives(points: &[[f64; 3]], parameters: &[f64]) -> Option<[[f64; 3]; 2]> {
@@ -315,7 +312,7 @@ pub(super) fn carrier(
             else {
                 return Ok(None);
             };
-            if !agrees_within(
+            if !points_agree_within(
                 [model_point.x, model_point.y, model_point.z],
                 [mapped.x, mapped.y, mapped.z],
                 EPS_VALIDATION,

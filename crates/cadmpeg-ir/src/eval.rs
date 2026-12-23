@@ -89,8 +89,8 @@ mod sweep_law;
 mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
-pub use basis::bspline_span_counting;
 use basis::fill_bspline_basis;
+pub use basis::{bspline_span_counting, differentiate_window_const};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use near_point::{

@@ -5424,9 +5424,7 @@ fn face_components(
             *face = resolved.loops[resolved.trims[*trim].loop_index].face;
         }
         for pair in faces.windows(2) {
-            let left = disjoint_set::root(&mut parent, pair[0]);
-            let right = disjoint_set::root(&mut parent, pair[1]);
-            parent[left] = right;
+            disjoint_set::union(&mut parent, pair[1], pair[0]);
         }
     }
     let mut roots = ctx.alloc_filled(parent.len(), 0usize, "Rhino Brep face roots")?;

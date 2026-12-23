@@ -24,6 +24,7 @@ mod stored;
 mod translate;
 
 use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -1211,8 +1212,8 @@ impl Names {
                 }
                 Some(ParameterOwner::Container(_) | ParameterOwner::Attribute(_)) => continue,
             };
-            insert(&mut names.folded, key.to_lowercase(), position);
-            insert(&mut names.exact, key, position);
+            insert_consistent(&mut names.folded, key.to_lowercase(), position);
+            insert_consistent(&mut names.exact, key, position);
         }
         names
     }
@@ -1228,16 +1229,6 @@ impl Names {
             None => self.folded.get(&name.to_lowercase()).copied().flatten(),
         }
     }
-}
-
-fn insert(map: &mut HashMap<String, Option<usize>>, key: String, position: usize) {
-    map.entry(key)
-        .and_modify(|found| {
-            if *found != Some(position) {
-                *found = None;
-            }
-        })
-        .or_insert(Some(position));
 }
 
 /// The lines not read, or stated as `Source`, by reason.

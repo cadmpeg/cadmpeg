@@ -1389,7 +1389,7 @@ fn parse_legacy_major2(
         {
             let last = slot(*last, trims.len(), "legacy Brep loop trim")?;
             let first = slot(*first, trims.len(), "legacy Brep loop trim")?;
-            legacy_union(
+            disjoint_set::union(
                 &mut endpoint_parent,
                 legacy_trim_endpoint(last, 1),
                 legacy_trim_endpoint(first, 0),
@@ -1398,7 +1398,7 @@ fn parse_legacy_major2(
     }
     for (trim_index, trim) in trims.iter().enumerate() {
         if trim.edge.is_none() {
-            legacy_union(
+            disjoint_set::union(
                 &mut endpoint_parent,
                 legacy_trim_endpoint(trim_index, 0),
                 legacy_trim_endpoint(trim_index, 1),
@@ -1411,7 +1411,7 @@ fn parse_legacy_major2(
         };
         for trim_index in trim_indexes.iter().skip(1) {
             for edge_endpoint in 0..2 {
-                legacy_union(
+                disjoint_set::union(
                     &mut endpoint_parent,
                     legacy_trim_endpoint_for_edge(&trims[*first], *first, edge_endpoint),
                     legacy_trim_endpoint_for_edge(&trims[*trim_index], *trim_index, edge_endpoint),
@@ -1755,14 +1755,6 @@ fn legacy_trim_endpoint_for_edge(
         edge_endpoint
     };
     legacy_trim_endpoint(trim_index, trim_endpoint)
-}
-
-fn legacy_union(parent: &mut [usize], left: usize, right: usize) {
-    let left_root = disjoint_set::root(parent, left);
-    let right_root = disjoint_set::root(parent, right);
-    if left_root != right_root {
-        parent[right_root] = left_root;
-    }
 }
 
 /// The index of the legacy Brep vertex at `point`, adding it when the archive

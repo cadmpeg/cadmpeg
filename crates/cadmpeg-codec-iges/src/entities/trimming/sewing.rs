@@ -1339,7 +1339,7 @@ fn match_and_merge_edges(
     {
         let mut face_parent: Vec<usize> = (0..ws.face_slots.len()).collect();
         for &(i, j, _) in &accepted {
-            uf_union(&mut face_parent, descs[i].face_idx, descs[j].face_idx);
+            disjoint_set::union(&mut face_parent, descs[i].face_idx, descs[j].face_idx);
         }
         for i in 0..descs.len() {
             if matched[i] {
@@ -1390,11 +1390,11 @@ fn match_and_merge_edges(
         let drop_edge = &ws.edges[&descs[drop_idx].edge_id];
         if let (Some(ka), Some(da)) = (&keep_edge.ends, &drop_edge.ends) {
             if opp {
-                uf_union(&mut v_parent, v_idx_map[&ka.start], v_idx_map[&da.end]);
-                uf_union(&mut v_parent, v_idx_map[&ka.end], v_idx_map[&da.start]);
+                disjoint_set::union(&mut v_parent, v_idx_map[&ka.start], v_idx_map[&da.end]);
+                disjoint_set::union(&mut v_parent, v_idx_map[&ka.end], v_idx_map[&da.start]);
             } else {
-                uf_union(&mut v_parent, v_idx_map[&ka.start], v_idx_map[&da.start]);
-                uf_union(&mut v_parent, v_idx_map[&ka.end], v_idx_map[&da.end]);
+                disjoint_set::union(&mut v_parent, v_idx_map[&ka.start], v_idx_map[&da.start]);
+                disjoint_set::union(&mut v_parent, v_idx_map[&ka.end], v_idx_map[&da.end]);
             }
         }
         merges.push(EdgeMerge {
@@ -2199,13 +2199,5 @@ const fn flip_sense(sense: Sense) -> Sense {
     match sense {
         Sense::Forward => Sense::Reversed,
         Sense::Reversed => Sense::Forward,
-    }
-}
-
-fn uf_union(parent: &mut [usize], a: usize, b: usize) {
-    let ra = disjoint_set::root(parent, a);
-    let rb = disjoint_set::root(parent, b);
-    if ra != rb {
-        parent[rb] = ra;
     }
 }

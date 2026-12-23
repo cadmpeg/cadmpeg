@@ -78,9 +78,7 @@ pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
         for (i, (_, face)) in faces.iter().enumerate() {
             for incidence in incidences.get(&face.id).into_iter().flatten() {
                 let other = *first.entry(*incidence).or_insert(i);
-                let a = disjoint_set::root(&mut parents, other);
-                let b = disjoint_set::root(&mut parents, i);
-                parents[b] = a;
+                disjoint_set::union(&mut parents, other, i);
             }
         }
         let mut components: Vec<Vec<usize>> = Vec::new();

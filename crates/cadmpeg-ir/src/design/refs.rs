@@ -107,6 +107,19 @@ pub enum RecordRef {
     ProceduralCurve(ProceduralCurveId),
 }
 
+impl RecordRef {
+    /// The id the reference names.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        macro_rules! arms {
+            ($($field:ident $arm:ident),*) => {
+                match self { $(Self::$arm(id) => id.as_str(),)* }
+            };
+        }
+        crate::topology_arenas!(arms)
+    }
+}
+
 /// A configuration, of this document or by the source's name for it.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, cadmpeg_derive::DeserializeTagged,

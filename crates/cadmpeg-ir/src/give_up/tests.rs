@@ -1456,7 +1456,7 @@ fn assert_base_withdrawn(ir: &CadIr) {
     let removed: BTreeSet<String> = delta(ir)
         .removed
         .iter()
-        .map(|record| crate::design::edit::states::record_ref_id(record).to_owned())
+        .map(|record| record.id().to_owned())
         .collect();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(removed, ids);

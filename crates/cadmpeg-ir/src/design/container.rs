@@ -166,6 +166,17 @@ pub struct Folder {
     pub last: u32,
 }
 
+impl Folder {
+    /// Whether the two runs share a member and neither holds the other.
+    #[must_use]
+    pub fn crosses(&self, other: &Self) -> bool {
+        let overlap = self.first <= other.last && other.first <= self.last;
+        let self_holds = self.first <= other.first && other.last <= self.last;
+        let other_holds = other.first <= self.first && self.last <= other.last;
+        overlap && !self_holds && !other_holds
+    }
+}
+
 /// An ordered container's rollback position.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

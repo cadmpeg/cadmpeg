@@ -7,7 +7,9 @@
 //! record stream begins immediately after the doubles.
 
 use crate::kernel_header::RefWidth;
-use cadmpeg_core::decode::View;
+use crate::sab::{frame_for_header, normalize_extended_base, ExtendedBaseRemoval, Record};
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::CodecError;
 
 use crate::kernel_header::{
     read_string_region, scan_string_region, BinaryHeader, HeaderRegion, KernelHeader,
@@ -127,6 +129,34 @@ pub fn solved_record_limit_with_header(bytes: &[u8], header: &BinaryHeader) -> O
     }
     let start = record_stream_start_with_header(bytes, header)?;
     crate::sab::scan_history_boundary(bytes, start, header.width, None)
+}
+
+/// Frames the records of the stream at `start`, up to the solved-record
+/// boundary or the end of a history-less stream, and reduces their extended
+/// entity base.
+pub fn frame_records(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    start: usize,
+    header: &BinaryHeader,
+) -> Result<(Vec<Record>, ExtendedBaseRemoval), CodecError> {
+    let limit = solved_record_limit_with_header(bytes, header);
+    let framed = frame_for_header(
+        ctx,
+        bytes,
+        start,
+        limit.unwrap_or(bytes.len()),
+        RefWidth::Four,
+        &header.metadata,
+        limit.is_none(),
+    );
+    let mut records = framed.map_err(|failure| {
+        failure.into_codec_error(ctx, |error| {
+            CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
+        })
+    })?;
+    let removed = normalize_extended_base(&mut records, header.metadata.save_format_version);
+    Ok((records, removed))
 }
 
 #[cfg(test)]

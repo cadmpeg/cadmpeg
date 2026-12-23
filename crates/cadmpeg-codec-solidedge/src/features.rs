@@ -989,7 +989,7 @@ fn timeline(
             native_ref: None,
         });
     }
-    let mut folders = Vec::new();
+    let mut folders: Vec<Folder> = Vec::new();
     let mut unnamed_folder = false;
     for entry in listed {
         let Kind::Folder(members) = &entry.kind else {
@@ -1001,7 +1001,7 @@ fn timeline(
             .as_deref()
             .and_then(|members| folder_run(members, &index, name))
         {
-            Some(folder) if folders.iter().any(|stated| crosses(stated, &folder)) => {
+            Some(folder) if folders.iter().any(|stated| stated.crosses(&folder)) => {
                 losses.push(SolidEdgeLossCode::FeatureFolderUnread.note(format!(
                     "folder object {:#x} overlaps an earlier folder without nesting; it is not \
                      stated",
@@ -1095,14 +1095,6 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
         names.remove(&id);
     }
     names
-}
-
-/// Whether two folder runs share a feature and neither holds the other.
-fn crosses(first: &Folder, second: &Folder) -> bool {
-    let overlap = first.first <= second.last && second.first <= first.last;
-    let first_holds = first.first <= second.first && second.last <= first.last;
-    let second_holds = second.first <= first.first && first.last <= second.last;
-    overlap && !first_holds && !second_holds
 }
 
 /// The rollback position after the first `built` listed items: before the next

@@ -179,7 +179,25 @@ fn position_matcher(positions: &[Position]) -> impl Fn(&Json) -> bool + '_ {
 /// Replaces every position of `from` with `to`, and reports whether it
 /// replaced one.
 pub(super) fn retarget(value: &mut Json, from: &[Position], to: &Json) -> bool {
+    replace_nodes(value, position_matcher(from), to)
+}
+
+/// Re-anchors every selection pinned to a position of `from` to `Current`
+/// (§5.8), and reports whether it re-anchored one.
+pub(super) fn re_anchor(value: &mut Json, from: &[Position]) -> bool {
     let matches = position_matcher(from);
+    let pinned = |node: &Json| {
+        matches!(node, Json::Object(object)
+            if object.len() == 2
+                && kind(object) == Some("pinned")
+                && object.get("value").is_some_and(&matches))
+    };
+    replace_nodes(value, pinned, &cadmpeg_core::json!({ "kind": "current" }))
+}
+
+/// Replaces every outermost node that `matches` holds of with `to`, and
+/// reports whether it replaced one.
+fn replace_nodes(value: &mut Json, matches: impl Fn(&Json) -> bool, to: &Json) -> bool {
     let mut changed = false;
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {
@@ -187,32 +205,6 @@ pub(super) fn retarget(value: &mut Json, from: &[Position], to: &Json) -> bool {
             node.clone_from(to);
             changed = true;
             continue;
-        }
-        match node {
-            Json::Array(items) => stack.extend(items.iter_mut()),
-            Json::Object(object) => stack.extend(object.values_mut()),
-            Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
-        }
-    }
-    changed
-}
-
-/// Re-anchors every selection pinned to a position of `from` to `Current`
-/// (§5.8), and reports whether it re-anchored one.
-pub(super) fn re_anchor(value: &mut Json, from: &[Position]) -> bool {
-    let matches = position_matcher(from);
-    let mut changed = false;
-    let mut stack = vec![value];
-    while let Some(node) = stack.pop() {
-        if let Json::Object(object) = node {
-            let pinned = object.len() == 2
-                && kind(object) == Some("pinned")
-                && object.get("value").is_some_and(&matches);
-            if pinned {
-                *node = cadmpeg_core::json!({ "kind": "current" });
-                changed = true;
-                continue;
-            }
         }
         match node {
             Json::Array(items) => stack.extend(items.iter_mut()),

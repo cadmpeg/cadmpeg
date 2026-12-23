@@ -3,7 +3,9 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use super::surface::Partials;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::report::PlacementClass;
@@ -110,6 +112,21 @@ impl Placement {
     /// Whether radii and angles are invariant up to the uniform scale.
     pub(crate) fn is_similarity(self) -> bool {
         self.class != PlacementClass::Affine
+    }
+
+    /// Map the point and first partials of a surface evaluation.
+    #[inline]
+    pub(crate) fn partials(
+        self,
+        point: FinitePoint3,
+        du: FiniteVector3,
+        dv: FiniteVector3,
+    ) -> Partials {
+        Partials {
+            point: self.point(point.get()),
+            du: self.vector(du.get()),
+            dv: self.vector(dv.get()),
+        }
     }
 
     /// Map a point.

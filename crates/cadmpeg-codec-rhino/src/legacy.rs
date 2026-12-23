@@ -1569,14 +1569,6 @@ fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
     Ok([curve.knots()[degree], curve.knots()[end]])
 }
 
-fn union(parents: &mut [usize], left: usize, right: usize) {
-    let left = disjoint_set::root(parents, left);
-    let right = disjoint_set::root(parents, right);
-    if left != right {
-        parents[right] = left;
-    }
-}
-
 fn append_legacy_brep(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1631,7 +1623,7 @@ fn append_legacy_brep(
     };
     let glue_edges = |parents: &mut [usize], left: usize, right: usize| {
         if has_edge(left) != has_edge(right) {
-            union(parents, left, right);
+            disjoint_set::union(parents, left, right);
         }
     };
     for (face_index, face) in brep.faces.iter().enumerate() {
@@ -1768,7 +1760,7 @@ fn append_legacy_brep(
                 let next_root = roots[next];
                 let current_end = usize::from(!current.reversed);
                 let next_start = usize::from(following.reversed);
-                union(
+                disjoint_set::union(
                     &mut endpoint_parents,
                     current_root * 2 + current_end,
                     next_root * 2 + next_start,
@@ -1785,7 +1777,7 @@ fn append_legacy_brep(
             } else {
                 endpoint
             };
-            union(&mut endpoint_parents, index * 2 + endpoint, root * 2 + slot);
+            disjoint_set::union(&mut endpoint_parents, index * 2 + endpoint, root * 2 + slot);
         }
     }
 

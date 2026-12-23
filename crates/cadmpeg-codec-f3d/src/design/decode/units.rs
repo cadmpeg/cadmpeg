@@ -10,7 +10,7 @@ use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_core::container::ContainerRole;
 
-use crate::bytes::{local_reference_target, typed_local_reference};
+use crate::bytes::{local_reference_target, lp_ascii_filtered_view, typed_local_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
@@ -43,20 +43,9 @@ const LENGTH_UNIT_NAMES: [&str; 5] = ["millimeter", "centimeter", "meter", "inch
 /// A stored key, name, or namespace is graphic ASCII; a label is display text,
 /// so the space is admissible alongside it.
 fn ascii_at(bytes: &[u8], at: usize) -> Option<(&str, usize)> {
-    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if length > 256 {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(length)?;
-    let raw = bytes.get(start..end)?;
-    if !raw
-        .iter()
-        .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-    {
-        return None;
-    }
-    Some((std::str::from_utf8(raw).ok()?, end))
+    lp_ascii_filtered_view(bytes, at, 0..=256, |byte| {
+        byte.is_ascii_graphic() || *byte == b' '
+    })
 }
 
 /// Read the `u32` field at `at` and check it equals `expected`, returning the
