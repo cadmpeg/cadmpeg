@@ -450,7 +450,16 @@ pub(super) fn face_groups(
         }
         None => source.unstated("the method"),
     }
+    if stored.related_mesh.is_none() {
+        source.unstated("the mesh that the operation makes");
+    }
+    if stored.group_count.as_ref().map(|count| count.value) != Some(0) {
+        source.unstated("the face groups that the scope lists");
+    }
     let bounds = source.own_parameters().collect::<Vec<_>>();
+    let mut holds_bounds = stored.bound_owners.iter().all(|owner| {
+        owner.is_some_and(|record| bounds.iter().any(|held| source.is_owned_by(held, record)))
+    });
     for held in bounds {
         let key = [
             (
@@ -468,9 +477,10 @@ pub(super) fn face_groups(
         ]
         .into_iter()
         .find_map(|(role, key)| pattern::has_role(held, role).then_some(key));
-        if !hold(held, key, &mut native_options) {
-            source.unstated("a bound of the face groups");
-        }
+        holds_bounds &= hold(held, key, &mut native_options);
+    }
+    if !holds_bounds {
+        source.unstated("a bound of the face groups");
     }
     Some(FeatureOperation::Mesh(Box::new(MeshFeature {
         source: bodies,

@@ -1571,8 +1571,18 @@ pub(crate) mod mesh_operation_scope_prefix {
 /// Relative origin is the first byte after the complete counted body-reference run. The source reference in this fixed-width form is eleven bytes.
 /// ```
 pub(crate) mod mesh_separate_scope_tail {
-    /// Offset of `raw_lane` (`bytes[8]`). Spec §3.1.
-    pub(crate) const RAW_LANE: usize = 4;
+    /// Offset of `multiple_bodies` (`u8`). Spec §3.1.
+    pub(crate) const MULTIPLE_BODIES: usize = 0;
+    /// Offset of `keep_body` (`u8`). Spec §3.1.
+    pub(crate) const KEEP_BODY: usize = 1;
+    /// Offset of `separation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SEPARATION: usize = 2;
+    /// Offset of `output_geometry` (`u8`). Spec §3.1.
+    pub(crate) const OUTPUT_GEOMETRY: usize = 6;
+    /// Offset of `input_geometry` (`u8`). Spec §3.1.
+    pub(crate) const INPUT_GEOMETRY: usize = 7;
+    /// Offset of `zero` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ZERO: usize = 8;
     /// Offset of `source_group` (`bytes[11]`). Spec §3.1.
     pub(crate) const SOURCE_GROUP: usize = 12;
 }

@@ -701,31 +701,88 @@ fn a_shell_and_a_separation_keep_their_values_under_a_native_kind() {
     }
 }
 
+fn located(value: u32) -> Option<crate::records::identity::Located<u32>> {
+    Some(crate::records::identity::Located { value, offset: 0 })
+}
+
+/// The stored fields of a generation with two bounds and no listed group.
+fn face_groups_of_one_mesh() -> DesignMeshFaceGroups {
+    DesignMeshFaceGroups {
+        bound_owners: vec![Some(12), Some(13)],
+        method_code: located(1),
+        related_mesh: located(30),
+        source_mesh: located(20),
+        group_count: located(0),
+        ..Default::default()
+    }
+}
+
+/// A generation on `bodies` whose parameters have the owner records 12 and 13.
+fn face_group_generation(stored: DesignMeshFaceGroups, bodies: &[u32]) -> Document {
+    let mut scope = scope(DesignScopePayload::GenerateFaceGroups(Some(stored)));
+    if !bodies.is_empty() {
+        scope.mesh_sources = document(DesignMeshSettings::Remove, bodies)
+            .records
+            .design_parameter_scopes
+            .remove(0)
+            .mesh_sources
+            .clone();
+    }
+    let document = Document::new([scope]);
+    let document = number(document, "Boundary Tolerance", LENGTH, 0.01, 12);
+    let mut document = number(document, "Another Bound", REAL, 0.02, 13);
+    document.parameters[1].name = Some(cadmpeg_core::nonblank_literal!("d3"));
+    document
+}
+
+#[test]
+fn a_face_group_generation_reports_the_stored_facts_that_it_does_not_state() {
+    let whole = face_groups_of_one_mesh();
+    let without_output = DesignMeshFaceGroups {
+        related_mesh: None,
+        ..whole.clone()
+    };
+    let with_groups = DesignMeshFaceGroups {
+        group_count: located(2),
+        ..whole.clone()
+    };
+    let without_count = DesignMeshFaceGroups {
+        group_count: None,
+        ..whole.clone()
+    };
+    let with_unread_bound = DesignMeshFaceGroups {
+        bound_owners: vec![Some(12), Some(13), Some(14)],
+        ..whole.clone()
+    };
+    let with_foreign_bound = DesignMeshFaceGroups {
+        bound_owners: vec![Some(12), Some(13), None],
+        ..whole
+    };
+    for (stored, operand) in [
+        (without_output, "the mesh that the operation makes"),
+        (with_groups, "the face groups that the scope lists"),
+        (without_count, "the face groups that the scope lists"),
+        (with_unread_bound, "a bound of the face groups"),
+        (with_foreign_bound, "a bound of the face groups"),
+    ] {
+        let stated = face_group_generation(stored, &[BODY]).stated();
+        assert!(stated.marked && stated.lost(operand), "{operand}");
+        let mesh = feature(&stated);
+        assert_eq!(names(&mesh.source), [i64::from(BODY)]);
+        assert_eq!(
+            keys(&mesh.native_options),
+            [
+                "f3d:d3",
+                "f3d:mesh_face_group_boundary_tolerance",
+                "f3d:mesh_face_group_method",
+            ]
+        );
+    }
+}
+
 #[test]
 fn a_face_group_generation_keeps_its_bounds_under_a_native_kind() {
-    let generation = |bodies: &[u32]| {
-        let stored = DesignMeshFaceGroups {
-            method_code: Some(crate::records::identity::Located {
-                value: 1,
-                offset: 0,
-            }),
-            ..Default::default()
-        };
-        let mut scope = scope(DesignScopePayload::GenerateFaceGroups(Some(stored)));
-        if !bodies.is_empty() {
-            scope.mesh_sources = document(DesignMeshSettings::Remove, bodies)
-                .records
-                .design_parameter_scopes
-                .remove(0)
-                .mesh_sources
-                .clone();
-        }
-        let document = Document::new([scope]);
-        let document = number(document, "Boundary Tolerance", LENGTH, 0.01, 12);
-        let mut document = number(document, "Another Bound", REAL, 0.02, 13);
-        document.parameters[1].name = Some("d3".to_owned());
-        document
-    };
+    let generation = |bodies: &[u32]| face_group_generation(face_groups_of_one_mesh(), bodies);
     let held = generation(&[BODY]);
     let stated = held.stated();
     assert!(stated.complete());

@@ -8,14 +8,15 @@ fn reference(target: u64) -> Vec<u8> {
     bytes
 }
 
+/// The bytes before the source group reference, with a nonzero last word.
+const SETTINGS: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+
 fn scope() -> Vec<u8> {
     let mut bytes = vec![0; 21];
     bytes.extend_from_slice(&2u32.to_le_bytes());
     bytes.extend(reference(41));
     bytes.extend(reference(42));
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&SETTINGS);
     bytes.extend(reference(57));
     bytes.push(0);
     crate::test_support::lp_utf16(&mut bytes, "12345678-1357-2468-9876-123456789abc");
@@ -53,8 +54,7 @@ fn separate_preserves_order_and_independent_raw_fields() {
     );
     assert_eq!(parsed.outputs.slots[0].offset, 25);
     assert_eq!(parsed.outputs.slots[1].offset, 36);
-    assert_eq!(parsed.selector, Some(0));
-    assert_eq!(parsed.lane, &[0, 0, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(parsed.settings, SETTINGS);
     assert_eq!(parsed.source.unwrap().target(), Some(57));
     assert_eq!(parsed.common.slots[0].target(), Some(57));
     assert_eq!(parsed.common.slots[1].target(), Some(96));
@@ -73,9 +73,8 @@ fn separate_every_truncated_boundary_retains_the_readable_prefix() {
         if length >= 47 {
             assert_eq!(parsed.outputs.slots[1].target(), Some(42));
         }
-        if length >= 51 {
-            assert_eq!(parsed.selector, Some(0));
-            assert_eq!(parsed.lane.len(), (length - 51).min(8));
+        if length >= 47 {
+            assert_eq!(parsed.settings.len(), (length - 47).min(SETTINGS.len()));
         }
         if length >= 70 {
             assert_eq!(parsed.source.unwrap().target(), Some(57));
@@ -90,7 +89,7 @@ fn separate_null_typed_zero_nonlocal_and_duplicate_slots_keep_positions() {
     let parsed = read(&bytes);
     assert_eq!(parsed.outputs.slots[0].value, SlotValue::Null);
     assert_eq!(parsed.outputs.slots[1].target(), Some(42));
-    assert_eq!(parsed.selector, Some(0));
+    assert_eq!(parsed.settings, SETTINGS);
     let mut bytes = scope();
     bytes[37..45].copy_from_slice(&41u64.to_le_bytes());
     assert_eq!(read(&bytes).outputs.slots[1].target(), Some(41));
@@ -99,7 +98,7 @@ fn separate_null_typed_zero_nonlocal_and_duplicate_slots_keep_positions() {
         read(&bytes).outputs.slots[0].value,
         SlotValue::Invalid(_)
     ));
-    assert_eq!(read(&bytes).selector, Some(0));
+    assert_eq!(read(&bytes).settings, SETTINGS);
     let mut bytes = scope();
     let mut typed = reference(41);
     let mut guid = Vec::new();
@@ -122,7 +121,7 @@ fn separate_null_typed_zero_nonlocal_and_duplicate_slots_keep_positions() {
             ..
         }
     ));
-    assert_eq!(read(&bytes).selector, Some(0));
+    assert_eq!(read(&bytes).settings, SETTINGS);
     let mut invalid_guid = bytes.clone();
     invalid_guid[38] = b'Z';
     assert!(matches!(
@@ -166,7 +165,7 @@ fn separate_unread_and_invalid_envelopes_stop_the_dependent_tail() {
             marker == 9
         );
         assert_eq!(parsed.outputs.unread, Some((1, 36, 1)));
-        assert_eq!(parsed.selector, None);
+        assert!(parsed.settings.is_empty());
     }
 }
 
@@ -187,12 +186,12 @@ fn separate_flagged_prefix_and_impossible_counts_preserve_raw_facts() {
     assert_eq!(parsed.outputs.slots.len(), 3);
     assert_eq!(parsed.outputs.slots[0].target(), Some(41));
     assert_eq!(parsed.outputs.slots[1].target(), Some(42));
-    assert_eq!(parsed.selector, None);
+    assert!(parsed.settings.is_empty());
     assert_eq!(parsed.outputs.unread, Some((2, 47, u32::MAX - 2)));
 }
 
 #[test]
-fn separate_states_its_flags_and_type_where_the_lane_has_no_geometry() {
+fn separate_states_its_flags_and_type_where_its_other_settings_are_zero() {
     let bytes = scope();
     let mut parsed = read(&bytes);
     assert!(parsed.operation().is_none());
@@ -205,16 +204,15 @@ fn separate_states_its_flags_and_type_where_the_lane_has_no_geometry() {
             registration: Ok(0),
         },
     });
-    // The lane of the fixture is not zero after its first two bytes.
+    // The last word of the fixture's settings is not zero.
     assert!(parsed.operation().is_none());
-    for (selector, lane, expected) in [
-        (0x0000_0000, &[0_u8; 8], (0, 0, 0)),
-        (0x0001_0001, &[0; 8], (1, 0, 1)),
-        (0x0001_0100, &[0; 8], (0, 1, 1)),
-        (0x0001_0000, &[2, 0, 0, 0, 0, 0, 0, 0], (0, 0, 0x0002_0001)),
+    for (settings, expected) in [
+        (&[0; 12], (0, 0, 0)),
+        (&[1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], (1, 0, 1)),
+        (&[0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0], (0, 1, 1)),
+        (&[0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0], (0, 0, 0x0002_0001)),
     ] {
-        parsed.selector = Some(selector);
-        parsed.lane = lane;
+        parsed.settings = settings;
         let (source, operation) = parsed.operation().unwrap();
         assert_eq!(source, 57);
         assert_eq!(
@@ -226,6 +224,15 @@ fn separate_states_its_flags_and_type_where_the_lane_has_no_geometry() {
             }
         );
     }
+    for settings in [
+        &[0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+        &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+    ] {
+        parsed.settings = settings;
+        assert!(parsed.operation().is_none());
+    }
+    parsed.settings = &[0; 12];
+    assert!(parsed.operation().is_some());
     parsed.separator = Some(1);
     assert!(parsed.operation().is_none());
 }
