@@ -19,8 +19,9 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -51,6 +52,8 @@ pub(super) struct Losses {
     /// The planes with an angular `D1` whose x axis is their angular frame's
     /// u-axis.
     angled_axis: Vec<Named>,
+    /// The offset planes whose support face the solid does not hold.
+    support_assumed: Vec<Named>,
 }
 
 impl Losses {
@@ -73,6 +76,12 @@ impl Losses {
                 "reference planes with an angular D1 take the u-axis of their angular frame as \
                  their x axis; offset planes on them can store another u-axis for it",
                 &self.angled_axis,
+            ),
+            (
+                SldprtLossCode::DesignDatumSupportAssumed,
+                "offset planes take as their support the face that their object names; the \
+                 solid holds no face of that identity to confirm it",
+                &self.support_assumed,
             ),
         ]
         .into_iter()
@@ -133,10 +142,31 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
         }
     }
     if let (DatumElement::Plane(plane), true) =
-        (&element, read.datums.offsets.contains_key(&record.id))
+        (&mut element, read.datums.offsets.contains_key(&record.id))
     {
-        for input in &plane.inputs {
-            if let Some(InputReference::Picks(reference)) = &input.reference {
+        let placed = plane.resolved.clone();
+        for input in &mut plane.inputs {
+            if let Some(InputReference::Picks(reference)) = &mut input.reference {
+                if reference.picks == Picks::Unread {
+                    let distance = match &input.value {
+                        Some(ScalarDimension::Length(Dimension::Literal(length))) => length.get(),
+                        _ => 0.0,
+                    };
+                    let list = read.plane_reference_face(record);
+                    let support = list
+                        .as_ref()
+                        .map(|list| support(&reader, list, placed.as_ref(), distance));
+                    let face = list
+                        .filter(|_| support != Some(Support::Contradicted))
+                        .and_then(|list| reader.named_face(&list));
+                    if let Some(picks) = super::picks::named(std::iter::once(face)) {
+                        if support == Some(Support::Absent) {
+                            let datum = (reader.feature.id.clone(), reader.feature.name.clone());
+                            reader.out.datums.support_assumed.push(datum);
+                        }
+                        reference.picks = picks;
+                    }
+                }
                 if reference.picks == Picks::Unread && !silent {
                     reader.unread("the reference of an offset plane");
                 }
@@ -181,6 +211,84 @@ fn bind_face_owner(element: &mut DatumElement, owner: &FeatureId) {
         }
     }
 }
+
+/// How far the distance between a stored plane and its reference face can lie
+/// from the stated offset, in millimetres.
+const EPS_OFFSET_FACE: f64 = 1.0e-4;
+
+/// What the solid shows of a face as the support of an offset plane.
+#[derive(Debug, PartialEq, Eq)]
+enum Support {
+    /// The solid holds the face in a plane parallel to the offset plane, at
+    /// the stated distance.
+    Confirmed,
+    /// The solid holds no face of the list.
+    Absent,
+    /// The solid holds the face elsewhere, or the offset plane is unread.
+    Contradicted,
+}
+
+/// What the solid shows of the face of `list` as the support of the plane
+/// `placed` at `distance`.
+fn support(
+    reader: &Reader<'_>,
+    list: &[u32],
+    placed: Option<&PlaneValue>,
+    distance: f64,
+) -> Support {
+    let context = reader.context;
+    let faces = context
+        .names
+        .identities()
+        .iter()
+        .chain(context.names.wrapped())
+        .filter(|identity| identity.values.as_slice() == list)
+        .filter_map(|identity| {
+            let face = context
+                .faces
+                .iter()
+                .find(|face| face.id == identity.target)?;
+            context.surfaces.iter().find(|row| row.id == face.surface)
+        })
+        .map(|surface| match surface.geometry.solved() {
+            Some(SolvedSurfaceGeometry::Plane(plane)) => {
+                Some((plane.origin().get(), *plane.frame().axis().as_raw()))
+            }
+            _ => None,
+        });
+    let placed = placed.map(|placed| (placed.origin.get(), *placed.normal.as_raw()));
+    support_of(faces, placed, distance)
+}
+
+/// What `faces`, each the origin and the normal of a plane and none for a
+/// face that is not planar, show of the support of the plane `placed` at
+/// `distance`.
+fn support_of(
+    faces: impl Iterator<Item = Option<(Point3, Vector3)>>,
+    placed: Option<(Point3, Vector3)>,
+    distance: f64,
+) -> Support {
+    let mut faces = faces.peekable();
+    if faces.peek().is_none() {
+        return Support::Absent;
+    }
+    let confirmed = placed.is_some_and(|(origin, normal)| {
+        faces.flatten().any(|(face, axis)| {
+            let apart = origin.vector_from(face).dot(normal).abs();
+            axis.cross(normal).norm() <= EPS_PARALLEL_FACE
+                && (apart - distance.abs()).abs() <= EPS_OFFSET_FACE
+        })
+    });
+    if confirmed {
+        Support::Confirmed
+    } else {
+        Support::Contradicted
+    }
+}
+
+/// The sine of the largest angle between a stored plane and the reference
+/// face it is parallel to.
+const EPS_PARALLEL_FACE: f64 = 1.0e-6;
 
 /// The datum that the datums of `read` hold for `record`.
 fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
@@ -510,5 +618,33 @@ fn resolved_none<K: ConstructionKind>() -> Construction<K> {
         mode: None,
         resolved: None,
         resolved_in: BTreeMap::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    use super::{support_of, Support};
+
+    #[test]
+    fn the_solid_confirms_a_support_only_in_a_parallel_plane_at_the_distance() {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let plane = |z: f64| (Point3::new(3.0, 4.0, z), up);
+        let side = (Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+        let placed = Some(plane(5.0));
+        for (faces, placed, support) in [
+            (vec![Some(plane(0.0))], placed, Support::Confirmed),
+            (vec![None, Some(plane(10.0))], placed, Support::Confirmed),
+            (vec![Some(plane(1.0))], placed, Support::Contradicted),
+            (vec![Some(side)], placed, Support::Contradicted),
+            (vec![None], placed, Support::Contradicted),
+            // A face that the solid holds and a plane that is unread confirm nothing.
+            (vec![Some(plane(0.0))], None, Support::Contradicted),
+            (Vec::new(), placed, Support::Absent),
+            (Vec::new(), None, Support::Absent),
+        ] {
+            assert_eq!(support_of(faces.into_iter(), placed, 5.0), support);
+        }
     }
 }

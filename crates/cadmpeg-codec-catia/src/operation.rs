@@ -83,8 +83,11 @@ pub(crate) enum Operation {
     Plane,
     AxisSystem,
     Curve(Curve),
+    /// `profile` is the sketch the feature takes its profile from; `None`
+    /// where the profile is stored and not read.
     Extrude {
         effect: Effect,
+        profile: Option<Box<SketchRecord>>,
     },
     SurfaceExtrude,
     Revolve {

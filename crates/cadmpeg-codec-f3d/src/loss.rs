@@ -477,6 +477,12 @@ pub(crate) enum F3dLossCode {
     BodyDisplayAssumed,
     /// A body-override appearance replaced a different appearance that the body's material assignment names; the override is assumed to take precedence.
     BodyOverridePrecedenceAssumed,
+    /// Appearances set on components or occurrences without a neutral binding.
+    OccurrenceAppearanceNative,
+    /// Occurrence appearances reach body instances under an assumed reading.
+    OccurrenceAppearanceAssumed,
+    /// A visual token or preset that several decoded appearances have selects one of them by its letter case, or because all of them show the same.
+    VisualTokenAssumed,
     /// A later body-override appearance naming a different appearance than the body's first override is not bound; the first override is assumed to bind.
     BodyOverrideSuperseded,
     /// Source parametric edge references marked lost have no independent proof.
@@ -695,6 +701,9 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the flag byte of a nine-byte or ten-byte
     /// expression trailer that the decoder reads as the driven flag.
     ParameterDrivenFlagAssumed,
+    /// The payload of a parameter companion passes a parameter with the null
+    /// owner in the wide form.
+    ParameterCompanionPayloadAssumed,
     /// Decoded parameter owners store a set final flag byte in the compact trailer.
     ParameterOwnerTrailerFlagUninterpreted,
     /// Decoded compact null-owner parameters have no owner binding.
@@ -709,9 +718,9 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     /// A face material GUID names distinct visual tokens without a selection rule.
     FaceAppearanceAmbiguous,
-    /// Face assignments name visual tokens that no decoded appearance has.
+    /// Face assignments name visual tokens that no decoded appearance has, or that several have that differ.
     FaceAppearanceUnresolved,
-    /// Bodies whose records store a visual token state no appearance.
+    /// Bodies do not state an appearance whose visual token their records store.
     BodyAppearanceUnread,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
@@ -982,6 +991,10 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeProfileFaceSearchCapped,
     /// An Extrude face profile takes the preceding faces that its transition's end caps cover.
     FeatureExtrudeProfileCapFacesInferred,
+    /// An Extrude face profile takes, of faces that lie at one place, the one
+    /// whose outward normal is the profile normal, in a form that leaves the
+    /// side open.
+    FeatureExtrudeProfileFaceSideAssumed,
     /// An Extrude face profile takes the faces that its transition deletes on the plane of its resolved faces.
     FeatureExtrudeProfileDeletedFacesInferred,
     /// An Extrude face profile stays native because its end caps or deleted faces contradict a face set.
@@ -1871,6 +1884,9 @@ impl F3dLossCode {
             Self::BodyOpacityNative => "appearance.body-opacity-native",
             Self::BodyDisplayAssumed => "appearance.body-display-assumed",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
+            Self::OccurrenceAppearanceNative => "appearance.occurrence-appearance-native",
+            Self::OccurrenceAppearanceAssumed => "appearance.occurrence-appearance-assumed",
+            Self::VisualTokenAssumed => "appearance.visual-token-assumed",
             Self::BodyOverrideSuperseded => "appearance.body-override-superseded",
             Self::EdgeReferenceLostUnrepaired => "feature.edge-reference-lost",
             Self::FeatureEdgeGroupMembersLost => "feature.edge-group-members-lost",
@@ -2031,6 +2047,7 @@ impl F3dLossCode {
             Self::ParameterTrailerFlagUninterpreted => "parameter.trailer-flag-uninterpreted",
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
+            Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
                 "parameter.owner-trailer-flag-uninterpreted"
             }
@@ -2203,6 +2220,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeProfileCapFacesInferred => {
                 "feature.extrude-profile-cap-faces-inferred"
+            }
+            Self::FeatureExtrudeProfileFaceSideAssumed => {
+                "feature.extrude-profile-face-side-assumed"
             }
             Self::FeatureExtrudeProfileDeletedFacesInferred => {
                 "feature.extrude-profile-deleted-faces-inferred"
@@ -3014,6 +3034,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterCompanionPayloadAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3026,6 +3047,9 @@ impl F3dLossCode {
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
+            | Self::OccurrenceAppearanceNative
+            | Self::OccurrenceAppearanceAssumed
+            | Self::VisualTokenAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
             | Self::ParameterReferencedDesignUnscoped
@@ -3122,6 +3146,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
             | Self::FeatureExtrudeProfileCapFacesInferred
+            | Self::FeatureExtrudeProfileFaceSideAssumed
             | Self::FeatureExtrudeProfileDeletedFacesInferred
             | Self::FeatureExtrudeProfileFaceSetDisputed
             | Self::FeatureExtrudeProfileFaceCurved
@@ -3703,6 +3728,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterCompanionPayloadAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3796,6 +3822,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
             | Self::FeatureExtrudeProfileCapFacesInferred
+            | Self::FeatureExtrudeProfileFaceSideAssumed
             | Self::FeatureExtrudeProfileDeletedFacesInferred
             | Self::FeatureExtrudeProfileFaceSetDisputed
             | Self::FeatureExtrudeProfileFaceCurved
@@ -4023,6 +4050,9 @@ impl F3dLossCode {
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
+            | Self::OccurrenceAppearanceNative
+            | Self::OccurrenceAppearanceAssumed
+            | Self::VisualTokenAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
             | Self::ComponentBodyOwnerUnresolved
@@ -4446,6 +4476,9 @@ mod tests {
                 "appearance.body-opacity-native",
                 "appearance.body-display-assumed",
                 "appearance.body-override-precedence-assumed",
+                "appearance.occurrence-appearance-native",
+                "appearance.occurrence-appearance-assumed",
+                "appearance.visual-token-assumed",
                 "appearance.body-override-superseded",
                 "feature.edge-reference-lost",
                 "feature.edge-group-members-lost",
@@ -4551,6 +4584,7 @@ mod tests {
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
+                "parameter.companion-payload-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
                 "parameter.owner-unstored",
                 "parameter.owner-unrecognized",
@@ -4671,6 +4705,7 @@ mod tests {
                 "feature.extrude-profile-face-order-assumed",
                 "feature.extrude-profile-face-search-capped",
                 "feature.extrude-profile-cap-faces-inferred",
+                "feature.extrude-profile-face-side-assumed",
                 "feature.extrude-profile-deleted-faces-inferred",
                 "feature.extrude-profile-face-set-disputed",
                 "feature.extrude-profile-face-curved",
