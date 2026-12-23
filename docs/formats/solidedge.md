@@ -1508,6 +1508,8 @@ the rectangle from the first instance to the last. The first line runs from
 the seed position along the first direction. The second line runs along the
 second direction. The first count and spacing apply along the first
 direction, and the second count and spacing along the second direction.
+A second count of `1` with a second spacing of zero states one row: the
+pattern has no second run, and a copy of it (§9.14) has the second index `0`.
 
 A circular pattern references one `CLSID_JArc2d` object. Its centre is on
 the pattern axis, which is normal to the profile plane. The first count is
