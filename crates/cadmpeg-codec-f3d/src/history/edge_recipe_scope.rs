@@ -76,6 +76,7 @@ impl<'a> Index<'a> {
                         .flatten()
                         .filter(|(tag, _)| {
                             tag.token.as_str() == reference.token
+                                && tag.discriminator == reference.discriminator
                                 && tag.selector == reference.selector
                         })
                         .map(|&(_, face)| face),
