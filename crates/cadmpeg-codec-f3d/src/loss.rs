@@ -1244,6 +1244,13 @@ pub(crate) enum F3dLossCode {
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
     FeaturePathPatternReorderedSettingsAssumed,
+    /// A `SurfaceRuled` scope stores another property-block presence byte than
+    /// `1`, and its controls are read where they fit.
+    SurfaceRuledHeaderAssumed,
+    /// The selection inputs of a `SurfaceRuled` scope do not repeat the first
+    /// ruled edge, or hold an input that is read as adding nothing, or a
+    /// boundary group is no edge group and is read as one.
+    SurfaceRuledInputAssumed,
     /// A `Thicken` scope stores a prologue flag byte `1` whose Thicken setting is unresolved.
     FeatureThickenFlagsAssumed,
     ThickenFrameAssumed,
@@ -2414,6 +2421,8 @@ impl F3dLossCode {
             Self::FeaturePathPatternReorderedSettingsAssumed => {
                 "feature.path-pattern-reordered-settings-assumed"
             }
+            Self::SurfaceRuledHeaderAssumed => "feature.surface-ruled-header-assumed",
+            Self::SurfaceRuledInputAssumed => "feature.surface-ruled-input-assumed",
             Self::FeatureThickenFlagsAssumed => "feature.thicken-flags-assumed",
             Self::ThickenFrameAssumed => "feature.thicken-frame-assumed",
             Self::ThickenThicknessUnresolved => "feature.thicken-thickness-unresolved",
@@ -3226,6 +3235,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::SurfaceRuledHeaderAssumed
+            | Self::SurfaceRuledInputAssumed
             | Self::FeatureThickenFlagsAssumed
             | Self::ThickenThicknessUnresolved
             | Self::ThickenFrameAssumed
@@ -3892,6 +3903,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::SurfaceRuledHeaderAssumed
+            | Self::SurfaceRuledInputAssumed
             | Self::FeatureThickenFlagsAssumed
             | Self::ThickenThicknessUnresolved
             | Self::ThickenFrameAssumed
@@ -4750,6 +4763,8 @@ mod tests {
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
                 "feature.path-pattern-reordered-settings-assumed",
+                "feature.surface-ruled-header-assumed",
+                "feature.surface-ruled-input-assumed",
                 "feature.thicken-flags-assumed",
                 "feature.thicken-frame-assumed",
                 "feature.thicken-thickness-unresolved",
