@@ -164,17 +164,17 @@ fn layout_assumptions(
         set.group_record_index.is_some() && set.face_group_record_index.is_some()
     };
     if !fits_versions {
-        assumed.push("the registered class versions do not select a known layout that fits the list, which is read by the one layout that fits it");
+        assumed.push("the registered class versions do not select a known layout that fits the list, whose prefix and sets are each read by the one layout that fits them");
     } else if versions.item == Some(1)
         && list.sets.iter().any(|set| !equal(set) || both_groups(set))
     {
         assumed.push("a set with two distances, an angle, or two groups omits the byte after its set number as other sets of base version 1 do");
     }
     if list.sets.iter().any(|set| !equal(set) && both_groups(set)) {
-        assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does");
+        assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does (DR-1125)");
     }
-    if any(|set| set.rolled_back) {
-        assumed.push("the rolled-back flag of a set does not change the set");
+    if any(|set| set.rolled_back || set.no_result && set.entry_count != 0) {
+        assumed.push("the rolled-back flag, or the no-result flag of a set with entries, does not change the set");
     }
     if any(|set| set.group_record_index.is_none()) {
         assumed.push("the group of a set without its first group reference is the face group");
@@ -187,7 +187,7 @@ fn layout_assumptions(
     }
     (!assumed.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureChamferSetLayoutAssumed.note(format!(
-            "Chamfer {}: {} (DR-460, DR-1125).",
+            "Chamfer {}: {} (DR-460).",
             scope.id,
             assumed.join("; ")
         ))

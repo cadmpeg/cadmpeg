@@ -693,7 +693,7 @@ pub(crate) enum F3dLossCode {
     FeatureFilletSetConflict,
     /// A Chamfer set list pairs groups and specifications against owner order.
     FeatureChamferSetConflict,
-    /// A Chamfer set list is read with an assumption on its layout: a class version that is not known, or another assumed part of DR-460.
+    /// A Chamfer set list is read with an assumption on its layout: class versions that select no known layout that fits it, or another assumed part of DR-460 or DR-1125.
     FeatureChamferSetLayoutAssumed,
     /// Emboss controls, native pairs, and selected contours have no neutral mapping.
     EmbossControlsNative,

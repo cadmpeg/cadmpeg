@@ -1040,6 +1040,15 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
                 level_flags: [1, 0],
                 ..base
             },
+            "no-result flag of a set with entries",
+        ),
+        (
+            Stored {
+                level_flags: [1, 0],
+                entries: 0,
+                versions: (3, 2, 2),
+                ..base
+            },
             "",
         ),
         (
