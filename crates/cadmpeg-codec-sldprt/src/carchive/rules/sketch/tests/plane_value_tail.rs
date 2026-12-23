@@ -4,6 +4,7 @@
 use super::super::{comprefplane, PLANE_VALUE_TAIL_ASSUMED};
 use super::*;
 use crate::layout::box_plane_value_tail as tail;
+use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{declaration, put_f64s, put_u32};
 
 /// The f64 values of the value tail of these streams.
@@ -48,14 +49,12 @@ fn next_object() -> Vec<u8> {
 /// Reads a plane at the start of `bytes` for `swVersion` 7000, and returns the read position and
 /// the layout assumptions it charged.
 fn read(bytes: &[u8]) -> (Result<V, Stop>, usize, Vec<String>) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(7000));
-    let value = comprefplane(&mut reader);
-    let end = reader.p;
-    let assumptions = reader.layout_assumptions.clone();
-    (value, end, assumptions)
+    read_with(bytes, Some(7000), |reader| {
+        let value = comprefplane(reader);
+        let end = reader.p;
+        let assumptions = reader.layout_assumptions.clone();
+        (value, end, assumptions)
+    })
 }
 
 #[test]
@@ -86,11 +85,9 @@ fn a_zero_run_of_the_tail_length_is_the_plane_zero_bytes_not_its_values() {
 fn a_value_tail_needs_a_value_of_at_least_the_plane_smallest_magnitude() {
     let mut record = vec![0_u8; tail::LEN];
     record.extend(next_object());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&record, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, &record, 0, HashMap::new(), 0, Some(7000));
-    assert!(!super::super::plane_value_tail_at(&reader, 0));
+    read_with(&record, Some(7000), |reader| {
+        assert!(!super::super::plane_value_tail_at(reader, 0));
+    });
 }
 
 #[test]

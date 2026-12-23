@@ -2,7 +2,8 @@
 //! Helix curve and surface carriers at STEP export.
 
 use super::reports::edgeless_doc;
-use crate::{export::write_step, loss::StepLossCode, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_step;
+use crate::{loss::StepLossCode, StepSchema};
 use cadmpeg_ir::geometry::helix::{
     HelixCircleProfile, HelixCurveConstruction, HelixFrame, HelixPathConstruction,
     HelixSurfaceConstruction, HelixSurfaceProfile,
@@ -61,9 +62,10 @@ fn helix_edge_doc(cache: bool) -> CadIr {
     ir
 }
 
-fn entity_count(bytes: &[u8], name: &str) -> usize {
+fn entity_count(text: &str, name: &str) -> usize {
     let (exchange, _) =
-        crate::test_support::with_service_context(bytes, crate::parse::parse_inner).unwrap();
+        crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
+            .unwrap();
     exchange
         .records()
         .values()
@@ -75,14 +77,7 @@ fn entity_count(bytes: &[u8], name: &str) -> usize {
 #[test]
 fn an_edge_on_an_uncached_helix_is_written_on_a_fitted_bspline() {
     let ir = helix_edge_doc(false);
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
 
     assert_eq!(entity_count(&bytes, "EDGE_CURVE"), 1);
     assert_eq!(entity_count(&bytes, "B_SPLINE_CURVE_WITH_KNOTS"), 1);
@@ -122,14 +117,7 @@ fn an_edge_on_a_subset_of_an_uncached_helix_is_written_on_a_trimmed_fitted_bspli
         ),
     ));
     ir.geometry.edges[0].carrier = EdgeCarrier::unbounded(Some(subset_id));
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
 
     assert_eq!(entity_count(&bytes, "EDGE_CURVE"), 1);
     assert_eq!(entity_count(&bytes, "TRIMMED_CURVE"), 1);
@@ -142,14 +130,7 @@ fn an_edge_on_a_subset_of_an_uncached_helix_is_written_on_a_trimmed_fitted_bspli
 #[test]
 fn an_edge_on_a_cached_helix_is_written_on_its_cache() {
     let ir = helix_edge_doc(true);
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
 
     assert_eq!(entity_count(&bytes, "EDGE_CURVE"), 1);
     let codes: Vec<_> = report.losses.iter().map(|loss| loss.code.clone()).collect();
@@ -202,14 +183,7 @@ fn helix_surface_doc() -> CadIr {
 #[test]
 fn a_face_on_an_uncached_helix_surface_is_written_on_a_fitted_bspline_surface() {
     let ir = helix_surface_doc();
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
 
     assert_eq!(entity_count(&bytes, "ADVANCED_FACE"), 1);
     assert_eq!(entity_count(&bytes, "B_SPLINE_SURFACE_WITH_KNOTS"), 1);
@@ -226,14 +200,7 @@ fn a_face_on_an_uncached_helix_surface_is_written_on_a_fitted_bspline_surface() 
 fn a_helix_without_a_bspline_within_the_tolerance_reports_its_failed_fit() {
     let mut ir = helix_edge_doc(false);
     ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(f64::MIN_POSITIVE).unwrap();
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (_, report) = written_step(&ir, StepSchema::Ap214);
 
     let failed: Vec<_> = report
         .losses

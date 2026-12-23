@@ -5,7 +5,6 @@ use crate::loss::Diagnostics;
 use std::ops::Range;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 
 use crate::mesh::MeshExpand;
 
@@ -105,13 +104,6 @@ pub(crate) struct Hatch {
     pub(crate) basepoint: Option<[FiniteReal; 2]>,
     pub(crate) gradient: Option<Gradient>,
     pub(crate) warnings: Diagnostics,
-}
-
-fn refused(offset: usize, error: &CodecError) -> GeometryError {
-    match error {
-        CodecError::ResourceLimit(limit) => GeometryError::Codec(CodecError::ResourceLimit(*limit)),
-        _ => GeometryError::malformed(offset, format!("hatch allocation refused: {error}")),
-    }
 }
 
 fn coordinate3(view: &mut View<'_>, label: &str) -> Result<FiniteVector<3>, GeometryError> {
@@ -253,7 +245,11 @@ pub(crate) fn decode(
             ));
         };
         if let Err(error) = loops.push(HatchLoop { kind, curve }) {
-            return Err(refused(body.position(), &error));
+            return Err(GeometryError::allocation_refused(
+                body.position(),
+                "hatch",
+                &error,
+            ));
         }
         warnings.append(&mut loop_warnings);
     }
@@ -280,7 +276,13 @@ pub(crate) fn decode(
         .ok_or_else(|| GeometryError::malformed(body.position(), "hatch suffix is out of range"))?;
     let loops = match loops.finish() {
         Ok(loops) => loops,
-        Err(error) => return Err(refused(body.position(), &error)),
+        Err(error) => {
+            return Err(GeometryError::allocation_refused(
+                body.position(),
+                "hatch",
+                &error,
+            ))
+        }
     };
     Ok(Hatch {
         plane,

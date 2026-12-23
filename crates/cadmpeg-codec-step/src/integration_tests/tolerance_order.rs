@@ -6,10 +6,10 @@ use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
 use crate::parse::Value;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_step;
+use crate::StepSchema;
 
 const EPS_DEVIATION: f64 = 1.0e-12;
 
@@ -52,15 +52,7 @@ fn deviations_stored_upper_first_are_stated_and_written_in_order() {
         assert!((lower + 0.1).abs() < EPS_DEVIATION, "{lower}");
         assert!((upper - 0.1).abs() < EPS_DEVIATION, "{upper}");
 
-        let mut output = Vec::new();
-        write_step(
-            result.ir(),
-            &mut output,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("write the tolerance");
-        let text = String::from_utf8(output).expect("STEP text");
+        let text = written_step(result.ir(), StepSchema::Ap242Edition3).0;
         let (exchange, _) =
             crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
                 .expect("parse");

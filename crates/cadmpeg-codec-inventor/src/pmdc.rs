@@ -853,6 +853,7 @@ impl<V> TryFrom<PmDcPairedMapWire<V>> for PmDcPairedMap<V> {
 #[cfg(test)]
 mod tests {
     use super::{content_header, reference_list, Cursor};
+    use crate::test_support::truncation::assert_displayed_truncations;
     use crate::test_support::truncation::displayed_truncation;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_core::decode::{DecodeContext, View};
@@ -1013,7 +1014,7 @@ mod tests {
     #[test]
     fn truncated_scalar_reads_name_the_field() {
         let empty = &[];
-        for (field, text) in [
+        assert_displayed_truncations([
             (
                 "unit visibility",
                 displayed_truncation(Cursor::new(View::over_retained(empty)).u8("unit visibility")),
@@ -1053,12 +1054,7 @@ mod tests {
                         .reference("content header next reference"),
                 ),
             ),
-        ] {
-            assert_eq!(
-                text,
-                format!("truncated input during {field} at space 0 offset 0")
-            );
-        }
+        ]);
     }
 
     #[test]

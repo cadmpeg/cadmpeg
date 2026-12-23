@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{code_count, strict_rejection};
+use crate::test_support::{code_count, decode, strict_rejection};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -284,12 +284,7 @@ fn every_admitted_entity_form_routes_to_a_typed_decoder_or_native_retention_loss
         .collect::<Vec<_>>();
     let bytes = owned_test_file(&entities);
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(bytes);
 
     let generic_fallthroughs = result
         .report()
@@ -333,14 +328,7 @@ fn every_admitted_entity_form_routes_to_a_typed_decoder_or_native_retention_loss
 fn decode_preserves_native_entities_and_graph() {
     let bytes = point_file();
 
-    let result = EditableDecodeResult::from(
-        IgesCodec
-            .decode(
-                &mut Cursor::new(bytes.as_slice()),
-                &DecodeOptions::default(),
-            )
-            .unwrap(),
-    );
+    let result = EditableDecodeResult::from(decode(bytes.clone()));
 
     assert_eq!(result.ir().source.as_ref().unwrap().format(), "iges");
     assert!(!crate::test_support::with_service_context(&[], |ctx| {
@@ -513,12 +501,7 @@ fn directory_id_serializes_identically_to_string_uri() {
             parameters: "116,1,2,3,0,0,1,1;".into(),
         });
     }
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(owned_test_file(&entities));
     let ns = decoded.ir().native.namespace_any("iges").unwrap();
     assert_eq!(ns.arenas()["entities"].len(), 600);
     assert_eq!(ns.arenas()["display_attributes"].len(), 600);

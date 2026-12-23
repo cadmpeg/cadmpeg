@@ -27,7 +27,7 @@ use crate::loss::RhinoLossCode;
 use crate::objects::{
     apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_class_wrapper,
     parse_class_wrapper_with_userdata, parse_user_string_list, AttributeUserdataDescriptor,
-    ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
+    ClassDescriptor, ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
 };
 use crate::settings::{self, MillimeterScale, StandardUnit, UnitBinding};
 use crate::wire::{read_finite, scaled_coordinate, uuid, Uuid};
@@ -1727,18 +1727,27 @@ fn classify_rdk_material_payload(
     ))
 }
 
+/// The class userdata that holds an RDK material instance.
+fn rdk_material_records(
+    userdata: &[UserdataDescriptor],
+) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
+    userdata
+        .iter()
+        .filter_map(UserdataDescriptor::known)
+        .filter(|value| {
+            value.class_uuid == RDK_CLASS
+                && value.item_uuid == RDK_USERDATA
+                && (value.application_uuid.is_none()
+                    || value.application_uuid == Some(RDK_APPLICATION))
+        })
+}
+
 fn legacy_rdk_material_instance_id(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<Option<Uuid>, CodecError> {
-    for value in userdata.iter().filter_map(UserdataDescriptor::known).rev() {
-        if value.class_uuid != RDK_CLASS
-            || value.item_uuid != RDK_USERDATA
-            || (value.application_uuid.is_some() && value.application_uuid != Some(RDK_APPLICATION))
-        {
-            continue;
-        }
+    for value in rdk_material_records(userdata).rev() {
         match parse_legacy_rdk_material_instance_id(ctx, data, value.payload_range.clone()) {
             Ok(Some(instance)) => return Ok(Some(instance)),
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
@@ -1753,13 +1762,7 @@ fn rdk_material_userdata_requires_opaque(
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<bool, CodecError> {
-    for value in userdata.iter().filter_map(UserdataDescriptor::known) {
-        if value.class_uuid != RDK_CLASS
-            || value.item_uuid != RDK_USERDATA
-            || (value.application_uuid.is_some() && value.application_uuid != Some(RDK_APPLICATION))
-        {
-            continue;
-        }
+    for value in rdk_material_records(userdata) {
         match classify_rdk_material_payload(ctx, data, value.payload_range.clone()) {
             Ok(RdkMaterialPayload::Compatibility(_)) => {}
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
@@ -1810,13 +1813,7 @@ fn class_data(
     expected: Uuid,
 ) -> Result<Range<usize>, FramingError> {
     let class = parse_class_wrapper(data, record.body(), archive, &mut Diagnostics::new())?;
-    if class.class_uuid != expected {
-        return Err(FramingError::structural(
-            record.range.start,
-            "table record has the wrong class",
-        ));
-    }
-    Ok(class.class_data_range)
+    expect_class(class, record, expected)
 }
 
 fn class_data_prefix(
@@ -1832,6 +1829,15 @@ fn class_data_prefix(
         archive,
         &mut Diagnostics::new(),
     )?;
+    expect_class(class, record, expected)
+}
+
+/// The class data range of `class`, which must be of the `expected` class.
+fn expect_class(
+    class: ClassDescriptor,
+    record: &Record,
+    expected: Uuid,
+) -> Result<Range<usize>, FramingError> {
     if class.class_uuid != expected {
         return Err(FramingError::structural(
             record.range.start,
@@ -2027,13 +2033,7 @@ fn class_data_with_userdata(
 ) -> Result<(Range<usize>, Vec<UserdataDescriptor>), FramingError> {
     let (class, userdata) =
         parse_class_wrapper_with_userdata(data, record.body(), archive, &mut Diagnostics::new())?;
-    if class.class_uuid != expected {
-        return Err(FramingError::structural(
-            record.range.start,
-            "table record has the wrong class",
-        ));
-    }
-    Ok((class.class_data_range, userdata))
+    Ok((expect_class(class, record, expected)?, userdata))
 }
 
 /// The value of `value`, or `None` with the cause and the text of its

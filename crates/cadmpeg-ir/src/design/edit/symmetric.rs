@@ -4,6 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::de::DeserializeOwned;
+
 use super::history::{ContainerOrder, History};
 use crate::design::construction::Construction;
 use crate::design::container::{Container, Rollback};
@@ -216,31 +218,14 @@ impl CadIr {
         resolve_batch(self, requests, limits)
     }
 
-    fn eval_length_in(
+    /// Reads a dimension of a feature in `feature_scope`. A parameter of another
+    /// scope takes its active value when the configuration does not state one.
+    fn eval_dimension_in<T: Clone + DeserializeOwned>(
         &self,
-        dim: &Dimension<crate::scalar::Length>,
+        dim: &Dimension<T>,
         feature_scope: &ProductDefinitionId,
         configuration: Option<&ConfigurationId>,
-    ) -> Option<f64> {
-        let use_active_fallback = match dim {
-            Dimension::Literal(_) => false,
-            Dimension::Parameter(p) | Dimension::Negated(p) => {
-                let param = self.design_parameter(p).ok()?;
-                &param.scope != feature_scope
-            }
-        };
-        let len = self
-            .dimension_value_in(dim, configuration, use_active_fallback)
-            .ok()??;
-        Some(len.get())
-    }
-
-    fn eval_bool_in(
-        &self,
-        dim: &Dimension<bool>,
-        feature_scope: &ProductDefinitionId,
-        configuration: Option<&ConfigurationId>,
-    ) -> Option<bool> {
+    ) -> Option<T> {
         let use_active_fallback = match dim {
             Dimension::Literal(_) => false,
             Dimension::Parameter(p) | Dimension::Negated(p) => {
@@ -250,6 +235,16 @@ impl CadIr {
         };
         self.dimension_value_in(dim, configuration, use_active_fallback)
             .ok()?
+    }
+
+    fn eval_length_in(
+        &self,
+        dim: &Dimension<crate::scalar::Length>,
+        feature_scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+    ) -> Option<f64> {
+        let len = self.eval_dimension_in(dim, feature_scope, configuration)?;
+        Some(len.get())
     }
 }
 
@@ -619,7 +614,7 @@ fn resolve_extrude_origin_and_axis_with<'a>(
         Some(ExtrudeDirection::ProfileNormal { reversed }) => {
             let rev = match reversed {
                 None => false,
-                Some(dim) => ir.eval_bool_in(dim, &scope.definition, configuration)?,
+                Some(dim) => ir.eval_dimension_in(dim, &scope.definition, configuration)?,
             };
             if rev {
                 let v: Vector3 = profile_normal.into();

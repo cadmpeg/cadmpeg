@@ -222,20 +222,12 @@ fn decode_retains_compound_legacy_text_fields_and_relation_roles() {
     invalid_relation_pair.legacy_entity_runs[0].relations[1].expression_offset =
         prelude.byte_offset;
     invalid_relation_pair.legacy_entity_runs[0].relations[1].expression = prelude.value;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid_relation_pair
-        .store(&mut namespace)
-        .expect("store invalid selected relation pair");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid_relation_pair);
 
     let mut invalid = native;
     invalid.legacy_entity_runs[0].role_selectors[3].name =
         crate::legacy_entity::LegacyRoleName::Selector(0);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut namespace)
-        .expect("store invalid selected role");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -327,35 +319,19 @@ fn decode_retains_legacy_relation_synchronous_states() {
     missing_selected_successor.legacy_entity_runs[0]
         .role_selectors
         .pop();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    missing_selected_successor
-        .store(&mut namespace)
-        .expect("store selected state without successor role");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&missing_selected_successor);
 
     let mut invalid_field_boundary = native.clone();
     invalid_field_boundary.legacy_entity_runs[0].schema_fields[0].boundary_role_byte_offset += 1;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid_field_boundary
-        .store(&mut namespace)
-        .expect("store invalid schema-field boundary");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid_field_boundary);
 
     let mut missing_bound_field_code = native.clone();
     missing_bound_field_code.legacy_entity_runs[0].role_selectors[0].field_code = None;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    missing_bound_field_code
-        .store(&mut namespace)
-        .expect("store schema field without its role binding");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&missing_bound_field_code);
 
     let mut invalid = native;
     invalid.legacy_entity_runs[0].synchronous_states[0].selector += 1;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut namespace)
-        .expect("store invalid relation update state");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -953,9 +929,7 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
         ),
         1
     );
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:?}", validation.findings);
+    crate::test_support::assert_neutral_valid(decoded.ir());
 
     let mismatched = CatiaCodec
         .decode(

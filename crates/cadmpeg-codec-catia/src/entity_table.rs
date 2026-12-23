@@ -2046,59 +2046,63 @@ mod tests {
         );
     }
 
+    #[track_caller]
+    fn assert_value_packets(payload: &[u8], expected: &[EntityValuePacket]) {
+        assert_eq!(
+            value_packets(payload, &value_block::tokenize(payload)),
+            expected
+        );
+    }
+
     #[test]
     fn compact_value_packet_requires_the_double_terminated_production() {
         let payload = [0xe8, 0xe0, 0x0a, 0x37, 0xfe, 0xfe, 0xe8, 0x82, 0x37, 0xfe];
-        let fields = value_block::tokenize(&payload);
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Compact {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Compact {
                 offset: 0,
                 value_selector: 0x0ae0,
-            }]
+            }],
         );
     }
 
     #[test]
     fn compact_value_packet_selector_is_independent_of_token_byte_classes() {
         let payload = [0xe8, 0xf4, 0x1a, 0x37, 0xfe, 0xfe];
-        let fields = value_block::tokenize(&payload);
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Compact {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Compact {
                 offset: 0,
                 value_selector: 0x1af4,
-            }]
+            }],
         );
     }
 
     #[test]
     fn layout_value_packet_requires_the_layout_and_double_terminator() {
         let payload = [0xe9, 0xe0, 0x17, 0x08, 0x37, 0xfe, 0xfe, 0xfe];
-        let fields = value_block::tokenize(&payload);
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Layout {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Layout {
                 offset: 0,
                 type_selector: 0x17e0,
                 layout: 8,
                 layout_offset: 3,
-            }]
+            }],
         );
     }
 
     #[test]
     fn layout_value_packet_selector_is_independent_of_token_byte_classes() {
         let payload = [0xe9, 0xf4, 0x17, 0x04, 0x37, 0xfe, 0xfe];
-        let fields = value_block::tokenize(&payload);
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Layout {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Layout {
                 offset: 0,
                 type_selector: 0x17f4,
                 layout: 4,
                 layout_offset: 3,
-            }]
+            }],
         );
     }
 
@@ -2109,15 +2113,13 @@ mod tests {
         payload.extend_from_slice(&[
             0x88, 0x81, 0x81, 0x81, 0x81, 0x81, 0x82, 0xe7, 0x81, 0xfe, 0xbb,
         ]);
-        let fields = value_block::tokenize(&payload);
-
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::E9Scalar {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::E9Scalar {
                 offset: 1,
                 scalar_offset: 7,
                 bits: 5.5_f64.to_bits(),
-            }]
+            }],
         );
     }
 
@@ -2148,16 +2150,13 @@ mod tests {
         payload.extend_from_slice(&5.5_f64.to_bits().to_le_bytes());
         payload.extend_from_slice(&[0x88, 0x81, 0x81, 0x81, 0x81, 0x81, 0x82, 0xe7, 0x81, 0xfe]);
         payload.push(0xfe);
-        let fields = value_block::tokenize(&payload);
-
-        assert!(value_packets(&payload, &fields).is_empty());
+        assert_value_packets(&payload, &[]);
     }
 
     #[test]
     fn packet_shaped_bytes_inside_a_typed_value_do_not_create_packets() {
         let payload = [0x87, 0xe6, 0xe8, 1, 2, 0x37, 0xfe, 0xfe, 0, 0];
-        let fields = value_block::tokenize(&payload);
-        assert!(value_packets(&payload, &fields).is_empty());
+        assert_value_packets(&payload, &[]);
     }
 
     #[test]
@@ -2167,9 +2166,7 @@ mod tests {
         ];
         payload.extend_from_slice(&42.0_f64.to_bits().to_le_bytes());
         payload.push(0xfe);
-        let fields = value_block::tokenize(&payload);
-
-        assert!(value_packets(&payload, &fields).is_empty());
+        assert_value_packets(&payload, &[]);
     }
 
     #[test]
@@ -2210,11 +2207,9 @@ mod tests {
         payload.push(0xe6);
         payload.extend_from_slice(&180.902_997_326_510_7_f64.to_bits().to_le_bytes());
         payload.extend_from_slice(&[0xfe, 0xbb]);
-        let fields = value_block::tokenize(&payload);
-
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Numeric {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Numeric {
                 offset: 1,
                 prefix_atoms: [1, 7],
                 type_selector: 0x1af4,
@@ -2236,7 +2231,7 @@ mod tests {
                     },
                 ],
                 terminator_count: 1,
-            }]
+            }],
         );
     }
 
@@ -2249,11 +2244,9 @@ mod tests {
         payload.extend_from_slice(&[0xe8, 0xe6]);
         payload.extend_from_slice(&std::f64::consts::PI.to_bits().to_le_bytes());
         payload.extend_from_slice(&[0xe7, 0xfe]);
-        let fields = value_block::tokenize(&payload);
-
-        assert_eq!(
-            value_packets(&payload, &fields),
-            [EntityValuePacket::Numeric {
+        assert_value_packets(
+            &payload,
+            &[EntityValuePacket::Numeric {
                 offset: 0,
                 prefix_atoms: [8, 1088],
                 type_selector: 0x07e4,
@@ -2275,7 +2268,7 @@ mod tests {
                     NumericPacketItem::UnitLiteral { offset: 31 },
                 ],
                 terminator_count: 1,
-            }]
+            }],
         );
     }
 
@@ -2298,10 +2291,8 @@ mod tests {
         let mut payload = vec![0x81, 0x82, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe6];
         payload.extend_from_slice(&42.0_f64.to_bits().to_le_bytes());
         payload.extend_from_slice(&[0xe8, 0xfe, 0xfe]);
-        let fields = value_block::tokenize(&payload);
-
         assert!(parse_numeric_pair(&payload).is_some());
-        assert!(value_packets(&payload, &fields).is_empty());
+        assert_value_packets(&payload, &[]);
     }
 
     #[test]

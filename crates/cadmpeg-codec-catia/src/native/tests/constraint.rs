@@ -9,7 +9,6 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::standard_catpart;
 use crate::test_support::test_formula::{
     standard_catpart_with_range_interval, standard_catpart_with_two_selector_value,
@@ -147,9 +146,7 @@ fn native_namespace_types_dimension_constraint_ranges() {
             "CstAttr_Dimension",
         ]));
         let mut file = standard_catpart();
-        file.splice(16..16, stream);
-        let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-        file[8..12].copy_from_slice(&be32(file_len));
+        crate::test_support::test_container::splice_outer_body(&mut file, stream);
         file
     };
     let unique_file = referenced_file(1, false);

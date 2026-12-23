@@ -6,31 +6,31 @@ use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::{project, SketchProjection as Projected};
 use crate::sketch::{PmDcSketchConstraint, PERPENDICULAR_TYPE, SKETCH_TYPE};
+use crate::test_support::sketch_relations::rewired;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_core::serde_erase::json;
 
 /// The same record read as a perpendicular relation whose second operand is
 /// the reference `second`.
 fn as_perpendicular(relation: &PmDcSketchConstraint, second: u32) -> PmDcSketchConstraint {
-    let mut wire = json::to_value(relation).expect("relation wire");
-    wire["kind"] = cadmpeg_core::json!({
-        "form": "perpendicular",
-        "first": wire["kind"]["first"].clone(),
-        "second": {"index": second, "qualified": true},
-        "orientation": 0,
-    });
-    json::from_value(wire).expect("perpendicular wire")
+    rewired(relation, "perpendicular wire", |wire| {
+        wire["kind"] = cadmpeg_core::json!({
+            "form": "perpendicular",
+            "first": wire["kind"]["first"].clone(),
+            "second": {"index": second, "qualified": true},
+            "orientation": 0,
+        });
+    })
 }
 
 /// The same record read as a horizontal alignment.
 fn as_horizontal_alignment(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-    let mut wire = json::to_value(relation).expect("relation wire");
-    wire["kind"] = cadmpeg_core::json!({
-        "form": "horizontal_alignment",
-        "first": wire["kind"]["first"].clone(),
-        "second": wire["kind"]["second"].clone(),
-    });
-    json::from_value(wire).expect("alignment wire")
+    rewired(relation, "alignment wire", |wire| {
+        wire["kind"] = cadmpeg_core::json!({
+            "form": "horizontal_alignment",
+            "first": wire["kind"]["first"].clone(),
+            "second": wire["kind"]["second"].clone(),
+        });
+    })
 }
 
 #[test]
@@ -91,14 +91,14 @@ fn a_perpendicular_relation_with_an_unknown_hint_code_transfers_as_a_native_rela
 
 /// The same record read as a perpendicular relation with the same operands.
 fn with_perpendicular_kind(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-    let mut wire = json::to_value(relation).expect("relation wire");
-    wire["kind"] = cadmpeg_core::json!({
-        "form": "perpendicular",
-        "first": wire["kind"]["first"].clone(),
-        "second": wire["kind"]["second"].clone(),
-        "orientation": 0,
-    });
-    json::from_value(wire).expect("perpendicular wire")
+    rewired(relation, "perpendicular wire", |wire| {
+        wire["kind"] = cadmpeg_core::json!({
+            "form": "perpendicular",
+            "first": wire["kind"]["first"].clone(),
+            "second": wire["kind"]["second"].clone(),
+            "orientation": 0,
+        });
+    })
 }
 
 #[test]

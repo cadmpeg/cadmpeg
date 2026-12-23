@@ -1,8 +1,8 @@
 //! Byte-level tests of a feature block's short head.
 
 use super::lead;
-use crate::test_support::carchive::{named_feature_object, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::named_feature_object;
+use crate::test_support::carchive::read_with;
 
 /// `zeros` zero bytes, u32 `1`, four zero bytes, the fixed bytes and the tail record of a block.
 fn head(zeros: usize) -> Vec<u8> {
@@ -18,10 +18,7 @@ fn head(zeros: usize) -> Vec<u8> {
 }
 
 fn lead_of(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    lead(&reader_over(&ctx, bytes), 35).expect("search")
+    read_with(bytes, None, |reader| lead(reader, 35).expect("search"))
 }
 
 #[test]

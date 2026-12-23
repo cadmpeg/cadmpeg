@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic assembly and `.f3z` ZIP builders.
 
+use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 use std::io::{Cursor, Read, Write};
 
 use zip::CompressionMethod;
 
+use crate::test_support::cross_document_reference;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::test_support::streams_fixture::design_metastream_with_records;
-use crate::test_support::{cross_document_reference, local_reference};
 
 /// A `RedirectionsStream.dat` body with one self design entry plus one design
 /// and one XREF reference per `(relative_path, role)` pair.
@@ -191,32 +192,13 @@ pub(crate) fn f3d_with_xref_placements_and_records(
 /// Build the complete modern Design occurrence-placement record used by the
 /// focused archive controls.
 fn xref_placement_record(role: &str, transform: [[f64; 4]; 4], index: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"256");
-    bytes.extend_from_slice(&u64::from(index).to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(cross_document_reference(100, role));
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.push(0);
-    let identity = transform == crate::xref::IDENTITY_ROWS;
-    bytes.push(u8::from(identity));
-    if !identity {
-        for value in transform.into_iter().flatten() {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(7));
-    bytes.push(2);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    carrier_record(
+        b"256",
+        u64::from(index),
+        &[element(cross_document_reference(100, role), 1)],
+        (transform != crate::xref::IDENTITY_ROWS).then_some(transform),
+        &single_closing_reference(7, true),
+    )
 }
 
 /// Build an F3D with caller-supplied Redirections bytes for admission tests.

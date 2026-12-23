@@ -15,13 +15,11 @@ use crate::test_support::history::sldprt_with_nested_nurbs_sketches;
 use crate::test_support::history::sldprt_with_nested_sketch_profile;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::native::update_sldprt_native;
-use crate::test_support::parasolid::entity51;
-use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
 use crate::test_support::parasolid::owned_triangle;
+use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::test_support::tessellation::display_list_payload;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
@@ -538,13 +536,7 @@ fn semantic_writer_round_trips_all_supported_lanes_together() {
     let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut body_nodes);
 
-    body_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[10, 0, 0, 0, 0, 900],
-    ));
-    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut body_nodes, 700, 10, 900, [0.25, 0.5, 0.75]);
 
     let body = body_nodes.stream_body();
     let mut source = sldprt_with_body_and_material(&body, "Steel", [32, 64, 128]);

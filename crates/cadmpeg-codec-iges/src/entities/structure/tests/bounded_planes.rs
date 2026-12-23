@@ -320,9 +320,10 @@ fn linear_nurbs_boundary_points_close_a_square_loop() {
         false,
     )
     .unwrap();
-    let points = super::super::linear_nurbs_boundary_points(&nurbs, [0.0, 4.0], &ctx)
-        .unwrap()
-        .unwrap();
+    let points =
+        super::super::linear_nurbs_points(&nurbs, [0.0, 4.0], |weight| weight <= 0.0, &ctx)
+            .unwrap()
+            .unwrap();
     assert_eq!(points.len(), 5);
     assert_eq!(points[0], points[4]);
 }

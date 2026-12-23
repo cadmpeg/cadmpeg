@@ -5,6 +5,21 @@ use super::tokens_fixture::{
     push_native_enum, t_dbl, t_end, t_ident, t_long, t_pos, t_ref, t_subident, t_vec,
 };
 
+/// The construction of the variable blend that is the first procedural surface
+/// of `ir`.
+#[track_caller]
+pub(crate) fn variable_blend_construction(
+    ir: &cadmpeg_ir::CadIr,
+) -> cadmpeg_ir::geometry::variable_blends::VariableBlendConstruction {
+    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::VariableBlend(
+        definition_payload,
+    ) = ir.geometry.procedural_surfaces[0].definition()
+    else {
+        panic!("expected variable blend")
+    };
+    definition_payload.construction().to_raw()
+}
+
 pub(crate) fn revolution_intersection(
     name: &str,
     referenced: bool,

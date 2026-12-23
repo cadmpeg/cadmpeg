@@ -432,9 +432,7 @@ fn decode_reports_an_ambiguous_required_trailing_back_pointer_boundary() {
             parameters: "999,0,0,0,0,1,0,2,7,9;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     let loss = result
         .report()

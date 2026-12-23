@@ -1128,6 +1128,40 @@ fn inflate<'a>(
     .map_err(|refusal| expansion_refused(base, refusal))
 }
 
+/// Reads the version 1 chunk at the reader position with `read`, which takes the
+/// minor version, then advances past the chunk.
+fn read_sidecar_chunk<T>(
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    checksum_label: &str,
+    version_refusal: &str,
+    warnings: &mut Diagnostics,
+    read: impl FnOnce(&mut BoundedReader<'_>, i32) -> Result<T, GeometryError>,
+) -> Result<T, GeometryError> {
+    let chunk = chunk_at(
+        reader.backing_bytes(),
+        reader.position(),
+        reader.end(),
+        archive,
+        false,
+    )?;
+    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, checksum_label, warnings)?;
+    let mut child =
+        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
+    let major = child.i32()?;
+    let minor = child.i32()?;
+    if major != 1 || minor < 0 {
+        return Err(GeometryError::unsupported(
+            child.position() - 8,
+            version_refusal,
+        ));
+    }
+    let value = read(&mut child, minor)?;
+    child.skip_remaining()?;
+    reader.skip(chunk.next_offset() - reader.position())?;
+    Ok(value)
+}
+
 fn read_ngons(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
@@ -1135,43 +1169,32 @@ fn read_ngons(
     faces: usize,
     warnings: &mut Diagnostics,
 ) -> Result<usize, GeometryError> {
-    let chunk = chunk_at(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
+    read_sidecar_chunk(
+        reader,
         archive,
-        false,
-    )?;
-    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, "mesh ngon", warnings)?;
-    let mut child =
-        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = child.i32()?;
-    let minor = child.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::unsupported(
-            child.position() - 8,
-            "unsupported ngon version",
-        ));
-    }
-    let count = checked_u32(&mut child, 1 << 20)?;
+        "mesh ngon",
+        "unsupported ngon version",
+        warnings,
+        |child, _| {
+            let count = checked_u32(child, 1 << 20)?;
 
-    for _ in 0..count {
-        let boundary = checked_u32(&mut child, vertices)?;
-        if boundary == 0 {
-            continue;
-        }
-        let face_count = checked_u32(&mut child, faces)?;
+            for _ in 0..count {
+                let boundary = checked_u32(child, vertices)?;
+                if boundary == 0 {
+                    continue;
+                }
+                let face_count = checked_u32(child, faces)?;
 
-        for _ in 0..boundary {
-            checked_u32(&mut child, vertices)?;
-        }
-        for _ in 0..face_count {
-            checked_u32(&mut child, faces)?;
-        }
-    }
-    child.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(count)
+                for _ in 0..boundary {
+                    checked_u32(child, vertices)?;
+                }
+                for _ in 0..face_count {
+                    checked_u32(child, faces)?;
+                }
+            }
+            Ok(count)
+        },
+    )
 }
 
 fn read_mapping_tag(
@@ -1179,41 +1202,30 @@ fn read_mapping_tag(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(), GeometryError> {
-    let chunk = chunk_at(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
+    read_sidecar_chunk(
+        reader,
         archive,
-        false,
-    )?;
-    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, "mesh mapping tag", warnings)?;
-    let mut child =
-        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = child.i32()?;
-    let minor = child.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::unsupported(
-            child.position() - 8,
-            "unsupported mapping-tag version",
-        ));
-    }
-    uuid(&mut child)?;
-    child.i32()?;
-    for _ in 0..16 {
-        let value = child.f64()?;
-        if !value.is_finite() {
-            return Err(error(
-                child.position() - 8,
-                "mapping transform is not finite",
-            ));
-        }
-    }
-    if minor >= 1 {
-        child.u32()?;
-    }
-    child.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(())
+        "mesh mapping tag",
+        "unsupported mapping-tag version",
+        warnings,
+        |child, minor| {
+            uuid(child)?;
+            child.i32()?;
+            for _ in 0..16 {
+                let value = child.f64()?;
+                if !value.is_finite() {
+                    return Err(error(
+                        child.position() - 8,
+                        "mapping transform is not finite",
+                    ));
+                }
+            }
+            if minor >= 1 {
+                child.u32()?;
+            }
+            Ok(())
+        },
+    )
 }
 
 /// A decoded double-vertex chunk: the declared vertex count, and the buffer
@@ -1656,6 +1668,7 @@ mod tests {
         );
     }
 
+    use crate::decode::with_expand_bytes;
     use std::io::Write;
 
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
@@ -1673,17 +1686,63 @@ mod tests {
     use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
     use crate::curves::GeometryError;
     use crate::loss::Diagnostics;
-    use crate::objects::{ClassUserdata, UserdataDescriptor};
+    use crate::objects::UserdataDescriptor;
     use crate::settings::MillimeterScale;
+    use crate::test_support::class_userdata;
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::ops::Range;
 
-    fn with_expand<R>(data: &[u8], f: impl FnOnce(MeshExpand<'_>) -> R) -> R {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(data, &arena, &policy).expect("root view");
-        f(MeshExpand::new(&ctx, root))
+    /// Options with no writer version or association and an identity scale.
+    fn record_options<'a>(id: &str, userdata: &'a [UserdataDescriptor]) -> MeshDecodeOptions<'a> {
+        MeshDecodeOptions {
+            writer_version: None,
+            association: None,
+            id: crate::mesh::MeshId::Ready(
+                cadmpeg_ir::tessellation::TessellationId::mint(id).expect("valid identity"),
+            ),
+            scale: MillimeterScale::IDENTITY,
+            userdata,
+        }
+    }
+
+    /// Decodes the mesh record that ends at `mesh_end`.
+    pub(super) fn decode_record(
+        bytes: &[u8],
+        mesh_end: usize,
+        archive: ArchiveVersion,
+        id: &str,
+        userdata: &[UserdataDescriptor],
+    ) -> Result<super::DecodedMesh, GeometryError> {
+        with_expand_bytes(bytes, |expand| {
+            decode(
+                expand,
+                bytes,
+                0..mesh_end,
+                archive,
+                record_options(id, userdata),
+                &mut MeshBudget::new(),
+            )
+        })
+    }
+
+    /// Reads one V8 buffer of `expected` bytes for the channel `name`.
+    pub(super) fn read_v8<'a>(
+        expand: MeshExpand<'a>,
+        reader: &mut BoundedReader<'_>,
+        expected: usize,
+        name: &str,
+        warnings: &mut Diagnostics,
+        budget: &mut MeshBudget,
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, GeometryError> {
+        read_buffer(
+            expand,
+            reader,
+            MeshBufferSpec { expected, name },
+            warnings,
+            budget,
+            ArchiveVersion::V8,
+        )
     }
 
     /// A vertex channel's length is a fact of the detached payload, not of any
@@ -1805,17 +1864,12 @@ mod tests {
     }
 
     fn v5_double_userdata_descriptor(range: Range<usize>) -> UserdataDescriptor {
-        UserdataDescriptor::Known(ClassUserdata {
-            range: range.clone(),
-            version: (2, 2),
-            class_uuid: V5_MESH_DOUBLE_VERTICES,
-            item_uuid: V5_MESH_DOUBLE_VERTICES,
-            copy_count: 1,
-            transform_range: 0..0,
-            application_uuid: None,
-            save_context: None,
-            payload_range: range,
-        })
+        UserdataDescriptor::Known(class_userdata(
+            range,
+            V5_MESH_DOUBLE_VERTICES,
+            V5_MESH_DOUBLE_VERTICES,
+            None,
+        ))
     }
 
     fn v4v5_ngon_userdata_payload(
@@ -1842,17 +1896,12 @@ mod tests {
     }
 
     fn v4v5_ngon_userdata_descriptor(range: Range<usize>) -> UserdataDescriptor {
-        UserdataDescriptor::Known(ClassUserdata {
-            range: range.clone(),
-            version: (2, 2),
-            class_uuid: V4V5_MESH_NGON_USERDATA,
-            item_uuid: V4V5_MESH_NGON_USERDATA,
-            copy_count: 1,
-            transform_range: 0..0,
-            application_uuid: Some(OPENNURBS4),
-            save_context: None,
-            payload_range: range,
-        })
+        UserdataDescriptor::Known(class_userdata(
+            range,
+            V4V5_MESH_NGON_USERDATA,
+            V4V5_MESH_NGON_USERDATA,
+            Some(OPENNURBS4),
+        ))
     }
 
     fn correspondence_userdata_payload(version: i32, mapping: bool) -> Vec<u8> {
@@ -1928,27 +1977,13 @@ mod tests {
         for _ in 0..3 {
             bytes.extend(0_u32.to_le_bytes());
         }
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..bytes.len(),
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#admitted-lanes",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: &[],
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            bytes.len(),
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#admitted-lanes",
+            &[],
+        )
         .expect("finite mesh lanes");
         assert_eq!(
             decoded.tessellation.vertices()[1].get(),
@@ -1968,27 +2003,13 @@ mod tests {
         bytes.extend(0_u32.to_le_bytes());
         bytes.extend(0_i32.to_le_bytes());
         bytes.push(0);
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..bytes.len(),
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#legacy-minor-five",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: &[],
-                },
-                &mut MeshBudget::new(),
-            )
-        });
+        let decoded = decode_record(
+            &bytes,
+            bytes.len(),
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#legacy-minor-five",
+            &[],
+        );
         let decoded = decoded.expect("unstamped post-2006 fields are recoverable");
         assert!(decoded.losses.iter().any(|loss| {
             loss.code == crate::loss::RhinoLossCode::SourceWriterStampUnverified.kind()
@@ -2003,27 +2024,13 @@ mod tests {
         let payload_start = bytes.len();
         bytes.extend(v5_double_userdata_payload(&points));
         let descriptor = v5_double_userdata_descriptor(payload_start..bytes.len());
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..payload_start,
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#v5-double",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: std::slice::from_ref(&descriptor),
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            payload_start,
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#v5-double",
+            std::slice::from_ref(&descriptor),
+        )
         .expect("V5 double userdata mesh");
         assert_eq!(decoded.tessellation.vertices()[1].x, 1.0 + delta);
         assert!(decoded.warnings.is_empty(), "{:?}", decoded.warnings);
@@ -2037,27 +2044,13 @@ mod tests {
         let payload_start = bytes.len();
         bytes.extend(v5_double_userdata_payload(&points));
         let descriptor = v5_double_userdata_descriptor(payload_start..bytes.len());
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..payload_start,
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#v5-double-mismatch",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: std::slice::from_ref(&descriptor),
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            payload_start,
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#v5-double-mismatch",
+            std::slice::from_ref(&descriptor),
+        )
         .expect("float mesh survives V5 double userdata mismatch");
         assert_eq!(decoded.tessellation.vertices()[1].x, 1.0);
         assert!(decoded
@@ -2079,27 +2072,13 @@ mod tests {
             &[0xa5, 0x5a],
         ));
         let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..payload_start,
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#v4v5-ngon",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: std::slice::from_ref(&descriptor),
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            payload_start,
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#v4v5-ngon",
+            std::slice::from_ref(&descriptor),
+        )
         .expect("legacy n-gon userdata mesh");
         assert_eq!(decoded.ngon_count, 1);
         assert!(decoded.warnings.is_empty(), "{:?}", decoded.warnings);
@@ -2129,27 +2108,13 @@ mod tests {
             &[],
         ));
         let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..payload_start,
-                ArchiveVersion::V6,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#v4v5-ngon-later",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: std::slice::from_ref(&descriptor),
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            payload_start,
+            ArchiveVersion::V6,
+            "synthetic:test:tessellation#v4v5-ngon-later",
+            std::slice::from_ref(&descriptor),
+        )
         .expect("later-band legacy n-gon userdata mesh");
         assert_eq!(decoded.ngon_count, 1);
     }
@@ -2167,27 +2132,13 @@ mod tests {
             &[],
         ));
         let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..payload_start,
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#v4v5-ngon-old",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: std::slice::from_ref(&descriptor),
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            payload_start,
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#v4v5-ngon-old",
+            std::slice::from_ref(&descriptor),
+        )
         .expect("old legacy n-gon userdata mesh");
         assert_eq!(decoded.ngon_count, 1);
     }
@@ -2205,27 +2156,13 @@ mod tests {
             &[],
         ));
         let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..payload_start,
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#v4v5-ngon-invalid",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: std::slice::from_ref(&descriptor),
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            payload_start,
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#v4v5-ngon-invalid",
+            std::slice::from_ref(&descriptor),
+        )
         .expect("float mesh survives invalid legacy n-gon userdata");
         assert_eq!(decoded.ngon_count, 0);
         assert!(decoded
@@ -2247,27 +2184,13 @@ mod tests {
             &[],
         ));
         let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..payload_start,
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#v4v5-ngon-bad-index",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: std::slice::from_ref(&descriptor),
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            payload_start,
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#v4v5-ngon-bad-index",
+            std::slice::from_ref(&descriptor),
+        )
         .expect("float mesh survives invalid old legacy n-gon userdata");
         assert_eq!(decoded.ngon_count, 0);
         assert!(decoded
@@ -2291,27 +2214,13 @@ mod tests {
         let crc = bytes.len() - 1;
         bytes[crc] ^= 1;
         let descriptor = v4v5_ngon_userdata_descriptor(payload_start..bytes.len());
-        let decoded = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..payload_start,
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#v4v5-ngon-crc",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: std::slice::from_ref(&descriptor),
-                },
-                &mut MeshBudget::new(),
-            )
-        })
+        let decoded = decode_record(
+            &bytes,
+            payload_start,
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#v4v5-ngon-crc",
+            std::slice::from_ref(&descriptor),
+        )
         .expect("float mesh survives corrupt legacy n-gon userdata");
         assert_eq!(decoded.ngon_count, 0);
         assert!(decoded
@@ -2324,21 +2233,18 @@ mod tests {
     fn stored_buffer_consumes_adjacent_bytes() {
         let mut bytes = buffer(&[1, 2, 3], 0);
         bytes.push(0xaa);
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
             let mut warnings = Diagnostics::new();
             let mut document_budget = MeshBudget::new();
             assert_eq!(
-                read_buffer(
+                read_v8(
                     expand,
                     &mut reader,
-                    MeshBufferSpec {
-                        expected: 3,
-                        name: "test"
-                    },
+                    3,
+                    "test",
                     &mut warnings,
-                    &mut document_budget,
-                    ArchiveVersion::V8,
+                    &mut document_budget
                 )
                 .expect("buffer")
                 .as_deref(),
@@ -2353,37 +2259,31 @@ mod tests {
     fn zlib_buffer_consumes_one_stream_only() {
         let mut bytes = buffer(&[4, 5, 6, 7], 1);
         bytes.extend(buffer(&[8], 0));
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
             let mut warnings = Diagnostics::new();
             let mut document_budget = MeshBudget::new();
             assert_eq!(
-                read_buffer(
+                read_v8(
                     expand,
                     &mut reader,
-                    MeshBufferSpec {
-                        expected: 4,
-                        name: "test"
-                    },
+                    4,
+                    "test",
                     &mut warnings,
-                    &mut document_budget,
-                    ArchiveVersion::V8,
+                    &mut document_budget
                 )
                 .expect("buffer")
                 .as_deref(),
                 Some(&[4, 5, 6, 7][..])
             );
             assert_eq!(
-                read_buffer(
+                read_v8(
                     expand,
                     &mut reader,
-                    MeshBufferSpec {
-                        expected: 1,
-                        name: "test"
-                    },
+                    1,
+                    "test",
                     &mut warnings,
-                    &mut document_budget,
-                    ArchiveVersion::V8,
+                    &mut document_budget
                 )
                 .expect("next")
                 .as_deref(),
@@ -2396,21 +2296,18 @@ mod tests {
     fn crc_mismatch_consumes_boundary_drops_channel_and_retains_budget_charge() {
         let mut bytes = buffer(&[1, 2], 0);
         bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
             let mut warnings = Diagnostics::new();
             let mut document_budget = MeshBudget::new();
             assert_eq!(
-                read_buffer(
+                read_v8(
                     expand,
                     &mut reader,
-                    MeshBufferSpec {
-                        expected: 2,
-                        name: "test"
-                    },
+                    2,
+                    "test",
                     &mut warnings,
-                    &mut document_budget,
-                    ArchiveVersion::V8,
+                    &mut document_budget
                 )
                 .expect("buffer"),
                 None
@@ -2428,20 +2325,17 @@ mod tests {
         let mut bytes = buffer(&[1, 2, 3, 4], 1);
         bytes[4..8].copy_from_slice(&0_u32.to_le_bytes());
         let mut document_budget = MeshBudget::with_limit(4);
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             let mut warnings = Diagnostics::new();
             let mut first = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
             assert_eq!(
-                read_buffer(
+                read_v8(
                     expand,
                     &mut first,
-                    MeshBufferSpec {
-                        expected: 4,
-                        name: "first"
-                    },
+                    4,
+                    "first",
                     &mut warnings,
-                    &mut document_budget,
-                    ArchiveVersion::V8,
+                    &mut document_budget
                 )
                 .expect("first buffer inflates then drops"),
                 None
@@ -2449,16 +2343,13 @@ mod tests {
             assert_eq!(document_budget.used, 4);
             assert_eq!(warnings.len(), 1);
             let mut second = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            let refused = read_buffer(
+            let refused = read_v8(
                 expand,
                 &mut second,
-                MeshBufferSpec {
-                    expected: 4,
-                    name: "second",
-                },
+                4,
+                "second",
                 &mut warnings,
                 &mut document_budget,
-                ArchiveVersion::V8,
             );
             assert!(
                 refused.is_err(),
@@ -2472,35 +2363,29 @@ mod tests {
         let mut bad = vec![1, 0, 0, 0];
         bad.extend(0_u32.to_le_bytes());
         bad.push(9);
-        with_expand(&bad, |expand| {
+        with_expand_bytes(&bad, |expand| {
             let mut reader = BoundedReader::new(&bad, 0, bad.len()).expect("reader");
-            assert!(read_buffer(
+            assert!(read_v8(
                 expand,
                 &mut reader,
-                MeshBufferSpec {
-                    expected: 1,
-                    name: "bad"
-                },
+                1,
+                "bad",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new(),
-                ArchiveVersion::V8,
+                &mut MeshBudget::new()
             )
             .is_err());
         });
         let mut truncated = buffer(&[1, 2, 3], 1);
         truncated.truncate(truncated.len() - 2);
-        with_expand(&truncated, |expand| {
+        with_expand_bytes(&truncated, |expand| {
             let mut reader = BoundedReader::new(&truncated, 0, truncated.len()).expect("reader");
-            assert!(read_buffer(
+            assert!(read_v8(
                 expand,
                 &mut reader,
-                MeshBufferSpec {
-                    expected: 3,
-                    name: "short"
-                },
+                3,
+                "short",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new(),
-                ArchiveVersion::V8,
+                &mut MeshBudget::new()
             )
             .is_err());
         });
@@ -2512,18 +2397,15 @@ mod tests {
             .to_le_bytes()
             .to_vec();
         bytes.extend([0; 5]);
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-            assert!(read_buffer(
+            assert!(read_v8(
                 expand,
                 &mut reader,
-                MeshBufferSpec {
-                    expected: 1,
-                    name: "bomb"
-                },
+                1,
+                "bomb",
                 &mut Diagnostics::new(),
-                &mut MeshBudget::new(),
-                ArchiveVersion::V8,
+                &mut MeshBudget::new()
             )
             .is_err());
         });
@@ -2532,22 +2414,19 @@ mod tests {
     #[test]
     fn document_buffer_cap_fails_the_mesh_before_another_channel() {
         let bytes = buffer(&[1], 0);
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
             let mut document_budget = MeshBudget {
                 used: MAX_BUFFER_OUTPUT,
                 limit: MAX_BUFFER_OUTPUT,
             };
-            let error = read_buffer(
+            let error = read_v8(
                 expand,
                 &mut reader,
-                MeshBufferSpec {
-                    expected: 1,
-                    name: "budget",
-                },
+                1,
+                "budget",
                 &mut Diagnostics::new(),
                 &mut document_budget,
-                ArchiveVersion::V8,
             )
             .expect_err("the document cap rejects the buffer");
             assert!(matches!(error, GeometryError::Malformed(_)));
@@ -2563,19 +2442,16 @@ mod tests {
     fn document_buffer_budget_is_shared_across_meshes() {
         let bytes = buffer(&[1], 0);
         let mut document_budget = MeshBudget::with_limit(1);
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             for expected_success in [true, false] {
                 let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
-                let result = read_buffer(
+                let result = read_v8(
                     expand,
                     &mut reader,
-                    MeshBufferSpec {
-                        expected: 1,
-                        name: "aggregate",
-                    },
+                    1,
+                    "aggregate",
                     &mut Diagnostics::new(),
                     &mut document_budget,
-                    ArchiveVersion::V8,
                 );
                 assert_eq!(result.is_ok(), expected_success);
             }
@@ -2586,24 +2462,13 @@ mod tests {
     fn document_budget_rejects_second_complete_mesh() {
         let bytes = compressed_mesh();
         let mut budget = MeshBudget::with_limit(36);
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             decode(
                 expand,
                 &bytes,
                 0..bytes.len(),
                 ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#first",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: &[],
-                },
+                record_options("synthetic:test:tessellation#first", &[]),
                 &mut budget,
             )
             .expect("first mesh");
@@ -2612,18 +2477,7 @@ mod tests {
                 &bytes,
                 0..bytes.len(),
                 ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#second",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: &[],
-                },
+                record_options("synthetic:test:tessellation#second", &[]),
                 &mut budget,
             )
             .expect_err("second mesh exceeds aggregate budget");
@@ -2751,27 +2605,13 @@ mod tests {
     #[test]
     fn future_v5_mesh_minor_is_retained_unsupported() {
         let bytes = [0x38_u8];
-        let result = with_expand(&bytes, |expand| {
-            decode(
-                expand,
-                &bytes,
-                0..bytes.len(),
-                ArchiveVersion::V5,
-                MeshDecodeOptions {
-                    writer_version: None,
-                    association: None,
-                    id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(
-                            "synthetic:test:tessellation#future-v5-minor",
-                        )
-                        .expect("valid identity"),
-                    ),
-                    scale: MillimeterScale::IDENTITY,
-                    userdata: &[],
-                },
-                &mut MeshBudget::new(),
-            )
-        });
+        let result = decode_record(
+            &bytes,
+            bytes.len(),
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#future-v5-minor",
+            &[],
+        );
         assert!(matches!(
             result,
             Err(GeometryError::UnsupportedVersion { .. })
@@ -2789,21 +2629,18 @@ mod tests {
     fn nested_compressed_buffer_inflates_from_a_child_window() {
         let inner = buffer(&[9, 8, 7, 6], 1);
         let bytes = chunk(&inner);
-        with_expand(&bytes, |expand| {
+        with_expand_bytes(&bytes, |expand| {
             let outer =
                 chunk_at(&bytes, 0, bytes.len(), ArchiveVersion::V8, false).expect("outer chunk");
             let mut child = BoundedReader::new(&bytes, outer.body().start, outer.body().end)
                 .expect("child reader");
-            let decoded = read_buffer(
+            let decoded = read_v8(
                 expand,
                 &mut child,
-                MeshBufferSpec {
-                    expected: 4,
-                    name: "nested",
-                },
+                4,
+                "nested",
                 &mut Diagnostics::new(),
                 &mut MeshBudget::new(),
-                ArchiveVersion::V8,
             )
             .expect("nested buffer");
             assert_eq!(decoded.as_deref(), Some(&[9, 8, 7, 6][..]));
@@ -2821,29 +2658,23 @@ mod tests {
         policy.limits.max_decompressed_bytes_total = 4;
         with_expand_policy(&data, policy, |expand| {
             let mut reader = BoundedReader::new(&data, 0, data.len()).expect("reader");
-            let decoded = read_buffer(
+            let decoded = read_v8(
                 expand,
                 &mut reader,
-                MeshBufferSpec {
-                    expected: 3,
-                    name: "first",
-                },
+                3,
+                "first",
                 &mut Diagnostics::new(),
                 &mut MeshBudget::new(),
-                ArchiveVersion::V8,
             )
             .expect("first expansion");
             assert_eq!(decoded.as_deref(), Some(&[1, 2, 3][..]));
-            let refused = read_buffer(
+            let refused = read_v8(
                 expand,
                 &mut reader,
-                MeshBufferSpec {
-                    expected: 3,
-                    name: "second",
-                },
+                3,
+                "second",
                 &mut Diagnostics::new(),
                 &mut MeshBudget::new(),
-                ArchiveVersion::V8,
             );
             assert!(refused.is_err(), "cumulative expansion must be refused");
         });
@@ -2856,16 +2687,13 @@ mod tests {
         policy.limits.max_decompressed_bytes_total = 2;
         let refused = with_expand_policy(&data, policy, |expand| {
             let mut reader = BoundedReader::new(&data, 0, data.len()).expect("reader");
-            read_buffer(
+            read_v8(
                 expand,
                 &mut reader,
-                MeshBufferSpec {
-                    expected: 3,
-                    name: "vertices",
-                },
+                3,
+                "vertices",
                 &mut Diagnostics::new(),
                 &mut MeshBudget::new(),
-                ArchiveVersion::V8,
             )
             .expect_err("three expanded bytes exceed the two-byte limit")
         });

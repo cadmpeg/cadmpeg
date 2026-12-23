@@ -14,15 +14,8 @@ use crate::design::ops::sheet_metal::{
 use super::{Collect, Walk};
 use crate::design::units::Quantity;
 
-impl Walk for BendAllowance {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Equations(f0) => f0.walk(into),
-            Self::KFactor(f0) => f0.walk(into),
-            Self::KFactorTable(f0) => f0.walk(into),
-            Self::Table(f0) => f0.walk(into),
-        }
-    }
+collect_fields! {
+    enum BendAllowance { Equations(f0), KFactor(f0), KFactorTable(f0), Table(f0) }
 }
 
 impl Walk for BendEquations {
@@ -54,174 +47,53 @@ impl Walk for BendEquations {
     }
 }
 
-impl Walk for BendSet {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selected(f0) => f0.walk(into),
-            Self::All => Ok(()),
-        }
+collect_fields! {
+    enum BendSet { Selected(f0), All }
+    struct BendSpec { radius, radius_side: _, relief }
+    struct BendTable { blocks: _, angle: _, value: _, lookup }
+    struct BendTableLookup { thickness: _, radius: _, angle: _, outside }
+    enum ConnectBetween { Apart(f0), SharedEdge(f0) }
+    struct Convert {
+        rule,
+        thickness => "Convert.thickness",
+        bend,
+        body,
+        fixed,
+        from,
+        rips,
+        keep_solid: _,
     }
-}
-
-impl Walk for BendSpec {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            radius,
-            radius_side: _,
-            relief,
-        } = self;
-        radius.walk(into)?;
-        relief.walk(into)?;
-        Ok(())
+    enum ConvertBend {
+        Edge { radius, edge },
+        Face { face },
     }
-}
-
-impl Walk for BendTable {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            blocks: _,
-            angle: _,
-            value: _,
-            lookup,
-        } = self;
-        lookup.walk(into)?;
-        Ok(())
+    enum ConvertFrom { Faces { side: _, bends }, ThinSolid }
+    struct ConvertRip { gap => "ConvertRip.gap", path }
+    enum CornerRelief {
+        Round { diameter => "CornerRelief::Round.diameter" },
+        Square { width => "CornerRelief::Square.width" },
+        Absent,
+        Tear,
+        TrimToBend,
+        Native(_),
     }
-}
-
-impl Walk for BendTableLookup {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            thickness: _,
-            radius: _,
-            angle: _,
-            outside,
-        } = self;
-        outside.walk(into)?;
-        Ok(())
+    enum CornerSeamForm {
+        Butt { gap => "CornerSeamForm::Butt.gap" },
+        Overlap { gap => "CornerSeamForm::Overlap.gap", over: _ },
+        Native(_),
     }
-}
-
-impl Walk for ConnectBetween {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Apart(f0) => f0.walk(into),
-            Self::SharedEdge(f0) => f0.walk(into),
-        }
+    struct Flange {
+        rule,
+        angle,
+        bend,
+        edges,
+        height,
+        width,
+        outline,
+        height_datum: _,
+        position: _,
     }
-}
-
-impl Walk for Convert {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            body,
-            fixed,
-            thickness,
-            from,
-            rips,
-            bend,
-            keep_solid: _,
-            rule,
-        } = self;
-        rule.walk(into)?;
-        into.operand(thickness.as_ref(), "Convert.thickness")?;
-        bend.walk(into)?;
-        body.walk(into)?;
-        fixed.walk(into)?;
-        from.walk(into)?;
-        rips.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ConvertBend {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Edge { edge, radius } => {
-                radius.walk(into)?;
-                edge.walk(into)
-            }
-            Self::Face { face } => face.walk(into),
-        }
-    }
-}
-
-impl Walk for ConvertFrom {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Faces { side: _, bends } => bends.walk(into),
-            Self::ThinSolid => Ok(()),
-        }
-    }
-}
-
-impl Walk for ConvertRip {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { path, gap } = self;
-        into.operand(gap.as_ref(), "ConvertRip.gap")?;
-        path.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for CornerRelief {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Round { diameter } => {
-                into.operand(diameter.as_ref(), "CornerRelief::Round.diameter")
-            }
-            Self::Square { width } => into.operand(width.as_ref(), "CornerRelief::Square.width"),
-            Self::Absent | Self::Tear | Self::TrimToBend | Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for CornerSeamForm {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Butt { gap } => into.operand(gap.as_ref(), "CornerSeamForm::Butt.gap"),
-            Self::Overlap { gap, over: _ } => {
-                into.operand(gap.as_ref(), "CornerSeamForm::Overlap.gap")
-            }
-            Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for Flange {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            edges,
-            height,
-            angle,
-            width,
-            bend,
-            rule,
-            height_datum: _,
-            position: _,
-            outline,
-        } = self;
-        rule.walk(into)?;
-        angle.walk(into)?;
-        bend.walk(into)?;
-        edges.walk(into)?;
-        height.walk(into)?;
-        width.walk(into)?;
-        outline.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for FlangeHeight {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::UpTo { target, offset } => {
-                offset.walk(into)?;
-                target.walk(into)
-            }
-            Self::Distance(f0) => f0.walk(into),
-        }
-    }
+    enum FlangeHeight { UpTo { offset, target }, Distance(f0) }
 }
 
 impl Walk for FlangeWidth {
@@ -256,449 +128,138 @@ impl Walk for FlangeWidth {
     }
 }
 
-impl Walk for Hem {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            edges,
-            form,
-            side: _,
-            position: _,
-            rule,
-        } = self;
-        rule.walk(into)?;
-        form.walk(into)?;
-        edges.walk(into)?;
-        Ok(())
+collect_fields! {
+    struct Hem { rule, form, edges, side: _, position: _ }
+    enum HemForm {
+        Flat { length => "HemForm::Flat.length", length_basis: _, gap },
+        Open { length => "HemForm::Open.length", length_basis: _, gap => "HemForm::Open.gap" },
+        FlatOrOpen {
+            length => "HemForm::FlatOrOpen.length",
+            length_basis: _,
+            gap => "HemForm::FlatOrOpen.gap",
+        },
+        Teardrop {
+            radius => "HemForm::Teardrop.radius",
+            length => "HemForm::Teardrop.length",
+            gap => "HemForm::Teardrop.gap",
+        },
+        Rolled { radius => "HemForm::Rolled.radius", angle => "HemForm::Rolled.angle" },
+        Native(_),
     }
-}
-
-impl Walk for HemForm {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Flat {
-                length,
-                length_basis: _,
-                gap,
-            } => {
-                into.operand(length.as_ref(), "HemForm::Flat.length")?;
-                gap.walk(into)?;
-                Ok(())
-            }
-            Self::Open {
-                length,
-                length_basis: _,
-                gap,
-            } => {
-                into.operand(length.as_ref(), "HemForm::Open.length")?;
-                into.operand(gap.as_ref(), "HemForm::Open.gap")?;
-                Ok(())
-            }
-            Self::FlatOrOpen {
-                length,
-                length_basis: _,
-                gap,
-            } => {
-                into.operand(length.as_ref(), "HemForm::FlatOrOpen.length")?;
-                into.operand(gap.as_ref(), "HemForm::FlatOrOpen.gap")?;
-                Ok(())
-            }
-            Self::Teardrop {
-                radius,
-                length,
-                gap,
-            } => {
-                into.operand(radius.as_ref(), "HemForm::Teardrop.radius")?;
-                into.operand(length.as_ref(), "HemForm::Teardrop.length")?;
-                into.operand(gap.as_ref(), "HemForm::Teardrop.gap")?;
-                Ok(())
-            }
-            Self::Rolled { radius, angle } => {
-                into.operand(radius.as_ref(), "HemForm::Rolled.radius")?;
-                into.operand(angle.as_ref(), "HemForm::Rolled.angle")?;
-                Ok(())
-            }
-            Self::Native(_) => Ok(()),
-        }
+    struct KFactorRow { ratio: _, k_factor }
+    struct KFactorTable { rows, lookup: _ }
+    enum OutsideGrid { BackupKFactor { k_factor } }
+    struct Relief { shape: _, width, width_ratio, depth }
+    enum Rip { Faces { faces }, Along { width, path } }
+    enum RipPath {
+        Ruling { face, at },
+        Line { face, from, to },
+        Edges(f0),
+        Sketched { profile, through: _ },
     }
-}
-
-impl Walk for KFactorRow {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { ratio: _, k_factor } = self;
-        k_factor.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for KFactorTable {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { rows, lookup: _ } = self;
-        rows.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for OutsideGrid {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::BackupKFactor { k_factor } => k_factor.walk(into),
-        }
-    }
-}
-
-impl Walk for Relief {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            shape: _,
-            width,
-            width_ratio,
-            depth,
-        } = self;
-        width.walk(into)?;
-        width_ratio.walk(into)?;
-        depth.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Rip {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Faces { faces } => faces.walk(into),
-            Self::Along { path, width } => {
-                width.walk(into)?;
-                path.walk(into)
-            }
-        }
-    }
-}
-
-impl Walk for RipPath {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Ruling { face, at } => {
-                face.walk(into)?;
-                at.walk(into)?;
-                Ok(())
-            }
-            Self::Line { face, from, to } => {
-                face.walk(into)?;
-                from.walk(into)?;
-                to.walk(into)?;
-                Ok(())
-            }
-            Self::Edges(f0) => f0.walk(into),
-            Self::Sketched {
-                profile,
-                through: _,
-            } => profile.walk(into),
-        }
-    }
-}
-
-impl Walk for RipWidth {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Gap { gap, side: _ } => into.operand(gap.as_ref(), "RipWidth::Gap.gap"),
-            Self::Tear => Ok(()),
-        }
-    }
-}
-
-impl Walk for SheetMetal {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            kind,
-            native_options,
-            source_settings,
-        } = self;
-        kind.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for SheetMetalKind {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::AttachedPlate {
-                profile,
-                thickness: _,
-                side: _,
-                attachment,
-            } => {
-                profile.walk(into)?;
-                attachment.walk(into)
-            }
-            Self::AttachedBend {
-                plate: _,
-                attachment,
-                inside_radius: _,
-                relief: _,
-                transition_form: _,
-                transition_radius: _,
-            } => attachment.walk(into),
-            Self::UnchangedCorner { bend: _ } => Ok(()),
-            Self::ApplyRule { rule, bodies } => {
-                rule.walk(into)?;
-                bodies.walk(into)
-            }
-            Self::Wall {
-                profile,
-                thickness,
-                side: _,
-                rule,
-            } => {
-                rule.walk(into)?;
-                thickness.walk(into)?;
-                profile.walk(into)
-            }
-            Self::ContourFlange {
-                profile,
-                edges,
-                width,
-                extent,
-                thickness,
-                bend,
-                vertex_bends,
-                rule,
-            } => {
-                rule.walk(into)?;
-                thickness.walk(into)?;
-                bend.walk(into)?;
-                profile.walk(into)?;
-                edges.walk(into)?;
-                width.walk(into)?;
-                extent.walk(into)?;
-                vertex_bends.walk(into)?;
-                Ok(())
-            }
-            Self::Flange(f0) => f0.walk(into),
-            Self::Hem(f0) => f0.walk(into),
-            Self::Bend {
-                line,
-                angle,
-                radius,
-                radius_side: _,
-                flat_length,
-                zone: _,
-                line_face: _,
-                fixed_side: _,
-            } => {
-                angle.walk(into)?;
-                radius.walk(into)?;
-                flat_length.walk(into)?;
-                line.walk(into)
-            }
-            Self::Connect {
-                between,
-                radius,
-                extension: _,
-                double: _,
-            } => {
-                radius.walk(into)?;
-                between.walk(into)
-            }
-            Self::Rip(f0) => f0.walk(into),
-            Self::Convert(f0) => f0.walk(into),
-            Self::BreakCorner {
-                corners,
-                size,
-                shape: _,
-            } => {
-                into.operand(size.as_ref(), "SheetMetalKind::BreakCorner.size")?;
-                corners.walk(into)
-            }
-            Self::CornerSeam {
-                corners,
-                seam,
-                relief,
-                rule,
-            } => {
-                rule.walk(into)?;
-                seam.walk(into)?;
-                relief.walk(into)?;
-                corners.walk(into)
-            }
-            Self::ExtendWall { edge, to } => {
-                edge.walk(into)?;
-                to.walk(into)?;
-                Ok(())
-            }
-            Self::ExtrudedHole {
-                bore,
-                entry,
-                height,
-                root_fillet,
-                rule,
-            } => {
-                rule.walk(into)?;
-                into.operand(height.as_ref(), "SheetMetalKind::ExtrudedHole.height")?;
-                root_fillet.walk(into)?;
-                bore.walk(into)?;
-                entry.walk(into)?;
-                Ok(())
-            }
-            Self::Stamp { entry, form, rule } => {
-                rule.walk(into)?;
-                entry.walk(into)?;
-                form.walk(into)?;
-                Ok(())
-            }
-            Self::ToolForm {
-                tool,
-                placement,
-                constraints,
-                rule,
-            } => {
-                rule.walk(into)?;
-                tool.walk(into)?;
-                placement.walk(into)?;
-                constraints.walk(into)?;
-                Ok(())
-            }
-            Self::Unfold { fixed, bends } => {
-                fixed.walk(into)?;
-                bends.walk(into)?;
-                Ok(())
-            }
-            Self::Refold { bends } => bends.walk(into),
-            Self::FlatPattern { fixed } => fixed.walk(into),
-            Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for SheetMetalRule {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope,
-            name: _,
-            thickness,
-            bend,
-            allowance,
-            native_options,
-            source_settings,
-            native_ref: _,
-        } = self;
-        into.scope(scope);
-        thickness.walk(into)?;
-        bend.walk(into)?;
-        allowance.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for StampForm {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Raised {
-                outline,
-                height,
-                wall_angle,
-                rim_radius,
-                floor_radius,
-            } => {
-                into.operand(height.as_ref(), "StampForm::Raised.height")?;
-                into.operand(wall_angle.as_ref(), "StampForm::Raised.wall_angle")?;
-                rim_radius.walk(into)?;
-                floor_radius.walk(into)?;
-                outline.walk(into)
-            }
-            Self::Bridge {
-                placement,
-                height,
-                wall_angle,
-                length,
-                width,
-                rim_radius,
-                floor_radius,
-                relief_length,
-            } => {
-                into.operand(height.as_ref(), "StampForm::Bridge.height")?;
-                into.operand(wall_angle.as_ref(), "StampForm::Bridge.wall_angle")?;
-                into.operand(length.as_ref(), "StampForm::Bridge.length")?;
-                into.operand(width.as_ref(), "StampForm::Bridge.width")?;
-                rim_radius.walk(into)?;
-                floor_radius.walk(into)?;
-                relief_length.walk(into)?;
-                placement.walk(into)
-            }
-            Self::Louver {
-                profile,
-                open_edge,
-                depth,
-                flap_angle,
-                wall_angle,
-                rim_radius,
-            } => {
-                into.operand(depth.as_ref(), "StampForm::Louver.depth")?;
-                into.operand(flap_angle.as_ref(), "StampForm::Louver.flap_angle")?;
-                into.operand(wall_angle.as_ref(), "StampForm::Louver.wall_angle")?;
-                rim_radius.walk(into)?;
-                profile.walk(into)?;
-                open_edge.walk(into)?;
-                Ok(())
-            }
-            Self::Bead {
-                path,
-                height,
-                section_radius,
-                end_radius,
-            } => {
-                into.operand(height.as_ref(), "StampForm::Bead.height")?;
-                into.operand(section_radius.as_ref(), "StampForm::Bead.section_radius")?;
-                into.operand(end_radius.as_ref(), "StampForm::Bead.end_radius")?;
-                path.walk(into)
-            }
-            Self::StiffeningRib {
-                bend,
-                at,
-                length,
-                bottom_radius,
-                wall_angle,
-                rim_radius,
-            } => {
-                into.operand(length.as_ref(), "StampForm::StiffeningRib.length")?;
-                into.operand(
-                    bottom_radius.as_ref(),
-                    "StampForm::StiffeningRib.bottom_radius",
-                )?;
-                into.operand(wall_angle.as_ref(), "StampForm::StiffeningRib.wall_angle")?;
-                into.operand(rim_radius.as_ref(), "StampForm::StiffeningRib.rim_radius")?;
-                bend.walk(into)?;
-                at.walk(into)?;
-                Ok(())
-            }
-        }
-    }
-}
-
-impl Walk for StampOutline {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Circle { center, diameter } => {
-                into.operand(diameter.as_ref(), "StampOutline::Circle.diameter")?;
-                center.walk(into)
-            }
-        }
-    }
-}
-
-impl Walk for VertexBend {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            vertex,
+    enum RipWidth { Gap { gap => "RipWidth::Gap.gap", side: _ }, Tear }
+    struct SheetMetal { kind, native_options, source_settings }
+    enum SheetMetalKind {
+        AttachedPlate { profile, thickness: _, side: _, attachment },
+        AttachedBend {
+            plate: _,
+            attachment,
+            inside_radius: _,
+            relief: _,
+            transition_form: _,
+            transition_radius: _,
+        },
+        UnchangedCorner { bend: _ },
+        ApplyRule { rule, bodies },
+        Wall { rule, thickness, profile, side: _ },
+        ContourFlange { rule, thickness, bend, profile, edges, width, extent, vertex_bends },
+        Flange(f0),
+        Hem(f0),
+        Bend {
+            angle,
             radius,
+            flat_length,
+            line,
             radius_side: _,
-        } = self;
-        into.operand(radius.as_ref(), "VertexBend.radius")?;
-        vertex.walk(into)?;
-        Ok(())
+            zone: _,
+            line_face: _,
+            fixed_side: _,
+        },
+        Connect { radius, between, extension: _, double: _ },
+        Rip(f0),
+        Convert(f0),
+        BreakCorner { size => "SheetMetalKind::BreakCorner.size", corners, shape: _ },
+        CornerSeam { rule, seam, relief, corners },
+        ExtendWall { edge, to },
+        ExtrudedHole {
+            rule,
+            height => "SheetMetalKind::ExtrudedHole.height",
+            root_fillet,
+            bore,
+            entry,
+        },
+        Stamp { rule, entry, form },
+        ToolForm { rule, tool, placement, constraints },
+        Unfold { fixed, bends },
+        Refold { bends },
+        FlatPattern { fixed },
+        Native(_),
     }
+    struct SheetMetalRule, scoped {
+        id: _,
+        scope: _,
+        name: _,
+        thickness,
+        bend,
+        allowance,
+        native_options,
+        source_settings,
+        native_ref: _,
+    }
+    enum StampForm {
+        Raised {
+            height => "StampForm::Raised.height",
+            wall_angle => "StampForm::Raised.wall_angle",
+            rim_radius,
+            floor_radius,
+            outline,
+        },
+        Bridge {
+            height => "StampForm::Bridge.height",
+            wall_angle => "StampForm::Bridge.wall_angle",
+            length => "StampForm::Bridge.length",
+            width => "StampForm::Bridge.width",
+            rim_radius,
+            floor_radius,
+            relief_length,
+            placement,
+        },
+        Louver {
+            depth => "StampForm::Louver.depth",
+            flap_angle => "StampForm::Louver.flap_angle",
+            wall_angle => "StampForm::Louver.wall_angle",
+            rim_radius,
+            profile,
+            open_edge,
+        },
+        Bead {
+            height => "StampForm::Bead.height",
+            section_radius => "StampForm::Bead.section_radius",
+            end_radius => "StampForm::Bead.end_radius",
+            path,
+        },
+        StiffeningRib {
+            length => "StampForm::StiffeningRib.length",
+            bottom_radius => "StampForm::StiffeningRib.bottom_radius",
+            wall_angle => "StampForm::StiffeningRib.wall_angle",
+            rim_radius => "StampForm::StiffeningRib.rim_radius",
+            bend,
+            at,
+        },
+    }
+    enum StampOutline {
+        Profile(f0),
+        Circle { diameter => "StampOutline::Circle.diameter", center },
+    }
+    struct VertexBend { radius => "VertexBend.radius", vertex, radius_side: _ }
 }

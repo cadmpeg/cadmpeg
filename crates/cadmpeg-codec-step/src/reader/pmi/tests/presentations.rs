@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -46,8 +47,7 @@ const MODEL: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
 
 fn decode(records: &str) -> DecodeResult {
     let result = decode_inline(&format!("{MODEL}{records}"));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
     result
 }
 

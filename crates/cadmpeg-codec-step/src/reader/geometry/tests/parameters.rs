@@ -913,38 +913,42 @@ fn every_iso_si_prefix_resolves_to_its_exact_factor() {
     }
 }
 
-#[test]
-fn prefixed_plane_angle_units_scale_to_radians() {
+/// Fail unless each unit record of `source` scales to its radians and leaves no
+/// record active.
+#[track_caller]
+fn assert_radian_scales(source: &[u8], scales: [(u64, f64); 2]) {
     crate::test_support::with_service_context(b"", |_, ctx| {
-        let (exchange, _) = crate::test_support::with_service_context(
-        b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
-#1=(NAMED_UNIT(*) SI_UNIT(.MILLI.,.RADIAN.));\
-#2=(NAMED_UNIT(*) SI_UNIT($,.RADIAN.));\
-ENDSEC;END-ISO-10303-21;",
-        crate::parse::parse_inner)
-    .expect("parse plane-angle units");
+        let (exchange, _) =
+            crate::test_support::with_service_context(source, crate::parse::parse_inner)
+                .expect("parse plane-angle units");
         let mut active = BTreeSet::new();
-        assert_eq!(
-            unit_scale_radians(1, &exchange, &mut active, ctx)
-                .expect("unit scale evaluation")
-                .map(PositiveReal::get),
-            Some(1.0e-3)
-        );
-        assert!(active.is_empty());
-        assert_eq!(
-            unit_scale_radians(2, &exchange, &mut active, ctx)
-                .expect("unit scale evaluation")
-                .map(PositiveReal::get),
-            Some(1.0)
-        );
-        assert!(active.is_empty());
+        for (id, radians) in scales {
+            assert_eq!(
+                unit_scale_radians(id, &exchange, &mut active, ctx)
+                    .expect("unit scale evaluation")
+                    .map(PositiveReal::get),
+                Some(radians),
+                "#{id}"
+            );
+            assert!(active.is_empty(), "#{id}");
+        }
     });
 }
 
 #[test]
+fn prefixed_plane_angle_units_scale_to_radians() {
+    assert_radian_scales(
+        b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
+#1=(NAMED_UNIT(*) SI_UNIT(.MILLI.,.RADIAN.));\
+#2=(NAMED_UNIT(*) SI_UNIT($,.RADIAN.));\
+ENDSEC;END-ISO-10303-21;",
+        [(1, 1.0e-3), (2, 1.0)],
+    );
+}
+
+#[test]
 fn conversion_based_plane_angle_units_multiply_prefixed_base_scales() {
-    crate::test_support::with_service_context(b"", |_, ctx| {
-        let (exchange, _) = crate::test_support::with_service_context(
+    assert_radian_scales(
         b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;\
 #1=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT(.MILLI.,.RADIAN.));\
 #2=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(2.),#1);\
@@ -953,24 +957,8 @@ fn conversion_based_plane_angle_units_multiply_prefixed_base_scales() {
 #5=PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(2.),#4);\
 #6=(CONVERSION_BASED_UNIT('two radians',#5) NAMED_UNIT(*) PLANE_ANGLE_UNIT());\
 ENDSEC;END-ISO-10303-21;",
-        crate::parse::parse_inner)
-    .expect("parse conversion-based plane-angle units");
-        let mut active = BTreeSet::new();
-        assert_eq!(
-            unit_scale_radians(3, &exchange, &mut active, ctx)
-                .expect("unit scale evaluation")
-                .map(PositiveReal::get),
-            Some(2.0e-3)
-        );
-        assert!(active.is_empty());
-        assert_eq!(
-            unit_scale_radians(6, &exchange, &mut active, ctx)
-                .expect("unit scale evaluation")
-                .map(PositiveReal::get),
-            Some(2.0)
-        );
-        assert!(active.is_empty());
-    });
+        [(3, 2.0e-3), (6, 2.0)],
+    );
 }
 
 #[test]

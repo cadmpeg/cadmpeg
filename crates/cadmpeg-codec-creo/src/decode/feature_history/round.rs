@@ -670,53 +670,70 @@ fn round_cylinder_radius(
         .or_else(|| round_placed_cylinder_radius(ir, row, source_carriers))
 }
 
+/// The two distinct cap faces, then the support faces, of a round's geometry.
+fn round_cap_and_support_ids<'a>(
+    scan: &'a ContainerScan<'_>,
+    feature_id: u32,
+) -> Option<([u32; 2], &'a [u32])> {
+    let affected_ids = agreed_feature_geometry_ids(
+        &scan.features.affected_ids,
+        &scan.features.replay_affected_ids,
+        feature_id,
+    )?;
+    let [first_cap_id, second_cap_id, support_ids @ ..] = affected_ids else {
+        return None;
+    };
+    (first_cap_id != second_cap_id).then_some(([*first_cap_id, *second_cap_id], support_ids))
+}
+
+/// Both cap planes, when they are parallel with a gap between them, and the
+/// first cap's unit normal.
+fn parallel_round_caps(
+    local_planes: &std::collections::BTreeMap<u32, PlaneEquation>,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    [first_cap_id, second_cap_id]: [u32; 2],
+) -> Option<([PlaneEquation; 2], [f64; 3])> {
+    let first_cap = reconciled_model_plane(local_planes, ir, source_carriers, first_cap_id)?;
+    let second_cap = reconciled_model_plane(local_planes, ir, source_carriers, second_cap_id)?;
+    let first_cap_normal = normalize(first_cap.normal)?;
+    let second_cap_normal = normalize(second_cap.normal)?;
+    if (dot(first_cap_normal, second_cap_normal).abs() - 1.0).abs() > EPS_ROUND_CAP_PARALLEL {
+        return None;
+    }
+    let cap_gap = dot(
+        first_cap_normal,
+        std::array::from_fn(|index| second_cap.origin[index] - first_cap.origin[index]),
+    )
+    .abs();
+    if cap_gap <= EPS_ROUND_CAP_GAP {
+        return None;
+    }
+    Some(([first_cap, second_cap], first_cap_normal))
+}
+
+fn supports_round_cap(cap_normal: [f64; 3], support: PlaneEquation) -> bool {
+    normalize(support.normal)
+        .is_some_and(|normal| dot(cap_normal, normal).abs() <= EPS_ROUND_SUPPORT_ORTHOGONAL)
+}
+
 pub(in super::super) fn round_support_radius(
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<f64>, cadmpeg_core::CodecError> {
-    let Some(affected_ids) = agreed_feature_geometry_ids(
-        &scan.features.affected_ids,
-        &scan.features.replay_affected_ids,
-        feature_id,
-    ) else {
+    let Some((cap_ids, support_ids)) = round_cap_and_support_ids(scan, feature_id) else {
         return Ok(None);
     };
-    let [first_cap_id, second_cap_id, support_ids @ ..] = affected_ids else {
-        return Ok(None);
-    };
-    if first_cap_id == second_cap_id {
-        return Ok(None);
-    }
     let local_planes = placed_planes(scan)?;
     Ok((|| {
-        let first_cap = reconciled_model_plane(&local_planes, ir, source_carriers, *first_cap_id)?;
-        let second_cap =
-            reconciled_model_plane(&local_planes, ir, source_carriers, *second_cap_id)?;
-        let first_cap_normal = normalize(first_cap.normal)?;
-        let second_cap_normal = normalize(second_cap.normal)?;
-        if (dot(first_cap_normal, second_cap_normal).abs() - 1.0).abs() > EPS_ROUND_CAP_PARALLEL {
-            return None;
-        }
-        let cap_gap = dot(
-            first_cap_normal,
-            std::array::from_fn(|index| second_cap.origin[index] - first_cap.origin[index]),
-        )
-        .abs();
-        if cap_gap <= EPS_ROUND_CAP_GAP {
-            return None;
-        }
+        let (_, cap_normal) = parallel_round_caps(&local_planes, ir, source_carriers, cap_ids)?;
         support_ids
             .iter()
             .all(|id| {
-                let Some(plane) = reconciled_model_plane(&local_planes, ir, source_carriers, *id)
-                else {
-                    return false;
-                };
-                normalize(plane.normal).is_some_and(|normal| {
-                    dot(first_cap_normal, normal).abs() <= EPS_ROUND_SUPPORT_ORTHOGONAL
-                })
+                reconciled_model_plane(&local_planes, ir, source_carriers, *id)
+                    .is_some_and(|plane| supports_round_cap(cap_normal, plane))
             })
             .then_some(())?;
         parallel_support_radius_from_iter(
@@ -870,47 +887,19 @@ fn resolved_round_support_planes<'a>(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<RoundSupportPlanes<'a>>, cadmpeg_core::CodecError> {
-    let Some(affected_ids) = agreed_feature_geometry_ids(
-        &scan.features.affected_ids,
-        &scan.features.replay_affected_ids,
-        feature_id,
-    ) else {
+    let Some((cap_ids, support_ids)) = round_cap_and_support_ids(scan, feature_id) else {
         return Ok(None);
     };
-    let [first_cap_id, second_cap_id, support_ids @ ..] = affected_ids else {
-        return Ok(None);
-    };
-    if first_cap_id == second_cap_id {
-        return Ok(None);
-    }
     let local_planes = placed_planes(scan)?;
     Ok((|| {
-        let caps = [
-            reconciled_model_plane(&local_planes, ir, source_carriers, *first_cap_id)?,
-            reconciled_model_plane(&local_planes, ir, source_carriers, *second_cap_id)?,
-        ];
-        let first_cap_normal = normalize(caps[0].normal)?;
-        let second_cap_normal = normalize(caps[1].normal)?;
-        if (dot(first_cap_normal, second_cap_normal).abs() - 1.0).abs() > EPS_ROUND_CAP_PARALLEL {
-            return None;
-        }
-        let cap_gap = dot(
-            first_cap_normal,
-            std::array::from_fn(|index| caps[1].origin[index] - caps[0].origin[index]),
-        )
-        .abs();
-        if cap_gap <= EPS_ROUND_CAP_GAP {
-            return None;
-        }
+        let (caps, cap_normal) = parallel_round_caps(&local_planes, ir, source_carriers, cap_ids)?;
         let mut resolved_count = 0;
         support_ids
             .iter()
             .filter_map(|id| reconciled_model_plane(&local_planes, ir, source_carriers, *id))
             .all(|plane| {
                 resolved_count += 1;
-                normalize(plane.normal).is_some_and(|normal| {
-                    dot(first_cap_normal, normal).abs() <= EPS_ROUND_SUPPORT_ORTHOGONAL
-                })
+                supports_round_cap(cap_normal, plane)
             })
             .then_some(())?;
         (resolved_count >= 2).then_some(RoundSupportPlanes {

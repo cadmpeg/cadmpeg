@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::reference_list::push_list;
 use crate::test_support::test_fixtures::{content_at, parse as with_source};
+use crate::test_support::truncation::assert_exact_frame;
 
 fn record() -> Vec<u8> {
     let mut bytes = content_at(7, 31, &[]);
@@ -47,38 +49,17 @@ fn state_header_members_values_and_bounds_exhaust_the_spatial_record() {
     assert_eq!(parsed.values, [0x1234, 0x5678]);
     assert_eq!(parsed.lower.map(FiniteReal::get), [-1.0, -2.0, -3.0]);
     assert_eq!(parsed.upper.map(FiniteReal::get), [4.0, 5.0, 6.0]);
-    for len in 0..bytes.len() {
-        with_source(&bytes[..len], |ctx, source| {
-            assert!(parse(ctx, source, 31).is_err());
-        });
-    }
-    let mut extended = bytes;
-    extended.push(0);
-    with_source(&extended, |ctx, source| {
-        assert!(parse(ctx, source, 31).is_err());
+    assert_exact_frame(&bytes, |bytes| {
+        with_source(bytes, |ctx, source| parse(ctx, source, 31).is_err())
     });
 }
 
 /// A counted reference list: marker, `0x3000`, count, metadata when the
 /// count is nonzero, then the references.
 fn list(marker: u16, references: &[u32]) -> Vec<u8> {
+    let metadata: &[u32] = if marker == 8 { &[16] } else { &[2, 0] };
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&marker.to_le_bytes());
-    bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-    let count = u32::try_from(references.len()).expect("fixture count");
-    bytes.extend_from_slice(&count.to_le_bytes());
-    if !references.is_empty() {
-        if marker == 8 {
-            bytes.extend_from_slice(&16_u16.to_le_bytes());
-            bytes.extend_from_slice(&0_u16.to_le_bytes());
-        } else {
-            bytes.extend_from_slice(&2_u32.to_le_bytes());
-            bytes.extend_from_slice(&0_u32.to_le_bytes());
-        }
-    }
-    for reference in references {
-        bytes.extend_from_slice(&reference.to_le_bytes());
-    }
+    push_list(&mut bytes, marker, metadata, references);
     bytes
 }
 
@@ -128,15 +109,8 @@ fn arc_fields_exhaust_the_record_at_each_stamp_form() {
         assert_eq!(parsed.start.get(), 0.5);
         assert_eq!(parsed.end.get(), 2.5);
         assert_eq!(parsed.center_point.index(), 0x69);
-        for len in 0..bytes.len() {
-            with_source(&bytes[..len], |_, source| {
-                assert!(parse_arc(source, version).is_err());
-            });
-        }
-        let mut extended = bytes;
-        extended.push(0);
-        with_source(&extended, |_, source| {
-            assert!(parse_arc(source, version).is_err());
+        assert_exact_frame(&bytes, |bytes| {
+            with_source(bytes, |_, source| parse_arc(source, version).is_err())
         });
     }
 }
@@ -359,15 +333,8 @@ fn route_reads_the_work_axis_grammar_with_the_middle_point() {
         assert_eq!(parsed.origin.map(FiniteReal::get), [1.0, 2.0, 3.0]);
         assert_eq!(parsed.span.map(FiniteReal::get), [4.0, 5.0, 6.0]);
         assert_eq!(parsed.state, 1);
-        for len in 0..bytes.len() {
-            with_source(&bytes[..len], |_, source| {
-                assert!(parse_route(source, version).is_err());
-            });
-        }
-        let mut extended = bytes;
-        extended.push(0);
-        with_source(&extended, |_, source| {
-            assert!(parse_route(source, version).is_err());
+        assert_exact_frame(&bytes, |bytes| {
+            with_source(bytes, |_, source| parse_route(source, version).is_err())
         });
     }
 }
@@ -404,15 +371,10 @@ fn ellipse_arc_reads_the_frame_radii_and_angles() {
         assert_eq!(parsed.minor_radius.get(), 2.0);
         assert_eq!(parsed.start.get(), 0.5);
         assert_eq!(parsed.end.get(), 2.5);
-        for len in 0..bytes.len() {
-            with_source(&bytes[..len], |_, source| {
-                assert!(parse_ellipse_arc(source, version).is_err());
-            });
-        }
-        let mut extended = bytes;
-        extended.push(0);
-        with_source(&extended, |_, source| {
-            assert!(parse_ellipse_arc(source, version).is_err());
+        assert_exact_frame(&bytes, |bytes| {
+            with_source(bytes, |_, source| {
+                parse_ellipse_arc(source, version).is_err()
+            })
         });
     }
 }

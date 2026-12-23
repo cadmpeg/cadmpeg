@@ -114,6 +114,7 @@ mod records;
 mod resolved_features;
 mod rollback;
 pub mod scrub;
+mod sole;
 mod swift;
 mod tessellation;
 mod writer;

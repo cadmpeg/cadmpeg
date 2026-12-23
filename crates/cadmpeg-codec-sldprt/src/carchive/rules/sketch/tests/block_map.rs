@@ -1,7 +1,8 @@
 use super::attribute_record;
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 use crate::carchive::rules::sketch::{block_map_follows, sgblock};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 
 fn declaration(bytes: &mut Vec<u8>, class: &str) {
@@ -24,11 +25,9 @@ fn map(count: u32, identifier: u32, repeated: u32, class: &str) -> Vec<u8> {
 }
 
 fn is_map(bytes: &[u8]) -> bool {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(9000));
-    block_map_follows(&reader).expect("map probe")
+    read_with(bytes, Some(9000), |reader| {
+        block_map_follows(reader).expect("map probe")
+    })
 }
 
 #[test]
@@ -91,14 +90,12 @@ fn a_block_reads_a_point_or_line_handle_before_its_entity_handle_table() {
         let mut bytes = block_through_handle(class);
         let table_start = bytes.len();
         bytes.extend([0, 0]);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1, Some(11000));
-        assert_eq!(
-            sgblock(&mut reader),
-            Err(Stop::Bad("sgBlock handle data declaration".to_owned()))
-        );
-        assert_eq!(reader.p, table_start, "{class}");
+        read_with_classes(&bytes, HashMap::new(), 1, Some(11000), |reader| {
+            assert_eq!(
+                sgblock(reader),
+                Err(Stop::Bad("sgBlock handle data declaration".to_owned()))
+            );
+            assert_eq!(reader.p, table_start, "{class}");
+        });
     }
 }

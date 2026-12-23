@@ -1069,6 +1069,7 @@ mod tests {
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
+    use crate::test_support::truncation::assert_located_truncations;
     use crate::test_support::truncation::located_truncation;
 
     use super::{
@@ -1387,7 +1388,7 @@ mod tests {
     fn a_truncated_property_set_read_is_located_and_names_its_field() {
         let empty: &[u8] = &[];
         let scope = "OLE property-set stream";
-        for (field, text) in [
+        assert_located_truncations([
             (
                 "byte order",
                 located_truncation(
@@ -1414,9 +1415,7 @@ mod tests {
                 "BLOB",
                 located_truncation(Cursor::new(View::over_retained(empty), scope).take(4, "BLOB")),
             ),
-        ] {
-            assert_eq!(text, format!("Truncated {field} at offset 0"));
-        }
+        ]);
     }
 
     #[test]

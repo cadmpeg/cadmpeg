@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{flange_display, with_display_reader};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
@@ -20,10 +22,9 @@ fn chamfer_end(zeros: usize, word: u32, tail: &[u8]) -> Vec<u8> {
 
 /// The u32 and the read position after `end` reads `bytes`.
 fn read_end(bytes: &[u8]) -> Res<(u32, usize)> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    end(&mut reader).map(|word| (word, reader.p))
+    read_with(bytes, None, |reader| {
+        end(reader).map(|word| (word, reader.p))
+    })
 }
 
 fn zeros_then(zeros: usize, next: &[u8]) -> Vec<u8> {
@@ -103,11 +104,10 @@ fn surface_id_rep() -> Vec<u8> {
 /// Whether a tail stands in `bytes` with the class map `known`, the position after it and the tails
 /// read.
 fn read_tail(bytes: &[u8], known: HashMap<u32, Arc<str>>) -> (bool, usize, Vec<(u32, u16)>) {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 0, None);
-    let found = identity_tail(&mut reader);
-    (found, reader.p, reader.chamfer_identity_tails)
+    read_with_classes(bytes, known, 0, None, |reader| {
+        let found = identity_tail(reader);
+        (found, reader.p, reader.chamfer_identity_tails.clone())
+    })
 }
 
 #[test]
@@ -210,13 +210,12 @@ fn read_lead(
     bytes: &[u8],
     known: HashMap<u32, Arc<str>>,
 ) -> (Option<usize>, Vec<usize>, Vec<String>) {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 0, None);
-    let mut runs = Vec::new();
-    let lead = edge_lead(&reader, &mut runs).unwrap();
-    note_edge_zero_runs(&mut reader, 0, &runs);
-    (lead, runs, reader.layout_assumptions)
+    read_with_classes(bytes, known, 0, None, |reader| {
+        let mut runs = Vec::new();
+        let lead = edge_lead(reader, &mut runs).unwrap();
+        note_edge_zero_runs(reader, 0, &runs);
+        (lead, runs, reader.layout_assumptions.clone())
+    })
 }
 
 #[test]

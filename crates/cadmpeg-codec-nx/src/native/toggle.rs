@@ -352,11 +352,8 @@ fn saved_toggle_bytes<'a>(container: &'a Container<'_>) -> Option<(&'a [u8], u64
     if candidates.next().is_some() || entry.name != ENTRY_NAME {
         return None;
     }
-    let (source_offset, byte_len) = entry.file_span()?;
-    let start = usize::try_from(source_offset).ok()?;
-    let byte_len = usize::try_from(byte_len).ok()?;
-    let end = start.checked_add(byte_len)?;
-    Some((container.data.get(start..end)?, source_offset))
+    let (source_offset, payload) = entry.payload_in(&container.data)?;
+    Some((payload, source_offset))
 }
 
 /// Whether the canonical saved-toggle entry has a complete admitted grammar.

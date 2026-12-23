@@ -14,11 +14,12 @@ use cadmpeg_test_support::{edit, EditableDecodeResult};
 use cadmpeg_ir::codec::write::EncodeInput;
 use std::io::Cursor;
 
-use cadmpeg_asm::asm_header;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::native_fixture::TestEncode;
+use crate::test_support::round_trip::decode_smbh;
+use crate::test_support::round_trip::rewrite_and_decode;
 use crate::test_support::smbh_blocks_fixture::{generated_curve_block, generated_pcurve_block};
 use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_deformable_curve_smbh, synthetic_geometry_with_helix_curve_smbh,
@@ -26,6 +27,7 @@ use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_procedural_curve_smbh, synthetic_geometry_with_spring_smbh,
     synthetic_geometry_with_surface_offset_smbh,
 };
+use crate::test_support::smbh_geometry_fixture::dangle_last_reference;
 use crate::test_support::smbh_pcurves_fixture::{
     assert_pcurve_close, assert_pcurve_geometry_close,
     synthetic_geometry_with_additional_out_of_scope_pcurve_cache_smbh,
@@ -587,21 +589,21 @@ fn generated_deformable_curves_decode_and_write_source_less() {
 
 #[test]
 fn generated_f3d_rewrites_procedural_curve_fit_tolerance() {
-    let source = f3d_with_smbh(&synthetic_geometry_with_procedural_curve_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated procedural-curve decode");
+    let decoded = decode_smbh(
+        &synthetic_geometry_with_procedural_curve_smbh(),
+        "generated procedural-curve decode",
+    );
     let (mut edited, _, fidelity) = decoded.into_parts();
     edited.geometry.procedural_curves[0]
         .set_cache_fit_tolerance(Some(0.025))
         .unwrap();
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("procedural-curve fit regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated procedural-curve decode");
+    let round_trip = rewrite_and_decode(
+        &edited,
+        &fidelity,
+        "procedural-curve fit regeneration",
+        "regenerated procedural-curve decode",
+    );
     assert_eq!(
         round_trip.ir().geometry.procedural_curves[0]
             .cache_fit_tolerance()
@@ -693,10 +695,10 @@ fn generated_source_less_writes_one_carrier_of_a_duplicate_procedural_curve() {
 
 #[test]
 fn generated_f3d_rewrites_topology_bound_nurbs_curve() {
-    let source = f3d_with_smbh(&synthetic_geometry_with_procedural_curve_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated intcurve decode");
+    let decoded = decode_smbh(
+        &synthetic_geometry_with_procedural_curve_smbh(),
+        "generated intcurve decode",
+    );
     let (mut edited, _, fidelity) = decoded.into_parts();
     let curve = edited
         .geometry
@@ -727,12 +729,12 @@ fn generated_f3d_rewrites_topology_bound_nurbs_curve() {
     *cache = SolvedCurveGeometry::Nurbs(nurbs.clone());
     let expected = curve.clone();
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("topology-bound NURBS regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated intcurve decode");
+    let round_trip = rewrite_and_decode(
+        &edited,
+        &fidelity,
+        "topology-bound NURBS regeneration",
+        "regenerated intcurve decode",
+    );
     assert!(round_trip
         .ir()
         .geometry
@@ -876,17 +878,20 @@ fn decode_attaches_generated_pcurve_to_its_coedge() {
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
-#[test]
-fn inline_pcurve_scope_is_its_exact_carrier_identity() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("structurally unique inline pcurve decode");
+/// Assert that no loss gives up an explicit pcurve reference.
+#[track_caller]
+fn assert_no_pcurve_reference_loss(result: &cadmpeg_ir::codec::DecodeResult) {
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !loss.message.contains("explicit UV pcurve reference")));
+}
 
+/// Assert that the one pcurve binds one coedge and that its reference is not
+/// given up.
+#[track_caller]
+fn assert_one_bound_pcurve(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(result.ir().geometry.pcurves.len(), 1);
     assert_eq!(
         result
@@ -898,59 +903,38 @@ fn inline_pcurve_scope_is_its_exact_carrier_identity() {
             .count(),
         1
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("explicit UV pcurve reference")));
+    assert_no_pcurve_reference_loss(result);
+}
+
+#[test]
+fn inline_pcurve_scope_is_its_exact_carrier_identity() {
+    let result = decode_smbh(
+        &synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh(),
+        "structurally unique inline pcurve decode",
+    );
+
+    assert_one_bound_pcurve(&result);
 }
 
 #[test]
 fn inline_pcurve_owns_its_carrier_ahead_of_referenced_supports() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_inline_pcurve_with_referenced_support_smbh(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("inline pcurve with referenced support");
+    let result = decode_smbh(
+        &synthetic_inline_pcurve_with_referenced_support_smbh(),
+        "inline pcurve with referenced support",
+    );
 
     assert_eq!(result.ir().geometry.pcurves.len(), 1);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("explicit UV pcurve reference")));
+    assert_no_pcurve_reference_loss(&result);
 }
 
 #[test]
 fn wrapped_ref_pcurve_resolves_its_subtype_carrier() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(
-                &synthetic_geometry_with_wrapped_ref_pcurve_smbh(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("wrapped ref pcurve decode");
-
-    assert_eq!(result.ir().geometry.pcurves.len(), 1);
-    assert_eq!(
-        result
-            .ir()
-            .geometry
-            .coedges
-            .iter()
-            .filter(|coedge| !coedge.pcurves.is_empty())
-            .count(),
-        1
+    let result = decode_smbh(
+        &synthetic_geometry_with_wrapped_ref_pcurve_smbh(),
+        "wrapped ref pcurve decode",
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("explicit UV pcurve reference")));
+
+    assert_one_bound_pcurve(&result);
 }
 
 #[test]
@@ -960,30 +944,22 @@ fn unique_bs2_intcurve_role_is_its_ref_pcurve_carrier() {
             synthetic_geometry_with_ref_pcurve_on_nurbs_surface_smbh(),
             discriminator,
         );
-        let result = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&smbh)),
-                &DecodeOptions::default(),
-            )
-            .expect("structurally unique ref pcurve decode");
+        let result = decode_smbh(&smbh, "structurally unique ref pcurve decode");
 
-        assert_eq!(result.ir().geometry.pcurves.len(), 1);
-        assert_eq!(
-            result
-                .ir()
-                .geometry
-                .coedges
-                .iter()
-                .filter(|coedge| !coedge.pcurves.is_empty())
-                .count(),
-            1
-        );
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| !loss.message.contains("explicit UV pcurve reference")));
+        assert_one_bound_pcurve(&result);
     }
+}
+
+/// The first pole of the first pcurve that `smbh` decodes to.
+#[track_caller]
+fn first_pcurve_pole(smbh: &[u8], context: &str) -> Option<cadmpeg_ir::math::Point2> {
+    let result = decode_smbh(smbh, context);
+    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
+        &result.ir().geometry.pcurves[0].geometry
+    else {
+        panic!("ref pcurve is not a NURBS");
+    };
+    nurbs.pole_rows().raw_points().first().copied()
 }
 
 #[test]
@@ -992,20 +968,9 @@ fn negative_ref_pcurve_reverses_its_uv_parameterization() {
         synthetic_geometry_with_ref_pcurve_on_nurbs_surface_smbh(),
         -2,
     );
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("reversed ref pcurve decode");
-    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
-        &result.ir().geometry.pcurves[0].geometry
-    else {
-        panic!("ref pcurve is not a NURBS");
-    };
     assert_eq!(
-        nurbs.pole_rows().raw_points().first(),
-        Some(&cadmpeg_ir::math::Point2::new(-1.25, 5.5))
+        first_pcurve_pole(&smbh, "reversed ref pcurve decode"),
+        Some(cadmpeg_ir::math::Point2::new(-1.25, 5.5))
     );
 }
 
@@ -1017,20 +982,9 @@ fn ref_pcurve_selector_reversal_xors_intcurve_reversal() {
         ),
         -2,
     );
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("doubly reversed ref pcurve decode");
-    let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
-        &result.ir().geometry.pcurves[0].geometry
-    else {
-        panic!("ref pcurve is not a NURBS");
-    };
     assert_eq!(
-        nurbs.pole_rows().raw_points().first(),
-        Some(&cadmpeg_ir::math::Point2::new(-1.75, 4.5))
+        first_pcurve_pole(&smbh, "doubly reversed ref pcurve decode"),
+        Some(cadmpeg_ir::math::Point2::new(-1.75, 4.5))
     );
 }
 
@@ -1133,26 +1087,12 @@ fn generated_pcurve_geometry_dispatch_follows_discriminator() {
 #[test]
 fn generated_pcurve_reports_dangling_carrier_reference() {
     let mut smbh = synthetic_geometry_with_pcurve_smbh();
-    let start = asm_header::record_stream_start(&smbh).unwrap();
-    let limit = asm_header::solved_record_limit(&smbh).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &smbh,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let coedge = &records[7];
-    let record = &mut smbh[coedge.offset..coedge.offset + coedge.len];
-    let pcurve_ref = record.iter().rposition(|byte| *byte == 0x0c).unwrap();
-    record[pcurve_ref + 1..pcurve_ref + 9].copy_from_slice(&999i64.to_le_bytes());
+    dangle_last_reference(&mut smbh, 7);
 
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("dangling pcurve reference remains a successful topology decode");
+    let result = decode_smbh(
+        &smbh,
+        "dangling pcurve reference remains a successful topology decode",
+    );
     let note = result
         .report()
         .losses
@@ -1232,11 +1172,10 @@ fn generated_f3d_rewrites_nurbs_pcurve_control_points() {
 
 #[test]
 fn generated_f3d_scopes_inline_pcurve_edits() {
-    let source =
-        f3d_with_smbh(&synthetic_geometry_with_additional_out_of_scope_pcurve_cache_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated scoped pcurve decode");
+    let decoded = decode_smbh(
+        &synthetic_geometry_with_additional_out_of_scope_pcurve_cache_smbh(),
+        "generated scoped pcurve decode",
+    );
     let (mut edited, _, fidelity) = decoded.into_parts();
     let pcurve = &mut edited.geometry.pcurves[0];
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &mut pcurve.geometry else {
@@ -1261,22 +1200,22 @@ fn generated_f3d_scopes_inline_pcurve_edits() {
     );
     let expected = pcurve.clone();
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("scoped pcurve regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated scoped pcurve decode");
+    let round_trip = rewrite_and_decode(
+        &edited,
+        &fidelity,
+        "scoped pcurve regeneration",
+        "regenerated scoped pcurve decode",
+    );
     assert_eq!(round_trip.ir().geometry.pcurves.len(), 1);
     assert_pcurve_close(&round_trip.ir().geometry.pcurves[0], &expected);
 }
 
 #[test]
 fn generated_f3d_rewrites_rational_pcurve_weights() {
-    let source = f3d_with_smbh(&synthetic_geometry_with_rational_pcurve_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated rational pcurve decode");
+    let decoded = decode_smbh(
+        &synthetic_geometry_with_rational_pcurve_smbh(),
+        "generated rational pcurve decode",
+    );
     let (mut edited, _, fidelity) = decoded.into_parts();
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
         &mut edited.geometry.pcurves[0].geometry
@@ -1314,12 +1253,12 @@ fn generated_f3d_rewrites_rational_pcurve_weights() {
     .unwrap();
     let expected = edited.geometry.pcurves[0].clone();
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("rational pcurve regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated rational pcurve decode");
+    let round_trip = rewrite_and_decode(
+        &edited,
+        &fidelity,
+        "rational pcurve regeneration",
+        "regenerated rational pcurve decode",
+    );
     assert_eq!(round_trip.ir().geometry.pcurves.len(), 1);
     assert_pcurve_close(&round_trip.ir().geometry.pcurves[0], &expected);
 }

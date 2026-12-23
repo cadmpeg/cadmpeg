@@ -1911,6 +1911,14 @@ macro_rules! count_arenas {
 /// take the first canonical indices.
 pub(crate) const MODEL_ARENA_COUNT: usize = arena_registry!(count_arenas);
 
+/// The number of records of each model arena of `ir`, by kind index.
+pub(crate) fn arena_lengths(ir: &CadIr) -> [usize; MODEL_ARENA_COUNT] {
+    macro_rules! lengths {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {[$(ir.$home.$field.len()),*]};
+    }
+    arena_registry!(lengths)
+}
+
 arena_registry!(assert_entity_schemas);
 every_arena_registry!(assert_arena_records);
 every_arena_registry!(declare_document_arenas);
@@ -2510,38 +2518,32 @@ impl Topology {
         owner: &SurfaceId,
         procedural: ProceduralSurface,
     ) -> Result<(), ProceduralCarrierError> {
-        for existing in &self.procedural_surfaces {
-            if existing.id.as_str() == procedural.id.as_str() {
-                return Err(ProceduralCarrierError::new(format!(
-                    "procedural surface construction {} already exists",
-                    procedural.id
-                )));
-            }
-        }
-        let mut owner_index = None;
-        for (index, carrier) in self.surfaces.iter().enumerate() {
-            let is_owner = carrier.id.as_str() == owner.as_str();
-            if owner_index.is_none() && is_owner {
-                owner_index = Some(index);
-            }
-            if !is_owner
-                && match carrier.geometry.procedural_construction() {
-                    Some(construction) => construction.as_str() == procedural.id.as_str(),
-                    None => false,
+        let index = procedural::owner_slot(
+            "surface",
+            owner.as_str(),
+            procedural.id.as_str(),
+            self.procedural_surfaces
+                .iter()
+                .any(|existing| existing.id.as_str() == procedural.id.as_str()),
+            || {
+                let mut owner_index = None;
+                for (index, carrier) in self.surfaces.iter().enumerate() {
+                    let is_owner = carrier.id.as_str() == owner.as_str();
+                    if owner_index.is_none() && is_owner {
+                        owner_index = Some(index);
+                    }
+                    if !is_owner
+                        && match carrier.geometry.procedural_construction() {
+                            Some(construction) => construction.as_str() == procedural.id.as_str(),
+                            None => false,
+                        }
+                    {
+                        return Err(carrier.id.as_str());
+                    }
                 }
-            {
-                return Err(ProceduralCarrierError::new(format!(
-                    "procedural surface construction {} already owns surface {}",
-                    procedural.id, carrier.id
-                )));
-            }
-        }
-        let Some(index) = owner_index else {
-            return Err(ProceduralCarrierError::new(format!(
-                "procedural surface {} references missing surface {owner}",
-                procedural.id
-            )));
-        };
+                Ok(owner_index)
+            },
+        )?;
         self.attach_procedural_surface(owner, index, procedural)
     }
 
@@ -2596,38 +2598,32 @@ impl Topology {
         owner: &CurveId,
         procedural: ProceduralCurve,
     ) -> Result<(), ProceduralCarrierError> {
-        for existing in &self.procedural_curves {
-            if existing.id.as_str() == procedural.id.as_str() {
-                return Err(ProceduralCarrierError::new(format!(
-                    "procedural curve construction {} already exists",
-                    procedural.id
-                )));
-            }
-        }
-        let mut owner_index = None;
-        for (index, carrier) in self.curves.iter().enumerate() {
-            let is_owner = carrier.id.as_str() == owner.as_str();
-            if owner_index.is_none() && is_owner {
-                owner_index = Some(index);
-            }
-            if !is_owner
-                && match carrier.geometry.procedural_construction() {
-                    Some(construction) => construction.as_str() == procedural.id.as_str(),
-                    None => false,
+        let index = procedural::owner_slot(
+            "curve",
+            owner.as_str(),
+            procedural.id.as_str(),
+            self.procedural_curves
+                .iter()
+                .any(|existing| existing.id.as_str() == procedural.id.as_str()),
+            || {
+                let mut owner_index = None;
+                for (index, carrier) in self.curves.iter().enumerate() {
+                    let is_owner = carrier.id.as_str() == owner.as_str();
+                    if owner_index.is_none() && is_owner {
+                        owner_index = Some(index);
+                    }
+                    if !is_owner
+                        && match carrier.geometry.procedural_construction() {
+                            Some(construction) => construction.as_str() == procedural.id.as_str(),
+                            None => false,
+                        }
+                    {
+                        return Err(carrier.id.as_str());
+                    }
                 }
-            {
-                return Err(ProceduralCarrierError::new(format!(
-                    "procedural curve construction {} already owns curve {}",
-                    procedural.id, carrier.id
-                )));
-            }
-        }
-        let Some(index) = owner_index else {
-            return Err(ProceduralCarrierError::new(format!(
-                "procedural curve {} references missing curve {owner}",
-                procedural.id
-            )));
-        };
+                Ok(owner_index)
+            },
+        )?;
         self.attach_procedural_curve(owner, index, procedural)
     }
 

@@ -34,6 +34,7 @@ pub(crate) mod inline_mesh_fixture;
 pub(crate) mod mesh_feature;
 pub(crate) mod origin_types;
 pub(crate) mod parameter_machinery;
+pub(crate) mod path_carrier;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
 pub(crate) mod reverse_normal;
@@ -417,6 +418,29 @@ pub(crate) fn indexed_header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_ind
     bytes.extend_from_slice(&record_index.to_le_bytes());
 }
 
+/// A zeroed record of `len` bytes under an indexed header, with `count` at
+/// offset 20 and a first record reference at offset 24.
+pub(crate) fn counted_reference_record(
+    len: usize,
+    class_tag: [u8; 3],
+    record_index: u32,
+    count: u32,
+    first_reference: u32,
+) -> Vec<u8> {
+    let mut bytes = vec![0; len];
+    write_indexed_header(&mut bytes, class_tag, record_index);
+    bytes[19] = 1;
+    bytes[20..24].copy_from_slice(&count.to_le_bytes());
+    put_reference(&mut bytes, 24, first_reference);
+    bytes
+}
+
+/// Write a present record reference at `at`: a one byte, then the record index.
+pub(crate) fn put_reference(bytes: &mut [u8], at: usize, record_index: u32) {
+    bytes[at] = 1;
+    bytes[at + 1..at + 5].copy_from_slice(&record_index.to_le_bytes());
+}
+
 /// Write an indexed record header over the first eleven bytes of `bytes`.
 fn write_indexed_header(bytes: &mut [u8], class_tag: [u8; 3], record_index: u32) {
     bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
@@ -504,6 +528,7 @@ pub(crate) mod work_plane;
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;
 
+pub(crate) mod round_trip;
 pub(crate) mod scan_counts;
 
 pub(crate) mod multiple_profiles;

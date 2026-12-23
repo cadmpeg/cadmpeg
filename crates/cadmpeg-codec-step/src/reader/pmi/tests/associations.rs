@@ -3,8 +3,10 @@
 use std::num::NonZeroU32;
 
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use crate::test_support::exchange::decode_source;
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{LimitSide, Tolerance};
@@ -40,8 +42,7 @@ const ASPECTS: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))
 
 fn decode(records: &str) -> DecodeResult {
     let result = decode_inline(&format!("{ASPECTS}{records}"));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
     result
 }
 
@@ -752,9 +753,7 @@ fn a_tolerance_is_written_on_its_dimension_and_a_location_between_its_sides() {
     );
     let (text, report) = written(&result);
     assert!(!unwritten(&report), "{:#?}", report.losses);
-    let read = crate::StepCodec::default()
-        .decode(&mut std::io::Cursor::new(text), &DecodeOptions::default())
-        .expect("decode");
+    let read = decode_source(text);
     let definitions = |result: &DecodeResult| {
         let mut annotations = result.ir().model.pmi.iter();
         let dimension = annotations

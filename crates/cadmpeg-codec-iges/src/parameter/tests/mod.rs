@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::DirectoryEntry;
-use crate::test_support::directory_target;
+use crate::test_support::{directory_target, iges_arena};
 use cadmpeg_core::serde_erase::json;
+use std::collections::BTreeMap;
 
+use super::analyze_trailing_pointer_groups_for_global_table;
+use super::entity_primary_end;
+use super::groups_for_candidate;
+use super::structural_pointer_group_candidates;
 use super::ParameterRecord;
 use super::Token;
 use super::TokenValue;
+use super::TrailingPointerAnalysis;
+use super::TrailingPointerGroups;
 use crate::card::scan;
 use crate::card::Section;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
@@ -148,6 +155,126 @@ fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRe
     }
 }
 
+/// What identifies a failing boundary case: the directory entry, the generic
+/// candidate count and the tokens.
+fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) -> String {
+    let entry = directory.get(&record.directory_sequence);
+    format!(
+        "type and form {:?}, {} generic candidates, tokens {:?}",
+        entry.map(|entry| (entry.entity_type, entry.form)),
+        structural_pointer_group_candidates(record).len(),
+        record
+            .tokens
+            .iter()
+            .map(|token| &token.value)
+            .collect::<Vec<_>>()
+    )
+}
+
+/// Analyzes `record` under the 5.x entity table, where the candidate count and
+/// the valid candidate count must both be `count`.
+#[track_caller]
+fn analyzed_boundaries(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    count: usize,
+) -> TrailingPointerAnalysis {
+    let analysis = analyze_trailing_pointer_groups_for_global_table(
+        record,
+        directory,
+        crate::global::GlobalTable::V5Later,
+    );
+    assert_eq!(
+        analysis.candidate_count(record, entity_primary_end(record, directory)),
+        count,
+        "{}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        analysis.valid_candidate_count(),
+        count,
+        "{}",
+        boundary_case(record, directory)
+    );
+    analysis
+}
+
+/// Asserts that `record` has no trailing pointer group boundary.
+#[track_caller]
+fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) {
+    let analysis = analyzed_boundaries(record, directory, 0);
+    assert!(
+        analysis.groups().is_none(),
+        "{}",
+        boundary_case(record, directory)
+    );
+}
+
+/// Asserts that `record` has one boundary, which is valid and at `token_start`.
+#[track_caller]
+fn assert_sole_boundary(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+) -> TrailingPointerGroups {
+    let Some(groups) = analyzed_boundaries(record, directory, 1).groups() else {
+        panic!("no groups: {}", boundary_case(record, directory));
+    };
+    assert_eq!(
+        groups.token_start,
+        token_start,
+        "{}",
+        boundary_case(record, directory)
+    );
+    groups
+}
+
+/// [`assert_sole_boundary`] with the pointers that the two groups resolve to.
+#[track_caller]
+fn assert_sole_groups(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+    associations: &[u32],
+    properties: &[u32],
+) -> TrailingPointerGroups {
+    let groups = assert_sole_boundary(record, directory, token_start);
+    assert_eq!(
+        groups.associations().copied().collect::<Vec<_>>(),
+        associations,
+        "{}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        groups.properties().copied().collect::<Vec<_>>(),
+        properties,
+        "{}",
+        boundary_case(record, directory)
+    );
+    groups
+}
+
+/// The `association_links` of the native entity `id`.
+#[track_caller]
+fn association_links(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> serde_json::Value {
+    iges_arena(result, "entities")
+        .iter()
+        .find(|record| record.id() == id)
+        .unwrap()
+        .fields()
+        .unwrap()["association_links"]
+        .clone()
+}
+
+/// Whether the decode reported an ambiguous parameter boundary.
+fn reports_ambiguous_boundary(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind())
+}
+
 pub(super) fn directory_target_with_form(
     sequence: u32,
     entity_type: i64,
@@ -157,6 +284,49 @@ pub(super) fn directory_target_with_form(
         form,
         ..directory_target(sequence, entity_type)
     }
+}
+
+/// The directory that the parameter analysis reads: each entry under its sequence.
+fn by_sequence<'a>(
+    entries: impl IntoIterator<Item = &'a DirectoryEntry>,
+) -> BTreeMap<u32, &'a DirectoryEntry> {
+    entries
+        .into_iter()
+        .map(|entry| (entry.sequence, entry))
+        .collect()
+}
+
+/// A Type 406 property of `form` at sequence 1 and a General Note at sequence 3.
+fn property_table_entries(form: i64) -> [DirectoryEntry; 2] {
+    [
+        directory_target_with_form(1, 406, form),
+        directory_target(3, 212),
+    ]
+}
+
+/// The token starts of the generic pointer group candidates of `record`.
+fn generic_starts(record: &ParameterRecord) -> Vec<usize> {
+    structural_pointer_group_candidates(record)
+        .into_iter()
+        .map(|candidate| candidate.token_start)
+        .collect()
+}
+
+/// [`generic_starts`] of the candidates that are fully valid in `directory`.
+fn valid_generic_starts(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+) -> Vec<usize> {
+    structural_pointer_group_candidates(record)
+        .into_iter()
+        .filter(|candidate| {
+            groups_for_candidate(record, directory, *candidate)
+                .expect("generic candidate groups")
+                .fully_valid()
+                .is_some()
+        })
+        .map(|candidate| candidate.token_start)
+        .collect()
 }
 
 #[test]

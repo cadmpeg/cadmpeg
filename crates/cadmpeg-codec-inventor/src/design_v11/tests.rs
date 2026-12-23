@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::feature::node::{Node, NodeKind, Nodes};
+use crate::test_support::design_node;
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
@@ -8,20 +9,14 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use super::*;
 
+pub(super) mod body_results;
+pub(super) mod section_features;
+
 fn feature(key: &str, ordinal: u64) -> Node {
     Node {
-        id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("id"),
         record: format!("inventor:pmdc:sketch#{key}"),
-        ordinal,
-        name: Some(key.to_owned()),
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
         kind: NodeKind::Sketch,
+        ..design_node(key, ordinal)
     }
 }
 

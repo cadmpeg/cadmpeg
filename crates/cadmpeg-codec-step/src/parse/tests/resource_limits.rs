@@ -109,6 +109,27 @@ fn bounded_messages(exchange: &crate::parse::Exchange) -> HashSet<&str> {
         .collect()
 }
 
+/// Runs `check` on a resolver with `nodes` value nodes left, whose one
+/// reference, `#2=<#a>`, names `anchor`.
+fn with_one_reference(
+    anchor: Value,
+    nodes: usize,
+    check: impl FnOnce(&mut ReferenceResolver<'_, '_, '_>),
+) {
+    with_service_context(b"", |_, ctx| {
+        let anchors = BTreeMap::from([("a".into(), anchor)]);
+        let references = [ReferenceEntry {
+            name: ReferenceName::Value(2),
+            uri: "#a".into(),
+        }];
+        let omitted = BTreeSet::new();
+        let mut resolver =
+            ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx);
+        resolver.remaining_nodes = nodes;
+        check(&mut resolver);
+    });
+}
+
 #[test]
 fn parameter_nesting_follows_the_session_depth() {
     on_large_stack(|| {
@@ -406,44 +427,36 @@ fn omitted_anchor_items_past_the_discard_allowance_are_skipped() {
 
 #[test]
 fn repeated_bounded_reference_items_stop_before_copying() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = BTreeMap::from([(
-            "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)].into()),
-        )]);
-        let references = [ReferenceEntry {
-            name: ReferenceName::Value(2),
-            uri: "#a".into(),
-        }];
-        let omitted = BTreeSet::new();
-        let mut resolver =
-            ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.remaining_nodes = 10;
-        let allowance = resolver.discard_allowance;
-        let mut first = [Value::ExternalReference(2), Value::ExternalReference(2)];
-        assert_eq!(
-            resolver
-                .resolve_item(first.iter_mut())
-                .expect("the item fits"),
-            None
-        );
-        assert_eq!(resolver.remaining_nodes, 2);
-        assert_eq!(resolver.discard_allowance, allowance);
-
-        for _ in 0..10_000 {
-            let mut item = [Value::Integer(7), Value::ExternalReference(2)];
+    with_one_reference(
+        Value::List(vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)].into()),
+        10,
+        |resolver| {
+            let allowance = resolver.discard_allowance;
+            let mut first = [Value::ExternalReference(2), Value::ExternalReference(2)];
             assert_eq!(
                 resolver
-                    .resolve_item(item.iter_mut())
-                    .expect("a node limit is not an error")
-                    .as_deref(),
-                Some(REFERENCE_BOUND)
+                    .resolve_item(first.iter_mut())
+                    .expect("the item fits"),
+                None
             );
-            assert_eq!(item[1], Value::ExternalReference(2));
-        }
-        assert_eq!(resolver.discard_allowance, allowance);
-        assert_eq!(resolver.remaining_nodes, 2);
-    });
+            assert_eq!(resolver.remaining_nodes, 2);
+            assert_eq!(resolver.discard_allowance, allowance);
+
+            for _ in 0..10_000 {
+                let mut item = [Value::Integer(7), Value::ExternalReference(2)];
+                assert_eq!(
+                    resolver
+                        .resolve_item(item.iter_mut())
+                        .expect("a node limit is not an error")
+                        .as_deref(),
+                    Some(REFERENCE_BOUND)
+                );
+                assert_eq!(item[1], Value::ExternalReference(2));
+            }
+            assert_eq!(resolver.discard_allowance, allowance);
+            assert_eq!(resolver.remaining_nodes, 2);
+        },
+    );
 }
 
 #[test]
@@ -507,21 +520,13 @@ fn omitted_reference_items_past_the_discard_allowance_are_skipped() {
 
 #[test]
 fn reference_output_node_slice_bounds_before_leaf_copy() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = BTreeMap::from([("a".into(), Value::Enumeration("TEXT".into()))]);
-        let references = [ReferenceEntry {
-            name: ReferenceName::Value(2),
-            uri: "#a".into(),
-        }];
-        let omitted = BTreeSet::new();
-        let mut resolver =
-            ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.remaining_nodes = 1;
+    let anchor = Value::Enumeration("TEXT".into());
+    with_one_reference(anchor.clone(), 1, |resolver| {
         assert_eq!(
             resolver
                 .resolve_value(&Value::ExternalReference(2))
                 .expect("fixture operation succeeds"),
-            anchors["a"]
+            anchor
         );
         assert_bounded(
             &resolver
@@ -534,40 +539,23 @@ fn reference_output_node_slice_bounds_before_leaf_copy() {
 
 #[test]
 fn reference_output_node_slice_bounds_before_list_storage() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = BTreeMap::from([(
-            "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
-        )]);
-        let references = [ReferenceEntry {
-            name: ReferenceName::Value(2),
-            uri: "#a".into(),
-        }];
-        let omitted = BTreeSet::new();
-        let mut resolver =
-            ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.remaining_nodes = 2;
-        assert_bounded(
-            &resolver
-                .resolve_value(&Value::ExternalReference(2))
-                .expect_err("the node limit stops the expansion"),
-            REFERENCE_BOUND,
-        );
-    });
+    with_one_reference(
+        Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
+        2,
+        |resolver| {
+            assert_bounded(
+                &resolver
+                    .resolve_value(&Value::ExternalReference(2))
+                    .expect_err("the node limit stops the expansion"),
+                REFERENCE_BOUND,
+            );
+        },
+    );
 }
 
 #[test]
 fn bounded_reference_item_gives_back_its_nodes() {
-    with_service_context(b"", |_, ctx| {
-        let anchors = BTreeMap::from([("a".into(), Value::Enumeration("TEXT".into()))]);
-        let references = [ReferenceEntry {
-            name: ReferenceName::Value(2),
-            uri: "#a".into(),
-        }];
-        let omitted = BTreeSet::new();
-        let mut resolver =
-            ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx);
-        resolver.remaining_nodes = 1;
+    with_one_reference(Value::Enumeration("TEXT".into()), 1, |resolver| {
         let mut item = [Value::ExternalReference(2), Value::ExternalReference(2)];
         assert_eq!(
             resolver

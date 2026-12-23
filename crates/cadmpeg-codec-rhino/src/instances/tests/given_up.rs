@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::decode_under_limits;
 use super::support::{install_definitions, static_definition};
 use crate::chunks::ArchiveVersion;
 use crate::test_support::test_dump::{
@@ -90,25 +91,15 @@ fn a_member_the_instance_entity_cap_refuses_is_not_given_up() {
         &point_payload([1.0, 2.0, 3.0]),
     );
     let scan = member_and_two_references(member);
-    crate::decode::with_expand(&scan, |expand| {
-        let mut context = crate::decode::DecodeContext::new(
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            expand,
-        )
-        .expect("transaction");
-        context.set_expansion_limits([16, 16, 0]);
-        context
-            .decode_geometry()
-            .expect("references over the entity cap are retained");
-        assert_eq!(expand.ctx().resource_refusal(), None);
-        let result =
-            crate::decode::seal_for_test(context.commit().expect("test decode commit"), false);
-        assert!(result.ir().geometry.points.is_empty());
-        assert!(
-            unreadable(&result).is_empty(),
-            "{:?}",
-            result.report().losses
-        );
-    });
+    let result = decode_under_limits(
+        &scan,
+        [16, 16, 0],
+        "references over the entity cap are retained",
+    );
+    assert!(result.ir().geometry.points.is_empty());
+    assert!(
+        unreadable(&result).is_empty(),
+        "{:?}",
+        result.report().losses
+    );
 }

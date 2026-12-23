@@ -52,6 +52,16 @@ pub(super) fn write_revision_form_tolerance<P>(
     })
 }
 
+/// State the fit tolerance of the revision form that a cache contract holds.
+/// `cache` selects the form's cache.
+pub(super) fn write_contract_tolerance<F, P>(
+    contract: Option<&mut CacheContract<F>>,
+    cache: impl FnOnce(&mut F) -> &mut RevisionCacheForm<P>,
+    write: ToleranceWrite,
+) -> RevisionCacheWrite {
+    write_revision_form_tolerance(contract.and_then(CacheContract::form_mut).map(cache), write)
+}
+
 /// The outcome of clearing the fit tolerance of a revision-gated cache form: a
 /// solved cache cannot lose the tolerance it states, and a parameterized form
 /// states none to lose.

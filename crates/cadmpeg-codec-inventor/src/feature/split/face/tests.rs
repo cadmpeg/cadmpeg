@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::feature::operation::{Operation, SplitFaceTool};
+use crate::feature::split::tests::property_by_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use crate::test_support::split::{
@@ -168,11 +169,7 @@ fn admit(
 ) -> Result<Operation, split::NativeReason> {
     split::noted(
         source,
-        |index| {
-            properties
-                .iter()
-                .find(|p| p.identity.record_ordinal + 1 == index)
-        },
+        property_by_index(properties),
         |_| Some(crate::feature::history_feature_id(&source.identity).expect("synthetic plane")),
         |_| None,
     )

@@ -93,6 +93,25 @@ pub(crate) fn assert_revision_surface_round_trip(smbh: Vec<u8>, expected_kind: &
     assert_eq!(actual, expected);
 }
 
+/// A stored archive with the synthetic manifests and then `entries`.
+pub(crate) fn manifest_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    for &(name, bytes) in entries {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// An archive with the synthetic manifests, the Design `BulkStream` at `stream`
+/// and the `MetaStream` beside it.
+pub(crate) fn design_stream_archive(stream: &str, bulk: &[u8], metadata: &[u8]) -> Vec<u8> {
+    let meta = stream.replace("BulkStream.dat", "MetaStream.dat");
+    manifest_archive(&[(stream, bulk), (&meta, metadata)])
+}
+
 /// Wrap an ASM stream byte blob into a `.f3d` ZIP as `Body1.smbh`.
 pub(crate) fn f3d_with_smbh(smbh: &[u8]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

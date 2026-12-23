@@ -11,8 +11,8 @@ use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_ranges, verify_checksum_ranges, ArchiveVersion,
-    BoundedReader, ChecksumStatus, FramingError,
+    checked_count_bytes, chunk_at, warn_direct_checksum, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::container::{OpaqueRecord, Record};
 use crate::objects::{parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor};
@@ -346,26 +346,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     value
 }
 
-fn checksum_warning_excluding(
-    data: &[u8],
-    chunk: &crate::chunks::Chunk,
-    children: &[Range<usize>],
-    label: &str,
-    warnings: &mut Diagnostics,
-) -> Result<(), FramingError> {
-    let direct = direct_checksum_ranges(&chunk.body(), children)?;
-    if matches!(
-        verify_checksum_ranges(data, chunk, &direct)?,
-        ChecksumStatus::Mismatch { .. }
-    ) {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!("{label} CRC mismatch at offset {}", chunk.header_start),
-        );
-    }
-    Ok(())
-}
-
 fn v5_definition_kind(value: u32) -> DefinitionKind {
     match value {
         0 | 1 => DefinitionKind::Static,
@@ -624,7 +604,7 @@ pub(crate) fn file_reference<'a>(
         content_sha1,
     };
     hash_payload.skip_remaining()?;
-    checksum_warning_excluding(
+    warn_direct_checksum(
         data,
         &hash,
         &[name_range, content_range],
@@ -639,7 +619,7 @@ pub(crate) fn file_reference<'a>(
         None
     };
     payload.skip_remaining()?;
-    checksum_warning_excluding(
+    warn_direct_checksum(
         data,
         &chunk,
         std::slice::from_ref(&hash.range()),
@@ -740,7 +720,7 @@ fn reference_settings<'a>(
                 .skip(parent.next_offset() - implementation_payload.position())?;
         }
         implementation_payload.skip_remaining()?;
-        checksum_warning_excluding(
+        warn_direct_checksum(
             data,
             &implementation,
             &children,
@@ -750,7 +730,7 @@ fn reference_settings<'a>(
         implementation_range = Some(implementation.range());
     }
     payload.skip_remaining()?;
-    checksum_warning_excluding(
+    warn_direct_checksum(
         data,
         &chunk,
         implementation_range.as_slice(),
@@ -917,7 +897,7 @@ fn parse_v6(
             linked_children.push(range);
         }
         linked.skip_remaining()?;
-        checksum_warning_excluding(
+        warn_direct_checksum(
             data,
             &linked_chunk,
             &linked_children,
@@ -931,7 +911,7 @@ fn parse_v6(
         None
     };
     reader.skip_remaining()?;
-    checksum_warning_excluding(
+    warn_direct_checksum(
         data,
         &outer_chunk,
         &outer_children,

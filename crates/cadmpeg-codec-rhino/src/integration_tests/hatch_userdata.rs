@@ -3,7 +3,7 @@
 
 use super::fixtures::{assert_hatch_basepoint, retained_hatch};
 use super::{assert_valid, decode};
-use crate::chunks::{ArchiveVersion, TCODE_CRC};
+use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive as support;
 use crate::test_support::{
     finite_array, integer_option, native_option, option_picks, real_option, text_option,
@@ -67,28 +67,12 @@ fn gradient_payload(archive: ArchiveVersion, major: i32) -> Vec<u8> {
 }
 
 fn hatch_record(archive: ArchiveVersion, userdata: &[u8]) -> Vec<u8> {
-    let object_type =
-        crate::test_support::test_dump::short_chunk(archive, 0x8200_0071, HATCH_OBJECT_TYPE);
-    let class_uuid = crate::hatch::CLASS.to_wire();
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let class_uuid = crate::test_support::test_dump::long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crate::test_support::test_dump::crc_chunk(
+    crate::test_support::test_dump::object_record_with_class_userdata(
         archive,
-        0x0002_fffc,
+        HATCH_OBJECT_TYPE,
+        crate::hatch::CLASS.to_wire(),
         &crate::hatch::tests::version_two_hatch_payload(),
-    );
-    let class_end = crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0);
-    let class = crate::test_support::test_dump::long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata.to_vec(), class_end].concat(),
-    );
-    let object_end = crate::test_support::test_dump::short_chunk(archive, 0x8200_007f, 0);
-    crate::test_support::test_dump::nested_crc_chunk(
-        archive,
-        0x2000_8070 | TCODE_CRC,
-        &[object_type, class, object_end].concat(),
+        userdata,
     )
 }
 
@@ -252,31 +236,35 @@ fn current_gradient_userdata_retains_the_hatch_loop() {
     assert_valid(&result);
 }
 
-#[test]
-fn future_gradient_userdata_retains_typed_hatch_and_complete_object_record() {
-    let archive = ArchiveVersion::V8;
-    let hatch = hatch_record(archive, &gradient_userdata(archive, 2));
+/// The hatch of a version 80 document keeps its curve and its object record
+/// when its gradient userdata fails with `cause`.
+#[track_caller]
+fn assert_gradient_userdata_failure(hatch: &[u8], cause: &str) {
     let result = decode(support::archive_writer(
         "80",
         202_608_010,
-        std::slice::from_ref(&hatch),
+        &[hatch.to_vec()],
     ));
 
     let feature = retained_hatch(&result);
     assert_eq!(native_option(feature, "gradient.type"), None);
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("hatch userdata extension failed")
-            && loss
-                .message
-                .contains("unsupported gradient userdata version 2")
+        loss.message.contains("hatch userdata extension failed") && loss.message.contains(cause)
     }));
     let retained = result
         .source_fidelity()
         .retained_record("rhino:object:record#000000")
-        .expect("future gradient userdata object record is retained");
-    assert_eq!(retained.data(), Some(hatch.as_slice()));
+        .expect("gradient userdata object record is retained");
+    assert_eq!(retained.data(), Some(hatch));
     assert_valid(&result);
+}
+
+#[test]
+fn future_gradient_userdata_retains_typed_hatch_and_complete_object_record() {
+    let archive = ArchiveVersion::V8;
+    let hatch = hatch_record(archive, &gradient_userdata(archive, 2));
+    assert_gradient_userdata_failure(&hatch, "unsupported gradient userdata version 2");
 }
 
 #[test]
@@ -288,23 +276,5 @@ fn malformed_gradient_userdata_retains_typed_hatch_and_complete_object_record() 
         archive,
         &gradient_userdata_with_payload(archive, &malformed),
     );
-    let result = decode(support::archive_writer(
-        "80",
-        202_608_010,
-        std::slice::from_ref(&hatch),
-    ));
-
-    let feature = retained_hatch(&result);
-    assert_eq!(native_option(feature, "gradient.type"), None);
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("hatch userdata extension failed")
-            && loss.message.contains("invalid gradient type")
-    }));
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("malformed gradient userdata object record is retained");
-    assert_eq!(retained.data(), Some(hatch.as_slice()));
-    assert_valid(&result);
+    assert_gradient_userdata_failure(&hatch, "invalid gradient type");
 }

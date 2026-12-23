@@ -1,6 +1,6 @@
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::revolve_axis_tail;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -35,13 +35,11 @@ fn tail_bytes(with_u32: bool, values: [f64; 7]) -> Vec<u8> {
 
 /// Reads the axis tail at the start of `bytes` for a file of `version`: the result and the position after it.
 fn read(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(u32::from(END_SPEC_CLASS), Arc::from("moRevEndSpec_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 0x40, Some(version));
-    let result = revolve_axis_tail(&mut reader);
-    (result, reader.p)
+    read_with_classes(bytes, known, 0x40, Some(version), |reader| {
+        let result = revolve_axis_tail(reader);
+        (result, reader.p)
+    })
 }
 
 #[test]

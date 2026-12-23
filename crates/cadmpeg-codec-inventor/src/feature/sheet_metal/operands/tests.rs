@@ -417,26 +417,37 @@ fn off_axis_first_directions_refuse_an_orthogonal_attachment_frame() {
     }
 }
 
+/// The plate of `fixture` whose direction slots 2, 33 and 34 hold
+/// `plate_slot`, `first` and `second`.
+fn plate_with_directions(
+    fixture: &Fixture,
+    plate_slot: cadmpeg_ir::units::UnitVector3,
+    first: cadmpeg_ir::units::UnitVector3,
+    second: Option<cadmpeg_ir::units::UnitVector3>,
+) -> Result<PlateOperands, PlateRefusal> {
+    plate(
+        &fixture.plate,
+        Some(&fixture.style),
+        |r| fixture.property(r),
+        Fixture::length,
+        |r| match r.index() {
+            2 => Some(plate_slot),
+            33 => Some(first),
+            34 => second,
+            _ => Fixture::direction(r),
+        },
+        cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        cadmpeg_ir::units::UnitVector3::X_AXIS,
+    )
+}
+
 #[test]
 fn second_direction_is_antiparallel_to_v_only_with_a_reversed_first_direction() {
     use cadmpeg_ir::units::UnitVector3;
     let fixture = Fixture::new();
     // Normal Z and U axis X give V = Y.
     let run = |plate_slot: UnitVector3, first: UnitVector3, second: UnitVector3| {
-        plate(
-            &fixture.plate,
-            Some(&fixture.style),
-            |r| fixture.property(r),
-            Fixture::length,
-            |r| match r.index() {
-                2 => Some(plate_slot),
-                33 => Some(first),
-                34 => Some(second),
-                _ => Fixture::direction(r),
-            },
-            UnitVector3::Z_AXIS,
-            UnitVector3::X_AXIS,
-        )
+        plate_with_directions(&fixture, plate_slot, first, Some(second))
     };
     let (x, y) = (UnitVector3::X_AXIS, UnitVector3::Y_AXIS);
     let reversed_frame = run(x, x.reversed(), y.reversed()).expect("rotated frame");
@@ -460,19 +471,11 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
     let fixture = Fixture::new();
     // Normal Z and U axis X give V = Y.
     let run = |first: UnitVector3, second: Vector3| {
-        plate(
-            &fixture.plate,
-            Some(&fixture.style),
-            |r| fixture.property(r),
-            Fixture::length,
-            |r| match r.index() {
-                2 => Some(first.reversed()),
-                33 => Some(first),
-                34 => UnitVector3::normalized(second),
-                _ => Fixture::direction(r),
-            },
-            UnitVector3::Z_AXIS,
-            UnitVector3::X_AXIS,
+        plate_with_directions(
+            &fixture,
+            first.reversed(),
+            first,
+            UnitVector3::normalized(second),
         )
     };
     let x = UnitVector3::X_AXIS;
@@ -498,19 +501,11 @@ fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction(
     // Normal Z and U axis X give V = Y. With first along -Y, normal x (-Y) = +X;
     // with first along +Y, normal x (+Y) = -X.
     let run = |first: UnitVector3, second: Vector3| {
-        plate(
-            &fixture.plate,
-            Some(&fixture.style),
-            |r| fixture.property(r),
-            Fixture::length,
-            |r| match r.index() {
-                2 => Some(first.reversed()),
-                33 => Some(first),
-                34 => UnitVector3::normalized(second),
-                _ => Fixture::direction(r),
-            },
-            UnitVector3::Z_AXIS,
-            UnitVector3::X_AXIS,
+        plate_with_directions(
+            &fixture,
+            first.reversed(),
+            first,
+            UnitVector3::normalized(second),
         )
     };
     let (x, y) = (UnitVector3::X_AXIS, UnitVector3::Y_AXIS);

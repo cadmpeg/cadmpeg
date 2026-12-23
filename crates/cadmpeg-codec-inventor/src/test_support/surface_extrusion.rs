@@ -3,26 +3,13 @@
 use super::test_fixtures::{
     acis_sphere_kernel_stream, primary_envelope_fixture_with_design, push_u16, push_u32, push_utf16,
 };
+use crate::test_support::reference_list::push_reference_list;
 
 fn type_id(value: &str) -> [u8; 16] {
     assert_eq!(value.len(), 32);
     std::array::from_fn(|index| {
         u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).expect("fixture type id")
     })
-}
-
-fn references(bytes: &mut Vec<u8>, values: &[u32]) {
-    push_u16(bytes, 2);
-    push_u16(bytes, 0x3000);
-    let count = u32::try_from(values.len()).expect("fixture reference count");
-    push_u32(bytes, count);
-    if !values.is_empty() {
-        push_u32(bytes, count);
-        push_u32(bytes, 0);
-    }
-    for &value in values {
-        push_u32(bytes, value);
-    }
 }
 
 fn content(source: u32) -> Vec<u8> {
@@ -42,7 +29,7 @@ fn label(owner: u32, participants: &[u32], class: [u8; 16]) -> Vec<u8> {
     for value in [0, 0, owner, 0, 0, 1] {
         push_u32(&mut bytes, value);
     }
-    references(&mut bytes, participants);
+    push_reference_list(&mut bytes, participants);
     push_utf16(&mut bytes, "Synthetic feature");
     bytes.extend_from_slice(&class);
     bytes
@@ -56,7 +43,7 @@ pub(crate) fn fixture() -> Vec<u8> {
     push_u32(&mut root, 0);
     root.extend_from_slice(&[0x39; 16]);
     push_utf16(&mut root, "Synthetic model");
-    references(&mut root, &[0x8000_0002]);
+    push_reference_list(&mut root, &[0x8000_0002]);
     let mut values = [0; 15];
     values[12] = 1;
     for value in values {
@@ -71,7 +58,7 @@ pub(crate) fn fixture() -> Vec<u8> {
     push_u32(&mut feature, 0);
     let mut slots = [0; 30];
     slots[0] = 0x8000_0003;
-    references(&mut feature, &slots);
+    push_reference_list(&mut feature, &slots);
     push_u32(&mut feature, 0);
 
     let mut operation = content(3);

@@ -1276,3 +1276,21 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
     let length = v[0].hypot(v[1]).hypot(v[2]);
     v.map(|component| component / length)
 }
+
+/// Point the last record reference of record `index` at record 999, which
+/// `smbh` does not hold.
+pub(crate) fn dangle_last_reference(smbh: &mut [u8], index: usize) {
+    let start = cadmpeg_asm::asm_header::record_stream_start(smbh).unwrap();
+    let limit = cadmpeg_asm::asm_header::solved_record_limit(smbh).unwrap();
+    let records = cadmpeg_asm::test_support::sab::frame(
+        smbh,
+        start,
+        limit,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .unwrap();
+    let framed = &records[index];
+    let record = &mut smbh[framed.offset..framed.offset + framed.len];
+    let reference = record.iter().rposition(|byte| *byte == 0x0c).unwrap();
+    record[reference + 1..reference + 9].copy_from_slice(&999i64.to_le_bytes());
+}

@@ -1621,27 +1621,14 @@ fn unstated_starts(
     losses
 }
 
-/// The loss of the states that the items of `gap` take across a gap of a
-/// history, if any.
-fn bridged(definition: &ProductDefinitionId, gap: &Stop) -> Option<LossNote> {
-    let mut features = gap
-        .features
-        .iter()
-        .map(FeatureId::as_str)
-        .collect::<Vec<_>>();
-    features.sort_unstable();
-    features.dedup();
-    (!features.is_empty()).then(|| {
-        F3dLossCode::HistoryStateInferred.note(format!(
-            "scope {definition}: the states after features {} are inferred: {}.",
-            features.join(", "),
-            gap.reason
-        ))
-    })
-}
-
-/// The loss of the states that `stop` leaves unstated, if any.
-fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
+/// The loss of `code` for the states after the features of `stop`, which are
+/// `outcome`, if `stop` names a feature.
+fn stop_note(
+    definition: &ProductDefinitionId,
+    stop: &Stop,
+    code: F3dLossCode,
+    outcome: &str,
+) -> Option<LossNote> {
     let mut features = stop
         .features
         .iter()
@@ -1650,12 +1637,33 @@ fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
     features.sort_unstable();
     features.dedup();
     (!features.is_empty()).then(|| {
-        F3dLossCode::HistoryStateUnread.note(format!(
-            "scope {definition}: the states after features {} are not stated: {}.",
+        code.note(format!(
+            "scope {definition}: the states after features {} are {outcome}: {}.",
             features.join(", "),
             stop.reason
         ))
     })
+}
+
+/// The loss of the states that the items of `gap` take across a gap of a
+/// history, if any.
+fn bridged(definition: &ProductDefinitionId, gap: &Stop) -> Option<LossNote> {
+    stop_note(
+        definition,
+        gap,
+        F3dLossCode::HistoryStateInferred,
+        "inferred",
+    )
+}
+
+/// The loss of the states that `stop` leaves unstated, if any.
+fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
+    stop_note(
+        definition,
+        stop,
+        F3dLossCode::HistoryStateUnread,
+        "not stated",
+    )
 }
 
 /// The losses of the bodies of the head of the history `stream` that the

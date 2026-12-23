@@ -12,7 +12,6 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::standard_catpart;
 use crate::test_support::test_formula::{
     standard_catpart_with_definition_chain_value, standard_catpart_with_definition_value,
@@ -393,9 +392,7 @@ fn native_namespace_retains_and_validates_complete_entity_reference_signatures()
     );
 
     let mut file = standard_catpart();
-    file.splice(16..16, bytes.clone());
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, bytes.clone());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode reference-signature incidences");

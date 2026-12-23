@@ -359,9 +359,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn catalog_projects_assets_and_refuses_ambiguous_texture_guids() {
-        let color = DecodedRecord {
+    /// A blue generic appearance whose diffuse color connects the texture
+    /// `texture_guid`.
+    fn diffuse_record(texture_guid: &str) -> DecodedRecord {
+        DecodedRecord {
             ordinal: 0,
             logical_offset: 0,
             schema: "GenericSchema".into(),
@@ -376,11 +377,16 @@ mod tests {
                         value: PropertyValue::Color([0.0, 0.25, 1.0, 1.0].map(|value| {
                             cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite")
                         })),
-                        connections: vec!["duplicate-texture".into()],
+                        connections: vec![texture_guid.into()],
                     },
                 },
             )]),
-        };
+        }
+    }
+
+    #[test]
+    fn catalog_projects_assets_and_refuses_ambiguous_texture_guids() {
+        let color = diffuse_record("duplicate-texture");
         let texture = || DecodedRecord {
             ordinal: 1,
             logical_offset: 0,
@@ -412,26 +418,7 @@ mod tests {
     #[test]
     fn unknown_texture_unit_omits_connected_texture_and_counts_loss() {
         let texture_guid = "unknown-unit-texture";
-        let color = DecodedRecord {
-            ordinal: 0,
-            logical_offset: 0,
-            schema: "GenericSchema".into(),
-            guid: "appearance".into(),
-            base: "Blue".into(),
-            asset_lib_id: String::new(),
-            properties: BTreeMap::from([(
-                "generic_diffuse".into(),
-                DecodedProperty {
-                    value_offset: 0,
-                    content: cadmpeg_protein::property::PropertyContent::Value {
-                        value: PropertyValue::Color([0.0, 0.25, 1.0, 1.0].map(|value| {
-                            cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite")
-                        })),
-                        connections: vec![texture_guid.into()],
-                    },
-                },
-            )]),
-        };
+        let color = diffuse_record(texture_guid);
         let texture = DecodedRecord {
             ordinal: 1,
             logical_offset: 0,

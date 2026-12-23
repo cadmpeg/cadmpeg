@@ -430,13 +430,67 @@ fn checked_enumeration(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{SPLIT_BOOLEAN_TYPE, SPLIT_ENUM_TYPE, TOOL_ENUM_TYPE};
+    use crate::feature::tests::reference;
     use crate::feature::{
         feature_property_parser, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
         PmDcFeaturePropertyPayload,
     };
+    use crate::feature::{PmDcFeature, PmDcFeatureProperty};
+    use crate::pmdc::PmDcReference;
+    use crate::record_identity::RecordTypeId;
+    use crate::test_support::split::set_slot;
     use crate::test_support::test_fixtures::{content_at, parse};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
+
+    /// The record that the one-based `index` names among `properties`.
+    pub(super) fn property_by_index<'a>(
+        properties: &'a [crate::feature::PmDcFeatureProperty],
+    ) -> impl Fn(u32) -> Option<&'a crate::feature::PmDcFeatureProperty> {
+        move |index| {
+            properties
+                .iter()
+                .find(|property| property.identity.record_ordinal + 1 == index)
+        }
+    }
+
+    /// Asserts that `refuses` holds for the record of `fixture` after a change
+    /// of one slot index, one slot qualifier, the type of the property at one
+    /// of `positions`, or the record type.
+    #[track_caller]
+    pub(super) fn assert_checks_slots_and_types(
+        fixture: impl Fn() -> (PmDcFeature, Vec<PmDcFeatureProperty>),
+        refuses: impl Fn(&PmDcFeature, &[PmDcFeatureProperty]) -> bool,
+        positions: &[usize],
+    ) {
+        for slot in 0..10 {
+            let (mut source, properties) = fixture();
+            let old = source.properties.references()[slot];
+            let replacement = if old.index() == 0 {
+                reference(62)
+            } else {
+                reference(0)
+            };
+            set_slot(&mut source, slot, replacement);
+            assert!(refuses(&source, &properties), "slot {slot}");
+            let (mut source, properties) = fixture();
+            let old = source.properties.references()[slot];
+            set_slot(
+                &mut source,
+                slot,
+                PmDcReference::new(old.index(), !old.qualified()).expect("reference"),
+            );
+            assert!(refuses(&source, &properties), "qualifier {slot}");
+        }
+        for &position in positions {
+            let (source, mut properties) = fixture();
+            properties[position].identity.type_id = RecordTypeId::from_bytes([0; 16]);
+            assert!(refuses(&source, &properties), "type {position}");
+        }
+        let (mut source, properties) = fixture();
+        source.identity.type_id = RecordTypeId::from_bytes([0; 16]);
+        assert!(refuses(&source, &properties));
+    }
 
     fn header(version: u8) -> Vec<u8> {
         let stamps: &[i32] = match version {
@@ -636,6 +690,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) mod solid {
+        use super::property_by_index;
         use crate::feature::maps::BodyForm;
         use crate::feature::operation::{Operation, SplitTool};
         use cadmpeg_ir::design::ids::FeatureId;
@@ -646,21 +701,9 @@ pub(crate) mod tests {
             PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
             PmDcFeatureReferenceFamily,
         };
+        use crate::test_support::reference_list::packed_list;
 
         const PLANE: u32 = 50;
-
-        fn list(values: &[u32]) -> crate::pmdc::PmDcReferenceList {
-            crate::pmdc::PmDcReferenceList::new(
-                2,
-                (!values.is_empty()).then_some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
-                values
-                    .iter()
-                    .copied()
-                    .map(crate::pmdc::PmDcReference::from_packed)
-                    .collect(),
-            )
-            .expect("synthetic packed reference list")
-        }
 
         fn enumeration(type_value: i16, value: u16) -> PmDcFeaturePropertyKind {
             PmDcFeaturePropertyKind::Enumeration {
@@ -691,8 +734,12 @@ pub(crate) mod tests {
         /// body, and the two result bodies. Ordinal `base` + 11 is a surface
         /// tool.
         pub(crate) fn properties_at(base: u32, tool: u16) -> Vec<PmDcFeatureProperty> {
-            let packed =
-                |values: &[u32]| list(&values.iter().map(|value| value + base).collect::<Vec<_>>());
+            let packed = |values: &[u32]| {
+                packed_list(
+                    1,
+                    &values.iter().map(|value| value + base).collect::<Vec<_>>(),
+                )
+            };
             vec![
                 test_property(base + 1, enumeration(3, 3)),
                 test_property(base + 2, boolean(false)),
@@ -701,7 +748,7 @@ pub(crate) mod tests {
                     base + 4,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                        items: list(&[]),
+                        items: packed_list(1, &[]),
                     },
                 ),
                 test_property(base + 5, boolean(true)),
@@ -779,11 +826,7 @@ pub(crate) mod tests {
         ) -> Result<Operation, crate::feature::split::NativeReason> {
             noted(
                 source,
-                |index| {
-                    properties
-                        .iter()
-                        .find(|property| property.identity.record_ordinal + 1 == index)
-                },
+                property_by_index(properties),
                 |ordinal| (ordinal == PLANE).then(plane_id),
                 |_| None,
             )
@@ -921,7 +964,7 @@ pub(crate) mod tests {
                                 12,
                                 PmDcFeaturePropertyKind::References {
                                     family: PmDcFeatureReferenceFamily::FaceCollection,
-                                    items: list(&[14]),
+                                    items: packed_list(1, &[14]),
                                 },
                             ));
                             slots.push((2, 12));
@@ -966,7 +1009,7 @@ pub(crate) mod tests {
                     3,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                        items: list(&[8]),
+                        items: packed_list(1, &[8]),
                     },
                 ),
                 (4, enumeration(3, 3)),
@@ -974,42 +1017,42 @@ pub(crate) mod tests {
                     5,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::BodySelection,
-                        items: list(&[]),
+                        items: packed_list(1, &[]),
                     },
                 ),
                 (
                     5,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::BodySelection,
-                        items: list(&[9, 10]),
+                        items: packed_list(1, &[9, 10]),
                     },
                 ),
                 (
                     5,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        items: list(&[9]),
+                        items: packed_list(1, &[9]),
                     },
                 ),
                 (
                     6,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        items: list(&[10]),
+                        items: packed_list(1, &[10]),
                     },
                 ),
                 (
                     6,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        items: list(&[10, 10]),
+                        items: packed_list(1, &[10, 10]),
                     },
                 ),
                 (
                     6,
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        items: list(&[10, 2]),
+                        items: packed_list(1, &[10, 2]),
                     },
                 ),
                 (7, boolean(true)),

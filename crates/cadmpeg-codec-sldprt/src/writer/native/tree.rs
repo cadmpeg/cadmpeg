@@ -317,8 +317,8 @@ impl Plane {
         }
     }
 
-    /// The rotation a sketch's `moCompRefPlane_c` writes for this plane, row
-    /// by row, or none for Front; its columns are [`Self::axes`]. The zeros
+    /// The rotation a plane's data and a sketch's `moCompRefPlane_c` write for
+    /// this plane, row by row, or none for Front; its columns are [`Self::axes`]. The zeros
     /// carry the signs native parts write.
     pub(super) fn reference_rotation(self) -> Option<[f64; 9]> {
         match self {
@@ -335,15 +335,6 @@ impl Plane {
             Self::Front => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             Self::Top => [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
             Self::Right => [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
-        }
-    }
-
-    /// The plane's rotation rows, for the planes that state one.
-    fn rotation(self) -> Option<[f64; 9]> {
-        match self {
-            Self::Front => None,
-            Self::Top => Some([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0]),
-            Self::Right => Some([-0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0]),
         }
     }
 
@@ -380,7 +371,7 @@ fn plane_data(archive: &mut Archive, plane: Plane) {
     archive.object("moDefaultRefPlnData_c");
     archive.f64s(&[0.0, 0.0, 0.0]);
     archive.f64s(&plane.normal());
-    match plane.rotation() {
+    match plane.reference_rotation() {
         Some(rows) => {
             archive.u8(1);
             archive.f64s(&rows);

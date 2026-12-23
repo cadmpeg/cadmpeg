@@ -323,6 +323,56 @@ pub(in super::super) fn report_unresolved_round_carriers(
     }
 }
 
+/// Admit the cylinder that cap outlines give one visible-geometry row, unless
+/// the model already holds that surface.
+fn admit_cap_outline_cylinder(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
+    row: &crate::surface::SurfaceRow,
+    geometry: cadmpeg_ir::geometry::analytic::CylinderSurface,
+    tag: &str,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let cylinder_id = row.id;
+    let id = crate::identity::compose_checked::<SurfaceId>(
+        &crate::identity::VISIBGEOM_SURFACE,
+        cylinder_id,
+    )?;
+    if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+        return Ok(false);
+    }
+    annotate(
+        annotations,
+        &id,
+        "AllFeatur",
+        cadmpeg_core::decode::u64_from_index(row.offset),
+        tag,
+        Exactness::Derived,
+    )?;
+    ctx.charge_entities(1, "admit Creo model surfaces")?;
+    source_carriers.admit_surface(
+        ctx,
+        ir,
+        Surface {
+            id,
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
+            source_object: Some(SourceObjectAssociation {
+                geometry_role: None,
+                format: cadmpeg_ir::codec_id!("creo"),
+                object_id: cadmpeg_core::text::NonBlankString::new(format!(
+                    "VisibGeom:{cylinder_id}"
+                ))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("source object_id must not be empty")
+                })?,
+                instance_path: Vec::new(),
+            }),
+        },
+    )?;
+    Ok(true)
+}
+
 pub(in super::super) fn transfer_hole_cylinders(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -354,45 +404,17 @@ pub(in super::super) fn transfer_hole_cylinders(
                 .map(move |row| (row, hole.geometry))
         });
         for (row, geometry) in simple_rows.chain(counterbore.into_iter().flatten()) {
-            let cylinder_id = row.id;
-            let id = crate::identity::compose_checked::<SurfaceId>(
-                &crate::identity::VISIBGEOM_SURFACE,
-                cylinder_id,
-            )?;
-            if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-                continue;
-            }
-            annotate(
-                annotations,
-                &id,
-                "AllFeatur",
-                cadmpeg_core::decode::u64_from_index(row.offset),
-                "hole_cap_outline_cylinder",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            if admit_cap_outline_cylinder(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(geometry)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "VisibGeom:{cylinder_id}"
-                        ))
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        })?,
-                        instance_path: Vec::new(),
-                    }),
-                },
-            )?;
-            transferred += 1;
+                annotations,
+                source_carriers,
+                row,
+                geometry,
+                "hole_cap_outline_cylinder",
+            )? {
+                transferred += 1;
+            }
         }
     }
     Ok(transferred)
@@ -1592,47 +1614,17 @@ pub(in super::super) fn transfer_circular_sweep_cylinders(
             continue;
         };
         for row in &sweep.cylinder_rows {
-            let cylinder_id = row.id;
-            let id = crate::identity::compose_checked::<SurfaceId>(
-                &crate::identity::VISIBGEOM_SURFACE,
-                cylinder_id,
-            )?;
-            if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-                continue;
-            }
-            annotate(
-                annotations,
-                &id,
-                "AllFeatur",
-                cadmpeg_core::decode::u64_from_index(row.offset),
-                "circular_sweep_cap_outline_cylinder",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            if admit_cap_outline_cylinder(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                        sweep.geometry,
-                    )),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "VisibGeom:{cylinder_id}"
-                        ))
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        })?,
-                        instance_path: Vec::new(),
-                    }),
-                },
-            )?;
-            transferred += 1;
+                annotations,
+                source_carriers,
+                row,
+                sweep.geometry,
+                "circular_sweep_cap_outline_cylinder",
+            )? {
+                transferred += 1;
+            }
         }
     }
     Ok(transferred)

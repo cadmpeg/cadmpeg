@@ -1,7 +1,7 @@
 use super::solid_body_folder_feature;
-use crate::carchive::reader::Reader;
 use crate::carchive::rules::feature::{placement, shell};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 
 /// The classes a synthetic shell stream refers to by tag: `0x8001` to `0x8004`.
@@ -74,13 +74,11 @@ fn shell_stream_led(selection: &[u8], lead: &[u8], thickness: bool) -> Vec<u8> {
 }
 
 fn read_shell(bytes: &[u8]) -> Result<usize, String> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, shell_classes(), 20, Some(10000));
-    shell(&mut reader)
-        .map(|_| reader.p)
-        .map_err(|error| format!("{error:?}"))
+    read_with_classes(bytes, shell_classes(), 20, Some(10000), |reader| {
+        shell(reader)
+            .map(|_| reader.p)
+            .map_err(|error| format!("{error:?}"))
+    })
 }
 
 #[test]
@@ -105,12 +103,10 @@ fn a_short_placement_is_selected_by_its_strings() {
         bytes.extend([0xff, 0xfe, 0xff, 0]);
         let end = bytes.len();
         bytes.extend([0x55; 2]);
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
-        placement(&mut reader).unwrap();
-        assert_eq!(reader.p, end);
+        read_with(&bytes, Some(version), |reader| {
+            placement(reader).unwrap();
+            assert_eq!(reader.p, end);
+        });
     }
 }
 
@@ -122,11 +118,9 @@ fn a_short_placement_requires_its_final_string() {
     }
     bytes.extend([0; 12]);
     bytes.extend([0x55; 4]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(20000));
-    assert!(placement(&mut reader).is_err());
+    read_with(&bytes, Some(20000), |reader| {
+        assert!(placement(reader).is_err());
+    });
 }
 
 #[test]

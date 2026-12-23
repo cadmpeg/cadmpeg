@@ -29,7 +29,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId, SpatialSketchId};
@@ -136,13 +136,13 @@ pub(super) fn outside(
             continue;
         }
         let member = match stored {
-            Some(stored) => owner(stored, operation),
+            Some(stored) => timeline::stated_item(stored, operation),
             None => Feature {
                 unstated: None,
                 id: minted(id, &operation),
                 name: name.cloned(),
                 suppressed: None,
-                definition: definition(operation),
+                definition: timeline::definition(operation),
                 placement: None,
                 component: None,
                 driven_by: None,
@@ -163,7 +163,7 @@ pub(super) fn outside(
     }) {
         out.entry(prefix(Some(&stored.scope.id)))
             .or_default()
-            .push(owner(
+            .push(timeline::stated_item(
                 stored,
                 FeatureOperation::unresolved(OperationFamily::Datum),
             ));
@@ -177,30 +177,6 @@ fn prefix(native: Option<&str>) -> String {
         .and_then(crate::ids::native_stream)
         .map_or("", crate::ids::document_prefix)
         .to_owned()
-}
-
-/// The member that `stored` states, with `operation`.
-fn owner(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: stored.id.clone(),
-        name: Some(stored.name.clone()),
-        suppressed: Some(Dimension::Literal(stored.suppressed)),
-        definition: definition(operation),
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: native_record_id(stored.scope.id.clone()),
-    }
-}
-
-fn definition(operation: FeatureOperation) -> FeatureDefinition {
-    FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    }
 }
 
 /// Whether `stored` is a construction plane, axis, point, or joint origin.

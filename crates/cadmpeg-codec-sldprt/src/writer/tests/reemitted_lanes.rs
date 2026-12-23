@@ -128,12 +128,7 @@ fn a_config_objects_lane_is_written_to_its_own_member() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let native = crate::test_support::native::load_under(
-            decoded.ir().native.namespace_any("sldprt").unwrap(),
-            cadmpeg_core::decode::ResourceLimits::default(),
-            decoded.ir().tolerances.linear,
-        )
-        .unwrap();
+        let native = crate::test_support::native::sldprt_native(decoded.ir());
         let mut lanes = native
             .feature_input_lanes
             .iter()

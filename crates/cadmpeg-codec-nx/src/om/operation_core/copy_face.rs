@@ -2,7 +2,6 @@
 //! Exact face-copy components; recipe atoms retain their ordinary signed encoding.
 
 use crate::om::core_reader::Reader;
-use crate::om::scalar::ShiftedBinary64;
 use std::num::NonZeroU8;
 
 pub(super) const CLASSES: [&str; 7] = [
@@ -17,14 +16,6 @@ pub(super) const CLASSES: [&str; 7] = [
 
 fn selector(r: &mut Reader<'_>) -> Option<u8> {
     NonZeroU8::new(r.byte()?).map(NonZeroU8::get)
-}
-fn recipe_atom(r: &mut Reader<'_>) -> Option<()> {
-    if r.bytes.get(r.at) == Some(&0) {
-        r.byte()?;
-    } else {
-        ShiftedBinary64::read(r.take(8)?)?;
-    }
-    Some(())
 }
 
 /// Return selectors only after the entire record grammar admits.
@@ -65,8 +56,8 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     r.fixed(b"\xff")?;
     let recipe = selector(&mut r)?;
     r.fixed(b"\0")?;
-    recipe_atom(&mut r)?;
-    recipe_atom(&mut r)?;
+    r.zero_or_binary64()?;
+    r.zero_or_binary64()?;
     r.fixed(&[1, count])?;
     for _ in 0..entries {
         r.feature()?;

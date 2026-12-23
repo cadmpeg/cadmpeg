@@ -5,6 +5,8 @@ mod controls;
 use super::*;
 use crate::design::ParameterValue;
 use crate::feature::operation::Operation;
+use crate::test_support::property_by_reference;
+use crate::test_support::test_fixtures::assert_rejects_other_lengths;
 use crate::test_support::test_fixtures::{content_at, parse};
 
 #[test]
@@ -34,13 +36,8 @@ fn selection_properties_end_after_the_two_versioned_references() {
             assert_eq!(parameter.index(), 7);
             assert!(!parameter.qualified());
         });
-        bytes.push(0);
-        parse(&bytes, |ctx, source| {
-            assert!(parse_selection(ctx, source, version).is_err());
-        });
-        bytes.truncate(bytes.len() - 2);
-        parse(&bytes, |ctx, source| {
-            assert!(parse_selection(ctx, source, version).is_err());
+        assert_rejects_other_lengths(bytes, |ctx, source| {
+            parse_selection(ctx, source, version).is_err()
         });
     }
 }
@@ -87,13 +84,8 @@ fn control_properties_keep_the_type_and_value_words() {
                     }
                 );
             });
-            bytes.push(0);
-            parse(&bytes, |ctx, source| {
-                assert!(parser(ctx, source, version).is_err());
-            });
-            bytes.truncate(bytes.len() - 2);
-            parse(&bytes, |ctx, source| {
-                assert!(parser(ctx, source, version).is_err());
+            assert_rejects_other_lengths(bytes, |ctx, source| {
+                parser(ctx, source, version).is_err()
             });
         }
     }
@@ -222,11 +214,7 @@ impl Operands {
     fn raw_operation(&self) -> Result<Operation, NativeReason> {
         operation(
             &self.source,
-            |reference| {
-                self.properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == reference.record_ordinal())
-            },
+            property_by_reference(&self.properties),
             |reference| {
                 let raw = self
                     .parameters

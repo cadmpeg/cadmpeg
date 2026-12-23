@@ -2,6 +2,7 @@
 //! The `ExternalDerived` record that names the source document of a derive
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
+use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
@@ -235,13 +236,9 @@ fn guid_text(text: &str) -> bool {
 
 /// A u32-length-prefixed printable ASCII string at `at`, and the offset after it.
 fn lp_ascii(frame: &[u8], at: usize) -> Option<(&str, usize)> {
-    let length = usize::try_from(View::u32_le_at(frame, at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(length)?;
-    let text = std::str::from_utf8(frame.get(start..end)?).ok()?;
-    text.bytes()
-        .all(|byte| (0x20..0x7f).contains(&byte))
-        .then_some((text, end))
+    lp_ascii_filtered_view(frame, at, 0..=usize::MAX, |byte| {
+        (0x20..0x7f).contains(byte)
+    })
 }
 
 /// A u32-count-prefixed printable ASCII UTF-16LE string at `at`, and the

@@ -106,21 +106,23 @@ mod tests {
         }
     }
 
+    /// The Boolean property at `ordinal` that holds `value`.
+    fn boolean_property(ordinal: u32, value: bool) -> super::super::PmDcFeatureProperty {
+        super::super::tests::test_property(
+            ordinal,
+            super::super::PmDcFeaturePropertyKind::Boolean {
+                name: String::new(),
+                name_value: 0,
+                value,
+            },
+        )
+    }
+
     #[test]
     fn long_cut_reads_controls_from_slots_31_and_33() {
         use super::super::tests::{test_feature, test_projection_index, test_property};
         use cadmpeg_ir::design::dimension::Dimension;
         use cadmpeg_ir::design::options::NativeOption;
-        let boolean = |ordinal, value| {
-            test_property(
-                ordinal,
-                super::super::PmDcFeaturePropertyKind::Boolean {
-                    name: String::new(),
-                    name_value: 0,
-                    value,
-                },
-            )
-        };
         let termination = test_property(
             9,
             super::super::PmDcFeaturePropertyKind::Enumeration {
@@ -129,7 +131,11 @@ mod tests {
                 value: 1,
             },
         );
-        let properties = [boolean(7, true), boolean(8, false), termination];
+        let properties = [
+            boolean_property(7, true),
+            boolean_property(8, false),
+            termination,
+        ];
         let source = test_feature(100, 34, &[(6, 9), (31, 7), (33, 8)]);
         let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
         let options = controls(&source, &index);
@@ -149,29 +155,12 @@ mod tests {
 
     #[test]
     fn cut_controls_keep_both_boolean_states() {
-        use super::super::tests::{test_feature, test_projection_index, test_property};
+        use super::super::tests::{test_feature, test_projection_index};
         use cadmpeg_ir::design::dimension::Dimension;
         use cadmpeg_ir::design::options::NativeOption;
         for across in [false, true] {
             for normal in [false, true] {
-                let properties = [
-                    test_property(
-                        7,
-                        super::super::PmDcFeaturePropertyKind::Boolean {
-                            name: String::new(),
-                            name_value: 0,
-                            value: across,
-                        },
-                    ),
-                    test_property(
-                        8,
-                        super::super::PmDcFeaturePropertyKind::Boolean {
-                            name: String::new(),
-                            name_value: 0,
-                            value: normal,
-                        },
-                    ),
-                ];
+                let properties = [boolean_property(7, across), boolean_property(8, normal)];
                 let source = test_feature(100, 20, &[(16, 7), (18, 8)]);
                 let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
                 let options = controls(&source, &index);

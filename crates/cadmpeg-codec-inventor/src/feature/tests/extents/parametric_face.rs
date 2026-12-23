@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extent-7 targets whose surface record has form 29 or 73.
 
+use super::face_targets::assert_native_face_termination;
 use super::*;
 
 fn parametric_surface(ordinal: u32, form: u32) -> PmDcFeatureProperty {
@@ -68,22 +69,11 @@ fn a_parametric_face_target_is_a_native_face_termination() {
             ],
         )
         .expect("parametric face target");
-        let (extent, start) = extrude_definition(&feature);
-        assert!(matches!(start, ExtrudeOrigin::ProfilePlane));
-        let Extent::One(side) = extent else {
-            panic!("one-sided extrusion");
-        };
-        let Termination::ToFace { native, source } = &side.termination else {
-            panic!("native face termination")
-        };
-        assert_eq!(*source, crate::feature::operation::FaceSelection::Surface);
-        assert_eq!(*native, parametric_surface(21, form).id());
-        let definition = &feature;
-        assert_eq!(
-            super::face_targets::native_selected_face_targets(definition),
-            1
+        assert_native_face_termination(
+            &feature,
+            &parametric_surface(21, form),
+            crate::feature::operation::FaceSelection::Surface,
         );
-        assert_eq!(super::face_targets::native_face_targets(definition), 0);
     }
 }
 

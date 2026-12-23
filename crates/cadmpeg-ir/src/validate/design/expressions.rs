@@ -377,29 +377,10 @@ fn check_typed_tree<R>(
 
 /// The measures of a neutral tree, walked without recursion.
 pub(super) fn measures<R>(root: &Node<R>) -> Vec<&Measure> {
-    let mut found = Vec::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Measure(measure) => found.push(&**measure),
-            Node::Unary { .. }
-            | Node::Binary { .. }
-            | Node::Sum { .. }
-            | Node::Product { .. }
-            | Node::All(_)
-            | Node::Any(_)
-            | Node::Call { .. }
-            | Node::If { .. } => pending.extend(node.operands()),
-            Node::Number { .. }
-            | Node::Constant(_)
-            | Node::Boolean(_)
-            | Node::Text(_)
-            | Node::Reference(_)
-            | Node::LawParameter
-            | Node::Bend(_) => {}
-        }
-    }
-    found
+    root.picked(|node| match node {
+        Node::Measure(measure) => Some(&**measure),
+        _ => None,
+    })
 }
 
 /// A measure's selection is anchored `Pinned`, `Current`, or, in a

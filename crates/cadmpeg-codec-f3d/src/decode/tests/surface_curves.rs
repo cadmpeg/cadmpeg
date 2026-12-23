@@ -17,6 +17,8 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::test_support::round_trip::rewrite_and_decode;
+use crate::test_support::round_trip::{decode_smbh, into_source_less, write_and_decode};
 use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_early_close_projection_smbh, synthetic_geometry_with_projection_smbh,
     synthetic_geometry_with_silhouette_smbh, synthetic_geometry_with_surface_curve_smbh,
@@ -30,14 +32,10 @@ fn generated_projection_decodes_and_writes_source_less() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
 
-    let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_geometry_with_projection_smbh())),
-                &DecodeOptions::default(),
-            )
-            .expect("projection decode"),
-    );
+    let result = EditableDecodeResult::from(decode_smbh(
+        &synthetic_geometry_with_projection_smbh(),
+        "projection decode",
+    ));
     let ProceduralCurveDefinition::Projection(definition_payload) =
         &result.ir().geometry.procedural_curves[0].definition()
     else {
@@ -116,12 +114,12 @@ fn generated_projection_decodes_and_writes_source_less() {
             )
             .unwrap();
     });
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, result.source_fidelity(), &mut regenerated)
-        .expect("projection context regeneration");
-    let regenerated = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated projection decode");
+    let regenerated = rewrite_and_decode(
+        &edited,
+        result.source_fidelity(),
+        "projection context regeneration",
+        "regenerated projection decode",
+    );
     assert!(matches!(
         regenerated.ir().geometry.procedural_curves[0].definition(), ProceduralCurveDefinition::Projection(definition_payload) if matches!((definition_payload.context(), definition_payload.discontinuity_flag(), definition_payload.tail(),), (context, false, ProjectionTail::Ranged {
                 flag: false,
@@ -131,23 +129,12 @@ fn generated_projection_decodes_and_writes_source_less() {
                 && cadmpeg_ir::scalar::FiniteReal::raw_array(*parameter_range) == [-4.0, 5.0]
                 && *role == ProjectionRole::Surf1)));
 
-    let (mut source_less, _, _) = result.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less projection encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less projection round trip");
+    let source_less = into_source_less(result);
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less projection encode",
+        "source-less projection round trip",
+    );
     let ProceduralCurveDefinition::Projection(definition_payload) =
         &round_trip.ir().geometry.procedural_curves[0].definition()
     else {
@@ -240,16 +227,10 @@ fn generated_three_surface_intersection_decodes_and_writes_source_less() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(
-                    &synthetic_geometry_with_three_surface_intersection_smbh(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("three-surface intersection decode"),
-    );
+    let result = EditableDecodeResult::from(decode_smbh(
+        &synthetic_geometry_with_three_surface_intersection_smbh(),
+        "three-surface intersection decode",
+    ));
     let ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) =
         &result.ir().geometry.procedural_curves[0].definition()
     else {
@@ -310,32 +291,21 @@ fn generated_three_surface_intersection_decodes_and_writes_source_less() {
             )
             .unwrap();
     });
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, result.source_fidelity(), &mut regenerated)
-        .expect("three-surface intersection regeneration");
-    let regenerated = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated three-surface intersection decode");
+    let regenerated = rewrite_and_decode(
+        &edited,
+        result.source_fidelity(),
+        "three-surface intersection regeneration",
+        "regenerated three-surface intersection decode",
+    );
     assert!(matches!(
         regenerated.ir().geometry.procedural_curves[0].definition(), ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) if matches!((definition_payload.context(), definition_payload.selector(),), (context, -4,) if context.parameter_range().endpoints() == [-1.0, 2.0])));
 
-    let (mut source_less, _, _) = result.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less three-surface intersection encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less three-surface intersection round trip");
+    let source_less = into_source_less(result);
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less three-surface intersection encode",
+        "source-less three-surface intersection round trip",
+    );
     let ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) =
         &round_trip.ir().geometry.procedural_curves[0].definition()
     else {

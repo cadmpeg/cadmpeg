@@ -285,30 +285,15 @@ impl crate::bounds::Sink for Rendered<'_> {
 }
 
 /// What [`measure_document_bounds`] finds, without writing the JSON.
-pub(crate) fn probe_document_bounds(
+/// `floats` states what the walk does with a non-finite float.
+pub(crate) fn probe_bounds(
     ir: &CadIr,
+    floats: crate::bounds::probe::Floats,
 ) -> Result<crate::bounds::Measured, CanonicalJsonError> {
     let admission = finite_json::admission::CanonicalAdmission::unlimited();
-    let (walked, measured) = crate::bounds::probe::probe(
-        admission,
-        crate::bounds::probe::Floats::Null,
-        &|serializer| ir.serialize_pretty_erased(serializer, admission),
-    );
-    walked?;
-    Ok(measured)
-}
-
-/// Measures every record and outside value of `ir` past a bound of §2.5 and
-/// refuses non-finite floats or serialization errors, without writing JSON.
-pub(crate) fn probe_canonical_bounds(
-    ir: &CadIr,
-) -> Result<crate::bounds::Measured, CanonicalJsonError> {
-    let admission = finite_json::admission::CanonicalAdmission::unlimited();
-    let (walked, measured) = crate::bounds::probe::probe(
-        admission,
-        crate::bounds::probe::Floats::Refused,
-        &|serializer| ir.serialize_pretty_erased(serializer, admission),
-    );
+    let (walked, measured) = crate::bounds::probe::probe(admission, floats, &|serializer| {
+        ir.serialize_pretty_erased(serializer, admission)
+    });
     walked?;
     Ok(measured)
 }

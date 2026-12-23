@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
 use super::{
     format_feature_history_id, offset_data_block_bytes, unique_offset_data_block_id,
@@ -286,17 +287,7 @@ fn fset_construction_payload_from_group(
         };
         data_blocks.push(block.clone());
     }
-    let Some(store) = data_blocks
-        .first()
-        .and_then(|id| id.rsplit_once(":block#").map(|(store, _)| store))
-    else {
-        return Ok(None);
-    };
-    if data_blocks.iter().any(|block| {
-        block
-            .rsplit_once(":block#")
-            .is_none_or(|(prefix, _)| prefix != store)
-    }) {
+    if !blocks_share_one_store(&data_blocks) {
         return Ok(None);
     }
     let Some(content) = FeaturePayloadContent::from_source(data_blocks, blocks)? else {

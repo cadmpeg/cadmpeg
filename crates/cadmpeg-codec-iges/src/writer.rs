@@ -2660,7 +2660,7 @@ fn brep_entities(
                     .ok_or_else(|| CodecError::Malformed("IGES loop use count overflows".into()))?;
                 let mut parameters = use_count.to_string();
                 let ring = loop_.coedges();
-                for position in edge_use_positions(ring.len(), face.sense) {
+                for position in face_order(0..ring.len(), face.sense) {
                     let coedge_id = &ring[position];
                     let coedge = topology
                         .coedges
@@ -2952,12 +2952,12 @@ fn edge_use_sense(coedge: Sense, face: Sense) -> Sense {
     }
 }
 
-/// The pcurve uses of a pole-vertex use in Type 508 order. A reversed face
-/// writes its loops backward, so it writes the uses in reverse order.
-fn pole_use_order(uses: &[PcurveUse], face: Sense) -> Vec<&PcurveUse> {
+/// `items` of a loop in Type 508 order. A reversed face writes its loops
+/// backward, so it writes the items in reverse order.
+fn face_order<T>(items: impl DoubleEndedIterator<Item = T>, face: Sense) -> Vec<T> {
     match face {
-        Sense::Forward => uses.iter().collect(),
-        Sense::Reversed => uses.iter().rev().collect(),
+        Sense::Forward => items.collect(),
+        Sense::Reversed => items.rev().collect(),
     }
 }
 
@@ -2983,7 +2983,7 @@ fn write_pole_uses(
     pcurve_indices: &BTreeMap<String, usize>,
     entities: &mut Vec<Entity>,
 ) -> Result<(), CodecError> {
-    for pcurve_use in pole_use_order(uses, face) {
+    for pcurve_use in face_order(uses.iter(), face) {
         let id = pcurve_use.pcurve.as_str();
         let entity = match pole_use_entity(face, pcurve_use) {
             CarrierEntity::Stored => pcurve_indices.get(id).copied(),
@@ -3009,14 +3009,6 @@ fn write_pole_uses(
         .map_err(CodecError::malformed)?;
     }
     Ok(())
-}
-
-/// The ring positions of a loop in Type 508 edge-use order.
-fn edge_use_positions(count: usize, face: Sense) -> Vec<usize> {
-    match face {
-        Sense::Forward => (0..count).collect(),
-        Sense::Reversed => (0..count).rev().collect(),
-    }
 }
 
 fn brep_sense(sense: Sense) -> i32 {
@@ -5111,18 +5103,10 @@ fn oriented_pcurve_entity(
     index: &TopologyIndex<'_>,
     pcurve: &Pcurve,
 ) -> Result<Entity, CodecError> {
-    let id = pcurve.id.as_str();
-    let pcurve = source_pcurve(ctx, index, pcurve)?;
-    let range = pcurve.parameter_range().ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "IGES semantic writer requires a parameter range for pcurve {}",
-            pcurve.id
-        ))
-    })?;
-    let nurbs = lifted_pcurve(&pcurve, range)?;
+    let (nurbs, range) = lifted_source_pcurve(ctx, index, pcurve)?;
     let (reversed, range) = reverse_nurbs(&nurbs, range)?;
     let mut entity = encode_nurbs(ctx, &reversed, range, "PCURVE")?;
-    entity.restates.push(id.to_owned());
+    entity.restates.push(pcurve.id.as_str().to_owned());
     Ok(entity)
 }
 
@@ -5161,7 +5145,18 @@ fn pcurve_entity(
     index: &TopologyIndex<'_>,
     pcurve: &Pcurve,
 ) -> Result<Entity, CodecError> {
-    let id = pcurve.id.as_str();
+    let (nurbs, range) = lifted_source_pcurve(ctx, index, pcurve)?;
+    let mut entity = encode_nurbs(ctx, &nurbs, range, "PCURVE")?;
+    entity.restates.push(pcurve.id.as_str().to_owned());
+    Ok(entity)
+}
+
+/// [`lifted_pcurve`] of the source form of `pcurve`, with its parameter range.
+fn lifted_source_pcurve(
+    ctx: &DecodeContext<'_>,
+    index: &TopologyIndex<'_>,
+    pcurve: &Pcurve,
+) -> Result<(NurbsCurve, FiniteVector<2>), CodecError> {
     let pcurve = source_pcurve(ctx, index, pcurve)?;
     let range = pcurve.parameter_range().ok_or_else(|| {
         CodecError::NotImplemented(format!(
@@ -5169,9 +5164,7 @@ fn pcurve_entity(
             pcurve.id
         ))
     })?;
-    let mut entity = encode_nurbs(ctx, &lifted_pcurve(&pcurve, range)?, range, "PCURVE")?;
-    entity.restates.push(id.to_owned());
-    Ok(entity)
+    Ok((lifted_pcurve(&pcurve, range)?, range))
 }
 
 /// The pcurve as a NURBS curve in the plane z = 0. A NURBS or a line keeps
@@ -7926,23 +7919,15 @@ fn closed_edge_full_period(
 }
 
 fn edge_topology_tolerance(records: &impl ModelRecords, edge: &Edge) -> Result<f64, CodecError> {
-    let mut tolerance = edge
-        .tolerance
-        .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
     for vertex_id in edge.vertices() {
-        let vertex = records.vertex(vertex_id.as_str()).ok_or_else(|| {
+        records.vertex(vertex_id.as_str()).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "IGES edge {} references missing vertex {}",
                 edge.id, vertex_id
             ))
         })?;
-        tolerance = tolerance.max(
-            vertex
-                .tolerance
-                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
-        );
     }
-    Ok(tolerance)
+    Ok(topology_edge_explicit_tolerance(records, edge))
 }
 
 fn default_range(geometry: &SolvedCurveGeometry) -> Result<FiniteVector<2>, CodecError> {

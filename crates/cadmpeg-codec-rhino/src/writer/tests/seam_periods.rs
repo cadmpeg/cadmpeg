@@ -72,42 +72,38 @@ fn cylinder_with_side_lines(lines: &[SideLine; 4]) -> CadIr {
     ir
 }
 
+/// The side lines of the cylinder from the pcurve origins of the bottom, the
+/// upward seam, the top and the downward seam. The two circle pcurves state
+/// the `circle` interval and the two seam pcurves the `seam` interval.
+fn cylinder_with_four_sides(
+    [bottom, up, top, down]: [Point2; 4],
+    [circle, seam]: [Option<[f64; 2]>; 2],
+) -> CadIr {
+    let around = Point2::new(1.0, 0.0);
+    let along = Point2::new(0.0, 1.0);
+    cylinder_with_side_lines(&[
+        ("side-bottom", bottom, around, None, circle),
+        ("side-seam-up", up, along, None, seam),
+        ("side-top", top, around, None, circle),
+        ("side-seam-down", down, along, None, seam),
+    ])
+}
+
 /// The side line pcurves that run their edges' way, the two seam pcurves at
 /// `seam_u`, with `record_ranges` stated on their records in the edges' way
 /// where it is true, and no interval on their uses.
 fn cylinder_with_edge_pcurves_ranged(seam_u: f64, record_ranges: bool) -> CadIr {
     let circle = record_ranges.then_some([0.0, TAU]);
     let seam = record_ranges.then_some([0.0, CYLINDER_HEIGHT]);
-    cylinder_with_side_lines(&[
-        (
-            "side-bottom",
+    cylinder_with_four_sides(
+        [
             Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            None,
-            circle,
-        ),
-        (
-            "side-seam-up",
             Point2::new(seam_u, 0.0),
-            Point2::new(0.0, 1.0),
-            None,
-            seam,
-        ),
-        (
-            "side-top",
             Point2::new(0.0, CYLINDER_HEIGHT),
-            Point2::new(1.0, 0.0),
-            None,
-            circle,
-        ),
-        (
-            "side-seam-down",
             Point2::new(seam_u, 0.0),
-            Point2::new(0.0, 1.0),
-            None,
-            seam,
-        ),
-    ])
+        ],
+        [circle, seam],
+    )
 }
 
 /// The side line pcurves that run their edges' way and state no interval:
@@ -296,36 +292,15 @@ fn a_loop_that_meets_as_stated_is_written_as_stated() {
 /// upward one: the stated trims span two periods, beyond a written patch.
 fn cylinder_spanning_two_periods(offset: f64) -> CadIr {
     let h = CYLINDER_HEIGHT;
-    cylinder_with_side_lines(&[
-        (
-            "side-bottom",
+    cylinder_with_four_sides(
+        [
             Point2::new(offset, 0.0),
-            Point2::new(1.0, 0.0),
-            None,
-            None,
-        ),
-        (
-            "side-seam-up",
             Point2::new(offset, 0.0),
-            Point2::new(0.0, 1.0),
-            None,
-            None,
-        ),
-        (
-            "side-top",
             Point2::new(offset, h),
-            Point2::new(1.0, 0.0),
-            None,
-            None,
-        ),
-        (
-            "side-seam-down",
             Point2::new(offset - TAU, 0.0),
-            Point2::new(0.0, 1.0),
-            None,
-            None,
-        ),
-    ])
+        ],
+        [None, None],
+    )
 }
 
 /// A face whose stated trims span more than a written patch is written once

@@ -1,7 +1,7 @@
 use super::{options, read};
-use crate::carchive::reader::{Reader, Stop, V};
+use crate::carchive::reader::{Stop, V};
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{named_feature_object, AFTER_NAMED_OBJECT};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -118,16 +118,14 @@ fn loft(groups: u32, total: u32, sections: u16, block: &[u8]) -> Vec<u8> {
 
 /// Reads the loft at the start of `bytes`: the result and the position after it.
 fn read_loft(bytes: &[u8]) -> (Result<V, Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([
         (u32::from(NODE_NAME_CLASS), Arc::<str>::from("moNodeName_c")),
         (u32::from(MARK_CLASS), Arc::<str>::from("moPMarkRecord_c")),
     ]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, FIRST_INDEX, Some(VERSION));
-    let result = read(&mut reader);
-    (result, reader.p)
+    read_with_classes(bytes, known, FIRST_INDEX, Some(VERSION), |reader| {
+        let result = read(reader);
+        (result, reader.p)
+    })
 }
 
 #[test]

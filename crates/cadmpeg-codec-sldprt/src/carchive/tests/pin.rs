@@ -1,9 +1,9 @@
 //! The pin of a compound-file stream's opening count (`compound_count`).
 
 use super::super::{compound_count, CompoundCount, Unpinned};
-use super::cstring;
 use crate::archive::ClassIndexMap;
 use crate::test_support::carchive::{compound_parameters, declaration, Written};
+use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;

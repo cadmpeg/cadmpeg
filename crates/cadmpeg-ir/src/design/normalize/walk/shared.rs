@@ -12,194 +12,73 @@ use crate::design::ops::shared::{
 
 use super::{Visit, Walk};
 
-impl Walk for ChainLayout {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { path, links } = self;
-        path.walk(into)?;
-        links.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct ChainLayout { path, links }
+    struct ChainLink { pins }
+    enum ChainLinks { Connected(f0), Native { kind: _, picks } }
+    enum InstanceOrientation {
+        Rolled { reference, reference_axis: _, seed_axis },
+        Fixed,
+        Follow,
+        Frenet,
+        Native(_),
     }
-}
-
-impl Walk for ChainLink {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { pins } = self;
-        pins.walk(into)?;
-        Ok(())
+    struct Joint { connectors, kind, alignment: _, native_options, source_settings }
+    enum JointConnector {
+        Frame(f0),
+        Plane(f0),
+        Axis(f0),
+        Direction(f0),
+        Point(f0),
+        Entity(f0),
     }
-}
-
-impl Walk for ChainLinks {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Connected(f0) => f0.walk(into),
-            Self::Native { kind: _, picks } => picks.walk(into),
-        }
+    enum JointKind {
+        Motion { motion: _, axes, offset: _, limits: _, drives: _ },
+        Symmetric { plane },
+        Width { pair, mode: _ },
+        Path { position: _, pitch_yaw: _, roll },
+        Coupling { coupling: _, joints },
+        Coincident { offset: _ },
+        Concentric,
+        Insert { offset: _ },
+        Distance { distance: _, limits: _ },
+        Angle { angle: _, limits: _ },
+        Parallel,
+        Perpendicular,
+        Tangent { contact: _ },
+        PointOnAxis { distance: _ },
+        Slot { position: _, lock_rotation: _ },
+        Native(_),
     }
-}
-
-impl Walk for InstanceOrientation {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Rolled {
-                reference,
-                reference_axis: _,
-                seed_axis,
-            } => {
-                reference.walk(into)?;
-                seed_axis.walk(into)?;
-                Ok(())
-            }
-            Self::Fixed | Self::Follow | Self::Frenet | Self::Native(_) => Ok(()),
-        }
+    enum Law<Q> where Q {
+        Curve(f0),
+        Expression(f0),
+        Constant(_),
+        Linear { start: _, end: _ },
+        Native(_),
     }
-}
-
-impl Walk for Joint {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            connectors,
-            kind,
-            alignment: _,
-            native_options,
-            source_settings,
-        } = self;
-        connectors.walk(into)?;
-        kind.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+    enum Limit<Q> where Q {
+        ToGeometry { target, offset: _, extend: _, far: _ },
+        ToPlane(f0),
+        ToPoint(f0),
+        AtOrigin,
+        Amount(_),
+        ThroughAll,
+        Next,
+        Last,
+        Unread,
+        Native(_),
     }
-}
-
-impl Walk for JointConnector {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Frame(f0) => f0.walk(into),
-            Self::Plane(f0) => f0.walk(into),
-            Self::Axis(f0) => f0.walk(into),
-            Self::Direction(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Entity(f0) => f0.walk(into),
-        }
+    struct LinearRun { direction, run }
+    enum Locus {
+        Point(f0),
+        Centroid,
     }
-}
-
-impl Walk for JointKind {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Motion {
-                motion: _,
-                axes,
-                offset: _,
-                limits: _,
-                drives: _,
-            } => axes.walk(into),
-            Self::Symmetric { plane } => plane.walk(into),
-            Self::Width { pair, mode: _ } => pair.walk(into),
-            Self::Path {
-                position: _,
-                pitch_yaw: _,
-                roll,
-            } => roll.walk(into),
-            Self::Coupling {
-                coupling: _,
-                joints,
-            } => joints.walk(into),
-            Self::Coincident { offset: _ }
-            | Self::Concentric
-            | Self::Insert { offset: _ }
-            | Self::Distance {
-                distance: _,
-                limits: _,
-            }
-            | Self::Angle {
-                angle: _,
-                limits: _,
-            }
-            | Self::Parallel
-            | Self::Perpendicular
-            | Self::Tangent { contact: _ }
-            | Self::PointOnAxis { distance: _ }
-            | Self::Slot {
-                position: _,
-                lock_rotation: _,
-            }
-            | Self::Native(_) => Ok(()),
-        }
+    enum PathReference {
+        Direction(f0),
+        PlaneNormal,
     }
-}
-
-impl<Q> Walk for Law<Q> {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Curve(f0) => f0.walk(into),
-            Self::Expression(f0) => f0.walk(into),
-            Self::Constant(_) | Self::Linear { start: _, end: _ } | Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl<Q> Walk for Limit<Q> {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::ToGeometry {
-                target,
-                offset: _,
-                extend: _,
-                far: _,
-            } => target.walk(into),
-            Self::ToPlane(f0) => f0.walk(into),
-            Self::ToPoint(f0) => f0.walk(into),
-            Self::AtOrigin
-            | Self::Amount(_)
-            | Self::ThroughAll
-            | Self::Next
-            | Self::Last
-            | Self::Unread
-            | Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for LinearRun {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { direction, run } = self;
-        direction.walk(into)?;
-        run.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Locus {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Point(f0) => f0.walk(into),
-            Self::Centroid => Ok(()),
-        }
-    }
-}
-
-impl Walk for PathReference {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Direction(f0) => f0.walk(into),
-            Self::PlaneNormal => Ok(()),
-        }
-    }
-}
-
-impl Walk for PathRollControl {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::UpVector {
-                vector,
-                axis: _,
-                flip: _,
-            } => vector.walk(into),
-            Self::Free => Ok(()),
-        }
-    }
+    enum PathRollControl { UpVector { vector, axis: _, flip: _ }, Free }
 }
 
 impl Walk for PatternLayout {
@@ -233,132 +112,27 @@ impl Walk for PatternLayout {
     }
 }
 
-impl Walk for CompositeStage {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Linear(f0) => f0.walk(into),
-            Self::Circular(f0) => f0.walk(into),
-            Self::Mirror(f0) => f0.walk(into),
-            Self::Scale(f0) => f0.walk(into),
-            Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum CompositeStage { Linear(f0), Circular(f0), Mirror(f0), Scale(f0), Native(_) }
+    struct LinearLayout { first, second, seed_only: _ }
+    struct CircularLayout { axis, angular, radial, orientation }
+    struct MirrorLayout { plane, stitch_tolerance: _ }
+    struct ScaleLayout { factor: _, count: _, center }
+    struct PatternRun<Q> where Q { spacing, sides, seed: _, increments: _ }
+    enum RunSides<Q> where Q {
+        Reverse(f0),
+        One,
+        Against,
+        Symmetric { count: _, extent: _ },
     }
-}
-
-impl Walk for LinearLayout {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            first,
-            second,
-            seed_only: _,
-        } = self;
-        first.walk(into)?;
-        second.walk(into)?;
-        Ok(())
+    enum Spacing<Q> where Q {
+        UpTo { reference, fill: _, offset: _, from },
+        Pitch { count: _, pitch: _ },
+        Span { count: _, span: _ },
+        PitchSpan { pitch: _, span: _ },
+        Fit { count: _ },
+        List(_),
+        Native(_),
     }
-}
-
-impl Walk for CircularLayout {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            axis,
-            angular,
-            radial,
-            orientation,
-        } = self;
-        axis.walk(into)?;
-        angular.walk(into)?;
-        radial.walk(into)?;
-        orientation.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for MirrorLayout {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            plane,
-            stitch_tolerance: _,
-        } = self;
-        plane.walk(into)
-    }
-}
-
-impl Walk for ScaleLayout {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            factor: _,
-            count: _,
-            center,
-        } = self;
-        center.walk(into)
-    }
-}
-
-impl<Q> Walk for PatternRun<Q> {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            spacing,
-            sides,
-            seed: _,
-            increments: _,
-        } = self;
-        spacing.walk(into)?;
-        sides.walk(into)?;
-        Ok(())
-    }
-}
-
-impl<Q> Walk for RunSides<Q> {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Reverse(f0) => f0.walk(into),
-            Self::One
-            | Self::Against
-            | Self::Symmetric {
-                count: _,
-                extent: _,
-            } => Ok(()),
-        }
-    }
-}
-
-impl<Q> Walk for Spacing<Q> {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::UpTo {
-                reference,
-                fill: _,
-                offset: _,
-                from,
-            } => {
-                reference.walk(into)?;
-                from.walk(into)?;
-                Ok(())
-            }
-            Self::Pitch { count: _, pitch: _ }
-            | Self::Span { count: _, span: _ }
-            | Self::PitchSpan { pitch: _, span: _ }
-            | Self::Fit { count: _ }
-            | Self::List(_)
-            | Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl<Q> Walk for Span<Q> {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Between { start, end } => {
-                start.walk(into)?;
-                end.walk(into)?;
-                Ok(())
-            }
-            Self::Symmetric {
-                amount: _,
-                measure: _,
-                limit,
-            } => limit.walk(into),
-        }
-    }
+    enum Span<Q> where Q { Between { start, end }, Symmetric { amount: _, measure: _, limit } }
 }

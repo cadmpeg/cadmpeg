@@ -19,9 +19,7 @@ fn decode_bounds_declared_attribute_counts_by_record_tokens() {
         status: "00000200",
         parameters: "322,,0,9223372036854775807;".into(),
     }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     let definitions =
         &result.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_definitions"];
@@ -69,9 +67,7 @@ fn decode_stops_cursor_records_after_an_overlong_nested_count() {
             parameters: "322,4HPAIR,0,1,1,1,2,10,0,20;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
 
     let characters = native.arenas()["text_fonts"][0].fields().unwrap()["characters"]
@@ -335,9 +331,7 @@ fn decode_view_list_uses_form6_class_entry_and_visible_count() {
             parameters: "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let associativity = native.arenas()["associativities"]
         .iter()
@@ -383,9 +377,7 @@ fn decode_external_reference_index_uses_counted_name_pointer_pairs() {
             parameters: "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let index = native.arenas()["associativities"]
         .iter()
@@ -458,9 +450,7 @@ fn decode_dimensioned_geometry_uses_counted_geometry_pointers() {
             parameters: "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let dimensioned = native.arenas()["associativities"]
         .iter()
@@ -509,9 +499,7 @@ fn decode_view_visibility_counts_use_the_table_boundary() {
             parameters: "406,1,1HX;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let entity = &native.arenas()["entities"][0];
     let visibility = &native.arenas()["view_visibility"][0];
@@ -700,9 +688,7 @@ fn decode_bounds_declared_brep_counts_by_record_tokens() {
         status: "00010000",
         parameters: "502,9223372036854775807;".into(),
     }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert!(result
         .report()
@@ -730,9 +716,7 @@ fn decode_bounds_declared_trimming_counts_by_record_tokens() {
             parameters: "141,0,1,1,9223372036854775807;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert!(result
         .report()
@@ -750,9 +734,7 @@ fn decode_bounds_declared_presentation_counts_by_record_tokens() {
         status: "00000200",
         parameters: "310,1,1HA,,1,9223372036854775807;".into(),
     }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert!(result
         .report()
@@ -775,9 +757,7 @@ fn decode_bounds_declared_annotation_counts_by_record_tokens() {
         status: "00010100",
         parameters: "212,9223372036854775807;".into(),
     }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert!(result
         .report()
@@ -800,9 +780,7 @@ fn decode_bounds_declared_drawing_counts_by_record_tokens() {
         status: "00000000",
         parameters: "404,9223372036854775807;".into(),
     }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert!(result
         .report()
@@ -825,9 +803,7 @@ fn decode_bounds_declared_solid_counts_by_record_tokens() {
         status: "00000000",
         parameters: "180,9223372036854775807;".into(),
     }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert!(result
         .report()
@@ -1002,9 +978,7 @@ fn decode_complete_leader_and_island_lists_keep_every_declared_item() {
             parameters: "210,7,1,9;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let annotations = &native.arenas()["annotations"];
     let annotation = |kind: &str| {

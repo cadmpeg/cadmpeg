@@ -8,9 +8,8 @@ use crate::feature::operation::{
     Operation,
 };
 use crate::feature::tests::{
-    cache, inventory, neutral_parameter, raw_parameter, reference, reference_list, references,
-    segment, test_feature, test_header, test_label, test_projection_index, test_property,
-    with_record,
+    cache, inventory, neutral_parameter, raw_parameter, reference, reference_list, segment,
+    test_feature, test_header, test_label, test_projection_index, test_property, with_record,
 };
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
@@ -19,6 +18,7 @@ use crate::feature::{
 };
 use crate::pmdc::{PmDcReferenceList, PmDcU32List};
 use crate::record_identity::Located;
+use crate::test_support::reference_list::reference_list_bytes;
 use crate::test_support::test_fixtures::content;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
@@ -635,7 +635,7 @@ fn hole_inventory_reads_only_referenced_selection_records() {
     let slot = 7;
     let type_id = hole::CENTERS_TYPE;
     let mut bytes = content(0);
-    bytes.extend(references(&[81]));
+    bytes.extend(reference_list_bytes(&[81]));
     for selected in [false, true] {
         for malformed in [false, true] {
             let payload = if malformed {

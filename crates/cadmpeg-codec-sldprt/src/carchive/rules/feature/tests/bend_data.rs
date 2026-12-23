@@ -2,8 +2,7 @@ use crate::carchive::reader::Reader;
 use crate::carchive::rules::feature::bend_data::{line_tail, singlebenddata};
 use crate::carchive::rules::feature::next_object_within;
 use crate::carchive::rules::feature::M12345;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
 
 /// The declaration of `moSingleBendData_c`.
 fn declaration() -> Vec<u8> {
@@ -22,11 +21,7 @@ fn element(radius: f64, flag: u32) -> Vec<u8> {
 }
 
 fn with_reader<T>(bytes: &[u8], f: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    f(&mut reader)
+    read_with(bytes, None, |reader| f(reader))
 }
 
 #[test]

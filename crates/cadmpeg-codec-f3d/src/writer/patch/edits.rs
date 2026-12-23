@@ -67,6 +67,76 @@ pub(in crate::writer) struct PatchNatives<'a> {
     pub(in crate::writer) target: Option<&'a F3dNative>,
 }
 
+impl<'a> PatchNatives<'a> {
+    /// The baseline and target rows of one native arena. An absent side has none.
+    fn rows<T>(self, arena: impl Fn(&'a F3dNative) -> &'a [T]) -> [&'a [T]; 2] {
+        [self.baseline, self.target].map(|native| native.map_or(&[][..], &arena))
+    }
+}
+
+/// Indexes both sides by the key of `entry`, and refuses with `changed_ids`
+/// unless the two sides hold the same keys.
+fn maps_by_id<'a, T, K: Ord, V>(
+    baseline: &'a [T],
+    target: &'a [T],
+    entry: impl Fn(&'a T) -> (K, V),
+    changed_ids: &str,
+) -> Result<[BTreeMap<K, V>; 2], CodecError> {
+    let [baseline, target] =
+        [baseline, target].map(|side| side.iter().map(&entry).collect::<BTreeMap<_, _>>());
+    if baseline.keys().ne(target.keys()) {
+        return Err(CodecError::NotImplemented(changed_ids.into()));
+    }
+    Ok([baseline, target])
+}
+
+/// Pairs each baseline entry with the target entry of the same key, in key order.
+fn paired_by_id<'a, T, K: Ord, V>(
+    baseline: &'a [T],
+    target: &'a [T],
+    entry: impl Fn(&'a T) -> (K, V),
+    changed_ids: &str,
+) -> Result<impl Iterator<Item = (K, V, V)>, CodecError> {
+    let [baseline, target] = maps_by_id(baseline, target, entry, changed_ids)?;
+    Ok(baseline
+        .into_iter()
+        .zip(target.into_values())
+        .map(|((id, before), after)| (id, before, after)))
+}
+
+/// Pairs each target record with its baseline record. The target must list the
+/// baseline ids in ascending order.
+fn paired_in_id_order<'a, T>(
+    baseline: &'a [T],
+    target: &'a [T],
+    id: impl Fn(&'a T) -> &'a str,
+    changed_ids: &str,
+) -> Result<impl Iterator<Item = (&'a T, &'a T)>, CodecError> {
+    let by_id = baseline
+        .iter()
+        .map(|record| (id(record), record))
+        .collect::<BTreeMap<_, _>>();
+    if by_id.keys().copied().ne(target.iter().map(&id)) {
+        return Err(CodecError::NotImplemented(changed_ids.into()));
+    }
+    Ok(by_id.into_values().zip(target))
+}
+
+/// The stream part of a record id as the id spells it. Unlike
+/// [`native_stream`], this does not decode the identity key component.
+fn stored_stream(id: &str, delimiter: &str, noun: &str) -> Result<String, CodecError> {
+    id.strip_prefix(crate::ids::SCHEME_PREFIX)
+        .and_then(|id| id.rsplit_once(delimiter))
+        .map(|(stream, _)| stream.to_owned())
+        .ok_or_else(|| CodecError::malformed(format_args!("invalid {noun} id {id}")))
+}
+
+/// The native record index that ends an entity id.
+fn record_index_of(id: &str) -> Option<i64> {
+    id.rsplit_once('#')
+        .and_then(|(_, index)| index.parse::<i64>().ok())
+}
+
 pub(super) struct Edit<T> {
     pub(super) offset: u64,
     pub(super) value: T,
@@ -104,27 +174,15 @@ pub(crate) struct SketchCurveEdit {
 pub(super) fn validate_creation_timestamp_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<usize, f64>, CodecError> {
-    let baseline = native
-        .baseline
-        .map_or(&[][..], |native| native.creation_timestamps.as_slice());
-    let target = native
-        .target
-        .map_or(&[][..], |native| native.creation_timestamps.as_slice());
-    let by_id = baseline
-        .iter()
-        .map(|timestamp| (timestamp.id.as_str(), timestamp))
-        .collect::<BTreeMap<_, _>>();
-    if by_id
-        .keys()
-        .copied()
-        .ne(target.iter().map(|timestamp| timestamp.id.as_str()))
-    {
-        return Err(CodecError::NotImplemented(
-            "F3D timestamp regeneration requires the unchanged timestamp-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.creation_timestamps);
+    let pairs = paired_in_id_order(
+        baseline,
+        target,
+        |timestamp| timestamp.id.as_str(),
+        "F3D timestamp regeneration requires the unchanged timestamp-id set",
+    )?;
     let mut edits = BTreeMap::new();
-    for (before, timestamp) in by_id.into_values().zip(target) {
+    for (before, timestamp) in pairs {
         let mut normalized = timestamp.clone();
         normalized.unix_microseconds = before.unix_microseconds;
         if &normalized != before {
@@ -150,28 +208,14 @@ pub(super) fn validate_creation_timestamp_edits(
 pub(super) fn validate_edge_continuity_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<usize, (Sense, String)>, CodecError> {
-    let baseline = native
-        .baseline
-        .map_or(&[][..], |native| native.edge_continuities.as_slice());
-    let target = native
-        .target
-        .map_or(&[][..], |native| native.edge_continuities.as_slice());
-    let baseline_by_id = baseline
-        .iter()
-        .map(|metadata| (metadata.id(), metadata))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|metadata| (metadata.id(), metadata))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D edge-continuity regeneration requires the unchanged metadata-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.edge_continuities);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[&id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |metadata| (metadata.id(), metadata),
+        "F3D edge-continuity regeneration requires the unchanged metadata-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.sense = before.sense;
         normalized.continuity.clone_from(&before.continuity);
@@ -201,28 +245,14 @@ pub(super) fn validate_edge_ownership_edits(
     native: PatchNatives<'_>,
     target: &CadIr,
 ) -> Result<BTreeMap<usize, i64>, CodecError> {
-    let baseline = native
-        .baseline
-        .map_or(&[][..], |native| native.edge_ownerships.as_slice());
-    let target_ownerships = native
-        .target
-        .map_or(&[][..], |native| native.edge_ownerships.as_slice());
-    let baseline_by_id = baseline
-        .iter()
-        .map(|ownership| (ownership.id(), ownership))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target_ownerships
-        .iter()
-        .map(|ownership| (ownership.id(), ownership))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D edge-ownership regeneration requires the unchanged metadata-id set".into(),
-        ));
-    }
+    let [baseline, target_ownerships] = native.rows(|native| &native.edge_ownerships);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[&id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target_ownerships,
+        |ownership| (ownership.id(), ownership),
+        "F3D edge-ownership regeneration requires the unchanged metadata-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.owner_coedge.clone_from(&before.owner_coedge);
         if &normalized != before {
@@ -249,15 +279,11 @@ pub(super) fn validate_edge_ownership_edits(
                     "F3D edge ownership {id} selects a coedge of another edge"
                 )));
             }
-            owner
-                .as_str()
-                .rsplit_once('#')
-                .and_then(|(_, index)| index.parse::<i64>().ok())
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "F3D owning coedge {owner} has no native record index"
-                    ))
-                })?
+            record_index_of(owner.as_str()).ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "F3D owning coedge {owner} has no native record index"
+                ))
+            })?
         } else {
             -1
         };
@@ -270,28 +296,14 @@ pub(super) fn validate_vertex_ownership_edits(
     native: PatchNatives<'_>,
     target: &CadIr,
 ) -> Result<BTreeMap<usize, (i64, EndpointSlot)>, CodecError> {
-    let baseline = native
-        .baseline
-        .map_or(&[][..], |native| native.vertex_ownerships.as_slice());
-    let target_native = native
-        .target
-        .map_or(&[][..], |native| native.vertex_ownerships.as_slice());
-    let baseline_by_id = baseline
-        .iter()
-        .map(|metadata| (metadata.id(), metadata))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target_native
-        .iter()
-        .map(|metadata| (metadata.id(), metadata))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D vertex-ownership regeneration requires the unchanged metadata-id set".into(),
-        ));
-    }
+    let [baseline, target_native] = native.rows(|native| &native.vertex_ownerships);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[&id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target_native,
+        |metadata| (metadata.id(), metadata),
+        "F3D vertex-ownership regeneration requires the unchanged metadata-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.owning_edge.clone_from(&before.owning_edge);
         normalized.endpoint_index = before.endpoint_index;
@@ -324,17 +336,12 @@ pub(super) fn validate_vertex_ownership_edits(
                 "F3D vertex ownership {id} has an inconsistent endpoint slot"
             )));
         }
-        let edge_record = after
-            .owning_edge
-            .as_str()
-            .rsplit_once('#')
-            .and_then(|(_, index)| index.parse::<i64>().ok())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "F3D owning edge {} has no native record index",
-                    after.owning_edge
-                ))
-            })?;
+        let edge_record = record_index_of(after.owning_edge.as_str()).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "F3D owning edge {} has no native record index",
+                after.owning_edge
+            ))
+        })?;
         edits.insert(
             index_from_u32(after.record_index),
             (edge_record, after.endpoint_index),
@@ -346,28 +353,14 @@ pub(super) fn validate_vertex_ownership_edits(
 pub(super) fn validate_face_sidedness_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<usize, cadmpeg_asm::brep::records::FaceContainment>, CodecError> {
-    let baseline = native
-        .baseline
-        .map_or(&[][..], |native| native.face_sidedness.as_slice());
-    let target = native
-        .target
-        .map_or(&[][..], |native| native.face_sidedness.as_slice());
-    let baseline_by_id = baseline
-        .iter()
-        .map(|metadata| (metadata.id(), metadata))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|metadata| (metadata.id(), metadata))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D face-sidedness regeneration requires the unchanged metadata-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.face_sidedness);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[&id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |metadata| (metadata.id(), metadata),
+        "F3D face-sidedness regeneration requires the unchanged metadata-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.containment = before.containment;
         if &normalized != before {
@@ -397,29 +390,13 @@ pub(super) fn validate_tolerant_vertex_edits(
     baseline: &CadIr,
     target: &CadIr,
 ) -> Result<BTreeMap<usize, (f64, [f64; 2])>, CodecError> {
-    let baseline_vertices = baseline
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| (vertex.id.as_str(), vertex))
-        .collect::<BTreeMap<_, _>>();
-    let target_vertices = target
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| (vertex.id.as_str(), vertex))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_vertices.keys().ne(target_vertices.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D tolerant-vertex regeneration requires the unchanged vertex-id set".into(),
-        ));
-    }
-    let baseline_tails = native
-        .baseline
-        .map_or(&[][..], |native| native.tolerant_vertex_tails.as_slice());
-    let target_tails = native
-        .target
-        .map_or(&[][..], |native| native.tolerant_vertex_tails.as_slice());
+    let [baseline_vertices, target_vertices] = maps_by_id(
+        &baseline.geometry.vertices,
+        &target.geometry.vertices,
+        |vertex| (vertex.id.as_str(), vertex),
+        "F3D tolerant-vertex regeneration requires the unchanged vertex-id set",
+    )?;
+    let [baseline_tails, target_tails] = native.rows(|native| &native.tolerant_vertex_tails);
     let tolerant_vertices: std::collections::BTreeSet<&str> = baseline_tails
         .iter()
         .chain(target_tails)
@@ -447,22 +424,13 @@ pub(super) fn validate_tolerant_vertex_edits(
             )));
         }
     }
-    let baseline_by_id = baseline_tails
-        .iter()
-        .map(|tail| (tail.id(), tail))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target_tails
-        .iter()
-        .map(|tail| (tail.id(), tail))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D tolerant-vertex regeneration requires the unchanged tail-id set".into(),
-        ));
-    }
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[&id];
+    for (id, before, after) in paired_by_id(
+        baseline_tails,
+        target_tails,
+        |tail| (tail.id(), tail),
+        "F3D tolerant-vertex regeneration requires the unchanged tail-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.leading_tolerances = before.leading_tolerances;
         if &normalized != before {
@@ -539,23 +507,12 @@ pub(super) fn validate_tolerant_edge_edits(
     baseline: &CadIr,
     target: &CadIr,
 ) -> Result<BTreeMap<usize, f64>, CodecError> {
-    let baseline_edges = baseline
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect::<BTreeMap<_, _>>();
-    let target_edges = target
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_edges.keys().ne(target_edges.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D tolerant-edge regeneration requires the unchanged edge-id set".into(),
-        ));
-    }
+    let [baseline_edges, target_edges] = maps_by_id(
+        &baseline.geometry.edges,
+        &target.geometry.edges,
+        |edge| (edge.id.as_str(), edge),
+        "F3D tolerant-edge regeneration requires the unchanged edge-id set",
+    )?;
     for (id, before) in &baseline_edges {
         let after = target_edges[id];
         if after.tolerance != before.tolerance
@@ -566,28 +523,14 @@ pub(super) fn validate_tolerant_edge_edits(
             )));
         }
     }
-    let baseline_tails = native
-        .baseline
-        .map_or(&[][..], |native| native.tolerant_edge_tails.as_slice());
-    let target_tails = native
-        .target
-        .map_or(&[][..], |native| native.tolerant_edge_tails.as_slice());
-    let baseline_by_id = baseline_tails
-        .iter()
-        .map(|tail| (tail.id(), tail))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target_tails
-        .iter()
-        .map(|tail| (tail.id(), tail))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D tolerant-edge regeneration requires the unchanged tail-id set".into(),
-        ));
-    }
+    let [baseline_tails, target_tails] = native.rows(|native| &native.tolerant_edge_tails);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[&id];
+    for (id, before, after) in paired_by_id(
+        baseline_tails,
+        target_tails,
+        |tail| (tail.id(), tail),
+        "F3D tolerant-edge regeneration requires the unchanged tail-id set",
+    )? {
         if after != before {
             return Err(CodecError::NotImplemented(format!(
                 "F3D tolerant-edge tail edit changes retained fields: {id}"
@@ -611,23 +554,12 @@ pub(super) fn validate_tolerant_coedge_edits(
     baseline: &CadIr,
     target: &CadIr,
 ) -> Result<BTreeMap<usize, [f64; 2]>, CodecError> {
-    let baseline_coedges = baseline
-        .geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge))
-        .collect::<BTreeMap<_, _>>();
-    let target_coedges = target
-        .geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_coedges.keys().ne(target_coedges.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D tolerant-coedge regeneration requires the unchanged coedge-id set".into(),
-        ));
-    }
+    let [baseline_coedges, target_coedges] = maps_by_id(
+        &baseline.geometry.coedges,
+        &target.geometry.coedges,
+        |coedge| (coedge.id.as_str(), coedge),
+        "F3D tolerant-coedge regeneration requires the unchanged coedge-id set",
+    )?;
     for (id, before) in &baseline_coedges {
         let after = target_coedges[id];
         if after.use_curve != before.use_curve {
@@ -636,28 +568,15 @@ pub(super) fn validate_tolerant_coedge_edits(
             )));
         }
     }
-    let baseline_parameters = native.baseline.map_or(&[][..], |native| {
-        native.tolerant_coedge_parameters.as_slice()
-    });
-    let target_parameters = native.target.map_or(&[][..], |native| {
-        native.tolerant_coedge_parameters.as_slice()
-    });
-    let baseline_by_id = baseline_parameters
-        .iter()
-        .map(|parameters| (parameters.id(), parameters))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target_parameters
-        .iter()
-        .map(|parameters| (parameters.id(), parameters))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D tolerant-coedge regeneration requires the unchanged metadata-id set".into(),
-        ));
-    }
+    let [baseline_parameters, target_parameters] =
+        native.rows(|native| &native.tolerant_coedge_parameters);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[&id];
+    for (id, before, after) in paired_by_id(
+        baseline_parameters,
+        target_parameters,
+        |parameters| (parameters.id(), parameters),
+        "F3D tolerant-coedge regeneration requires the unchanged metadata-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.parameter_range = before.parameter_range;
         if &normalized != before {
@@ -678,28 +597,14 @@ pub(super) fn validate_tolerant_coedge_edits(
 pub(super) fn validate_wire_topology_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<usize, cadmpeg_asm::brep::records::WireSide>, CodecError> {
-    let baseline_wires = native
-        .baseline
-        .map_or(&[][..], |native| native.wire_topologies.as_slice());
-    let target_wires = native
-        .target
-        .map_or(&[][..], |native| native.wire_topologies.as_slice());
-    let baseline_by_id = baseline_wires
-        .iter()
-        .map(|wire| (wire.id(), wire))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target_wires
-        .iter()
-        .map(|wire| (wire.id(), wire))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D wire regeneration requires the unchanged metadata-id set".into(),
-        ));
-    }
+    let [baseline_wires, target_wires] = native.rows(|native| &native.wire_topologies);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[&id];
+    for (id, before, after) in paired_by_id(
+        baseline_wires,
+        target_wires,
+        |wire| (wire.id(), wire),
+        "F3D wire regeneration requires the unchanged metadata-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.side = before.side;
         if &normalized != before {
@@ -825,23 +730,12 @@ pub(super) fn validate_material_assignment_appearances(
 ) -> Result<BTreeMap<String, crate::materials::ProteinAppearanceEdit>, CodecError> {
     let baseline_native = native.baseline;
     let target_native = native.target;
-    let baseline_appearances = baseline
-        .model
-        .appearances
-        .iter()
-        .map(|appearance| (appearance.id.as_str(), appearance))
-        .collect::<BTreeMap<_, _>>();
-    let target_appearances = target
-        .model
-        .appearances
-        .iter()
-        .map(|appearance| (appearance.id.as_str(), appearance))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_appearances.keys().ne(target_appearances.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D material regeneration requires the unchanged appearance-id set".into(),
-        ));
-    }
+    let pairs = paired_by_id(
+        &baseline.model.appearances,
+        &target.model.appearances,
+        |appearance| (appearance.id.as_str(), appearance),
+        "F3D material regeneration requires the unchanged appearance-id set",
+    )?;
     let target_assignments = target_native
         .as_ref()
         .map(|native| &native.design_material_assignments[..])
@@ -851,8 +745,7 @@ pub(super) fn validate_material_assignment_appearances(
         .map(|native| &native.design_material_assignments[..])
         .unwrap_or_default();
     let mut appearance_edits = BTreeMap::new();
-    for (id, before) in baseline_appearances {
-        let after = target_appearances[id];
+    for (id, before, after) in pairs {
         let mut normalized = after.clone();
         normalized.physical_token.clone_from(&before.physical_token);
         normalized.base_color = before.base_color;
@@ -959,32 +852,14 @@ pub(super) fn validate_material_assignment_appearances(
 pub(super) fn validate_material_assignment_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<DesignMaterialAssignment>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.design_material_assignments[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.design_material_assignments[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|assignment| (assignment.id.as_str(), assignment))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|assignment| (assignment.id.as_str(), assignment))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D material-assignment regeneration requires the unchanged assignment-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.design_material_assignments);
     let mut edits: BTreeMap<String, Vec<DesignMaterialAssignment>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |assignment| (assignment.id.as_str(), assignment),
+        "F3D material-assignment regeneration requires the unchanged assignment-id set",
+    )? {
         if after.entity_id != before.entity_id {
             return Err(CodecError::NotImplemented(format!(
                 "F3D material-assignment identity edit requires synchronized body-presentation, browser-node, B-rep, and scene graphs: {id}"
@@ -1063,32 +938,14 @@ fn validate_optional_utf16_replacement(
 pub(super) fn validate_lost_edge_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<LostEdgeReference>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.lost_edge_references[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.lost_edge_references[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|reference| (reference.id.as_str(), reference))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|reference| (reference.id.as_str(), reference))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D lost-edge regeneration requires the unchanged reference-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.lost_edge_references);
     let mut edits: BTreeMap<String, Vec<LostEdgeReference>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |reference| (reference.id.as_str(), reference),
+        "F3D lost-edge regeneration requires the unchanged reference-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.class_tag.clone_from(&before.class_tag);
         normalized.record_index = before.record_index;
@@ -1113,16 +970,8 @@ pub(super) fn validate_act_appearance_bindings(
     baseline: &CadIr,
     target: &CadIr,
 ) -> Result<(), CodecError> {
-    let baseline_native = native.baseline;
     let target_native = native.target;
-    let baseline_entities = baseline_native
-        .as_ref()
-        .map(|native| &native.act_entities[..])
-        .unwrap_or_default();
-    let target_entities = target_native
-        .as_ref()
-        .map(|native| &native.act_entities[..])
-        .unwrap_or_default();
+    let [baseline_entities, target_entities] = native.rows(|native| &native.act_entities);
     if baseline.model.appearance_bindings.len() != target.model.appearance_bindings.len() {
         return Err(CodecError::NotImplemented(
             "F3D ACT regeneration requires the unchanged appearance-binding count".into(),
@@ -1298,32 +1147,14 @@ fn act_channel_values(entity: &ActEntity) -> impl Iterator<Item = (&str, &str)> 
 pub(super) fn validate_act_entity_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<ActEntity>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.act_entities[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.act_entities[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|entity| (entity.id().as_str(), entity))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|entity| (entity.id().as_str(), entity))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D ACT entity regeneration requires the unchanged entity-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.act_entities);
     let mut edits: BTreeMap<String, Vec<ActEntity>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |entity| (entity.id().as_str(), entity),
+        "F3D ACT entity regeneration requires the unchanged entity-id set",
+    )? {
         let mut normalized = after.clone();
         normalized
             .try_set_entity_id(before.entity_id().to_owned())
@@ -1359,32 +1190,14 @@ pub(super) fn validate_act_entity_edits(
 pub(super) fn validate_act_guid_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<ByteEdit>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.act_guids[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.act_guids[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|guid| (guid.id().as_str(), guid))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|guid| (guid.id().as_str(), guid))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D ACT GUID regeneration requires the unchanged GUID-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.act_guids);
     let mut edits: BTreeMap<String, Vec<ByteEdit>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |guid| (guid.id().as_str(), guid),
+        "F3D ACT GUID regeneration requires the unchanged GUID-id set",
+    )? {
         let mut normalized: ActGuid = after.clone();
         normalized.guid.clone_from(&before.guid);
         if &normalized != before {
@@ -1413,30 +1226,14 @@ pub(super) fn validate_act_guid_edits(
 pub(super) fn validate_act_registry_channel_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<ByteEdit>>, CodecError> {
-    let baseline = native
-        .baseline
-        .map(|native| &native.act_registry_channels[..])
-        .unwrap_or_default();
-    let target = native
-        .target
-        .map(|native| &native.act_registry_channels[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|channel| (channel.id().as_str(), channel))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|channel| (channel.id().as_str(), channel))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D ACT channel-registry regeneration requires the unchanged entry-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.act_registry_channels);
     let mut edits: BTreeMap<String, Vec<ByteEdit>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |channel| (channel.id().as_str(), channel),
+        "F3D ACT channel-registry regeneration requires the unchanged entry-id set",
+    )? {
         let mut normalized: ActRegistryChannel = after.clone();
         normalized.guid.clone_from(&before.guid);
         if &normalized != before {
@@ -1467,32 +1264,14 @@ pub(super) fn validate_act_registry_channel_edits(
 pub(super) fn validate_act_link_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<ActComponentLink>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.act_component_links[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.act_component_links[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|root| (root.id().as_str(), root))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|root| (root.id().as_str(), root))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D ACT component-link regeneration requires the unchanged link-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.act_component_links);
     let mut edits: BTreeMap<String, Vec<ActComponentLink>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |root| (root.id().as_str(), root),
+        "F3D ACT component-link regeneration requires the unchanged link-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.references.clone_from(&before.references);
         normalized.registry_flag = before.registry_flag;
@@ -1535,32 +1314,14 @@ pub(super) struct DesignTypeEdit {
 pub(super) fn validate_design_type_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<DesignTypeEdit>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.design_types[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.design_types[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|design_type| (design_type.id().as_str(), design_type))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|design_type| (design_type.id().as_str(), design_type))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D design-type regeneration requires the unchanged type-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.design_types);
     let mut edits: BTreeMap<String, Vec<DesignTypeEdit>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |design_type| (design_type.id().as_str(), design_type),
+        "F3D design-type regeneration requires the unchanged type-id set",
+    )? {
         if before.type_guid_offset != after.type_guid_offset
             || before.version_offset != after.version_offset
             || before.module != after.module
@@ -1629,11 +1390,7 @@ pub(super) fn validate_design_type_edits(
         if integers.is_empty() && strings.is_empty() {
             continue;
         }
-        let stream = id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":design-type#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| CodecError::malformed(format_args!("invalid design-type id {id}")))?;
+        let stream = stored_stream(id, ":design-type#", "design-type")?;
         edits
             .entry(stream)
             .or_default()
@@ -1659,22 +1416,13 @@ pub(super) fn validate_configuration_edits(
     baseline: &[crate::records::configuration::DesignConfiguration],
     target: &[crate::records::configuration::DesignConfiguration],
 ) -> Result<BTreeMap<String, Vec<u8>>, CodecError> {
-    let baseline = baseline
-        .iter()
-        .map(|configuration| (configuration.entry_name().as_str(), configuration))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|configuration| (configuration.entry_name().as_str(), configuration))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "retained F3D configuration editing requires the unchanged entry-name set".into(),
-        ));
-    }
     let mut edits = BTreeMap::new();
-    for (name, before) in baseline {
-        let after = target[name];
+    for (name, before, after) in paired_by_id(
+        baseline,
+        target,
+        |configuration| (configuration.entry_name().as_str(), configuration),
+        "retained F3D configuration editing requires the unchanged entry-name set",
+    )? {
         if before.id() != after.id() || before.kind() != after.kind() {
             return Err(CodecError::NotImplemented(format!(
                 "retained F3D configuration edit changes entry identity: {name}"
@@ -1706,32 +1454,14 @@ pub(super) struct EntityHeaderEdit {
 pub(super) fn validate_entity_header_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<EntityHeaderEdit>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.design_entity_headers[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.design_entity_headers[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|header| (header.id.as_str(), header))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|header| (header.id.as_str(), header))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D entity-header regeneration requires the unchanged header-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.design_entity_headers);
     let mut edits: BTreeMap<String, Vec<EntityHeaderEdit>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |header| (header.id.as_str(), header),
+        "F3D entity-header regeneration requires the unchanged header-id set",
+    )? {
         let mut normalized = after.clone();
         if let (Some(normalized), Some(before)) = (
             normalized.sketch_references_mut(),
@@ -1777,13 +1507,7 @@ pub(super) fn validate_entity_header_edits(
                 })
             })
             .collect();
-        let stream = id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":design-entity-header#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid design-entity-header id {id}"))
-            })?;
+        let stream = stored_stream(id, ":design-entity-header#", "design-entity-header")?;
         edits.entry(stream).or_default().push(EntityHeaderEdit {
             record_reference,
             references,
@@ -1795,32 +1519,14 @@ pub(super) fn validate_entity_header_edits(
 pub(super) fn validate_body_member_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<BodyMemberEdit>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.design_body_members[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.design_body_members[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|member| (member.id().as_str(), member))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|member| (member.id().as_str(), member))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D body-membership regeneration requires the unchanged member-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.design_body_members);
     let mut edits: BTreeMap<String, Vec<BodyMemberEdit>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |member| (member.id().as_str(), member),
+        "F3D body-membership regeneration requires the unchanged member-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.entity_suffix = before.entity_suffix;
         normalized.flags = before.flags;
@@ -1832,13 +1538,7 @@ pub(super) fn validate_body_member_edits(
         if after.entity_suffix == before.entity_suffix && after.flags == before.flags {
             continue;
         }
-        let stream = id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":design-body-member#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid design-body-member id {id}"))
-            })?;
+        let stream = stored_stream(id, ":design-body-member#", "design-body-member")?;
         edits.entry(stream).or_default().push(BodyMemberEdit {
             offset: after.byte_offset(),
             entity_suffix: after.entity_suffix,
@@ -1853,23 +1553,12 @@ pub(super) fn validate_body_visibility_edits(
     baseline: &CadIr,
     target: &CadIr,
 ) -> Result<BTreeMap<String, Vec<(u64, bool)>>, CodecError> {
-    let baseline_bodies = baseline
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| (&body.id, body))
-        .collect::<BTreeMap<_, _>>();
-    let target_bodies = target
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| (&body.id, body))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_bodies.keys().ne(target_bodies.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D body-visibility regeneration requires the unchanged body-id set".into(),
-        ));
-    }
+    let pairs = paired_by_id(
+        &baseline.geometry.bodies,
+        &target.geometry.bodies,
+        |body| (&body.id, body),
+        "F3D body-visibility regeneration requires the unchanged body-id set",
+    )?;
     let metadata = native
         .baseline
         .map(|native| {
@@ -1881,8 +1570,7 @@ pub(super) fn validate_body_visibility_edits(
         })
         .unwrap_or_default();
     let mut edits = BTreeMap::<String, Vec<(u64, bool)>>::new();
-    for (id, before) in baseline_bodies {
-        let after = target_bodies[id];
+    for (id, before, after) in pairs {
         if after.visible == before.visible {
             continue;
         }
@@ -1905,28 +1593,14 @@ pub(super) fn validate_body_visibility_edits(
 pub(super) fn validate_transform_hint_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<usize, [bool; 3]>, CodecError> {
-    let baseline = native
-        .baseline
-        .map_or(&[][..], |native| native.transform_hints.as_slice());
-    let target = native
-        .target
-        .map_or(&[][..], |native| native.transform_hints.as_slice());
-    let baseline = baseline
-        .iter()
-        .map(|hints| (hints.id(), hints))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|hints| (hints.id(), hints))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D transform-hint regeneration requires the unchanged metadata-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.transform_hints);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[&id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |hints| (hints.id(), hints),
+        "F3D transform-hint regeneration requires the unchanged metadata-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.rotation = before.rotation;
         normalized.reflection = before.reflection;
@@ -1948,7 +1622,6 @@ pub(in crate::writer) fn validate_body_native_key_edits(
     native: PatchNatives<'_>,
 ) -> Result<BodyNativeKeyEdits, CodecError> {
     let baseline_native = native.baseline;
-    let target_native = native.target;
     let baseline_body_visibilities =
         baseline_native.map_or(&[][..], |native| native.body_visibilities.as_slice());
     let baseline_material_assignments = baseline_native.map_or(&[][..], |native| {
@@ -1956,24 +1629,15 @@ pub(in crate::writer) fn validate_body_native_key_edits(
     });
     let baseline_body_bindings =
         baseline_native.map_or(&[][..], |native| native.design_body_bindings.as_slice());
-    let baseline = baseline_native
-        .map_or(&[][..], |native| native.body_native_keys.as_slice())
-        .iter()
-        .map(|key| (key.id(), key))
-        .collect::<BTreeMap<_, _>>();
-    let target = target_native
-        .map_or(&[][..], |native| native.body_native_keys.as_slice())
-        .iter()
-        .map(|key| (key.id(), key))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D body-key regeneration requires the unchanged metadata-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.body_native_keys);
+    let pairs = paired_by_id(
+        baseline,
+        target,
+        |key| (key.id(), key),
+        "F3D body-key regeneration requires the unchanged metadata-id set",
+    )?;
     let mut edits = BodyNativeKeyEdits::default();
-    for (id, before) in baseline {
-        let after = target[&id];
+    for (id, before, after) in pairs {
         let mut normalized = after.clone();
         normalized.asm_body_key = before.asm_body_key;
         if &normalized != before {
@@ -2059,32 +1723,14 @@ pub(super) struct ConstructionRecipeEdit {
 pub(super) fn validate_construction_recipe_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<ConstructionRecipeEdit>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.construction_recipes[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.construction_recipes[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|recipe| (recipe.id.as_str(), recipe))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|recipe| (recipe.id.as_str(), recipe))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D construction-recipe regeneration requires the unchanged recipe-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.construction_recipes);
     let mut edits: BTreeMap<String, Vec<ConstructionRecipeEdit>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |recipe| (recipe.id.as_str(), recipe),
+        "F3D construction-recipe regeneration requires the unchanged recipe-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.record_index =
             before
@@ -2165,13 +1811,7 @@ pub(super) fn validate_construction_recipe_edits(
                 value: encoded,
             })
         };
-        let stream = id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":construction-recipe#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid construction-recipe id {id}"))
-            })?;
+        let stream = stored_stream(id, ":construction-recipe#", "construction-recipe")?;
         edits
             .entry(stream)
             .or_default()
@@ -2186,32 +1826,14 @@ pub(super) fn validate_construction_recipe_edits(
 pub(super) fn validate_persistent_reference_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<PersistentReferenceEdit>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.persistent_references[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.persistent_references[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|reference| (reference.id.as_str(), reference))
-        .collect::<BTreeMap<_, _>>();
-    let target_by_id = target
-        .iter()
-        .map(|reference| (reference.id.as_str(), reference))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id.keys().ne(target_by_id.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D persistent-reference regeneration requires the unchanged reference-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.persistent_references);
     let mut edits: BTreeMap<String, Vec<PersistentReferenceEdit>> = BTreeMap::new();
-    for (id, before) in baseline_by_id {
-        let after = target_by_id[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |reference| (reference.id.as_str(), reference),
+        "F3D persistent-reference regeneration requires the unchanged reference-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.value = before.value;
         if &normalized != before {
@@ -2222,13 +1844,7 @@ pub(super) fn validate_persistent_reference_edits(
         if after.value == before.value {
             continue;
         }
-        let stream = id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":persistent-reference#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid persistent-reference id {id}"))
-            })?;
+        let stream = stored_stream(id, ":persistent-reference#", "persistent-reference")?;
         edits
             .entry(stream)
             .or_default()
@@ -2264,37 +1880,20 @@ pub(super) fn validate_history_state_edits(
     native: PatchNatives<'_>,
     restore_children: impl Fn(&mut [AsmHistory]) -> Result<(), CodecError>,
 ) -> Result<BTreeMap<String, HistoryEdits>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.asm_histories[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.asm_histories[..])
-        .unwrap_or_default();
-    let baseline_by_id = baseline
-        .iter()
-        .map(|history| (history.id.as_str(), history))
-        .collect::<BTreeMap<_, _>>();
-    if baseline_by_id
-        .keys()
-        .copied()
-        .ne(target.iter().map(|history| history.id.as_str()))
-    {
-        return Err(CodecError::NotImplemented(
-            "F3D history regeneration requires the unchanged history-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.asm_histories);
+    let pairs = paired_in_id_order(
+        baseline,
+        target,
+        |history| history.id.as_str(),
+        "F3D history regeneration requires the unchanged history-id set",
+    )?;
     let mut edits: BTreeMap<String, HistoryEdits> = BTreeMap::new();
-    for history in target {
+    for (before, history) in pairs {
         let stream = crate::history::history_stream(&history.id)
             .map(str::to_owned)
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("invalid ASM history id {}", history.id))
             })?;
-        let before = baseline_by_id[history.id.as_str()];
         if before.states().len() != history.states().len() {
             return Err(CodecError::NotImplemented(format!(
                 "F3D history edit changes the state count: {}",
@@ -2446,31 +2045,16 @@ fn state_headers(history: &AsmHistory) -> AsmHistory {
 pub(super) fn validate_sketch_point_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<SketchPointEdit>>, CodecError> {
-    let baseline_native = native.baseline;
     let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.sketch_points[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.sketch_points[..])
-        .unwrap_or_default();
-    let by_id = baseline
-        .iter()
-        .map(|point| (point.id.as_str(), point))
-        .collect::<BTreeMap<_, _>>();
-    if by_id
-        .keys()
-        .copied()
-        .ne(target.iter().map(|point| point.id.as_str()))
-    {
-        return Err(CodecError::NotImplemented(
-            "F3D sketch-point regeneration requires the unchanged point-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.sketch_points);
+    let pairs = paired_in_id_order(
+        baseline,
+        target,
+        |point| point.id.as_str(),
+        "F3D sketch-point regeneration requires the unchanged point-id set",
+    )?;
     let mut edits: BTreeMap<String, Vec<SketchPointEdit>> = BTreeMap::new();
-    for point in target {
+    for (before, point) in pairs {
         point
             .validate_for_write(
                 target_native
@@ -2479,7 +2063,6 @@ pub(super) fn validate_sketch_point_edits(
                     .unwrap_or_default(),
             )
             .map_err(CodecError::Malformed)?;
-        let before = by_id[point.id.as_str()];
         let mut normalized = point.clone();
         normalized
             .try_set_coordinates(before.coordinates())
@@ -2493,14 +2076,7 @@ pub(super) fn validate_sketch_point_edits(
         if point.coordinates() == before.coordinates() {
             continue;
         }
-        let stream = point
-            .id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":sketch-point#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid sketch-point id {}", point.id))
-            })?;
+        let stream = stored_stream(&point.id, ":sketch-point#", "sketch-point")?;
         edits.entry(stream).or_default().push(SketchPointEdit {
             offset: point.byte_offset,
             coordinate_offset: point.coordinate_offset,
@@ -2513,32 +2089,15 @@ pub(super) fn validate_sketch_point_edits(
 pub(super) fn validate_sketch_curve_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<SketchCurveEdit>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.sketch_curve_identities[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.sketch_curve_identities[..])
-        .unwrap_or_default();
-    let by_id = baseline
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<BTreeMap<_, _>>();
-    if by_id
-        .keys()
-        .copied()
-        .ne(target.iter().map(|curve| curve.id.as_str()))
-    {
-        return Err(CodecError::NotImplemented(
-            "F3D sketch-curve regeneration requires the unchanged curve-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.sketch_curve_identities);
+    let pairs = paired_in_id_order(
+        baseline,
+        target,
+        |curve| curve.id.as_str(),
+        "F3D sketch-curve regeneration requires the unchanged curve-id set",
+    )?;
     let mut edits: BTreeMap<String, Vec<SketchCurveEdit>> = BTreeMap::new();
-    for curve in target {
-        let before = by_id[curve.id.as_str()];
+    for (before, curve) in pairs {
         let mut normalized = curve.clone();
         normalized.geometry.clone_from(&before.geometry);
         if &normalized != before {
@@ -2559,14 +2118,7 @@ pub(super) fn validate_sketch_curve_edits(
                 curve.id
             )));
         }
-        let stream = curve
-            .id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":sketch-curve-identity#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid sketch-curve id {}", curve.id))
-            })?;
+        let stream = stored_stream(&curve.id, ":sketch-curve-identity#", "sketch-curve")?;
         edits.entry(stream).or_default().push(SketchCurveEdit {
             offset: curve.byte_offset,
             geometry_offset: curve.geometry_offset,
@@ -2634,32 +2186,15 @@ pub(super) fn encode_sketch_relation_state(
 pub(super) fn validate_sketch_relation_edits(
     native: PatchNatives<'_>,
 ) -> Result<BTreeMap<String, Vec<Vec<ByteEdit>>>, CodecError> {
-    let baseline_native = native.baseline;
-    let target_native = native.target;
-    let baseline = baseline_native
-        .as_ref()
-        .map(|native| &native.sketch_relations[..])
-        .unwrap_or_default();
-    let target = target_native
-        .as_ref()
-        .map(|native| &native.sketch_relations[..])
-        .unwrap_or_default();
-    let by_id = baseline
-        .iter()
-        .map(|relation| (relation.id.as_str(), relation))
-        .collect::<BTreeMap<_, _>>();
-    if by_id
-        .keys()
-        .copied()
-        .ne(target.iter().map(|relation| relation.id.as_str()))
-    {
-        return Err(CodecError::NotImplemented(
-            "F3D sketch-relation regeneration requires the unchanged relation-id set".into(),
-        ));
-    }
+    let [baseline, target] = native.rows(|native| &native.sketch_relations);
+    let pairs = paired_in_id_order(
+        baseline,
+        target,
+        |relation| relation.id.as_str(),
+        "F3D sketch-relation regeneration requires the unchanged relation-id set",
+    )?;
     let mut edits: BTreeMap<String, Vec<Vec<ByteEdit>>> = BTreeMap::new();
-    for relation in target {
-        let before = by_id[relation.id.as_str()];
+    for (before, relation) in pairs {
         let mut normalized = relation.clone();
         normalized.owner_reference = before.owner_reference;
         normalized
@@ -2689,14 +2224,7 @@ pub(super) fn validate_sketch_relation_edits(
         {
             continue;
         }
-        let stream = relation
-            .id
-            .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .and_then(|id| id.rsplit_once(":sketch-relation#"))
-            .map(|(stream, _)| stream.to_owned())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid sketch-relation id {}", relation.id))
-            })?;
+        let stream = stored_stream(&relation.id, ":sketch-relation#", "sketch-relation")?;
         let mut values = Vec::new();
         collect_sketch_reference_edits(
             relation,
@@ -2793,22 +2321,13 @@ pub(super) fn validate_body_transform_edits(
     baseline: &[Body],
     target: &[Body],
 ) -> Result<BTreeMap<String, Transform>, CodecError> {
-    let baseline = baseline
-        .iter()
-        .map(|body| (body.id.as_str(), body))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|body| (body.id.as_str(), body))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D body-transform regeneration requires the unchanged body-id set".into(),
-        ));
-    }
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |body| (body.id.as_str(), body),
+        "F3D body-transform regeneration requires the unchanged body-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.transform = before.transform;
         normalized.color = before.color;
@@ -2883,22 +2402,13 @@ pub(super) fn validate_edge_range_edits(
     baseline: &[Edge],
     target: &[Edge],
 ) -> Result<BTreeMap<String, [f64; 2]>, CodecError> {
-    let baseline = baseline
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D edge-range regeneration requires the unchanged edge-id set".into(),
-        ));
-    }
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |edge| (edge.id.as_str(), edge),
+        "F3D edge-range regeneration requires the unchanged edge-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.carrier = cadmpeg_ir::topology::EdgeCarrier::new(
             normalized.curve().cloned(),
@@ -2946,22 +2456,13 @@ pub(super) fn validate_face_sense_edits(
                 .collect::<BTreeMap<_, _>>()
         })
         .unwrap_or_default();
-    let baseline = baseline
-        .iter()
-        .map(|face| (face.id.as_str(), face))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|face| (face.id.as_str(), face))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D face-sense regeneration requires the unchanged face-id set".into(),
-        ));
-    }
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |face| (face.id.as_str(), face),
+        "F3D face-sense regeneration requires the unchanged face-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.sense = before.sense;
         normalized.color = before.color;
@@ -3027,22 +2528,13 @@ pub(super) fn validate_coedge_sense_edits(
     baseline: &[Coedge],
     target: &[Coedge],
 ) -> Result<BTreeMap<String, Sense>, CodecError> {
-    let baseline = baseline
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D coedge-sense regeneration requires the unchanged coedge-id set".into(),
-        ));
-    }
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |coedge| (coedge.id.as_str(), coedge),
+        "F3D coedge-sense regeneration requires the unchanged coedge-id set",
+    )? {
         let mut normalized = after.clone();
         normalized.sense = before.sense;
         if &normalized != before {
@@ -3061,22 +2553,13 @@ pub(super) fn validate_curve_edits(
     baseline: &[Curve],
     target: &[Curve],
 ) -> Result<std::collections::BTreeSet<String>, CodecError> {
-    let baseline = baseline
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve.geometry.solved()))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve.geometry.solved()))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D curve regeneration requires the unchanged curve-id set".into(),
-        ));
-    }
     let mut edited = std::collections::BTreeSet::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |curve| (curve.id.as_str(), curve.geometry.solved()),
+        "F3D curve regeneration requires the unchanged curve-id set",
+    )? {
         if before == after {
             continue;
         }
@@ -3159,26 +2642,16 @@ pub(super) fn validate_pcurve_edits(
     baseline_geometry: &Topology,
     target_geometry: &Topology,
 ) -> Result<BTreeMap<String, PcurveEdit>, CodecError> {
-    let baseline = baseline_geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<BTreeMap<_, _>>();
-    let target = target_geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D pcurve regeneration requires the unchanged pcurve-id set".into(),
-        ));
-    }
+    let pairs = paired_by_id(
+        &baseline_geometry.pcurves,
+        &target_geometry.pcurves,
+        |pcurve| (pcurve.id.as_str(), pcurve),
+        "F3D pcurve regeneration requires the unchanged pcurve-id set",
+    )?;
     let baseline_supports = PcurveSupports::new(baseline_geometry);
     let target_supports = PcurveSupports::new(target_geometry);
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in pairs {
         let before_native =
             native_support_pcurve(baseline_supports.geometry(&before.id)?, &before.geometry)?;
         let after_native =
@@ -3268,22 +2741,13 @@ pub(super) fn validate_surface_edits(
     baseline: &[Surface],
     target: &[Surface],
 ) -> Result<std::collections::BTreeSet<String>, CodecError> {
-    let baseline = baseline
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface.geometry.solved()))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface.geometry.solved()))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D surface regeneration requires the unchanged surface-id set".into(),
-        ));
-    }
     let mut edited = std::collections::BTreeSet::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |surface| (surface.id.as_str(), surface.geometry.solved()),
+        "F3D surface regeneration requires the unchanged surface-id set",
+    )? {
         if before == after {
             continue;
         }
@@ -3406,26 +2870,13 @@ pub(super) fn validate_procedural_surface_edits(
     baseline: &CadIr,
     target: &CadIr,
 ) -> Result<BTreeMap<String, ProceduralSurfaceEdit>, CodecError> {
-    let baseline = baseline
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D procedural-surface regeneration requires the unchanged construction-id set".into(),
-        ));
-    }
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        &baseline.geometry.procedural_surfaces,
+        &target.geometry.procedural_surfaces,
+        |surface| (surface.id.as_str(), surface),
+        "F3D procedural-surface regeneration requires the unchanged construction-id set",
+    )? {
         if after == before {
             continue;
         }
@@ -3553,22 +3004,13 @@ pub(super) fn validate_procedural_curve_edits(
     baseline: &[ProceduralCurve],
     target: &[ProceduralCurve],
 ) -> Result<BTreeMap<String, ProceduralCurveEdit>, CodecError> {
-    let baseline = baseline
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<BTreeMap<_, _>>();
-    if baseline.keys().ne(target.keys()) {
-        return Err(CodecError::NotImplemented(
-            "F3D procedural-curve regeneration requires the unchanged construction-id set".into(),
-        ));
-    }
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        baseline,
+        target,
+        |curve| (curve.id.as_str(), curve),
+        "F3D procedural-curve regeneration requires the unchanged construction-id set",
+    )? {
         // The solved-cache contract travels inside the definition, and the
         // fit tolerance is written through its own edit, so the definition
         // comparison normalises that contract out of both sides.

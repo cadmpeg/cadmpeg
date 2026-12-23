@@ -3,6 +3,10 @@
 
 use super::container::make_block;
 use super::container::sldprt_with_body;
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
 
 /// Build a display-list descriptor header followed by its payload bytes.
 pub(crate) fn descriptor(item_size: u32, kind: u32, count: u32, data: &[u8]) -> Vec<u8> {
@@ -89,4 +93,47 @@ pub(crate) fn class_with_sources(payload: &mut Vec<u8>, name: &str, sources: &[u
         payload.extend_from_slice(&crate::layout::display_lists_scene_source_binding::MARKER_VALUE);
         payload.extend_from_slice(&source.to_le_bytes());
     }
+}
+
+/// A mesh of the top face of the first body, the plane `z = 10`, that leaves the square `inner`
+/// open in the square from `(0, 0)` to `(10, 10)`.
+pub(crate) fn open_top_mesh(geometry: &Topology, id: &str, inner: [(f64, f64); 4]) -> Tessellation {
+    let top = geometry
+        .faces
+        .iter()
+        .find(|face| {
+            let surface = geometry.surfaces.iter().find(|s| s.id == face.surface);
+            matches!(
+                surface.and_then(|surface| surface.geometry.solved()),
+                Some(SolvedSurfaceGeometry::Plane(plane)) if plane.origin().get().z == 10.0
+                    && plane.frame().axis().as_raw().z.abs() == 1.0
+            )
+        })
+        .unwrap();
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let vertices = corners
+        .into_iter()
+        .chain(inner)
+        .map(|(x, y)| Point3::new(x, y, 10.0))
+        .collect();
+    let triangles = (0..4)
+        .flat_map(|side| {
+            let next = (side + 1) % 4;
+            [[side, next, next + 4], [side, next + 4, side + 4]]
+        })
+        .collect();
+    let mut mesh = Tessellation::new(
+        TessellationId::mint(id).unwrap(),
+        TessellationMesh::List {
+            vertices,
+            triangles,
+        },
+        Vec::new(),
+    )
+    .unwrap();
+    mesh.of = Meshed::Body {
+        body: geometry.bodies[0].id.clone(),
+        faces: vec![top.id.clone()],
+    };
+    mesh
 }

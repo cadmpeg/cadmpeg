@@ -1,8 +1,6 @@
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-use crate::carchive::reader::{Ptr, Reader, Res, Stop};
+use crate::carchive::reader::{Ptr, Res, Stop};
 use crate::carchive::rules::feature::M12345;
 
 /// The version of the file the object is read in: a unit component writes 20 bytes after its `ff` bytes.
@@ -47,12 +45,10 @@ fn ending() -> Vec<u8> {
 
 /// The result of reading the object at the start of `bytes` and the offset the read ended at.
 fn read(bytes: &[u8]) -> (Res<Ptr>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(VERSION));
-    let result = reader.ptr(None);
-    (result, reader.p)
+    read_with(bytes, Some(VERSION), |reader| {
+        let result = reader.ptr(None);
+        (result, reader.p)
+    })
 }
 
 #[test]

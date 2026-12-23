@@ -769,6 +769,28 @@ fn unique_typed_frame(
     expected_guid: &str,
     expected_version: u32,
 ) -> Option<(usize, usize)> {
+    let (start, end, _) = unique_typed_frame_where(
+        offsets,
+        meta_types,
+        bytes_len,
+        record_index,
+        expected_guid,
+        |version| version == expected_version,
+    )?;
+    Some((start, end))
+}
+
+/// Locate the unique indexed header frame for `record_index` whose class tag
+/// resolves in `meta_types` to `expected_guid` at a version that `accepts`
+/// takes; also returns that version.
+fn unique_typed_frame_where(
+    offsets: &IndexedRecordOffsets,
+    meta_types: &[(String, u32)],
+    bytes_len: usize,
+    record_index: u32,
+    expected_guid: &str,
+    accepts: impl Fn(u32) -> bool,
+) -> Option<(usize, usize, u32)> {
     let mut found = None;
     for &start in offsets.offsets(record_index) {
         let ordinal = offsets
@@ -776,14 +798,14 @@ fn unique_typed_frame(
             .design_class_tag()?
             .dynamic_ordinal()?;
         let (guid, version) = meta_types.get(ordinal)?;
-        if *version == expected_version && guid.eq_ignore_ascii_case(expected_guid) {
+        if accepts(*version) && guid.eq_ignore_ascii_case(expected_guid) {
             if found.is_some() {
                 return None;
             }
             let end = offsets
                 .next_offset(start.checked_add(11)?)
                 .unwrap_or(bytes_len);
-            found = Some((start, end));
+            found = Some((start, end, *version));
         }
     }
     found
@@ -1349,12 +1371,13 @@ fn compact_aux_occurrence_records<'a>(
             ctx.expected_scope_record_index,
             record.value,
         )?;
-        if let Some((start, end, version)) = unique_typed_frame_any_version(
+        if let Some((start, end, version)) = unique_typed_frame_where(
             offsets,
             meta_types,
             ctx.bytes.len(),
             entity_ref,
             crate::xref::operation_pose::TYPE_GUID,
+            |_| true,
         ) {
             if let Some(path) = crate::xref::operation_pose::path_record_indices_for_version(
                 version,
@@ -1369,33 +1392,6 @@ fn compact_aux_occurrence_records<'a>(
         }
     }
     Some(occurrence_records)
-}
-
-fn unique_typed_frame_any_version(
-    offsets: &IndexedRecordOffsets,
-    meta_types: &[(String, u32)],
-    bytes_len: usize,
-    record_index: u32,
-    expected_guid: &str,
-) -> Option<(usize, usize, u32)> {
-    let mut found = None;
-    for &start in offsets.offsets(record_index) {
-        let ordinal = offsets
-            .header_at(start)?
-            .design_class_tag()?
-            .dynamic_ordinal()?;
-        let (guid, version) = meta_types.get(ordinal)?;
-        if guid.eq_ignore_ascii_case(expected_guid) {
-            if found.is_some() {
-                return None;
-            }
-            let end = offsets
-                .next_offset(start.checked_add(11)?)
-                .unwrap_or(bytes_len);
-            found = Some((start, end, *version));
-        }
-    }
-    found
 }
 
 /// If `record_index` is a unique 62-byte compact `2E3AC990` v3 locator

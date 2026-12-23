@@ -14,7 +14,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
-use crate::vecmath::{add, cross, dot, normalize, scale};
+use crate::vecmath::{add, cross, dot, normalize, points_agree_within, scale};
 
 const EPS_AXIS: f64 = 1.0e-9;
 const EPS_POSITION: f64 = 1.0e-9;
@@ -757,18 +757,6 @@ fn general_cylinder_curve_on(
     Ok(None)
 }
 
-fn agrees_within(first: [f64; 3], second: [f64; 3], tolerance: f64) -> bool {
-    let scale = first
-        .iter()
-        .chain(second.iter())
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    first
-        .iter()
-        .zip(second)
-        .all(|(first, second)| (first - second).abs() <= tolerance * scale)
-}
-
 fn parallel_axis_cone_carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
@@ -837,7 +825,7 @@ fn parallel_axis_cone_carrier(
             };
             values[index] = value.get().into();
         }
-        if !agrees_within(
+        if !points_agree_within(
             values[cylinder_index],
             values[1 - cylinder_index],
             EPS_STORED_SAMPLE,
@@ -916,7 +904,7 @@ fn parallel_axis_cone_carrier(
     for sigma in [1.0, -1.0] {
         let matches = angles.iter().zip(&mapped).all(|(angle, sample)| {
             branch_point(*angle, sigma)
-                .is_some_and(|point| agrees_within(point, *sample, EPS_STORED_SAMPLE))
+                .is_some_and(|point| points_agree_within(point, *sample, EPS_STORED_SAMPLE))
         });
         if matches {
             if selected.is_some() {

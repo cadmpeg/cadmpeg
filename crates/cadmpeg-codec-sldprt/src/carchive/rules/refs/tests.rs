@@ -1,8 +1,7 @@
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
+use crate::test_support::cstring;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-use crate::carchive::reader::{Ptr, Reader, Stop, V};
+use crate::carchive::reader::{Ptr, Stop, V};
 
 /// A declared `moFaceRef_c` with no hops and its eight zero bytes, then `rest`,
 /// with the offset where `rest` starts.
@@ -27,14 +26,12 @@ fn face_reference(rest: &[u8]) -> (Vec<u8>, usize) {
 
 /// The reader position after the face reference in `bytes` at `version`.
 fn end_after(bytes: &[u8], version: u32) -> usize {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    reader
-        .ptr(Some(&["moFaceRef_c"]))
-        .expect("the reference reads");
-    reader.p
+    read_with(bytes, Some(version), |reader| {
+        reader
+            .ptr(Some(&["moFaceRef_c"]))
+            .expect("the reference reads");
+        reader.p
+    })
 }
 
 #[test]
@@ -91,14 +88,10 @@ fn reference(class: &str, count: u32, trailer: usize) -> Vec<u8> {
 /// Reads the reference at the start of `bytes` in a file of `ver`; the object's value and the
 /// read position behind it, or the stop.
 fn read(bytes: &[u8], ver: Option<u32>) -> Result<(V, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, ver);
-    match reader.ptr(None)? {
+    read_with(bytes, ver, |reader| match reader.ptr(None)? {
         Ptr::Obj { value, .. } => Ok((value, reader.p)),
         other => panic!("an object, not {}", other.kind()),
-    }
+    })
 }
 
 #[test]
@@ -152,20 +145,6 @@ fn a_face_reference_below_10000_with_a_null_last_hop_ends_before_four_zero_bytes
     ends_after_its_hops(&reference("moFaceRef_c", 2, 4), Some(9000), 4);
 }
 
-/// A Unicode `CString` holding `text`.
-fn cstring(text: &str) -> Vec<u8> {
-    let mut bytes = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(text.len()).expect("length fits u8"),
-    ];
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
-}
-
 /// A declared `moFaceRef_c` with no counted hops, its twelve trailer zero bytes, `tail` and
 /// `AFTER`.
 fn face_reference_tail(tail: &[u8]) -> Vec<u8> {
@@ -195,12 +174,10 @@ fn a_face_reference_reads_the_guid_that_follows_its_trailer() {
 /// Whether the reference at the start of `bytes` leaves the walk reporting bytes it did not
 /// read.
 fn jumped(bytes: &[u8], ver: Option<u32>) -> bool {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, ver);
-    reader.ptr(None).expect("the reference reads");
-    reader.jumped
+    read_with(bytes, ver, |reader| {
+        reader.ptr(None).expect("the reference reads");
+        reader.jumped
+    })
 }
 
 #[test]
@@ -247,15 +224,13 @@ fn a_face_reference_inside_a_mark_record_states_no_guid() {
     let mut tail = vec![0, 0];
     tail.extend_from_slice(&cstring(GUID));
     let bytes = face_reference_tail(&tail);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(7000));
-    reader.open.push(("moPMarkRecord_c".into(), 0));
-    let Ptr::Obj { value, .. } = reader.ptr(None).expect("the reference reads") else {
-        panic!("an object");
-    };
-    assert_eq!(value.get("guid"), &V::None);
+    read_with(&bytes, Some(7000), |reader| {
+        reader.open.push(("moPMarkRecord_c".into(), 0));
+        let Ptr::Obj { value, .. } = reader.ptr(None).expect("the reference reads") else {
+            panic!("an object");
+        };
+        assert_eq!(value.get("guid"), &V::None);
+    });
 }
 
 #[test]
@@ -291,11 +266,7 @@ fn trailer(zeros: usize) -> Vec<u8> {
 }
 
 fn lead_of(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(18000));
-    super::trailer_lead(&reader)
+    read_with(bytes, Some(18000), |reader| super::trailer_lead(reader))
 }
 
 #[test]
@@ -328,11 +299,9 @@ fn handle_block(run: [u32; 3], version: u32) -> Vec<u8> {
 }
 
 fn handle_block_end(bytes: &[u8]) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(14000));
-    super::refblock(&mut reader).map(|()| reader.p)
+    read_with(bytes, Some(14000), |reader| {
+        super::refblock(reader).map(|()| reader.p)
+    })
 }
 
 #[test]
@@ -391,11 +360,9 @@ fn vertex_then(next: &str) -> (Vec<u8>, usize, usize) {
 #[test]
 fn hops_between_a_vertex_and_the_next_edge_belong_to_the_edge_that_holds_the_vertex() {
     let read = |bytes: &[u8]| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(13000));
-        super::vertexref(&mut reader).map(|_| (reader.p, reader.counter))
+        read_with(bytes, Some(13000), |reader| {
+            super::vertexref(reader).map(|_| (reader.p, reader.counter))
+        })
     };
     // Two declarations and their objects: the further hop's two objects belong to the edge.
     let (bytes, further, _) = vertex_then("moEdgeRef_c");

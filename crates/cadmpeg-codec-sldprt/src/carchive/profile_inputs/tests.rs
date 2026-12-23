@@ -3,24 +3,20 @@
 use super::recover_profile_inputs;
 use crate::carchive::reader::Reader;
 use crate::records::{FeatureInputName, ObjectId};
+use crate::test_support::carchive::read_with_classes;
+use crate::test_support::put_cstring;
+use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
-
-fn cstring(bytes: &mut Vec<u8>, text: &str) {
-    bytes.extend([0xff, 0xfe, 0xff, u8::try_from(text.len()).unwrap()]);
-    for unit in text.encode_utf16() {
-        bytes.extend(unit.to_le_bytes());
-    }
-}
 
 fn feature_input(reference: u16) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend(0x8001_u16.to_le_bytes());
-    cstring(&mut bytes, "Revolve1");
+    put_cstring(&mut bytes, "Revolve1");
     bytes.extend([0; 8]);
     bytes.extend(34_u32.to_le_bytes());
     bytes.extend([0; 4]);
-    cstring(&mut bytes, "");
+    put_cstring(&mut bytes, "");
     bytes.extend([0; 6]);
     bytes.extend(1_u16.to_le_bytes());
     bytes.extend(reference.to_le_bytes());
@@ -70,34 +66,26 @@ fn a_helix_block_names_its_sketch_input() {
     let mut bytes = vec![0; 6];
     bytes.extend(1_u16.to_le_bytes());
     bytes.extend(7_u16.to_le_bytes());
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 10, Some(16000));
-    reader.objs.insert(7, "moProfileFeature_c".into());
-    reader.positions.insert(7, 1000);
-    reader.names.insert(1000, "Sketch1".into());
-    reader.names.insert(0, "Coil".into());
-    reader.open.push(("moHelix_c".into(), 0));
-    crate::carchive::rules::feature::block_inputs(&mut reader, "moHelix_c").unwrap();
-    assert_eq!(
-        reader.profile_inputs,
-        vec![("Coil".into(), "Sketch1".into())]
-    );
+    read_with_classes(&bytes, HashMap::new(), 10, Some(16000), |reader| {
+        reader.objs.insert(7, "moProfileFeature_c".into());
+        reader.positions.insert(7, 1000);
+        reader.names.insert(1000, "Sketch1".into());
+        reader.names.insert(0, "Coil".into());
+        reader.open.push(("moHelix_c".into(), 0));
+        crate::carchive::rules::feature::block_inputs(reader, "moHelix_c").unwrap();
+        assert_eq!(
+            reader.profile_inputs,
+            vec![("Coil".into(), "Sketch1".into())]
+        );
+    });
 }
 
 #[test]
 fn profile_recovery_uses_a_separate_reader_after_a_depth_stop() {
     use crate::carchive::reader::Stop;
-    use cadmpeg_core::decode::ResourceLimits;
 
     let bytes = feature_input(7);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 1,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(1);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let mut reader = Reader::new(

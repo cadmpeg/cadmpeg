@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Line/conic intersections and solved topological vertices.
 
+use crate::vecmath::points_agree_within;
 use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,14 +57,7 @@ impl VisibleModelCurves {
             else {
                 continue;
             };
-            match indices.entry(curve_id) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(index));
-                }
-            }
+            crate::insert_unique(&mut indices, curve_id, index);
         }
         Self { indices }
     }
@@ -85,17 +79,12 @@ pub(in crate::decode) fn model_points_agree(first: FinitePoint3, second: FiniteP
     model_points_agree_within(first, second, EPS_AGREE)
 }
 
-fn model_points_agree_within(first: FinitePoint3, second: FinitePoint3, tolerance: f64) -> bool {
-    let [first, second] = [first, second].map(|point| <[f64; 3]>::from(point.get()));
-    let scale = first
-        .into_iter()
-        .chain(second)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    first
-        .into_iter()
-        .zip(second)
-        .all(|(first, second)| (first - second).abs() <= tolerance * scale)
+pub(super) fn model_points_agree_within(
+    first: FinitePoint3,
+    second: FinitePoint3,
+    tolerance: f64,
+) -> bool {
+    points_agree_within(first.get().into(), second.get().into(), tolerance)
 }
 
 fn pcurve_candidate_agrees_with_fixed_points(

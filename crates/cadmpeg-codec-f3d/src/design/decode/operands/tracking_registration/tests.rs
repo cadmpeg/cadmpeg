@@ -1,24 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::design::test_support::design_type;
 use crate::metastream::RecordIndexEntry;
 use crate::records::entity_header::BaseTypeGuid;
 use crate::records::identity::ReferenceRun;
 use cadmpeg_core::serde_erase::json;
 
 fn row(guid: &str, base: &str, version: u32, entity: u64) -> SegmentTypeData {
-    SegmentTypeData {
-        byte_offset: 0,
-        type_guid: guid.to_owned().try_into().unwrap(),
-        type_guid_offset: 0,
-        base_type_guid: BaseTypeGuid::Guid {
-            value: base.to_owned().try_into().unwrap(),
-            offset: 0,
-        },
-        version,
-        version_offset: 0,
-        module: "EntityTracking".into(),
-        entities: ReferenceRun::unlocated(vec![entity]),
-    }
+    design_type(guid, Some(base), version, "EntityTracking", vec![entity])
 }
 
 fn fixture() -> (MetaStream, DesignConstructionTrackingPath) {

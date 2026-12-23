@@ -243,142 +243,119 @@ fn two_handle_standard_rows_select_u8_complete_boundary_layout() {
     assert_eq!(vertex_header, bytes.len() - 3);
 }
 
-#[test]
-fn coordinate_rows_canonicalize_logical_vertex_labels() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("fixture fits the input limit");
-    let topology = |start_vertex, end_vertex| StandardTopologyDraft {
-        faces: vec![FaceTopologyDraft {
-            boundaries: vec![BoundaryDraft::new(vec![CoedgeUse {
-                edge_row: 0,
+/// A boundary of unreversed `(edge_row, start_vertex, end_vertex)` coedges.
+fn boundary(edges: &[(usize, usize, usize)]) -> BoundaryDraft {
+    BoundaryDraft::new(
+        edges
+            .iter()
+            .map(|&(edge_row, start_vertex, end_vertex)| CoedgeUse {
+                edge_row,
                 reversed: false,
                 start_vertex,
                 end_vertex,
-            }])
-            .expect("nonempty topology boundary")],
-        }],
-        edge_rows: vec![
-            EdgeRow::new(1, vec![0, 1], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row"),
-        ],
-        vertex_points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-        logical_vertex_count: 2,
+            })
+            .collect(),
+    )
+    .expect("nonempty topology boundary")
+}
+
+/// One face over `vertices` points one unit apart along X.
+fn one_face_draft(
+    boundaries: Vec<BoundaryDraft>,
+    edge_rows: Vec<EdgeRow>,
+    vertices: u8,
+) -> StandardTopologyDraft {
+    StandardTopologyDraft {
+        faces: vec![FaceTopologyDraft { boundaries }],
+        edge_rows,
+        vertex_points: (0..vertices).map(|x| [x.into(), 0.0, 0.0]).collect(),
+        logical_vertex_count: vertices.into(),
+    }
+}
+
+#[track_caller]
+fn complete_row(handles: [u32; 2]) -> EdgeRow {
+    EdgeRow::new(1, handles.to_vec(), EdgeBoundaryLayout::CompleteBoundaryRun)
+        .expect("admitted edge row")
+}
+
+/// An interior row needs its leading corner handle twice.
+#[track_caller]
+fn flanked_row([first, second]: [u32; 2]) -> EdgeRow {
+    let layout = EdgeBoundaryLayout::InteriorWithFlankingCorners;
+    assert!(EdgeRow::new(2, vec![first, second], layout).is_none());
+    EdgeRow::new(2, vec![first, first, second], layout).expect("admitted edge row")
+}
+
+#[track_caller]
+fn equivalent(
+    left: &(StandardTopologyDraft, Vec<usize>),
+    right: &(StandardTopologyDraft, Vec<usize>),
+) -> bool {
+    crate::test_support::with_service_context(|ctx| {
+        mesh_candidates_equivalent(ctx, left, right, None)
+    })
+    .expect("check that the mesh candidates are equivalent")
+}
+
+#[test]
+fn coordinate_rows_canonicalize_logical_vertex_labels() {
+    let topology = |start_vertex, end_vertex| {
+        one_face_draft(
+            vec![boundary(&[(0, start_vertex, end_vertex)])],
+            vec![complete_row([0, 1])],
+            2,
+        )
+    };
+    let canonicalize = |draft: &StandardTopologyDraft, vertex_map: &[usize]| {
+        crate::test_support::with_service_context(|ctx| {
+            canonicalize_mesh_vertex_labels(ctx, draft, vertex_map)
+        })
+        .expect("canonicalize mesh vertex labels")
     };
 
     let left_candidate = (topology(0, 1), vec![1, 0]);
     let right_candidate = (topology(1, 0), vec![0, 1]);
     assert_ne!(left_candidate, right_candidate);
-    assert!(
-        mesh_candidates_equivalent(&ctx, &left_candidate, &right_candidate, None)
-            .expect("check that the mesh candidates are equivalent")
-    );
-    let left = canonicalize_mesh_vertex_labels(&ctx, &left_candidate.0, &left_candidate.1)
-        .expect("canonicalize mesh vertex labels");
-    let right = canonicalize_mesh_vertex_labels(&ctx, &right_candidate.0, &right_candidate.1)
-        .expect("canonicalize mesh vertex labels");
+    assert!(equivalent(&left_candidate, &right_candidate));
+    let left = canonicalize(&left_candidate.0, &left_candidate.1);
+    let right = canonicalize(&right_candidate.0, &right_candidate.1);
 
     assert_eq!(left, right);
     assert_eq!(left.expect("canonical topology").1, vec![0, 1]);
 
-    let forward = canonicalize_mesh_vertex_labels(&ctx, &topology(0, 1), &[0, 1])
-        .expect("canonicalize mesh vertex labels");
+    let forward = canonicalize(&topology(0, 1), &[0, 1]);
     let mut reversed = topology(0, 1);
     reversed.faces[0].boundaries[0].coedges[0].reversed = true;
-    let reversed = canonicalize_mesh_vertex_labels(&ctx, &reversed, &[0, 1])
-        .expect("canonicalize mesh vertex labels");
+    let reversed = canonicalize(&reversed, &[0, 1]);
     assert_eq!(forward, reversed);
 }
 
 #[test]
 fn mesh_candidate_comparison_ignores_boundary_cycle_start() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("fixture fits the input limit");
-    let mut topology = StandardTopologyDraft {
-        faces: vec![FaceTopologyDraft {
-            boundaries: vec![BoundaryDraft::new(vec![
-                CoedgeUse {
-                    edge_row: 0,
-                    reversed: false,
-                    start_vertex: 0,
-                    end_vertex: 1,
-                },
-                CoedgeUse {
-                    edge_row: 1,
-                    reversed: false,
-                    start_vertex: 1,
-                    end_vertex: 0,
-                },
-            ])
-            .expect("nonempty topology boundary")],
-        }],
-        edge_rows: vec![
-            EdgeRow::new(1, vec![0, 1], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row"),
-            EdgeRow::new(1, vec![1, 0], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row"),
-        ],
-        vertex_points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-        logical_vertex_count: 2,
-    };
+    let mut topology = one_face_draft(
+        vec![boundary(&[(0, 0, 1), (1, 1, 0)])],
+        vec![complete_row([0, 1]), complete_row([1, 0])],
+        2,
+    );
     let left = (topology.clone(), vec![0, 1]);
     topology.faces[0].boundaries[0].coedges.rotate_left(1);
     let right = (topology, vec![0, 1]);
 
     assert_ne!(left, right);
-    assert!(mesh_candidates_equivalent(&ctx, &left, &right, None)
-        .expect("check that the mesh candidates are equivalent"));
+    assert!(equivalent(&left, &right));
 }
 
 #[test]
 fn mesh_candidate_comparison_ignores_boundary_direction_and_order() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("fixture fits the input limit");
-    let boundary = |edges: &[(usize, usize, usize)]| {
-        BoundaryDraft::new(
-            edges
-                .iter()
-                .map(|&(edge_row, start_vertex, end_vertex)| CoedgeUse {
-                    edge_row,
-                    reversed: false,
-                    start_vertex,
-                    end_vertex,
-                })
-                .collect(),
-        )
-        .expect("nonempty topology boundary")
-    };
-    let edge_rows = (0..4)
-        .map(|edge| {
-            EdgeRow::new(
-                1,
-                vec![edge, edge + 1],
-                EdgeBoundaryLayout::CompleteBoundaryRun,
-            )
-            .expect("admitted edge row")
-        })
-        .collect::<Vec<_>>();
-    let left_topology = StandardTopologyDraft {
-        faces: vec![FaceTopologyDraft {
-            boundaries: vec![
-                boundary(&[(0, 0, 1), (1, 1, 0)]),
-                boundary(&[(2, 2, 3), (3, 3, 2)]),
-            ],
-        }],
-        edge_rows,
-        vertex_points: vec![
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [2.0, 0.0, 0.0],
-            [3.0, 0.0, 0.0],
+    let left_topology = one_face_draft(
+        vec![
+            boundary(&[(0, 0, 1), (1, 1, 0)]),
+            boundary(&[(2, 2, 3), (3, 3, 2)]),
         ],
-        logical_vertex_count: 4,
-    };
+        (0..4).map(|edge| complete_row([edge, edge + 1])).collect(),
+        4,
+    );
     let mut right_topology = left_topology.clone();
     right_topology.faces[0].boundaries.reverse();
     for boundary in &mut right_topology.faces[0].boundaries {
@@ -392,150 +369,38 @@ fn mesh_candidate_comparison_ignores_boundary_direction_and_order() {
     let right = (right_topology, vec![0, 1, 2, 3]);
 
     assert_ne!(left, right);
-    assert!(mesh_candidates_equivalent(&ctx, &left, &right, None)
-        .expect("check that the mesh candidates are equivalent"));
+    assert!(equivalent(&left, &right));
 }
 
 #[test]
 fn mesh_candidate_comparison_preserves_same_class_edge_row_interchange() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("fixture fits the input limit");
-    let edge_rows = vec![
-        {
-            assert!(EdgeRow::new(
-                2,
-                vec![10, 11],
-                EdgeBoundaryLayout::InteriorWithFlankingCorners
-            )
-            .is_none());
-            EdgeRow::new(
-                2,
-                vec![10, 10, 11],
-                EdgeBoundaryLayout::InteriorWithFlankingCorners,
-            )
-            .expect("admitted edge row")
-        },
-        {
-            assert!(EdgeRow::new(
-                2,
-                vec![10, 12],
-                EdgeBoundaryLayout::InteriorWithFlankingCorners
-            )
-            .is_none());
-            EdgeRow::new(
-                2,
-                vec![10, 10, 12],
-                EdgeBoundaryLayout::InteriorWithFlankingCorners,
-            )
-            .expect("admitted edge row")
-        },
-    ];
-    let topology = |swapped: bool| StandardTopologyDraft {
-        faces: vec![FaceTopologyDraft {
-            boundaries: vec![
-                BoundaryDraft::new(vec![CoedgeUse {
-                    edge_row: usize::from(swapped),
-                    reversed: false,
-                    start_vertex: 0,
-                    end_vertex: 1,
-                }])
-                .expect("nonempty topology boundary"),
-                BoundaryDraft::new(vec![CoedgeUse {
-                    edge_row: usize::from(!swapped),
-                    reversed: false,
-                    start_vertex: 1,
-                    end_vertex: 2,
-                }])
-                .expect("nonempty topology boundary"),
+    let edge_rows = vec![flanked_row([10, 11]), flanked_row([10, 12])];
+    let topology = |swapped: bool| {
+        one_face_draft(
+            vec![
+                boundary(&[(usize::from(swapped), 0, 1)]),
+                boundary(&[(usize::from(!swapped), 1, 2)]),
             ],
-        }],
-        edge_rows: edge_rows.clone(),
-        vertex_points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
-        logical_vertex_count: 3,
+            edge_rows.clone(),
+            3,
+        )
     };
     let left = (topology(false), vec![0, 1, 2]);
     let right = (topology(true), vec![0, 1, 2]);
 
-    assert!(!mesh_candidates_equivalent(&ctx, &left, &right, None)
-        .expect("check that the mesh candidates are equivalent"));
+    assert!(!equivalent(&left, &right));
 }
 
 #[test]
 fn mesh_candidate_comparison_collapses_unbound_observable_edge_gauge() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("fixture fits the input limit");
-    let edge_rows = vec![
-        {
-            assert!(EdgeRow::new(
-                2,
-                vec![10, 11],
-                EdgeBoundaryLayout::InteriorWithFlankingCorners
-            )
-            .is_none());
-            EdgeRow::new(
-                2,
-                vec![10, 10, 11],
-                EdgeBoundaryLayout::InteriorWithFlankingCorners,
-            )
-            .expect("admitted edge row")
-        },
-        {
-            assert!(EdgeRow::new(
-                2,
-                vec![20, 21],
-                EdgeBoundaryLayout::InteriorWithFlankingCorners
-            )
-            .is_none());
-            EdgeRow::new(
-                2,
-                vec![20, 20, 21],
-                EdgeBoundaryLayout::InteriorWithFlankingCorners,
-            )
-            .expect("admitted edge row")
-        },
-    ];
-    let topology = |swapped: bool| StandardTopologyDraft {
-        faces: vec![FaceTopologyDraft {
-            boundaries: vec![BoundaryDraft::new(if swapped {
-                vec![
-                    CoedgeUse {
-                        edge_row: 1,
-                        reversed: false,
-                        start_vertex: 0,
-                        end_vertex: 1,
-                    },
-                    CoedgeUse {
-                        edge_row: 0,
-                        reversed: false,
-                        start_vertex: 1,
-                        end_vertex: 2,
-                    },
-                ]
-            } else {
-                vec![
-                    CoedgeUse {
-                        edge_row: 0,
-                        reversed: false,
-                        start_vertex: 0,
-                        end_vertex: 1,
-                    },
-                    CoedgeUse {
-                        edge_row: 1,
-                        reversed: false,
-                        start_vertex: 1,
-                        end_vertex: 2,
-                    },
-                ]
-            })
-            .expect("nonempty topology boundary")],
-        }],
-        edge_rows: edge_rows.clone(),
-        vertex_points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
-        logical_vertex_count: 3,
+    let edge_rows = vec![flanked_row([10, 11]), flanked_row([20, 21])];
+    let topology = |swapped: bool| {
+        let [first, second] = if swapped { [1, 0] } else { [0, 1] };
+        one_face_draft(
+            vec![boundary(&[(first, 0, 1), (second, 1, 2)])],
+            edge_rows.clone(),
+            3,
+        )
     };
     let left = (topology(false), vec![0, 1, 2]);
     let right = (topology(true), vec![0, 1, 2]);
@@ -543,25 +408,22 @@ fn mesh_candidate_comparison_collapses_unbound_observable_edge_gauge() {
     let edge_candidates = vec![vec![[0, 1], [1, 2]], vec![[0, 1], [1, 2]]];
     let edge_identity_evidence = [false, false];
 
-    assert!(!mesh_candidates_equivalent(&ctx, &left, &right, None)
-        .expect("check that the mesh candidates are equivalent"));
-    assert!(mesh_candidates_equivalent_with_gauge(
-        &ctx,
-        &left,
-        &right,
-        &edge_geometry,
-        &edge_candidates,
-        &edge_identity_evidence,
-    )
+    assert!(!equivalent(&left, &right));
+    assert!(crate::test_support::with_service_context(|ctx| {
+        mesh_candidates_equivalent_with_gauge(
+            ctx,
+            &left,
+            &right,
+            &edge_geometry,
+            &edge_candidates,
+            &edge_identity_evidence,
+        )
+    })
     .expect("compute the mesh candidates equivalent with gauge"));
 }
 
 #[test]
 fn mesh_candidate_comparison_rejects_two_invalid_candidates() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("fixture fits the input limit");
     let invalid = (
         StandardTopologyDraft {
             faces: Vec::new(),
@@ -572,8 +434,7 @@ fn mesh_candidate_comparison_rejects_two_invalid_candidates() {
         vec![0],
     );
 
-    assert!(!mesh_candidates_equivalent(&ctx, &invalid, &invalid, None)
-        .expect("check that the mesh candidates are equivalent"));
+    assert!(!equivalent(&invalid, &invalid));
 }
 
 #[test]

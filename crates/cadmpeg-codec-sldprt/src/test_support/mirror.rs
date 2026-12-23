@@ -2,6 +2,7 @@
 //! Synthetic component mirror streams (`docs/formats/sldprt.md` §11.7).
 
 use super::container::{make_block, outer_header};
+use crate::test_support::put_cstring;
 
 /// A plane as the mirror record stores it, in metres: a point, a normal, and
 /// the frame rows with their translation.
@@ -35,16 +36,9 @@ fn declaration(out: &mut Vec<u8>, schema: u16, class: &str) {
     out.extend(class.as_bytes());
 }
 
-fn string(out: &mut Vec<u8>, text: &str) {
-    let units = text.encode_utf16().collect::<Vec<_>>();
-    out.extend([0xff, 0xfe, 0xff]);
-    out.push(u8::try_from(units.len()).expect("a short string"));
-    out.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-}
-
 fn named_object(out: &mut Vec<u8>, name: &str, id: u32) {
     out.extend(0x8005_u16.to_le_bytes());
-    string(out, name);
+    put_cstring(out, name);
     for word in [0, 0x4000_0000, id] {
         out.extend(u32::to_le_bytes(word));
     }
@@ -101,7 +95,7 @@ pub(crate) fn configuration(component: u32, named: u32, item: u32) -> Vec<u8> {
     declaration(&mut out, 1, "moReferencePattern_c");
     named_object(&mut out, "Pin-2", component);
     out.extend([0; 20]);
-    string(&mut out, "Pin-2");
+    put_cstring(&mut out, "Pin-2");
     out.extend(17_u16.to_le_bytes());
     out.extend(named.to_le_bytes());
     out.extend([0; 20]);

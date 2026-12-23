@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global delimiters, count-driven Hollerith values, units, and metadata.
 
-use crate::card::{CardScan, Section};
+use crate::card::{hollerith_marker, CardScan, Section};
 use crate::loss::IgesLossCode;
 use crate::version::{DialectRecovery, UnverifiedDialectRecovery, VersionFlag};
 use cadmpeg_core::CodecError;
@@ -435,13 +435,9 @@ fn ended(message: impl Into<String>) -> GlobalFault {
 }
 
 fn layout_hollerith(bytes: &[u8], start: usize) -> Result<Option<(usize, usize)>, CodecError> {
-    let mut cursor = start;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-        cursor += 1;
-    }
-    if cursor == start || !matches!(bytes.get(cursor), Some(b'H' | b'h')) {
+    let Some(cursor) = hollerith_marker(bytes, start) else {
         return Ok(None);
-    }
+    };
     let count = std::str::from_utf8(&bytes[start..cursor])
         .map_err(|_| malformed("Hollerith count is not ASCII"))?
         .parse::<usize>()
@@ -583,13 +579,9 @@ fn source_span_crosses_card(start: usize, end: usize) -> bool {
 }
 
 fn hollerith(bytes: &[u8], start: usize) -> Result<Option<(&[u8], usize)>, GlobalFault> {
-    let mut cursor = start;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-        cursor += 1;
-    }
-    if cursor == start || !matches!(bytes.get(cursor), Some(b'H' | b'h')) {
+    let Some(cursor) = hollerith_marker(bytes, start) else {
         return Ok(None);
-    }
+    };
     let count = std::str::from_utf8(&bytes[start..cursor])
         .map_err(|_| defect("Hollerith count is not ASCII"))?
         .parse::<usize>()

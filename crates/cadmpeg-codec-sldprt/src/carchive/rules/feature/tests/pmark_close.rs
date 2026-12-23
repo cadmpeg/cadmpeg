@@ -1,8 +1,7 @@
 //! The counted close of a mark record.
 
 use crate::carchive::rules::feature::pmark_close::counted;
-use crate::test_support::carchive::reader_over;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
 
 /// Eight zero bytes, the u16 count of `refs`, the back-references and four zero bytes.
 fn close(refs: &[u16]) -> Vec<u8> {
@@ -17,12 +16,10 @@ fn close(refs: &[u16]) -> Vec<u8> {
 }
 
 fn read(bytes: &[u8]) -> (bool, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, bytes);
-    let found = counted(&mut reader).expect("close").is_some();
-    (found, reader.p)
+    read_with(bytes, None, |reader| {
+        let found = counted(reader).expect("close").is_some();
+        (found, reader.p)
+    })
 }
 
 #[test]

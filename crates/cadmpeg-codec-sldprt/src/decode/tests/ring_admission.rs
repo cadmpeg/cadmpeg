@@ -8,6 +8,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::Topology;
 
 use crate::test_support::container::{make_block, outer_header};
+use crate::test_support::parasolid::sequence::node_fields;
 use crate::test_support::parasolid::sequence::{loopless_nodes, sequence_of, F};
 use crate::SldprtCodec;
 
@@ -90,11 +91,7 @@ fn decreasing_bounds_require_a_full_traversal_and_reciprocal_fins() {
         let mut nodes = ellipse_sheet(partner);
         bound_ellipse(&mut nodes, range);
         if same_sense {
-            nodes
-                .iter_mut()
-                .find(|(kind, attr, _)| (*kind, *attr) == (17, 11))
-                .unwrap()
-                .2[9] = F::C(b'+');
+            node_fields(&mut nodes, 17, 11)[9] = F::C(b'+');
         }
         let out = decode(&nodes);
         assert!(out.edges.is_empty());

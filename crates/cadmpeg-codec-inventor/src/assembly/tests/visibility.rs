@@ -69,7 +69,6 @@ fn occurrence_path_reads_its_key_list_and_tail() {
 
 #[test]
 fn a_shown_occurrence_in_the_active_view_stays_visible() {
-    let ufrx = [ufrx_occurrence(4, 7, 0), ufrx_occurrence(4, 8, 1)];
     let representations = [design_view_representation_record(
         "Default",
         1,
@@ -77,19 +76,7 @@ fn a_shown_occurrence_in_the_active_view_stays_visible() {
     )];
     let mut shown = visibility_off_record(2, &[8]);
     shown.value = 1;
-    let projection = project_under_service_full(
-        &ufrx,
-        &[external_reference(4, "part.ipt", [0, 0])],
-        &[assembly_occurrence(7), assembly_occurrence(8)],
-        &[assembly_placement(7), assembly_placement(8)],
-        crate::assembly::OccurrenceStates {
-            record_ordinals: Some(&every_record_stored()),
-            active_design_view: Some("Default"),
-            representations: &representations,
-            visibility_off: &[shown],
-            ..Default::default()
-        },
-    );
+    let projection = project_two_in_view(Some("Default"), &representations, &[shown]);
     assert_eq!(projection.occurrences[0].visible, None);
     assert_eq!(projection.occurrences[1].visible, None);
 }

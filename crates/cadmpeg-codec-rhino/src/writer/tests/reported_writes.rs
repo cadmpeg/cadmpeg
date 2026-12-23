@@ -9,7 +9,7 @@ use cadmpeg_ir::ids::{CurveId, PointId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Point, Shell};
 
-use super::{adjacent_quad_sheet, polygon_sheet, written};
+use super::{adjacent_quad_sheet, written};
 use crate::loss::RhinoLossCode;
 
 /// The tolerance of a decoded coordinate that the archive stores as `f64`.
@@ -56,29 +56,16 @@ fn a_body_with_two_shells_is_written_as_one_brep_per_shell() {
     );
 }
 
-#[test]
-fn a_rigidly_placed_sheet_is_written_at_its_placed_position() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
-    ir.geometry.bodies[0].transform = Some(
-        cadmpeg_ir::transform::Transform::affine([
-            [0.0, -1.0, 0.0, 10.0],
-            [1.0, 0.0, 0.0, 20.0],
-            [0.0, 0.0, 1.0, 30.0],
-        ])
-        .expect("finite rows"),
-    );
+/// Places the first body of `ir` by the affine `rows`.
+fn place_first_body(ir: &mut CadIr, rows: [[f64; 4]; 3]) {
+    ir.geometry.bodies[0].transform =
+        Some(cadmpeg_ir::transform::Transform::affine(rows).expect("finite rows"));
+}
 
-    let (decoded, _) = written(&ir);
-    assert!(decoded.geometry.bodies[0].transform.is_none());
-    for expected in [
-        Point3::new(10.0, 20.0, 30.0),
-        Point3::new(10.0, 22.0, 30.0),
-        Point3::new(8.0, 20.0, 30.0),
-    ] {
+/// Each of `expected` is the position of a written point.
+#[track_caller]
+fn assert_points_written(decoded: &CadIr, expected: [Point3; 3]) {
+    for expected in expected {
         assert!(
             decoded.geometry.points.iter().any(|point| {
                 Point3::distance(point.position().get(), expected) < EPS_COORDINATE
@@ -90,15 +77,35 @@ fn a_rigidly_placed_sheet_is_written_at_its_placed_position() {
 }
 
 #[test]
+fn a_rigidly_placed_sheet_is_written_at_its_placed_position() {
+    let mut ir = super::right_triangle_sheet();
+    place_first_body(
+        &mut ir,
+        [
+            [0.0, -1.0, 0.0, 10.0],
+            [1.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 1.0, 30.0],
+        ],
+    );
+
+    let (decoded, _) = written(&ir);
+    assert!(decoded.geometry.bodies[0].transform.is_none());
+    assert_points_written(
+        &decoded,
+        [
+            Point3::new(10.0, 20.0, 30.0),
+            Point3::new(10.0, 22.0, 30.0),
+            Point3::new(8.0, 20.0, 30.0),
+        ],
+    );
+}
+
+#[test]
 fn a_reflected_sheet_keeps_its_outer_loop_counterclockwise_about_the_face_normal() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::topology::Sense;
 
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
+    let mut ir = super::right_triangle_sheet();
     ir.geometry.bodies[0].transform = Some(
         cadmpeg_ir::transform::Transform::affine([
             [-1.0, 0.0, 0.0, 0.0],
@@ -157,37 +164,28 @@ fn a_reflected_sheet_keeps_its_outer_loop_counterclockwise_about_the_face_normal
 
 #[test]
 fn a_stretched_body_is_written_with_its_placement_applied() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
-    ir.geometry.bodies[0].transform = Some(
-        cadmpeg_ir::transform::Transform::affine([
+    let mut ir = super::right_triangle_sheet();
+    place_first_body(
+        &mut ir,
+        [
             [2.0, 0.0, 0.0, 1.0],
             [0.0, 3.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 5.0],
-        ])
-        .expect("finite rows"),
+        ],
     );
     let body = ir.geometry.bodies[0].id.as_str().to_owned();
 
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
     assert!(decoded.geometry.bodies[0].transform.is_none());
-    for expected in [
-        Point3::new(1.0, 0.0, 5.0),
-        Point3::new(5.0, 0.0, 5.0),
-        Point3::new(1.0, 6.0, 5.0),
-    ] {
-        assert!(
-            decoded.geometry.points.iter().any(|point| {
-                Point3::distance(point.position().get(), expected) < EPS_COORDINATE
-            }),
-            "{expected:?}: {:?}",
-            decoded.geometry.points
-        );
-    }
+    assert_points_written(
+        &decoded,
+        [
+            Point3::new(1.0, 0.0, 5.0),
+            Point3::new(5.0, 0.0, 5.0),
+            Point3::new(1.0, 6.0, 5.0),
+        ],
+    );
     assert!(
         !has_loss(
             &losses,
@@ -200,11 +198,7 @@ fn a_stretched_body_is_written_with_its_placement_applied() {
 
 #[test]
 fn a_body_with_a_singular_placement_is_omitted_while_other_records_are_written() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
+    let mut ir = super::right_triangle_sheet();
     ir.geometry.bodies[0].transform = Some(
         cadmpeg_ir::transform::Transform::affine([
             [1.0, 0.0, 0.0, 0.0],
@@ -231,11 +225,7 @@ fn a_body_with_a_singular_placement_is_omitted_while_other_records_are_written()
 
 #[test]
 fn a_face_name_is_written_without_and_named() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
+    let mut ir = super::right_triangle_sheet();
     ir.geometry.faces[0].name = Some("cover".into());
     let face = ir.geometry.faces[0].id.as_str().to_owned();
 
@@ -253,11 +243,7 @@ fn a_face_name_is_written_without_and_named() {
 
 #[test]
 fn a_pcurve_no_coedge_uses_is_named_as_not_written() {
-    let mut ir = polygon_sheet(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(0.0, 2.0, 0.0),
-    ]);
+    let mut ir = super::right_triangle_sheet();
     ir.geometry
         .pcurves
         .push(cadmpeg_ir::geometry::pcurve::Pcurve {
@@ -374,26 +360,12 @@ fn a_free_polyline_is_written_as_a_degree_one_nurbs_and_its_deflection_named() {
 
 #[test]
 fn free_nurbs_with_unclamped_knots_is_written_with_its_interior_knots() {
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("cadir:model:curve#unclamped").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                2,
-                vec![0.0, 0.5, 1.0, 3.0, 4.0, 4.5],
-                vec![
-                    Point3::new(0.0, 0.0, 0.0),
-                    Point3::new(1.0, 1.0, 0.0),
-                    Point3::new(2.0, 0.0, 0.0),
-                ],
-                None,
-                false,
-            )
-            .expect("valid unclamped curve"),
-        )),
-        source_object: None,
-    });
+    let ir = super::single_quadratic_curve(
+        "cadir:model:curve#unclamped",
+        vec![0.0, 0.5, 1.0, 3.0, 4.0, 4.5],
+        false,
+        "valid unclamped curve",
+    );
 
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.curves.len(), 1, "{losses:?}");

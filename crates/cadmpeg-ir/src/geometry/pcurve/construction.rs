@@ -6,23 +6,11 @@ use super::{
     WeightedPolarNurbsPole, WeightedPole2,
 };
 use crate::geometry::nurbs::{
-    admit_knots, require_curve_cardinality, require_weight_lane, KnotValue, NurbsError, PoleValue,
+    admit_knots, map_pole, pair_weights, require_curve_cardinality, require_weight_lane, KnotValue,
+    NurbsError, PoleValue,
 };
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::units::FinitePoint2;
-
-fn pair_weights<P, W, T, E>(
-    points: Vec<P>,
-    weights: Vec<W>,
-    mut row: impl FnMut(usize, P, W) -> Result<T, E>,
-) -> Result<Vec<T>, E> {
-    points
-        .into_iter()
-        .zip(weights)
-        .enumerate()
-        .map(|(index, (point, value))| row(index, point, value))
-        .collect()
-}
 
 pub(super) fn pair_pcurve_lanes<P, W>(
     points: Vec<P>,
@@ -63,39 +51,6 @@ pub(super) fn pair_polar_lanes<P, S, W>(
     })
 }
 
-fn map_pcurve_pole<P: PoleValue<FinitePoint2>>(point: P) -> Result<FinitePoint2, NurbsError> {
-    match point.admit() {
-        Some(point) => Ok(point),
-        None => Err(NurbsError::Structure(
-            "control_points contains a non-finite point".to_owned(),
-        )),
-    }
-}
-
-fn map_pcurve_poles<P: PoleValue<FinitePoint2>>(
-    poles: PcurveNurbsPoles<P>,
-) -> Result<PcurveNurbsPoles<FinitePoint2>, NurbsError> {
-    Ok(match poles {
-        PcurveNurbsPoles::Polynomial { points } => PcurveNurbsPoles::Polynomial {
-            points: points
-                .into_iter()
-                .map(|point| map_pcurve_pole(point))
-                .collect::<Result<Vec<_>, NurbsError>>()?,
-        },
-        PcurveNurbsPoles::Rational { points } => PcurveNurbsPoles::Rational {
-            points: points
-                .into_iter()
-                .map(|pole| {
-                    Ok(WeightedPole2 {
-                        point: map_pcurve_pole(pole.point)?,
-                        weight: pole.weight,
-                    })
-                })
-                .collect::<Result<Vec<_>, NurbsError>>()?,
-        },
-    })
-}
-
 pub(super) fn build_pcurve<P: PoleValue<FinitePoint2>, K: KnotValue>(
     degree: u32,
     knots: K,
@@ -108,7 +63,7 @@ pub(super) fn build_pcurve<P: PoleValue<FinitePoint2>, K: KnotValue>(
             "pcurve NURBS degree must be positive".to_owned(),
         ));
     }
-    let poles = P::admit_pcurve_poles(poles, |poles| map_pcurve_poles(poles))?;
+    let poles = P::admit_pcurve_poles(poles, |poles| poles.try_map_points(map_pole))?;
     let knots = admit_knots(knots, "")?;
     Ok(PcurveNurbs {
         degree,

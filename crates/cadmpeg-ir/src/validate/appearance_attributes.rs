@@ -5,7 +5,7 @@
 //! PMI, drawing, or presentation record, or a neutral record by its arena;
 //! and the `native_ref` of each record.
 
-use crate::report::check::Ruled;
+use super::design::error;
 use std::collections::BTreeSet;
 
 use crate::appearance::AppearanceTarget;
@@ -359,16 +359,6 @@ fn missing(findings: &mut Vec<Finding>, owner: &str, kind: &str, id: &str) {
             "appearance_attributes.references-missing",
             "references missing {kind} `{id}`"
         ),
-    );
-}
-
-fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::record_finding(
-        findings,
-        Check::Design,
-        Severity::Error,
-        Some(entity),
-        message,
     );
 }
 

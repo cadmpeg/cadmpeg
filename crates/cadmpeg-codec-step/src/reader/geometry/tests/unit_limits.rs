@@ -7,6 +7,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDim
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveReal;
 
+use crate::test_support::depth_refusal;
+
 const HEADER: &str = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;";
 const TAIL: &str = "ENDSEC;END-ISO-10303-21;";
 const LENGTH: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));";
@@ -14,21 +16,14 @@ const ANGLE: &str = "#1=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));"
 
 fn unit_refusal(records: &str, angle: bool, depth_limit: u64) -> CodecError {
     let source = format!("{HEADER}{records}{TAIL}");
-    let (exchange, _) =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect("valid unit exchange");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    let (ctx, _) = DecodeContext::from_root_bytes(source.as_bytes(), &arena, &policy)
-        .expect("source fits policy");
-    let mut active = BTreeSet::new();
-    let result = if angle {
-        super::super::unit_scale_radians(1, &exchange, &mut active, &ctx)
-    } else {
-        super::super::unit_scale_mm(1, &exchange, &mut active, &ctx)
-    };
-    result.expect_err("unit resolution exceeds the limit")
+    depth_refusal(source.as_bytes(), depth_limit, |exchange, ctx| {
+        let mut active = BTreeSet::new();
+        if angle {
+            super::super::unit_scale_radians(1, exchange, &mut active, ctx)
+        } else {
+            super::super::unit_scale_mm(1, exchange, &mut active, ctx)
+        }
+    })
 }
 
 #[test]
@@ -53,16 +48,9 @@ fn angle_unit_scale_walk_refuses_depth_limit() {
 
 fn scope_refusal(records: &str, depth_limit: u64) -> CodecError {
     let source = format!("{HEADER}{records}{TAIL}");
-    let (exchange, _) =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .expect("valid scope exchange");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    let (ctx, _) = DecodeContext::from_root_bytes(source.as_bytes(), &arena, &policy)
-        .expect("source fits policy");
-    super::super::collect_unit_scope_members(1, &exchange, &mut BTreeSet::new(), &ctx)
-        .expect_err("scope traversal exceeds the limit")
+    depth_refusal(source.as_bytes(), depth_limit, |exchange, ctx| {
+        super::super::collect_unit_scope_members(1, exchange, &mut BTreeSet::new(), ctx)
+    })
 }
 
 #[test]

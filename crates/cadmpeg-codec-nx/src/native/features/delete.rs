@@ -3,9 +3,10 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::payload_content::blocks_share_one_store;
 use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::{
-    format_feature_history_id, offset_data_block_bytes, visit_feature_history_operation_records,
+    format_feature_history_id, offset_data_block_bytes, try_visit_feature_history_operation_records,
 };
 use crate::container::Container;
 use crate::om::branch_items::BranchItems;
@@ -202,13 +203,9 @@ pub(in crate::native) fn feature_delete_reference_fields(
 ) -> Result<Vec<FeatureDeleteReferenceField>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut fields = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
             let projected =
                 (|| -> Result<Option<FeatureDeleteReferenceField>, cadmpeg_core::CodecError> {
                     let Some(field) = DeleteReferences::read(record.payload_view()) else {
@@ -237,16 +234,12 @@ pub(in crate::native) fn feature_delete_reference_fields(
                         references,
                     }))
                 })();
-            match projected {
-                Ok(Some(field)) => fields.push(field),
-                Ok(None) => {}
-                Err(error) => failure = Some(error),
+            if let Some(field) = projected? {
+                fields.push(field);
             }
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(fields)
 }
 
@@ -288,17 +281,7 @@ fn delete_construction_payload_from_field(
         };
         data_blocks.push(block.clone());
     }
-    let Some(store) = data_blocks
-        .first()
-        .and_then(|id| id.rsplit_once(":block#").map(|(store, _)| store))
-    else {
-        return Ok(None);
-    };
-    if data_blocks.iter().any(|block| {
-        block
-            .rsplit_once(":block#")
-            .is_none_or(|(prefix, _)| prefix != store)
-    }) {
+    if !blocks_share_one_store(&data_blocks) {
         return Ok(None);
     }
     let Some(content) = FeaturePayloadContent::from_source(data_blocks, blocks)? else {

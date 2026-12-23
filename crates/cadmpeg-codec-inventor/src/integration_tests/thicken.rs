@@ -6,9 +6,43 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::CadIr;
 
+use crate::test_support::native_findings;
 use crate::{loss::InventorLossCode, InventorCodec};
+
+/// Asserts that a feature property of `ir` that `change` edits no longer
+/// resolves in the native validation.
+#[track_caller]
+fn assert_changed_property_does_not_resolve(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    case: &str,
+    change: impl FnOnce(&mut [serde_json::Value]),
+) {
+    let mut changed = ir.clone();
+    let namespace = changed
+        .native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"));
+    let mut properties: Vec<serde_json::Value> = namespace
+        .arena_as("pm_dc_feature_properties")
+        .expect("native properties");
+    change(&mut properties);
+    namespace
+        .set_arena(ctx, "pm_dc_feature_properties", &properties)
+        .expect("changed native properties");
+    let findings = InventorCodec
+        .validate_native(ctx, &changed, None)
+        .expect("changed property validation");
+    assert!(
+        findings.iter().any(|finding| {
+            finding.message == "Inventor PmDc feature-property record or reference does not resolve"
+        }),
+        "{case}"
+    );
+}
 
 #[test]
 fn thicken_bytes_reach_the_admitted_partial_operation_and_native_refusal() {
@@ -72,12 +106,7 @@ fn thicken_native_records_resolve_in_the_admitted_and_native_forms() {
             .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
             .expect("synthetic Thicken decode");
         let (ir, _, _) = decoded.into_parts();
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("synthetic validation context");
-        let findings = InventorCodec
-            .validate_native(&ctx, &ir, None)
-            .expect("synthetic Thicken validation");
+        let findings = native_findings(&bytes, &ir);
         assert!(
             findings
                 .iter()
@@ -107,28 +136,29 @@ fn thicken_selection_validation_checks_both_references() {
         "{findings:?}"
     );
     for field in ["faces", "parameter"] {
-        let mut changed = ir.clone();
-        let namespace = changed
-            .native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"));
-        let mut properties: Vec<serde_json::Value> = namespace
-            .arena_as("pm_dc_feature_properties")
-            .expect("native properties");
-        let selection = properties
-            .iter_mut()
-            .find(|property| property["kind"]["form"] == "thicken_selection")
-            .expect("typed selection");
-        selection["kind"][field]["index"] = 1000.into();
-        namespace
-            .set_arena(&ctx, "pm_dc_feature_properties", &properties)
-            .expect("changed native properties");
-        let findings = InventorCodec
-            .validate_native(&ctx, &changed, None)
-            .expect("dangling selection validation");
-        assert!(findings.iter().any(|finding| {
-            finding.message == "Inventor PmDc feature-property record or reference does not resolve"
-        }));
+        assert_changed_property_does_not_resolve(&ctx, &ir, field, |properties| {
+            let selection = properties
+                .iter_mut()
+                .find(|property| property["kind"]["form"] == "thicken_selection")
+                .expect("typed selection");
+            selection["kind"][field]["index"] = 1000.into();
+        });
     }
+}
+
+/// Asserts that the Thicken stays native and that its construction loss
+/// carries `message`.
+#[track_caller]
+fn assert_refused_natively(ir: &CadIr, report: &DecodeReport, message: &str) {
+    assert!(matches!(
+        &ir.design.features[0].definition.operation,
+        FeatureOperation::Native { kind, .. }
+            if kind.as_str() == "inventor:Thicken"
+    ));
+    assert!(report.losses.iter().any(|loss| {
+        loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
+            && loss.message == message
+    }));
 }
 
 #[test]
@@ -139,17 +169,13 @@ fn thicken_refusal_reports_the_first_checked_operand() {
             .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
             .expect("synthetic refused Thicken decode");
         let (ir, report, _) = decoded.into_parts();
-        assert!(matches!(
-            &ir.design.features[0].definition.operation,
-            FeatureOperation::Native { kind, .. }
-                if kind.as_str() == "inventor:Thicken"
-        ));
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
-                && loss.message == format!(
-                    "Retained Inventor Thicken natively: slot {slot} has unresolved construction operands."
-                )
-        }));
+        assert_refused_natively(
+            &ir,
+            &report,
+            &format!(
+                "Retained Inventor Thicken natively: slot {slot} has unresolved construction operands."
+            ),
+        );
     }
 }
 
@@ -165,27 +191,13 @@ fn thicken_validation_rejects_control_families_on_the_wrong_classes() {
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
         .expect("synthetic validation context");
     for family in ["thicken_control13", "thicken_control14"] {
-        let mut changed = ir.clone();
-        let namespace = changed
-            .native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"));
-        let mut properties: Vec<serde_json::Value> = namespace
-            .arena_as("pm_dc_feature_properties")
-            .expect("native properties");
-        let control = properties
-            .iter_mut()
-            .find(|property| property["kind"]["family"] == family)
-            .expect("typed control");
-        control["kind"]["family"] = "auxiliary".into();
-        namespace
-            .set_arena(&ctx, "pm_dc_feature_properties", &properties)
-            .expect("changed native properties");
-        let findings = InventorCodec
-            .validate_native(&ctx, &changed, None)
-            .expect("changed control validation");
-        assert!(findings.iter().any(|finding| {
-            finding.message == "Inventor PmDc feature-property record or reference does not resolve"
-        }));
+        assert_changed_property_does_not_resolve(&ctx, &ir, family, |properties| {
+            let control = properties
+                .iter_mut()
+                .find(|property| property["kind"]["family"] == family)
+                .expect("typed control");
+            control["kind"]["family"] = "auxiliary".into();
+        });
     }
 }
 
@@ -220,12 +232,7 @@ fn offset_bytes_use_the_selection_dimension() {
         "{:?}",
         neutral.findings
     );
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("validation context");
-    let findings = InventorCodec
-        .validate_native(&ctx, &ir, None)
-        .expect("offset validation");
+    let findings = native_findings(&bytes, &ir);
     assert!(
         findings
             .iter()
@@ -252,12 +259,13 @@ fn selected_thicken_forms_with_unresolved_mode_or_slot_16_control_stay_native() 
             .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
             .expect("synthetic selected form")
             .into_parts();
-        assert!(matches!(&ir.design.features[0].definition.operation,
-            FeatureOperation::Native { kind, .. } if kind.as_str() == "inventor:Thicken"));
-        assert!(report.losses.iter().any(|loss| {
-            loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
-                && loss.message == format!("Retained Inventor Thicken natively: slot {refused_slot} has unresolved construction operands.")
-        }));
+        assert_refused_natively(
+            &ir,
+            &report,
+            &format!(
+                "Retained Inventor Thicken natively: slot {refused_slot} has unresolved construction operands."
+            ),
+        );
     }
 }
 
@@ -268,11 +276,11 @@ fn unproved_offset_version_emits_the_pinned_native_loss() {
         .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
         .expect("synthetic unsupported version")
         .into_parts();
-    assert!(
-        matches!(&ir.design.features[0].definition.operation, FeatureOperation::Native { kind, .. } if kind.as_str() == "inventor:Thicken")
+    assert_refused_natively(
+        &ir,
+        &report,
+        "Retained Inventor Thicken natively: segment version has unresolved construction semantics.",
     );
-    assert!(report.losses.iter().any(|loss| loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
-        && loss.message == "Retained Inventor Thicken natively: segment version has unresolved construction semantics."));
 }
 
 #[test]
@@ -293,20 +301,13 @@ fn offset_slot_16_pair_changes_the_boolean_and_preserves_the_length() {
                 matches!(&offset.sets[0].distance, Some(Dimension::Literal(distance)) if distance.get() == 4.0)
             );
         } else {
-            assert!(matches!(&ir.design.features[0].definition.operation,
-                FeatureOperation::Native { kind, .. }
-                    if kind.as_str() == "inventor:Thicken"));
-            assert!(report.losses.iter().any(|loss| {
-                loss.code == InventorLossCode::FeatureThickenConstructionNative.kind()
-                    && loss.message == "Retained Inventor Thicken natively: slot 16 is false; its offset construction meaning is unresolved."
-            }));
+            assert_refused_natively(
+                &ir,
+                &report,
+                "Retained Inventor Thicken natively: slot 16 is false; its offset construction meaning is unresolved.",
+            );
         }
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("slot-16 context");
-        let findings = InventorCodec
-            .validate_native(&ctx, &ir, None)
-            .expect("slot-16 validation");
+        let findings = native_findings(&bytes, &ir);
         assert!(
             findings
                 .iter()

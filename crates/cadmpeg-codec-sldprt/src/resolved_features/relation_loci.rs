@@ -3,8 +3,8 @@
 use super::grid::{quantize, GridPoint};
 use super::markers::marker_is_geometry_locus;
 use super::relation_geometry::{
-    relation_operand_geometry_ref_matches, relation_uses_solver_line_operand,
-    solver_line_geometry_ref_matches,
+    collect_handle_markers, relation_operand_geometry_ref_matches,
+    relation_uses_solver_line_operand, solver_line_geometry_ref_matches,
 };
 use super::relation_records::{relation_uses_dynamic_operands, relation_uses_solver_points};
 use super::transforms::{
@@ -25,6 +25,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
+use crate::sole::unanimous;
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::index::FastBuildHasher;
@@ -214,9 +215,7 @@ pub(super) fn relation_contradicts_geometry(
     let entity = |id: &SketchEntityId| find_profile_entity(sketch_entities, id);
     Ok(match definition {
         SketchConstraintDefinitionInput::DistanceLoci { first, second, .. } => {
-            let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-                parameter.value.as_ref()
-            else {
+            let Some(expected) = parameter.length() else {
                 return Ok(true);
             };
             let measured = if let (Some(first), Some(second)) = (
@@ -248,9 +247,7 @@ pub(super) fn relation_contradicts_geometry(
                 .is_some_and(|measured| !same_relation_dimension_length(measured, expected.get()))
         }
         SketchConstraintDefinitionInput::HorizontalDistance { first, second, .. } => {
-            let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-                parameter.value.as_ref()
-            else {
+            let Some(expected) = parameter.length() else {
                 return Ok(true);
             };
             let (Some(first), Some(second)) = (
@@ -262,9 +259,7 @@ pub(super) fn relation_contradicts_geometry(
             !same_relation_dimension_length((second.u - first.u).abs(), expected.get())
         }
         SketchConstraintDefinitionInput::VerticalDistance { first, second, .. } => {
-            let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-                parameter.value.as_ref()
-            else {
+            let Some(expected) = parameter.length() else {
                 return Ok(true);
             };
             let (Some(first), Some(second)) = (
@@ -276,9 +271,7 @@ pub(super) fn relation_contradicts_geometry(
             !same_relation_dimension_length((second.v - first.v).abs(), expected.get())
         }
         SketchConstraintDefinitionInput::Distance { entities, .. } => {
-            let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-                parameter.value.as_ref()
-            else {
+            let Some(expected) = parameter.length() else {
                 return Ok(true);
             };
             let [first, second] = entities.as_slice() else {
@@ -297,9 +290,7 @@ pub(super) fn relation_contradicts_geometry(
             .is_some_and(|measured| !same_relation_dimension_length(measured, expected.get()))
         }
         SketchConstraintDefinitionInput::Angle { first, second, .. } => {
-            let Some(crate::design_read::parameters::ParameterValue::Angle(expected)) =
-                parameter.value.as_ref()
-            else {
+            let Some(expected) = parameter.angle() else {
                 return Ok(true);
             };
             line_line_angle(
@@ -326,9 +317,7 @@ pub(super) fn relation_contradicts_geometry(
         }
         SketchConstraintDefinitionInput::Radius { entity: id, .. }
         | SketchConstraintDefinitionInput::Diameter { entity: id, .. } => {
-            let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-                parameter.value.as_ref()
-            else {
+            let Some(expected) = parameter.length() else {
                 return Ok(true);
             };
             let Some(entity) = entity(id) else {
@@ -349,9 +338,7 @@ pub(super) fn relation_contradicts_geometry(
         }
         SketchConstraintDefinitionInput::RepeatedRadius { entities, .. }
         | SketchConstraintDefinitionInput::RepeatedDiameter { entities, .. } => {
-            let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-                parameter.value.as_ref()
-            else {
+            let Some(expected) = parameter.length() else {
                 return Ok(true);
             };
             let diameter = matches!(
@@ -675,11 +662,7 @@ pub(super) fn typed_relation_definition_with_profile_axis(
         match selected {
             Some(pair) => Some(pair),
             None => (|| -> Result<Option<(SketchEntityId, SketchEntityId)>, cadmpeg_core::CodecError> {
-            let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-                parameter.value.as_ref()
-            else {
-                return Ok(None);
-            };
+            let Some(expected) = parameter.length() else { return Ok(None); };
             let unique_partner = |known: &SketchEntityId| {
                 unique_profile_matched_entity( sketch, known, sketch_entities, |known, candidate| {
                     line_line_distance(known, candidate).is_some_and(|measured| {
@@ -965,11 +948,7 @@ pub(super) fn typed_relation_definition_with_profile_axis(
                 };
                 let first_point = resolved_or_none!(profile_locus_point(&first, sketch_entities));
                 let second_point = resolved_or_none!(profile_locus_point(&second, sketch_entities));
-                let measured = if axis == ProfileAxis::U {
-                    (second_point.u - first_point.u).abs()
-                } else {
-                    (second_point.v - first_point.v).abs()
-                };
+                let measured = axis.separation(first_point, second_point);
                 if !same_relation_dimension_length(measured, expected.get()) {
                     if dynamic {
                         return Ok(None);
@@ -1471,11 +1450,7 @@ fn repeated_dimensioned_circular_entities(
     if !repeated_display && relation.parameter_scalar_ref() != parameter_native_ref {
         return None;
     }
-    let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let value = parameter.length()?;
     let expected_radius = match parameter.display {
         Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
         Some(crate::design_read::parameters::DimensionDisplay::Diameter) => value.get() * 0.5,
@@ -1525,26 +1500,21 @@ fn unique_profile_measured_loci_pair(
     sketch_entities: &[SketchEntity],
     measure: impl Fn(&Point2, &Point2) -> f64,
 ) -> Option<(SketchLocus, SketchLocus)> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     let loci = canonical_profile_loci(sketch, sketch_entities);
-    let mut selected: Option<(&SketchLocus, &SketchLocus)> = None;
-    for (first_index, (first_point, first)) in loci.iter().enumerate() {
-        for (second_point, second) in &loci[first_index + 1..] {
-            if !same_dimension_length(measure(first_point, second_point), distance.get()) {
-                continue;
-            }
-            let pair = (first, second);
-            if selected.is_some_and(|selected| selected != pair) {
-                return None;
-            }
-            selected = Some(pair);
-        }
-    }
-    let (first, second) = selected?;
+    let measure = &measure;
+    let pairs = loci
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (first_point, first))| {
+            loci[index + 1..]
+                .iter()
+                .filter(move |(second_point, _)| {
+                    same_dimension_length(measure(first_point, second_point), distance.get())
+                })
+                .map(move |(_, second)| (first, second))
+        });
+    let (first, second) = unanimous(pairs)?;
     Some((
         super::transforms::SketchLocusRole::of_locus(first).copy_locus(locus_entity(first)),
         super::transforms::SketchLocusRole::of_locus(second).copy_locus(locus_entity(second)),
@@ -1559,23 +1529,15 @@ fn unique_repaired_profile_pair(
     second: &SketchLocus,
     partner: impl Fn(&SketchLocus) -> Option<SketchLocus>,
 ) -> Option<(SketchLocus, SketchLocus)> {
-    let mut selected: Option<(SketchLocus, SketchLocus)> = None;
-    for known in [first, second] {
-        let Some(partner) = partner(known) else {
-            continue;
-        };
+    unanimous([first, second].into_iter().filter_map(|known| {
+        let partner = partner(known)?;
         let known =
             super::transforms::SketchLocusRole::of_locus(known).copy_locus(locus_entity(known));
         let mut pair = [known, partner];
         pair.sort_unstable_by(|left, right| locus_key(left).cmp(&locus_key(right)));
         let [first, second] = pair;
-        let pair = (first, second);
-        if selected.as_ref().is_some_and(|selected| selected != &pair) {
-            return None;
-        }
-        selected = Some(pair);
-    }
-    selected
+        Some((first, second))
+    }))
 }
 
 // Find the unique profile locus at a given dimension from `known`, where
@@ -1590,28 +1552,17 @@ fn unique_profile_measured_locus(
     sketch_entities: &[SketchEntity],
     measure: impl Fn(&Point2, &Point2) -> f64,
 ) -> Option<SketchLocus> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     let known_point = profile_locus_point(known, sketch_entities)?;
-    let mut selected: Option<SketchLocus> = None;
-    for (candidate_point, candidate) in canonical_profile_loci(sketch, sketch_entities) {
-        if candidate == *known
-            || !same_dimension_length(measure(&known_point, &candidate_point), distance.get())
-        {
-            continue;
-        }
-        if selected
-            .as_ref()
-            .is_some_and(|selected| selected != &candidate)
-        {
-            return None;
-        }
-        selected = Some(candidate);
-    }
-    selected
+    unanimous(
+        canonical_profile_loci(sketch, sketch_entities)
+            .into_iter()
+            .filter(|(point, candidate)| {
+                candidate != known
+                    && same_dimension_length(measure(&known_point, point), distance.get())
+            })
+            .map(|(_, candidate)| candidate),
+    )
 }
 
 pub(super) fn unique_profile_distance_locus(
@@ -1638,11 +1589,7 @@ pub(super) fn doubled_profile_distance_loci(
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
 ) -> Option<(SketchLocus, SketchLocus)> {
     const NATIVE_TO_IR: f64 = 1000.0;
-    let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let expected = parameter.length()?;
     let line_marker_id = relation_operand_marker(relation, operands.0, sketch, markers_by_id)?;
     let center_marker_id = relation_operand_marker(relation, operands.1, sketch, markers_by_id)?;
     let line_marker = markers_by_id.get(line_marker_id)?;
@@ -1731,13 +1678,7 @@ fn unique_profile_axis_distance_locus(
         known,
         parameter,
         sketch_entities,
-        |known, candidate| {
-            if axis == ProfileAxis::U {
-                (candidate.u - known.u).abs()
-            } else {
-                (candidate.v - known.v).abs()
-            }
-        },
+        |known, candidate| axis.separation(*known, *candidate),
     )
 }
 
@@ -1761,11 +1702,7 @@ fn unique_profile_axis_distance_pair(
     axis: ProfileAxis,
 ) -> Option<(SketchLocus, SketchLocus)> {
     unique_profile_measured_loci_pair(sketch, parameter, sketch_entities, |first, second| {
-        if axis == ProfileAxis::U {
-            (second.u - first.u).abs()
-        } else {
-            (second.v - first.v).abs()
-        }
+        axis.separation(*first, *second)
     })
 }
 
@@ -1822,25 +1759,16 @@ fn unique_profile_matched_entity(
     sketch_entities: &[SketchEntity],
     matches: impl Fn(&SketchEntity, &SketchEntity) -> bool,
 ) -> Option<SketchEntityId> {
-    let mut known_entity = None;
-    for entity in sketch_entities {
-        if entity.id() == known {
-            known_entity = Some(entity);
-            break;
-        }
-    }
-    let known = known_entity?;
-    let mut selected: Option<&SketchEntityId> = None;
-    for entity in sketch_entities {
-        if entity.sketch != *sketch || entity.id() == known.id() || !matches(known, entity) {
-            continue;
-        }
-        if selected.is_some_and(|selected| selected != entity.id()) {
-            return None;
-        }
-        selected = Some(entity.id());
-    }
-    selected.cloned()
+    let known = sketch_entities.iter().find(|entity| entity.id() == known)?;
+    unanimous(
+        sketch_entities
+            .iter()
+            .filter(|entity| {
+                entity.sketch == *sketch && entity.id() != known.id() && matches(known, entity)
+            })
+            .map(SketchEntity::id),
+    )
+    .cloned()
 }
 
 // Select one distinct ordered identity pair from unordered line positions.
@@ -1850,35 +1778,22 @@ fn unique_profile_matched_line_pair(
     sketch_entities: &[SketchEntity],
     matches: impl Fn(&SketchEntity, &SketchEntity) -> bool,
 ) -> Option<(SketchEntityId, SketchEntityId)> {
-    let mut selected: Option<(&SketchEntityId, &SketchEntityId)> = None;
-    for (first_index, first) in sketch_entities.iter().enumerate() {
-        if first.sketch != *sketch
-            || !matches!(
-                first.geometry.definition(),
+    let lines = sketch_entities.iter().filter(|entity| {
+        entity.sketch == *sketch
+            && matches!(
+                entity.geometry.definition(),
                 SketchGeometryDefinition::Line { .. }
             )
-        {
-            continue;
-        }
-        for second in &sketch_entities[first_index + 1..] {
-            if second.sketch != *sketch
-                || !matches!(
-                    second.geometry.definition(),
-                    SketchGeometryDefinition::Line { .. }
-                )
-                || !matches(first, second)
-            {
-                continue;
-            }
-            let pair = (first.id(), second.id());
-            if selected.is_some_and(|selected| selected != pair) {
-                return None;
-            }
-            selected = Some(pair);
-        }
-    }
-    let (first, second) = selected?;
-    Some((first.clone(), second.clone()))
+    });
+    let matches = &matches;
+    let pairs = lines.clone().enumerate().flat_map(|(index, first)| {
+        lines
+            .clone()
+            .skip(index + 1)
+            .filter(move |second| matches(first, second))
+            .map(move |second| (first.id(), second.id()))
+    });
+    unanimous(pairs).map(|(first, second)| (first.clone(), second.clone()))
 }
 
 // Resolve each supplied entity to its unique partner and sort its two identities.
@@ -1888,21 +1803,12 @@ fn unique_repaired_entity_pair(
     second: &SketchEntityId,
     partner: impl Fn(&SketchEntityId) -> Option<SketchEntityId>,
 ) -> Option<(SketchEntityId, SketchEntityId)> {
-    let mut selected: Option<(SketchEntityId, SketchEntityId)> = None;
-    for known in [first, second] {
-        let Some(partner) = partner(known) else {
-            continue;
-        };
-        let mut pair = [known.clone(), partner];
+    unanimous([first, second].into_iter().filter_map(|known| {
+        let mut pair = [known.clone(), partner(known)?];
         pair.sort_by(Ord::cmp);
         let [first, second] = pair;
-        let pair = (first, second);
-        if selected.as_ref().is_some_and(|selected| selected != &pair) {
-            return None;
-        }
-        selected = Some(pair);
-    }
-    selected
+        Some((first, second))
+    }))
 }
 
 fn unique_profile_line_distance_entity(
@@ -1911,11 +1817,7 @@ fn unique_profile_line_distance_entity(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<SketchEntityId> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     unique_profile_matched_entity(sketch, known, sketch_entities, |known, candidate| {
         line_line_distance(known, candidate)
             .is_some_and(|measured| same_dimension_length(measured, distance.get()))
@@ -1936,9 +1838,7 @@ fn unique_marker_line_distance_entity(
         sketch_entities,
     } = profile;
 
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
+    let Some(distance) = parameter.length() else {
         return Ok(None);
     };
     let Some(marker_locus) = marker_point_locus(ctx, marker, markers_by_id, loci_by_marker)? else {
@@ -1967,11 +1867,7 @@ fn unique_profile_line_distance_pair(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<(SketchEntityId, SketchEntityId)> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     unique_profile_matched_line_pair(sketch, sketch_entities, |first, second| {
         line_line_distance(first, second)
             .is_some_and(|measured| same_dimension_length(measured, distance.get()))
@@ -1991,27 +1887,15 @@ fn unique_repaired_profile_line_distance_pair(
 }
 
 pub(super) fn line_line_distance(first: &SketchEntity, second: &SketchEntity) -> Option<f64> {
-    let SketchGeometryDefinition::Line {
-        start: first_start,
-        end: first_end,
-    } = first.geometry.definition()
-    else {
+    super::relation_records::line_line_distance(line_ends(first)?, line_ends(second)?)
+}
+
+/// The two end coordinates of `entity`, when it is a line.
+fn line_ends(entity: &SketchEntity) -> Option<[[f64; 2]; 2]> {
+    let SketchGeometryDefinition::Line { start, end } = entity.geometry.definition() else {
         return None;
     };
-    let SketchGeometryDefinition::Line {
-        start: second_start,
-        end: second_end,
-    } = second.geometry.definition()
-    else {
-        return None;
-    };
-    super::relation_records::line_line_distance(
-        [[first_start.u, first_start.v], [first_end.u, first_end.v]],
-        [
-            [second_start.u, second_start.v],
-            [second_end.u, second_end.v],
-        ],
-    )
+    Some([[start.u, start.v], [end.u, end.v]])
 }
 
 fn unique_profile_line_angle_entity(
@@ -2020,11 +1904,7 @@ fn unique_profile_line_angle_entity(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<SketchEntityId> {
-    let Some(crate::design_read::parameters::ParameterValue::Angle(angle)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let angle = parameter.angle()?;
     unique_profile_matched_entity(sketch, known, sketch_entities, |known, candidate| {
         line_line_angle(known, candidate)
             .is_some_and(|measured| same_dimension_angle(measured, angle.get()))
@@ -2094,9 +1974,7 @@ fn unique_dynamic_marker_line_angle_pair(
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
 ) -> Result<Option<(SketchEntityId, SketchEntityId)>, cadmpeg_core::CodecError> {
-    let Some(crate::design_read::parameters::ParameterValue::Angle(expected)) =
-        parameter.value.as_ref()
-    else {
+    let Some(expected) = parameter.angle() else {
         return Ok(None);
     };
     let first_candidates = dynamic_line_operand_candidates(
@@ -2135,11 +2013,7 @@ fn unique_dynamic_profile_line_angle_entity(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<SketchEntityId> {
-    let Some(crate::design_read::parameters::ParameterValue::Angle(expected)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let expected = parameter.angle()?;
     unique_profile_matched_entity(sketch, known, sketch_entities, |known, candidate| {
         unoriented_line_line_angle(known, candidate)
             .is_some_and(|measured| same_dimension_angle(measured, expected.get()))
@@ -2151,11 +2025,7 @@ fn unique_dynamic_roster_line_angle_pair(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<(SketchEntityId, SketchEntityId)> {
-    let Some(crate::design_read::parameters::ParameterValue::Angle(expected)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let expected = parameter.angle()?;
     unique_profile_matched_line_pair(sketch, sketch_entities, |first, second| {
         unoriented_line_line_angle(first, second)
             .is_some_and(|measured| same_dimension_angle(measured, expected.get()))
@@ -2186,9 +2056,7 @@ fn unique_dynamic_marker_point_pair(
         profile_axis,
     } = *index;
     let (known_first, known_second) = known;
-    let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-        parameter.value.as_ref()
-    else {
+    let Some(expected) = parameter.length() else {
         return Ok(None);
     };
     let measure = |first: &SketchLocus,
@@ -2355,9 +2223,7 @@ fn unique_dynamic_direct_point_roster_pair(
     sort_profile_loci(&mut loci);
     let point = |locus: &SketchLocus| positions.get(locus_entity(locus)).copied();
     deduplicate_physical_loci(&mut loci, point);
-    let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-        parameter.value.as_ref()
-    else {
+    let Some(expected) = parameter.length() else {
         return Ok(None);
     };
     let measure = |first: &SketchLocus,
@@ -2475,11 +2341,7 @@ fn unique_dynamic_roster_point_line_pair(
         }
         return unique_roster_point_line_pair(sketch, parameter, sketch_entities);
     };
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     let lines = collect_profile_lines(sketch, sketch_entities);
     let mut points = collect_profile_loci(sketch, sketch_entities);
     deduplicate_physical_loci(&mut points, |(_, locus)| {
@@ -2488,12 +2350,12 @@ fn unique_dynamic_roster_point_line_pair(
     match known {
         KnownOperands::Point(point) => {
             let position = profile_locus_point(&point, sketch_entities)?;
-            select_profile_point_line_pairs(*distance, &[(position, point)], &lines)
+            select_profile_point_line_pairs(distance, &[(position, point)], &lines)
         }
         KnownOperands::Line(line) => {
             let line_entity = find_profile_entity(sketch_entities, &line)?;
             resolve_profile_locus_positions(&mut points, sketch_entities);
-            select_profile_point_line_pairs(*distance, &points, &[line_entity])
+            select_profile_point_line_pairs(distance, &points, &[line_entity])
         }
         KnownOperands::Both(point, line) => {
             let line_entity = find_profile_entity(sketch_entities, &line)?;
@@ -2510,11 +2372,7 @@ fn unique_roster_point_line_pair(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<(SketchLocus, SketchEntityId)> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     let mut loci = collect_profile_loci(sketch, sketch_entities);
     deduplicate_physical_loci(&mut loci, |(_, locus)| {
         profile_locus_point(locus, sketch_entities)
@@ -2522,7 +2380,7 @@ fn unique_roster_point_line_pair(
     // The owning sketch roster supplies line witnesses for family-scoped operands.
     let lines = collect_profile_lines(sketch, sketch_entities);
     resolve_profile_locus_positions(&mut loci, sketch_entities);
-    select_profile_point_line_pairs(*distance, &loci, &lines)
+    select_profile_point_line_pairs(distance, &loci, &lines)
 }
 
 fn unique_point_line_candidate_pair(
@@ -2567,9 +2425,7 @@ fn unique_dynamic_marker_line_distance_pair(
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
 ) -> Result<Option<(SketchEntityId, SketchEntityId)>, cadmpeg_core::CodecError> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(expected)) =
-        parameter.value.as_ref()
-    else {
+    let Some(expected) = parameter.length() else {
         return Ok(None);
     };
     let first_candidates = dynamic_line_operand_candidates(
@@ -2867,11 +2723,7 @@ fn unique_profile_line_angle_pair(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<(SketchEntityId, SketchEntityId)> {
-    let Some(crate::design_read::parameters::ParameterValue::Angle(angle)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let angle = parameter.angle()?;
     unique_profile_matched_line_pair(sketch, sketch_entities, |first, second| {
         line_line_angle(first, second)
             .is_some_and(|measured| same_dimension_angle(measured, angle.get()))
@@ -2891,27 +2743,7 @@ fn unique_repaired_profile_line_angle_pair(
 }
 
 pub(super) fn line_line_angle(first: &SketchEntity, second: &SketchEntity) -> Option<f64> {
-    let SketchGeometryDefinition::Line {
-        start: first_start,
-        end: first_end,
-    } = first.geometry.definition()
-    else {
-        return None;
-    };
-    let SketchGeometryDefinition::Line {
-        start: second_start,
-        end: second_end,
-    } = second.geometry.definition()
-    else {
-        return None;
-    };
-    super::relation_records::line_line_angle(
-        [[first_start.u, first_start.v], [first_end.u, first_end.v]],
-        [
-            [second_start.u, second_start.v],
-            [second_end.u, second_end.v],
-        ],
-    )
+    super::relation_records::line_line_angle(line_ends(first)?, line_ends(second)?)
 }
 
 pub(super) fn unoriented_line_line_angle(
@@ -2981,22 +2813,16 @@ fn select_profile_point_line_pairs(
     loci: &[(Point2, SketchLocus)],
     lines: &[&SketchEntity],
 ) -> Option<(SketchLocus, SketchEntityId)> {
-    let mut selected: Option<(&SketchLocus, &SketchEntityId)> = None;
-    for (point, locus) in loci {
-        for line in lines {
-            if !point_line_distance_value(*point, line)
-                .is_some_and(|measured| same_dimension_length(measured, distance.get()))
-            {
-                continue;
-            }
-            let pair = (locus, line.id());
-            if selected.is_some_and(|selected| selected != pair) {
-                return None;
-            }
-            selected = Some(pair);
-        }
-    }
-    let (point, line) = selected?;
+    let pairs = loci.iter().flat_map(|(point, locus)| {
+        lines
+            .iter()
+            .filter(move |line| {
+                point_line_distance_value(*point, line)
+                    .is_some_and(|measured| same_dimension_length(measured, distance.get()))
+            })
+            .map(move |line| (locus, line.id()))
+    });
+    let (point, line) = unanimous(pairs)?;
     Some((
         super::transforms::SketchLocusRole::of_locus(point).copy_locus(locus_entity(point)),
         line.clone(),
@@ -3009,26 +2835,19 @@ fn unique_profile_point_line_entity(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<SketchEntityId> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     let point = profile_locus_point(point, sketch_entities)?;
-    let mut selected: Option<&SketchEntityId> = None;
-    for line in sketch_entities {
-        if line.sketch != *sketch
-            || !point_line_distance_value(point, line)
-                .is_some_and(|measured| same_dimension_length(measured, distance.get()))
-        {
-            continue;
-        }
-        if selected.is_some_and(|selected| selected != line.id()) {
-            return None;
-        }
-        selected = Some(line.id());
-    }
-    selected.cloned()
+    unanimous(
+        sketch_entities
+            .iter()
+            .filter(|line| {
+                line.sketch == *sketch
+                    && point_line_distance_value(point, line)
+                        .is_some_and(|measured| same_dimension_length(measured, distance.get()))
+            })
+            .map(SketchEntity::id),
+    )
+    .cloned()
 }
 
 fn unique_profile_line_point_locus(
@@ -3037,25 +2856,17 @@ fn unique_profile_line_point_locus(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<SketchLocus> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     let line = find_profile_entity(sketch_entities, line)?;
-    let mut selected: Option<SketchLocus> = None;
-    for (point, locus) in collect_profile_loci(sketch, sketch_entities) {
-        if !point_line_distance_value(point, line)
-            .is_some_and(|measured| same_dimension_length(measured, distance.get()))
-        {
-            continue;
-        }
-        if selected.as_ref().is_some_and(|selected| selected != &locus) {
-            return None;
-        }
-        selected = Some(locus);
-    }
-    selected
+    unanimous(
+        collect_profile_loci(sketch, sketch_entities)
+            .into_iter()
+            .filter(|(point, _)| {
+                point_line_distance_value(*point, line)
+                    .is_some_and(|measured| same_dimension_length(measured, distance.get()))
+            })
+            .map(|(_, locus)| locus),
+    )
 }
 
 fn unique_profile_point_line_pair(
@@ -3063,14 +2874,10 @@ fn unique_profile_point_line_pair(
     parameter: &crate::design_read::parameters::Parameter,
     sketch_entities: &[SketchEntity],
 ) -> Option<(SketchLocus, SketchEntityId)> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
-        parameter.value.as_ref()
-    else {
-        return None;
-    };
+    let distance = parameter.length()?;
     let loci = collect_profile_loci(sketch, sketch_entities);
     let lines = collect_profile_lines(sketch, sketch_entities);
-    select_profile_point_line_pairs(*distance, &loci, &lines)
+    select_profile_point_line_pairs(distance, &loci, &lines)
 }
 
 fn unique_repaired_profile_point_line_pair(
@@ -3161,22 +2968,6 @@ pub(super) fn point_line_distance_value(point: Point2, line: &SketchEntity) -> O
     })
 }
 
-fn collect_relation_marker_candidates<'a>(
-    relation: &FeatureInputRelationInstance,
-    markers: &HashMap<&str, &'a SketchInputEntity>,
-    matches: impl Fn(&SketchInputEntity) -> bool,
-) -> Vec<&'a SketchInputEntity> {
-    let mut candidates = Vec::new();
-    for marker in markers.values().copied() {
-        if marker.feature_ref.as_deref() != Some(relation.feature_ref.as_str()) || !matches(marker)
-        {
-            continue;
-        }
-        candidates.push(marker);
-    }
-    candidates
-}
-
 pub(super) fn relation_operand_marker<'a>(
     relation: &'a FeatureInputRelationInstance,
     index: usize,
@@ -3185,14 +2976,17 @@ pub(super) fn relation_operand_marker<'a>(
 ) -> Option<&'a str> {
     let operand = relation.operands.get(index)?;
     if sketch.as_str().contains("sketch#compact:") && operand.kind == FeatureInputOperandKind::D6 {
-        let mut coordinate_handles =
-            collect_relation_marker_candidates(relation, markers_by_id, |marker| {
+        let mut coordinate_handles = collect_handle_markers(
+            markers_by_id.values().copied(),
+            &relation.feature_ref,
+            |marker| {
                 marker.coordinates_m.is_some()
                     && matches!(
                         marker.kind(),
                         SketchInputKind::Point | SketchInputKind::ConstrainedPoint
                     )
-            });
+            },
+        );
         coordinate_handles.sort_unstable_by_key(|left| left.offset());
         return coordinate_handles
             .get(usize::from(operand.entity_index))
@@ -3255,9 +3049,11 @@ fn dynamic_relation_marker<'a>(
             || (point_role && matches!(marker.kind(), SketchInputKind::Arc))
             || matches!(marker.kind(), SketchInputKind::Relation(_))
     };
-    let by_object = collect_relation_marker_candidates(relation, markers_by_id, |marker| {
-        marker.object_index() == Some(address) && address_kind(marker)
-    });
+    let by_object = collect_handle_markers(
+        markers_by_id.values().copied(),
+        &relation.feature_ref,
+        |marker| marker.object_index() == Some(address) && address_kind(marker),
+    );
     if !by_object.is_empty() {
         if point_role {
             if let Some(marker) = unique_dynamic_marker(by_object.iter().copied(), direct_kind) {
@@ -3271,9 +3067,11 @@ fn dynamic_relation_marker<'a>(
         }
         return unique_dynamic_marker(by_object.into_iter(), |_| true);
     }
-    let by_local = collect_relation_marker_candidates(relation, markers_by_id, |marker| {
-        marker.local_id() == Some(address) && address_kind(marker)
-    });
+    let by_local = collect_handle_markers(
+        markers_by_id.values().copied(),
+        &relation.feature_ref,
+        |marker| marker.local_id() == Some(address) && address_kind(marker),
+    );
     if !by_local.is_empty() {
         if point_role {
             if let Some(marker) = unique_dynamic_marker(by_local.iter().copied(), direct_kind) {
@@ -3287,7 +3085,11 @@ fn dynamic_relation_marker<'a>(
         }
         return unique_dynamic_marker(by_local.into_iter(), |_| true);
     }
-    let mut ordinal = collect_relation_marker_candidates(relation, markers_by_id, direct_kind);
+    let mut ordinal = collect_handle_markers(
+        markers_by_id.values().copied(),
+        &relation.feature_ref,
+        direct_kind,
+    );
     ordinal.sort_unstable_by(|left, right| {
         left.offset()
             .cmp(&right.offset())
@@ -3371,9 +3173,7 @@ fn marker_center_dimensioned_entity(
     sketch_entities: &[SketchEntity],
     parameter: &crate::design_read::parameters::Parameter,
 ) -> Result<Option<SketchEntityId>, cadmpeg_core::CodecError> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-        parameter.value.as_ref()
-    else {
+    let Some(value) = parameter.length() else {
         return Ok(None);
     };
     let expected_radius = match parameter.display {
@@ -3418,9 +3218,7 @@ fn unique_dimensioned_circle_entity(
     sketch_entities: &[SketchEntity],
     parameter: &crate::design_read::parameters::Parameter,
 ) -> Result<Option<SketchEntityId>, cadmpeg_core::CodecError> {
-    let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-        parameter.value.as_ref()
-    else {
+    let Some(value) = parameter.length() else {
         return Ok(None);
     };
     let expected_radius = match parameter.display {

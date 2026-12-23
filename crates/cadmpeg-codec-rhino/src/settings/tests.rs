@@ -5,6 +5,7 @@ use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::loss::Diagnostics;
 use crate::objects::ClassUserdata;
 use crate::settings;
+use crate::test_support::object_rendering_with_minors;
 use crate::test_support::test_dump::{
     anonymous_chunk, class_userdata_with_payload, crc_chunk, crc_chunk_excluding, long_chunk,
     metadata_record, short_chunk, utf16_bytes, uuid_bytes,
@@ -477,6 +478,22 @@ fn parses_settings_attributes_prefix_nested_records_and_future_minor_suffix() {
     .expect("attributes");
 }
 
+/// Parses one settings table record into `value`.
+fn parse_setting(
+    data: &[u8],
+    record: &crate::container::Record,
+    value: &mut settings::DocumentSettings,
+    archive: ArchiveVersion,
+) -> Result<(), crate::chunks::FramingError> {
+    settings::parse_setting(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        data,
+        record,
+        value,
+        archive,
+    )
+}
+
 #[test]
 fn top_level_mesh_settings_use_outer_boundary_for_future_minor_suffix() {
     let archive = ArchiveVersion::V8;
@@ -506,16 +523,9 @@ fn top_level_mesh_settings_use_outer_boundary_for_future_minor_suffix() {
     let (data, render_record) = metadata_record(0x2000_8032, body.clone());
     let (analysis_data, analysis_record) = metadata_record(0x2000_8033, body);
     let mut settings_value = settings::DocumentSettings::default();
-    settings::parse_setting(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &data,
-        &render_record,
-        &mut settings_value,
-        archive,
-    )
-    .expect("render mesh settings");
-    settings::parse_setting(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
+    parse_setting(&data, &render_record, &mut settings_value, archive)
+        .expect("render mesh settings");
+    parse_setting(
         &analysis_data,
         &analysis_record,
         &mut settings_value,
@@ -672,14 +682,8 @@ fn nonfinite_mesh_tolerance_is_refused_at_the_value_first_byte() {
 
     let (data, record) = metadata_record(0x2000_8032, body);
     let mut settings_value = settings::DocumentSettings::default();
-    let error = settings::parse_setting(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &data,
-        &record,
-        &mut settings_value,
-        archive,
-    )
-    .expect_err("nonfinite mesh tolerance");
+    let error = parse_setting(&data, &record, &mut settings_value, archive)
+        .expect_err("nonfinite mesh tolerance");
     assert_eq!(
         error,
         crate::chunks::FramingError::structural(tolerance_offset, "mesh tolerance is not finite")
@@ -1254,46 +1258,6 @@ fn rendering_attributes_accept_layer_future_minor_suffix() {
     .expect("layer reader preserves a later anonymous minor suffix");
     assert_eq!(range, 0..bytes.len());
     assert!(warnings.is_empty());
-}
-
-fn object_rendering_with_minors(
-    outer_minor: i32,
-    material_minor: i32,
-    mapping_minor: Option<i32>,
-    channel_minor: Option<i32>,
-) -> Vec<u8> {
-    let mut material_body = uuid_bytes();
-    material_body.extend(uuid_bytes());
-    material_body.extend(0_i32.to_le_bytes());
-    let material = anonymous_chunk(ArchiveVersion::V8, material_minor, &material_body);
-
-    let mut body = uuid_bytes();
-    let channel_count = i32::from(channel_minor.is_some());
-    body.extend(channel_count.to_le_bytes());
-    if let Some(channel_minor) = channel_minor {
-        let mut channel_body = 7_i32.to_le_bytes().to_vec();
-        channel_body.extend(uuid_bytes());
-        if channel_minor >= 1 {
-            channel_body.extend((0..16).flat_map(|value| (f64::from(value)).to_le_bytes()));
-        }
-        body.extend(anonymous_chunk(
-            ArchiveVersion::V8,
-            channel_minor,
-            &channel_body,
-        ));
-    }
-    let mapping = mapping_minor.map(|minor| anonymous_chunk(ArchiveVersion::V8, minor, &body));
-
-    let mut rendering_body = 1_i32.to_le_bytes().to_vec();
-    rendering_body.extend(material);
-    rendering_body.extend(i32::from(mapping.is_some()).to_le_bytes());
-    if let Some(mapping) = mapping {
-        rendering_body.extend(mapping);
-    }
-    let mut payload = 1_i32.to_le_bytes().to_vec();
-    payload.extend(outer_minor.to_le_bytes());
-    payload.extend(rendering_body);
-    crc_chunk(ArchiveVersion::V8, 0x4000_8000, &payload)
 }
 
 #[test]

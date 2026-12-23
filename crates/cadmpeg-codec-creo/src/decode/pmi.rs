@@ -140,14 +140,7 @@ pub(super) fn transfer(
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            match owners.entry(key) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some((element, name)));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+            crate::insert_unique(&mut owners, key, (element, name));
         }
         element_tables.push((name, elements));
     }

@@ -125,12 +125,7 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
                 .is_some_and(|name| name.as_str() == "D1")
         })
         .expect("the design states the dimension");
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     assert!(native
         .feature_input_lanes
         .iter()
@@ -156,12 +151,7 @@ fn a_feature_only_the_reading_holds_leaves_each_parameter_its_own_record_text() 
         </Keywords>"#,
         &[],
     ));
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let histories = native.feature_histories.clone();
     let mut read = histories.clone();
     let boss = read[0]

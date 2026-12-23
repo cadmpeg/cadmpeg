@@ -109,10 +109,18 @@ pub(super) fn check_tessellations_with(
         }
         let group = match (&mesh.state, state) {
             (Some(_), Some((states, evaluation))) => {
-                triangle_group_state_error(mesh, states, evaluation)
+                triangle_group_face_error(mesh, |face, body| {
+                    states
+                        .holds_id(evaluation, "faces", face.as_str())
+                        .is_some_and(|held| {
+                            !held || states.body_of_face(evaluation, face.as_str()) != Some(body)
+                        })
+                })
             }
             (Some(_), None) => None,
-            (None, _) => triangle_group_face_error(mesh, &face_bodies),
+            (None, _) => triangle_group_face_error(mesh, |face, body| {
+                face_bodies.get(face.as_str()) != Some(&body)
+            }),
         };
         if let Some(message) = group {
             super::record_finding(
@@ -168,39 +176,6 @@ fn meshed_state_error(
                 && states.body_of_face(evaluation, face.as_str()) != Some(body.as_str())
         })
         .then_some("covers a face outside the tessellation body")
-}
-
-fn triangle_group_state_error(
-    mesh: &crate::tessellation::Tessellation,
-    states: &super::design::states::States<'_>,
-    evaluation: &str,
-) -> Option<&'static str> {
-    let covered = mesh
-        .of
-        .faces()
-        .iter()
-        .collect::<std::collections::HashSet<_>>();
-    for face in mesh
-        .triangle_groups()
-        .iter()
-        .filter_map(|group| group.face.as_ref())
-    {
-        let Some(body) = mesh.of.body() else {
-            return Some("has a triangle group face and no tessellation body");
-        };
-        if states
-            .holds_id(evaluation, "faces", face.as_str())
-            .is_some_and(|held| {
-                !held || states.body_of_face(evaluation, face.as_str()) != Some(body.as_str())
-            })
-        {
-            return Some("has a triangle group face outside the tessellation body");
-        }
-        if !covered.is_empty() && !covered.contains(face) {
-            return Some("has a triangle group face outside the tessellation faces");
-        }
-    }
-    None
 }
 
 /// The first rule of part 10 that what a tessellation is breaks: a `Body`
@@ -259,9 +234,10 @@ fn meshed_error(
 
 /// The first rule that a triangle group's face breaks: a group names a face
 /// of the tessellation's body, and one of its `faces` when it lists any.
+/// `outside` states whether a face lies outside the body with an identity.
 fn triangle_group_face_error(
     mesh: &crate::tessellation::Tessellation,
-    face_bodies: &std::collections::BTreeMap<&str, &str>,
+    outside: impl Fn(&crate::ids::FaceId, &str) -> bool,
 ) -> Option<&'static str> {
     let covered = mesh
         .of
@@ -276,7 +252,7 @@ fn triangle_group_face_error(
         let Some(body) = mesh.of.body() else {
             return Some("has a triangle group face and no tessellation body");
         };
-        if face_bodies.get(face.as_str()) != Some(&body.as_str()) {
+        if outside(face, body.as_str()) {
             return Some("has a triangle group face outside the tessellation body");
         }
         if !covered.is_empty() && !covered.contains(face) {

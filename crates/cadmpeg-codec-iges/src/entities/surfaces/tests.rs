@@ -1177,9 +1177,7 @@ fn type122_projection_keeps_rational_directrix_weights() {
             parameters: "122,1,0,0,2;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert!(result.ir().geometry.surfaces.iter().any(|surface| matches!(
         &surface.geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Procedural {
@@ -1285,9 +1283,7 @@ fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
             parameters: "118,1,3,1,1;".into(),
         },
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert!(
         result.report().losses.iter().any(|loss| {
             loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()

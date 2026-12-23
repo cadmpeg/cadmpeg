@@ -49,12 +49,7 @@ pub(super) fn hole_case_setup_on_body(
         keywords.as_bytes(),
         classes,
     ));
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     (ir, native)
 }
 

@@ -71,28 +71,6 @@ fn constant_bits(selector: u8) -> Option<u64> {
     }
 }
 
-fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
-    let (base, first_lead) = if head < 0x32 {
-        (0x19_u8, 0x3c_u8)
-    } else {
-        (0x32_u8, 0xbc_u8)
-    };
-    let rank = head.checked_sub(base)?;
-    raw[0] = first_lead.checked_add(rank / 5)?;
-    match rank % 5 {
-        0 => raw[1..].copy_from_slice(view.take(7)?),
-        1 => {
-            let [second, fill] = view.array::<2>()?;
-            raw[1] = second;
-            raw[2..].fill(fill);
-        }
-        2 => raw[1..3].copy_from_slice(view.take(2)?),
-        4 => raw[1..7].copy_from_slice(view.take(6)?),
-        _ => return None,
-    }
-    Some(())
-}
-
 /// Decode one scalar token (or stateful repeat run) inside a `fillet_srf` stream.
 fn decode_scalar_run(
     body: &[u8],
@@ -125,7 +103,7 @@ fn decode_scalar_run(
         0x04 | 0x05 | 0x0d | 0x0e | 0x0f | 0x10 | 0x18 => {
             raw = constant_bits(head)?.to_be_bytes();
         }
-        0x19..=0x4a => decode_grouped_ieee(head, &mut view, &mut raw)?,
+        0x19..=0x4a => crate::scalar::decode_grouped_ieee(head, &mut view, &mut raw)?,
         0x4b..=0xdf => {
             raw[..2].copy_from_slice(&fillet_dict_head(head)?.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);

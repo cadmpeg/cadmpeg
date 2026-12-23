@@ -238,14 +238,7 @@ fn unique_by_identity<'a, T>(
 ) -> BTreeMap<&'a str, Option<&'a T>> {
     let mut indexed = BTreeMap::new();
     for item in items {
-        match indexed.entry(identity(item)) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(item));
-            }
-        }
+        crate::insert_unique(&mut indexed, identity(item), item);
     }
     indexed
 }

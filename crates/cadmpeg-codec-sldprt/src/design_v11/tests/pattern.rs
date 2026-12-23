@@ -104,12 +104,7 @@ fn pattern(
             (class, "Pattern1", 30),
         ],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let face = stored.face;
     let mut native = native;
     if face {
@@ -873,12 +868,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         br#"<Keywords Name="Part"><Plane Name="Plane1" id="8"/><Feature Name="Pattern1" id="30"/></Keywords>"#,
         &[("moRefPlane_c", "Plane1", 8), ("moMirrorPattern_c", "Pattern1", 30)],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let list = SeedList {
         at: 40,
         pattern: Some("Pattern1".into()),
@@ -1200,12 +1190,7 @@ fn copied_about(
             values,
         });
     }
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let list = SeedList {
         at: 40,
         pattern: Some("Pattern1".into()),
@@ -1723,12 +1708,7 @@ fn face_roster(
             (class, "Pattern1", 30),
         ],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let feature = |name: &str| {
         native
             .feature_histories

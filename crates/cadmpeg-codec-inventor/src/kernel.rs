@@ -775,16 +775,31 @@ mod tests {
         });
     }
 
-    #[test]
-    fn asm_carrier_uses_header_boundary_and_shared_decoder() {
-        let asm = empty_asm_fixture();
-        let bytes = carrier_fixture(&asm, 23);
+    /// Frames `kernel` as the carrier of a segment at `segment_version_major`
+    /// and decodes it.
+    fn decode_carrier(
+        kernel: &[u8],
+        segment_version_major: u8,
+    ) -> (KernelFamily, DecodedKernelCarrier) {
+        let bytes = carrier_fixture(kernel, segment_version_major);
         let arena = DecodeArena::new();
         let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic carrier fits policy");
-        let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 23)
-            .expect("carrier parses");
-        let decoded = decode_test_carrier(&ctx, &carrier).expect("ASM carrier decodes");
+        let carrier = parse_carrier(
+            view,
+            &cadmpeg_ir::identity_key!("token"),
+            7,
+            100,
+            segment_version_major,
+        )
+        .expect("carrier parses");
+        let decoded = decode_test_carrier(&ctx, &carrier).expect("carrier decodes");
+        (carrier.family, decoded)
+    }
+
+    #[test]
+    fn asm_carrier_uses_header_boundary_and_shared_decoder() {
+        let (_, decoded) = decode_carrier(&empty_asm_fixture(), 23);
 
         assert_eq!(decoded.header.width.bytes(), 4);
         assert_eq!(decoded.header.metadata.save_format_version, Some(700));
@@ -799,16 +814,9 @@ mod tests {
 
     #[test]
     fn acis_carrier_uses_32_bit_header_and_shared_decoder() {
-        let acis = empty_acis_fixture();
-        let bytes = carrier_fixture(&acis, 17);
-        let arena = DecodeArena::new();
-        let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic carrier fits policy");
-        let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 17)
-            .expect("carrier parses");
-        let decoded = decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes");
+        let (family, decoded) = decode_carrier(&empty_acis_fixture(), 17);
 
-        assert_eq!(carrier.family, KernelFamily::Acis);
+        assert_eq!(family, KernelFamily::Acis);
         assert_eq!(decoded.header.width.bytes(), 4);
         assert_eq!(decoded.header.metadata.save_format_version, Some(21_800));
         assert_eq!(
@@ -825,15 +833,10 @@ mod tests {
         // carrier is read. Proved on records, not on an empty stream: the same
         // sphere body decodes at 70000 as at 21800.
         let decode = |save_format_version: u32| {
-            let bytes = carrier_fixture(&acis_sphere_kernel_stream(save_format_version), 17);
-            let arena = DecodeArena::new();
-            let (ctx, view) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic carrier fits policy");
-            let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 17)
-                .expect("carrier parses");
-            assert_eq!(carrier.family, KernelFamily::Acis);
-            decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes")
+            let (family, decoded) =
+                decode_carrier(&acis_sphere_kernel_stream(save_format_version), 17);
+            assert_eq!(family, KernelFamily::Acis);
+            decoded
         };
 
         let verified = decode(21_800);
@@ -858,20 +861,7 @@ mod tests {
     #[test]
     fn pre_15_segment_version_attempts_the_nearest_footer_and_reads_the_same_records() {
         let decode = |segment_version_major| {
-            let bytes = carrier_fixture(&acis_sphere_kernel_stream(21_800), segment_version_major);
-            let arena = DecodeArena::new();
-            let (ctx, view) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic carrier fits policy");
-            let carrier = parse_carrier(
-                view,
-                &cadmpeg_ir::identity_key!("token"),
-                7,
-                100,
-                segment_version_major,
-            )
-            .expect("nearest footer frames");
-            decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes")
+            decode_carrier(&acis_sphere_kernel_stream(21_800), segment_version_major).1
         };
 
         let in_band = decode(15);

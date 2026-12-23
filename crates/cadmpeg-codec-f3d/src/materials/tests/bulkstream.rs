@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{raw_body_map_pair, resolved_body_binding};
+use super::raw_body_map_pair;
+use crate::test_support::body_map_fixture::resolved_body_binding;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{f3d_with_smbh_and_protein, with_scan};
 

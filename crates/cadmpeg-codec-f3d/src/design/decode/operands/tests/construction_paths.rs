@@ -408,32 +408,25 @@ fn construction_tracking_path_decodes_absent_and_present_related_identities() {
 }
 
 fn legacy_loft_carrier_frame(length: usize) -> Vec<u8> {
-    fn reference(bytes: &mut Vec<u8>, record_index: u32) {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(record_index).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"450", 100);
     bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&12u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
+    push_marked_reference(&mut bytes, 12);
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    reference(&mut bytes, 900);
+    push_marked_reference(&mut bytes, 900);
     bytes.extend_from_slice(&89u32.to_le_bytes());
     bytes.extend_from_slice(&1.25f64.to_le_bytes());
     bytes.extend_from_slice(&89u32.to_le_bytes());
-    reference(&mut bytes, 102);
+    push_marked_reference(&mut bytes, 102);
     if length == 100 {
         bytes.extend_from_slice(&[1, 0, 0]);
     } else {
         bytes.extend_from_slice(&[0, 0]);
     }
-    reference(&mut bytes, 101);
+    push_marked_reference(&mut bytes, 101);
     if length != 87 {
         bytes.push(0);
-        reference(&mut bytes, 12);
+        push_marked_reference(&mut bytes, 12);
     }
     indexed_header(&mut bytes, *b"451", 100);
     bytes

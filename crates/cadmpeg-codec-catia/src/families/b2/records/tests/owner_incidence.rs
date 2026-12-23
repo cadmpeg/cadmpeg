@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted incidence grammar and fixed-nine dialect separation.
 
+/// The records of `bytes` read once for each of two sources over all of it.
+fn two_source_records(bytes: &[u8]) -> Vec<crate::wire::records::ConsolidatedRecord> {
+    crate::wire::records::consolidated_records_in_range_sources(
+        bytes,
+        [
+            std::iter::once(0..bytes.len()),
+            std::iter::once(0..bytes.len()),
+        ],
+    )
+}
+
 #[test]
 fn fixed_nine_packets_are_not_counted_allocation_programs() {
     for bytes in [
@@ -23,13 +34,7 @@ fn fixed_nine_packets_are_not_counted_allocation_programs() {
 #[test]
 fn counted_incidence_keeps_distinct_sources_at_the_same_physical_offsets() {
     let bytes = crate::test_support::test_b2::b2_adjacent_face_counted_owner_stream();
-    let records = crate::wire::records::consolidated_records_in_range_sources(
-        &bytes,
-        [
-            std::iter::once(0..bytes.len()),
-            std::iter::once(0..bytes.len()),
-        ],
-    );
+    let records = two_source_records(&bytes);
     let relations = crate::test_support::with_service_context(|_ctx| {
         crate::families::b2::records::b2_adjacent_face_counted_owners_from_records(&bytes, &records)
     });
@@ -64,13 +69,7 @@ fn compact_face_with_double_three_terminal_binds_width_coded_counted_owner() {
 #[test]
 fn fixed_incidence_keeps_distinct_sources_at_the_same_physical_offsets() {
     let bytes = crate::test_support::test_b2::b2_adjacent_face_owner_stream();
-    let records = crate::wire::records::consolidated_records_in_range_sources(
-        &bytes,
-        [
-            std::iter::once(0..bytes.len()),
-            std::iter::once(0..bytes.len()),
-        ],
-    );
+    let records = two_source_records(&bytes);
     let relations = crate::test_support::with_service_context(|_ctx| {
         crate::families::b2::records::b2_adjacent_face_owners_from_records(&bytes, &records)
     });

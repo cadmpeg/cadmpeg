@@ -58,6 +58,7 @@ use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::test_support::exchange::decode_source;
 use crate::StepCodec;
 
 fn step_zip(entries: &[(&str, &[u8], CompressionMethod)]) -> Vec<u8> {
@@ -509,9 +510,7 @@ fn caller_composition_resolves_forwarded_zip_target_without_root_import() {
         .expect("read addressed subsidiary member");
     assert_eq!(extracted, subsidiary);
 
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("decode ZIP root without importing target");
+    let result = decode_source(&bytes);
     assert_eq!(
         cadmpeg_test_support::wire::coverage_count(result.report(), "entity_instances"),
         6
@@ -531,9 +530,7 @@ fn caller_composition_resolves_forwarded_zip_target_without_root_import() {
     assert!(result.report().notes.iter().any(|note| note
         == "internal resource #10 -> parts/ce02_composition_subsidiary.p21#remote_point"));
 
-    let target_result = StepCodec::default()
-        .decode(&mut Cursor::new(extracted), &DecodeOptions::default())
-        .expect("decode subsidiary independently");
+    let target_result = decode_source(extracted);
     assert!(target_result
         .ir()
         .geometry
@@ -702,9 +699,7 @@ fn valid_resource_pair_keeps_target_anchor_and_root_graph_separate() {
             CompressionMethod::Stored,
         ),
     ]);
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode valid root without composing subsidiary");
+    let result = decode_source(bytes);
     let source = result.ir().source.as_ref().expect("STEP source metadata");
     assert_eq!(
         cadmpeg_test_support::wire::coverage_count(result.report(), "entity_instances"),
@@ -1056,11 +1051,7 @@ pub(crate) fn codec_inspects_edition3_sections_and_external_references() {
     assert!(bytes[signature.clone()]
         .windows(b"MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=".len())
         .any(|bytes| bytes == b"MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA="));
-    let decoded = EditableDecodeResult::from(
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode signature fixture"),
-    );
+    let decoded = EditableDecodeResult::from(decode_source(bytes));
     let unknowns = decoded
         .ir()
         .native_unknowns("step")
@@ -1143,9 +1134,7 @@ fn repeated_root_anchor_forwarding_reaches_the_actual_member() {
 #[test]
 fn optional_archive_profile_defects_preserve_geometry_and_declarations() {
     let root = include_bytes!("../writer/tests/data/periodic_two_rims.p21");
-    let baseline = StepCodec::default()
-        .decode(&mut Cursor::new(root), &DecodeOptions::default())
-        .unwrap();
+    let baseline = decode_source(root);
     // The Zstandard arm is laid out by `zip_fixture`: `zip` is built without its `zstd` feature,
     // so `ZipWriter` cannot emit method 93 (see `zstd_raw_frame`).
     for bytes in [
@@ -1163,11 +1152,7 @@ fn optional_archive_profile_defects_preserve_geometry_and_declarations() {
             ("π-preview.bin", b"preview", CompressionMethod::Stored),
         ]),
     ] {
-        let result = EditableDecodeResult::from(
-            StepCodec::default()
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .unwrap(),
-        );
+        let result = EditableDecodeResult::from(decode_source(bytes));
         assert_eq!(result.ir().geometry, baseline.ir().geometry);
         assert_eq!(result.ir().model, baseline.ir().model);
         assert!(
@@ -1318,7 +1303,5 @@ fn zip_root_parse_obeys_caller_recursion_ceiling() {
             .expect("inspection reports the given-up record");
         assert_eq!(given_up(&summary.losses), 1);
     }
-    StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("ordinary limits admit the same bounded root");
+    decode_source(bytes);
 }

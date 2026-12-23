@@ -912,24 +912,44 @@ mod tests {
         }
     }
 
+    fn design_of(
+        entities: Vec<SketchEntity<Planar>>,
+        constraints: Vec<SketchConstraint<Planar>>,
+    ) -> Design {
+        Design {
+            sketch_entities: entities,
+            sketch_constraints: constraints,
+            ..Design::default()
+        }
+    }
+
+    fn entity_ids(design: &Design) -> Vec<SketchEntityId> {
+        design
+            .sketch_entities
+            .iter()
+            .map(|entity| entity.id.clone())
+            .collect()
+    }
+
     /// A helper leaves with the relations without a value that name only
     /// helpers; a relation that also names a kept entity keeps its helper.
     #[test]
     fn helpers_leave_with_the_relations_that_name_only_helpers() {
-        let mut design = Design::default();
         let end = EntityRole {
             of: entity_id("helper-a"),
             role: DefiningRole::End,
         };
-        design.sketch_entities = vec![
-            point("kept", vec![end]),
-            point("helper-a", Vec::new()),
-            point("helper-b", Vec::new()),
-        ];
-        design.sketch_constraints = vec![
-            bare("only-a", &["helper-a"]),
-            bare("b-and-kept", &["helper-b", "kept"]),
-        ];
+        let mut design = design_of(
+            vec![
+                point("kept", vec![end]),
+                point("helper-a", Vec::new()),
+                point("helper-b", Vec::new()),
+            ],
+            vec![
+                bare("only-a", &["helper-a"]),
+                bare("b-and-kept", &["helper-b", "kept"]),
+            ],
+        );
         let helpers = Helpers {
             records: vec![entity_id("helper-a"), entity_id("helper-b")],
             point_types: Vec::new(),
@@ -942,11 +962,7 @@ mod tests {
         assert_eq!(left.records, [entity_id("helper-a")]);
         assert_eq!(left.relations, [relation_id("only-a")]);
         assert!(left.folded.is_empty());
-        let kept = design
-            .sketch_entities
-            .iter()
-            .map(|entity| entity.id.clone())
-            .collect::<Vec<_>>();
+        let kept = entity_ids(&design);
         assert_eq!(kept, [entity_id("kept"), entity_id("helper-b")]);
         assert!(design.sketch_entities[0].roles.is_empty());
         assert_eq!(design.sketch_constraints.len(), 1);
@@ -992,11 +1008,7 @@ mod tests {
         };
         let left = leave_out(&mut design, &helpers);
         assert_eq!(left.records, [entity_id("helper-a")]);
-        let kept = design
-            .sketch_entities
-            .iter()
-            .map(|entity| entity.id.clone())
-            .collect::<Vec<_>>();
+        let kept = entity_ids(&design);
         assert_eq!(kept, ["kept", "helper-b", "b1", "b2"].map(entity_id));
     }
 
@@ -1218,11 +1230,7 @@ mod tests {
         assert_eq!(left.records, [entity_id("helper")]);
         assert_eq!(left.restated, [entity_id("helper")]);
         assert!(left.folded.is_empty());
-        let kept = design
-            .sketch_entities
-            .iter()
-            .map(|entity| entity.id.clone())
-            .collect::<Vec<_>>();
+        let kept = entity_ids(&design);
         assert_eq!(kept, [entity_id("stays")]);
     }
 
@@ -1285,11 +1293,7 @@ mod tests {
             left.folded,
             [entity_id("stated"), entity_id("selector-zero")]
         );
-        let kept = design
-            .sketch_entities
-            .iter()
-            .map(|entity| entity.id.clone())
-            .collect::<Vec<_>>();
+        let kept = entity_ids(&design);
         assert_eq!(kept, [entity_id("curve")]);
         assert!(design.sketch_entities[0].roles.is_empty());
         assert!(design.sketch_entities.iter().all(|entity| entity
@@ -1321,11 +1325,7 @@ mod tests {
         assert_eq!(left.stated, [entity_id("named-helper")]);
         assert_eq!(left.records, [entity_id("free-helper")]);
         assert!(left.folded.is_empty());
-        let kept = design
-            .sketch_entities
-            .iter()
-            .map(|entity| entity.id.clone())
-            .collect::<Vec<_>>();
+        let kept = entity_ids(&design);
         assert_eq!(kept, [entity_id("kept"), entity_id("named-helper")]);
     }
 
@@ -1696,17 +1696,18 @@ mod tests {
     /// end of that curve, and the curve and its relation stay.
     #[test]
     fn a_derived_point_leaves_as_the_end_of_the_curve_that_stays() {
-        let mut design = Design::default();
         let on = |of: &str| EntityRole {
             of: entity_id(of),
             role: DefiningRole::End,
         };
-        design.sketch_entities = vec![
-            point("helper-curve", Vec::new()),
-            point("derived", vec![on("helper-curve")]),
-            point("kept", Vec::new()),
-        ];
-        design.sketch_constraints = vec![bare("curve-and-kept", &["helper-curve", "kept"])];
+        let mut design = design_of(
+            vec![
+                point("helper-curve", Vec::new()),
+                point("derived", vec![on("helper-curve")]),
+                point("kept", Vec::new()),
+            ],
+            vec![bare("curve-and-kept", &["helper-curve", "kept"])],
+        );
         let helpers = Helpers {
             records: vec![entity_id("helper-curve")],
             point_types: Vec::new(),
@@ -1719,11 +1720,7 @@ mod tests {
         assert_eq!(left.records, [entity_id("derived")]);
         assert_eq!(left.folded, [entity_id("derived")]);
         assert!(left.relations.is_empty());
-        let kept = design
-            .sketch_entities
-            .iter()
-            .map(|entity| entity.id.clone())
-            .collect::<Vec<_>>();
+        let kept = entity_ids(&design);
         assert_eq!(kept, [entity_id("helper-curve"), entity_id("kept")]);
     }
 

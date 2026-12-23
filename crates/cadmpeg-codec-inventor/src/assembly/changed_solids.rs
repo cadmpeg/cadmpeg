@@ -766,124 +766,66 @@ mod tests {
         ]
     }
 
-    #[test]
-    fn a_participant_body_joins_its_context_path_and_body_nodes() {
-        let mut records = context_and_node(25, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(25, 0, &[(2, 1)]),
-        ));
+    /// Joins the participant body `record`, stored after a context record and
+    /// body node 42 of a segment at major version `version`.
+    fn join_participant(version: u8, record: Vec<u8>) -> Option<ParticipantBodyJoin> {
+        let mut records = context_and_node(version, 42);
+        records.push((PARTICIPANT_BODY_TYPE, record));
         let segment = segment(&records);
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
-        assert_eq!(
-            joined,
-            Some(ParticipantBodyJoin {
-                participants: vec![0],
-                path: vec![7],
-                indices: vec![42],
-                unknown: 0,
-            })
-        );
+        participant_body(&ctx, &segment, payload, version).expect("participant body")
+    }
+
+    /// The join of body node 42 under context path 7, with `unknown` entries
+    /// that lack the participant form.
+    fn joined_node_42(unknown: usize) -> ParticipantBodyJoin {
+        ParticipantBodyJoin {
+            participants: vec![0],
+            path: vec![7],
+            indices: vec![42],
+            unknown,
+        }
+    }
+
+    #[test]
+    fn a_participant_body_joins_its_context_path_and_body_nodes() {
+        let joined = join_participant(25, participant_body_record(25, 0, &[(2, 1)]));
+        assert_eq!(joined, Some(joined_node_42(0)));
     }
 
     #[test]
     fn a_participant_body_of_a_late_segment_reads_the_flags_extension() {
-        let mut records = context_and_node(28, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(28, 0, &[(2, 1)]),
-        ));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 28).expect("participant body");
-        assert_eq!(
-            joined,
-            Some(ParticipantBodyJoin {
-                participants: vec![0],
-                path: vec![7],
-                indices: vec![42],
-                unknown: 0,
-            })
-        );
+        let joined = join_participant(28, participant_body_record(28, 0, &[(2, 1)]));
+        assert_eq!(joined, Some(joined_node_42(0)));
     }
 
     #[test]
     fn a_body_list_entry_without_the_participant_form_joins_nothing() {
-        let mut records = context_and_node(25, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(25, 0, &[(1073, 1)]),
-        ));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
+        let joined = join_participant(25, participant_body_record(25, 0, &[(1073, 1)]));
         assert_eq!(joined, None);
     }
 
     #[test]
     fn a_body_list_counts_the_entries_without_the_participant_form() {
-        let mut records = context_and_node(25, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(25, 0, &[(2, 1), (1074, 1)]),
-        ));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
-        assert_eq!(
-            joined,
-            Some(ParticipantBodyJoin {
-                participants: vec![0],
-                path: vec![7],
-                indices: vec![42],
-                unknown: 1,
-            })
-        );
+        let joined = join_participant(25, participant_body_record(25, 0, &[(2, 1), (1074, 1)]));
+        assert_eq!(joined, Some(joined_node_42(1)));
     }
 
     #[test]
     fn a_participant_body_whose_context_selects_no_context_record_joins_nothing() {
-        let mut records = context_and_node(25, 42);
-        records.push((
-            PARTICIPANT_BODY_TYPE,
-            participant_body_record(25, 1, &[(2, 1)]),
-        ));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
+        let joined = join_participant(25, participant_body_record(25, 1, &[(2, 1)]));
         assert_eq!(joined, None);
     }
 
     #[test]
     fn a_participant_body_whose_state_word_disagrees_joins_nothing() {
-        let mut records = context_and_node(25, 42);
-        let mut payload = participant_body_record(25, 0, &[(2, 1)]);
+        let mut record = participant_body_record(25, 0, &[(2, 1)]);
         let header = content_at(0, 25, &[]).len();
-        payload[header..header + 4].copy_from_slice(&0u32.to_le_bytes());
-        records.push((PARTICIPANT_BODY_TYPE, payload));
-        let segment = segment(&records);
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let payload = segment.by_ordinal[&2].0;
-        let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
-        assert_eq!(joined, None);
+        record[header..header + 4].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(join_participant(25, record), None);
     }
 
     fn solid(entity_id: u32) -> ChangedSolid {

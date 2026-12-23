@@ -1,16 +1,13 @@
 //! Byte-level tests of a body mirror's face list.
 
 use super::{face_count_at, face_list_tail_at};
-use crate::test_support::carchive::{declaration, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_with;
 
 const BLOCK: [u8; 10] = [0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 
 fn check<T>(bytes: &[u8], read: impl FnOnce(&crate::carchive::reader::Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    read(&reader_over(&ctx, bytes))
+    read_with(bytes, None, |reader| read(reader))
 }
 
 /// `zeros` zero bytes, `count` and a declaration of `class`.

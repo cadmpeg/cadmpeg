@@ -54,12 +54,7 @@ fn component_reference_curve_is_a_native_sweep_path() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let native = crate::test_support::native::load_under(
-        decoded.ir().native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        decoded.ir().tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(decoded.ir());
     let (lane, class) = native
         .feature_input_lanes
         .iter()

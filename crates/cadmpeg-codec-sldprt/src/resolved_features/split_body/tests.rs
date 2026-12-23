@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::records::{Feature, FeatureInputName, ObjectId};
+use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 const PATH: &str = "corpus/sldprt/extrude_up_to_vertex_low.SLDPRT";
@@ -587,14 +588,9 @@ fn an_unchanged_enriched_history_writes_its_source_member() {
 
 #[test]
 fn document_confirmation_propagates_a_depth_stop() {
-    use cadmpeg_core::decode::{ResourceDimension, ResourceLimits};
+    use cadmpeg_core::decode::ResourceDimension;
     let bytes = tagged_document(PATH);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 1,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(1);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let Err(CodecError::ResourceLimit(limit)) =

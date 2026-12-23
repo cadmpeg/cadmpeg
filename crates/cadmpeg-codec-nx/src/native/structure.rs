@@ -339,18 +339,7 @@ pub(super) fn fast_load_component_roster(
     if entries.next().is_some() {
         return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
     }
-    let Some((entry_offset, entry_size)) = entry.file_span() else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
-    };
-    let (Ok(entry_offset_usize), Ok(entry_size)) =
-        (usize::try_from(entry_offset), usize::try_from(entry_size))
-    else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
-    };
-    let Some(end) = entry_offset_usize.checked_add(entry_size) else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
-    };
-    let Some(bytes) = container.data.get(entry_offset_usize..end) else {
+    let Some((entry_offset, bytes)) = entry.payload_in(&container.data) else {
         return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
     };
     let Some(payload) = framed_payload(bytes) else {

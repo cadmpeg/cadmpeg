@@ -46,32 +46,13 @@ fn cone_sector(support: Support, sense: Sense, angles: [f64; 2], first: usize) -
             };
         }
     }
-    for (key, use_sense) in &uses {
-        ir.geometry.coedges.push(Coedge {
-            id: id("coedge", key),
-            owner_loop: id("loop", "sector"),
-            edge: id::<EdgeId>("edge", key),
-            radial_next: id::<CoedgeId>("coedge", key),
-            sense: *use_sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
-    }
-    ir.geometry.loops.push(Loop {
-        id: id::<LoopId>("loop", "sector"),
-        face: id("face", "band"),
-        boundary: LoopBoundary::Ring(
-            LoopRing::new(
-                uses.iter()
-                    .map(|(key, _)| id::<CoedgeId>("coedge", key))
-                    .collect(),
-                Vec::new(),
-            )
-            .expect("a ring"),
-        ),
-    });
-    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "sector")]);
-    ir.finalize();
+    close_band_loop(
+        &mut ir,
+        "sector",
+        uses.iter()
+            .copied()
+            .map(|(key, sense)| (key, key, sense, key)),
+    );
     ir
 }
 
@@ -81,21 +62,55 @@ fn quarter_sector() -> CadIr {
     cone_sector(Support::cone(), Sense::Forward, [0.0, FRAC_PI_2], 0)
 }
 
+/// Moves the apex vertex of the quarter sector to `apex` and runs the two
+/// lines of the sector through that point, each with `tolerance` when one is
+/// stated.
+fn run_lines_through_apex(
+    ir: &mut CadIr,
+    apex: Point3,
+    tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
+) {
+    let cone = Support::cone();
+    for point in &mut ir.geometry.points {
+        if point.id == id::<PointId>("point", "apex") {
+            point.set_position(FinitePoint3::new(apex).expect("a point"));
+        }
+    }
+    for (key, from, to) in [
+        ("rise", apex, cone.at(FRAC_PI_2, 0.0)),
+        ("fall", cone.at(0.0, 0.0), apex),
+    ] {
+        let (curve, range) = line(from, to);
+        for record in &mut ir.geometry.curves {
+            if record.id == id::<CurveId>("curve", key) {
+                record.geometry = CurveGeometry::Solved(curve.clone());
+            }
+        }
+        for record in &mut ir.geometry.edges {
+            if record.id == id::<EdgeId>("edge", key) {
+                record.carrier = EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
+                    .expect("a bounded edge");
+                if tolerance.is_some() {
+                    record.tolerance = tolerance;
+                }
+            }
+        }
+    }
+}
+
 /// Asserts that the test face is written, reads back with the measured
 /// geometry of the source, and is charged its apex trim at the vertex
 /// `test:band:vertex#apex`.
 fn assert_apex_trimmed(label: &str, ir: &CadIr) {
-    assert_round_trip(label, ir);
-    let (_, losses) = written(ir);
-    let code = RhinoLossCode::WriterApexTrimAdded.kind().to_string();
-    let added = "face test:band:face#band of ";
-    let trim = "is written with the singular trim test:band:edge#band.apex at its apex vertex \
-                test:band:vertex#apex";
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.starts_with(&code) && loss.contains(added) && loss.contains(trim)),
-        "{label}: {losses:#?}"
+    assert_written_with_loss(
+        label,
+        ir,
+        RhinoLossCode::WriterApexTrimAdded,
+        &[
+            "face test:band:face#band of ",
+            "is written with the singular trim test:band:edge#band.apex at its apex vertex \
+             test:band:vertex#apex",
+        ],
     );
 }
 
@@ -105,12 +120,7 @@ fn assert_apex_kept_out(label: &str, ir: &CadIr) {
         ir,
         &format!("{KEPT_OUT}surface test:band:surface#band: {UNCOVERED}"),
     );
-    let (_, losses) = written(ir);
-    let code = RhinoLossCode::WriterApexTrimAdded.kind().to_string();
-    assert!(
-        !losses.iter().any(|loss| loss.starts_with(&code)),
-        "{label}: {losses:#?}"
-    );
+    assert_no_loss_of(label, ir, RhinoLossCode::WriterApexTrimAdded);
 }
 
 #[test]
@@ -160,29 +170,8 @@ fn a_reversed_cone_sector_is_written_with_an_apex_trim() {
 fn a_cone_sector_whose_lines_meet_off_the_apex_keeps_its_loss() {
     let mut ir = quarter_sector();
     let off = Point3::new(1.0e-3, 0.0, apex().z);
-    for point in &mut ir.geometry.points {
-        if point.id == id::<PointId>("point", "apex") {
-            point.set_position(FinitePoint3::new(off).expect("a point"));
-        }
-    }
-    let cone = Support::cone();
-    let (rise, rise_range) = line(off, cone.at(FRAC_PI_2, 0.0));
-    let (fall, fall_range) = line(cone.at(0.0, 0.0), off);
-    for (key, curve, range) in [("rise", rise, rise_range), ("fall", fall, fall_range)] {
-        for record in &mut ir.geometry.curves {
-            if record.id == id::<CurveId>("curve", key) {
-                record.geometry = CurveGeometry::Solved(curve.clone());
-            }
-        }
-        for record in &mut ir.geometry.edges {
-            if record.id == id::<EdgeId>("edge", key) {
-                record.carrier = EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
-                    .expect("a bounded edge");
-                record.tolerance =
-                    Some(cadmpeg_ir::scalar::PositiveLength::new(1.0e-2).expect("a tolerance"));
-            }
-        }
-    }
+    let tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-2).expect("a tolerance");
+    run_lines_through_apex(&mut ir, off, Some(tolerance));
     assert_apex_kept_out("lines off the apex", &ir);
 }
 
@@ -303,30 +292,11 @@ fn a_loop_that_meets_at_the_apex_on_one_generator_gets_no_apex_trim() {
         ("bottom", Sense::Reversed),
         ("fall", Sense::Forward),
     ];
-    for (key, sense) in uses {
-        ir.geometry.coedges.push(Coedge {
-            id: id("coedge", key),
-            owner_loop: id("loop", "slit"),
-            edge: id::<EdgeId>("edge", key),
-            radial_next: id::<CoedgeId>("coedge", key),
-            sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
-    }
-    ir.geometry.loops.push(Loop {
-        id: id::<LoopId>("loop", "slit"),
-        face: id("face", "band"),
-        boundary: LoopBoundary::Ring(
-            LoopRing::new(
-                uses.map(|(key, _)| id::<CoedgeId>("coedge", key)).to_vec(),
-                Vec::new(),
-            )
-            .expect("a ring"),
-        ),
-    });
-    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "slit")]);
-    ir.finalize();
+    close_band_loop(
+        &mut ir,
+        "slit",
+        uses.into_iter().map(|(key, sense)| (key, key, sense, key)),
+    );
     let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterApexTrimAdded.kind().to_string();
     assert!(
@@ -393,30 +363,11 @@ fn a_loop_that_meets_at_the_apex_twice_keeps_its_loss() {
         ("far", Sense::Reversed),
         ("drop", Sense::Forward),
     ];
-    for (key, sense) in uses {
-        ir.geometry.coedges.push(Coedge {
-            id: id("coedge", key),
-            owner_loop: id("loop", "pair"),
-            edge: id::<EdgeId>("edge", key),
-            radial_next: id::<CoedgeId>("coedge", key),
-            sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
-    }
-    ir.geometry.loops.push(Loop {
-        id: id::<LoopId>("loop", "pair"),
-        face: id("face", "band"),
-        boundary: LoopBoundary::Ring(
-            LoopRing::new(
-                uses.map(|(key, _)| id::<CoedgeId>("coedge", key)).to_vec(),
-                Vec::new(),
-            )
-            .expect("a ring"),
-        ),
-    });
-    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "pair")]);
-    ir.finalize();
+    close_band_loop(
+        &mut ir,
+        "pair",
+        uses.into_iter().map(|(key, sense)| (key, key, sense, key)),
+    );
     assert_apex_kept_out("two apex meetings", &ir);
 }
 
@@ -453,32 +404,10 @@ fn an_apex_vertex_within_the_document_tolerance_is_written_with_an_apex_trim() {
 /// written patch.
 #[test]
 fn a_cone_sector_whose_lines_pass_the_apex_keeps_its_loss() {
-    let cone = Support::cone();
     let mut ir = quarter_sector();
     ir.tolerances = cadmpeg_ir::units::Tolerances::new(1.0e-3, 1.0e-10).expect("tolerances");
     let past = Point3::new(0.0, 0.0, apex().z - 5.0e-4);
-    for point in &mut ir.geometry.points {
-        if point.id == id::<PointId>("point", "apex") {
-            point.set_position(FinitePoint3::new(past).expect("a point"));
-        }
-    }
-    for (key, from, to) in [
-        ("rise", past, cone.at(FRAC_PI_2, 0.0)),
-        ("fall", cone.at(0.0, 0.0), past),
-    ] {
-        let (curve, range) = line(from, to);
-        for record in &mut ir.geometry.curves {
-            if record.id == id::<CurveId>("curve", key) {
-                record.geometry = CurveGeometry::Solved(curve.clone());
-            }
-        }
-        for record in &mut ir.geometry.edges {
-            if record.id == id::<EdgeId>("edge", key) {
-                record.carrier = EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
-                    .expect("a bounded edge");
-            }
-        }
-    }
+    run_lines_through_apex(&mut ir, past, None);
     ir.finalize();
     assert_apex_kept_out("lines past the apex", &ir);
 }

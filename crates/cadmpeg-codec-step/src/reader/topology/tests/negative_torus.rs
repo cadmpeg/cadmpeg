@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A `TOROIDAL_SURFACE` with a negative major radius.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::surface_partials_solved;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -11,7 +8,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
 
-use crate::StepCodec;
+use crate::test_support::exchange::decode_source;
 
 const MAJOR: f64 = -3.0;
 const MINOR: f64 = 5.0;
@@ -51,12 +48,7 @@ fn source_normal(u: f64, v: f64) -> (Point3, Vector3) {
 #[test]
 fn a_negative_major_radius_states_the_inner_sheet_with_the_opposite_normal() {
     for (same_sense, sign) in [(".T.", 1.0), (".F.", -1.0)] {
-        let result = StepCodec::default()
-            .decode(
-                &mut Cursor::new(source(same_sense).into_bytes()),
-                &DecodeOptions::default(),
-            )
-            .expect("decode the lemon torus");
+        let result = decode_source(source(same_sense).into_bytes());
         let model = &result.ir().geometry;
         let [face] = model.faces.as_slice() else {
             panic!("one face: {:#?}", result.report().losses);

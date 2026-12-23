@@ -1362,7 +1362,8 @@ mod tests {
 
     use super::{
         parse_bulk_stream, parse_meta_stream, segment_stream_child, MetaCursor,
-        MetaStreamDeclaration, RseInventory, SegmentKind, SegmentMetaState, SegmentToken,
+        MetaStreamDeclaration, RseInventory, SegmentKind, SegmentMeta, SegmentMetaState,
+        SegmentToken,
     };
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
@@ -1554,60 +1555,53 @@ mod tests {
         );
     }
 
-    #[test]
-    fn meta_stream_v8_frames_header_and_exact_zlib_body() {
-        let bytes = meta_fixture(false);
+    /// Runs `check` on the metadata that the stream `bytes` parses to.
+    #[track_caller]
+    fn with_parsed_meta(bytes: &[u8], check: impl FnOnce(&SegmentMeta<'_>)) {
         let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
             .expect("synthetic metadata stream fits policy");
         let SegmentMetaState::Parsed(meta) =
             parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
         else {
-            panic!("version-eight metadata state")
+            panic!("parsed metadata state")
         };
-        assert_eq!(meta.declared.version, 8);
-        assert_eq!(meta.header_values, [1, 0, 2, 0, 3, 0, 4, 0]);
-        assert_eq!(meta.display_name, "PmBRepSegment");
-        assert_eq!(meta.segment_id, [0x5a; 16]);
-        assert_eq!(meta.state_words, [5, 6, 7]);
-        assert_eq!(meta.tables.blocks.len(), 2);
-        assert_eq!(meta.tables.types.len(), 1);
+        check(&meta);
+    }
+
+    #[test]
+    fn meta_stream_v8_frames_header_and_exact_zlib_body() {
+        with_parsed_meta(&meta_fixture(false), |meta| {
+            assert_eq!(meta.declared.version, 8);
+            assert_eq!(meta.header_values, [1, 0, 2, 0, 3, 0, 4, 0]);
+            assert_eq!(meta.display_name, "PmBRepSegment");
+            assert_eq!(meta.segment_id, [0x5a; 16]);
+            assert_eq!(meta.state_words, [5, 6, 7]);
+            assert_eq!(meta.tables.blocks.len(), 2);
+            assert_eq!(meta.tables.types.len(), 1);
+        });
     }
 
     #[test]
     fn meta_stream_v5_frames_a_value_before_each_timestamp() {
-        let bytes = meta_v5_fixture();
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic metadata stream fits policy");
-        let SegmentMetaState::Parsed(meta) =
-            parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
-        else {
-            panic!("version-five metadata state")
-        };
-        assert_eq!(meta.declared.version, 5);
-        assert_eq!(meta.state_words, [5, 6, 7]);
-        assert_eq!(meta.created, "created");
-        assert_eq!(meta.modified, "modified");
-        assert_eq!(meta.tables.blocks.len(), 2);
+        with_parsed_meta(&meta_v5_fixture(), |meta| {
+            assert_eq!(meta.declared.version, 5);
+            assert_eq!(meta.state_words, [5, 6, 7]);
+            assert_eq!(meta.created, "created");
+            assert_eq!(meta.modified, "modified");
+            assert_eq!(meta.tables.blocks.len(), 2);
+        });
     }
 
     #[test]
     fn meta_stream_v6_frames_a_value_before_each_timestamp() {
-        let bytes = meta_v6_fixture();
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic metadata stream fits policy");
-        let SegmentMetaState::Parsed(meta) =
-            parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
-        else {
-            panic!("version-six metadata state")
-        };
-        assert_eq!(meta.declared.version, 6);
-        assert_eq!(meta.state_words, [5, 6, 7]);
-        assert_eq!(meta.created, "created");
-        assert_eq!(meta.modified, "modified");
-        assert_eq!(meta.tables.blocks.len(), 2);
+        with_parsed_meta(&meta_v6_fixture(), |meta| {
+            assert_eq!(meta.declared.version, 6);
+            assert_eq!(meta.state_words, [5, 6, 7]);
+            assert_eq!(meta.created, "created");
+            assert_eq!(meta.modified, "modified");
+            assert_eq!(meta.tables.blocks.len(), 2);
+        });
     }
 
     #[test]

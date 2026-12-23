@@ -888,8 +888,9 @@ impl DenseRowIndex {
         }
     }
 
+    /// Calls `visit` with each arena row index of `key`.
     #[inline]
-    fn push_rows_below(&self, key: usize, limit: usize, out: &mut Vec<usize>) {
+    fn for_each_row(&self, key: usize, mut visit: impl FnMut(usize)) {
         let Some(&slot) = self.slots.get(key) else {
             return;
         };
@@ -898,19 +899,21 @@ impl DenseRowIndex {
             MULTI_ROW => {
                 if let Some(rows) = self.overflow.get(&key) {
                     for &row in rows {
-                        if row < limit {
-                            out.push(row);
-                        }
+                        visit(row);
                     }
                 }
             }
-            single => {
-                let row = index_from_u32(single);
-                if row < limit {
-                    out.push(row);
-                }
-            }
+            single => visit(index_from_u32(single)),
         }
+    }
+
+    #[inline]
+    fn push_rows_below(&self, key: usize, limit: usize, out: &mut Vec<usize>) {
+        self.for_each_row(key, |row| {
+            if row < limit {
+                out.push(row);
+            }
+        });
     }
 }
 
@@ -940,29 +943,12 @@ struct Arena {
 impl Arena {
     #[inline]
     fn push_kept_positions(&self, key: usize, out: &mut Vec<usize>) {
-        let Some(&slot) = self.rows_by_key.slots.get(key) else {
-            return;
-        };
-        match slot {
-            NO_ROW => {}
-            MULTI_ROW => {
-                if let Some(rows) = self.rows_by_key.overflow.get(&key) {
-                    for &row in rows {
-                        let kept = self.kept[row];
-                        if kept != NONE {
-                            out.push(kept);
-                        }
-                    }
-                }
+        self.rows_by_key.for_each_row(key, |row| {
+            let kept = self.kept[row];
+            if kept != NONE {
+                out.push(kept);
             }
-            single => {
-                let row = index_from_u32(single);
-                let kept = self.kept[row];
-                if kept != NONE {
-                    out.push(kept);
-                }
-            }
-        }
+        });
     }
 }
 

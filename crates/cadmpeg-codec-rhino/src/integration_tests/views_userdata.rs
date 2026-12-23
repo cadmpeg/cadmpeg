@@ -1,40 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Viewport class-userdata retention contracts.
 
-use super::{assert_valid, decode};
+use super::{
+    assert_retained_table_record, assert_retained_without_unit_binding, assert_valid, decode,
+};
 use crate::chunks::ArchiveVersion;
-use crate::test_support::test_dump::point;
-
-fn viewport_body() -> Vec<u8> {
-    let mut bytes = vec![0x15];
-    for value in [1_i32, 1, 1, 2] {
-        bytes.extend(value.to_le_bytes());
-    }
-    point(&mut bytes, [1.0, 2.0, 3.0]);
-    for vector in [
-        [0.0, 0.0, -1.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-    ] {
-        point(&mut bytes, vector);
-    }
-    for value in [-2.0_f64, 2.0, -1.0, 1.0, 0.1, 100.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    for value in [0_i32, 1920, 0, 1080, 1, 100] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.extend([0x11; 16]);
-    bytes.extend([1, 0, 1, 0, 1]);
-    point(&mut bytes, [4.0, 5.0, 6.0]);
-    bytes.push(1);
-    for value in [1.0_f64, 2.0, 3.0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes
-}
+use crate::test_support::viewport_prefix;
+use cadmpeg_test_support::EditableDecodeResult;
 
 fn viewport_userdata_with_options(
     archive: ArchiveVersion,
@@ -103,8 +75,11 @@ fn named_views_record(archive: ArchiveVersion) -> Vec<u8> {
 }
 
 fn named_views_record_with_userdata(archive: ArchiveVersion, userdata: Vec<u8>) -> Vec<u8> {
-    let viewport =
-        crate::test_support::test_dump::crc_chunk(archive, 0x2000_823b, &viewport_body());
+    let viewport = crate::test_support::test_dump::crc_chunk(
+        archive,
+        0x2000_823b,
+        &viewport_prefix([0, 1920, 0, 1080, 1, 100]),
+    );
     let end_marker =
         crate::test_support::test_dump::short_chunk(archive, crate::chunks::TCODE_ENDOFTABLE, 0);
     let mut view_body = viewport;
@@ -268,6 +243,66 @@ fn document_with_views(archive: ArchiveVersion, views: Vec<u8>) -> Vec<u8> {
     )
 }
 
+/// Only the second view of the list is decoded.
+#[track_caller]
+fn assert_only_second_view(result: &EditableDecodeResult, case: &str) {
+    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
+    assert_eq!(views.len(), 1, "{case}");
+    assert_eq!(
+        views[0]
+            .field("list_index")
+            .and_then(|value| value.as_u64()),
+        Some(1),
+        "{case}"
+    );
+}
+
+/// The one loss that gives up `view` of `document` after a child fails, located
+/// at the view.
+#[track_caller]
+fn dropped_view_loss<'a>(
+    result: &'a EditableDecodeResult,
+    document: &[u8],
+    view: &[u8],
+    case: &str,
+) -> &'a cadmpeg_ir::report::loss::LossNote {
+    let dropped: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss
+                    .message
+                    .contains("was omitted after child parsing failed")
+        })
+        .collect();
+    assert_eq!(dropped.len(), 1, "{case}");
+    assert_eq!(
+        cadmpeg_core::decode::index_from_u64(
+            dropped[0]
+                .provenance
+                .as_ref()
+                .expect("dropped view loss is located")
+                .offset
+        )
+        .expect("fixture offset fits usize"),
+        source_offset(document, view),
+        "{case}"
+    );
+    dropped[0]
+}
+
+/// Some retained record holds the bytes of `record`.
+#[track_caller]
+fn assert_record_retained(result: &EditableDecodeResult, record: &[u8]) {
+    assert!(result
+        .source_fidelity()
+        .retained_records()
+        .iter()
+        .any(|(_, retained)| retained.data() == Some(record)));
+}
+
 fn source_offset(document: &[u8], fragment: &[u8]) -> usize {
     let mut locations = document
         .windows(fragment.len())
@@ -293,21 +328,7 @@ fn ambiguous_fixture_source_offsets_are_rejected() {
 fn viewport_userdata_future_payload_retains_typed_view_list_record() {
     let archive = ArchiveVersion::V8;
     let named_views = named_views_record(archive);
-    let bytes = crate::test_support::test_dump::minimal_document(
-        "80",
-        &[
-            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-            crate::test_support::test_dump::table(
-                archive,
-                0x1000_0015,
-                &[
-                    crate::test_support::test_dump::units_record(archive, 2),
-                    named_views.clone(),
-                ],
-            ),
-            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-        ],
-    );
+    let bytes = document_with_views(archive, named_views.clone());
     let result = decode(bytes);
 
     let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
@@ -316,17 +337,12 @@ fn viewport_userdata_future_payload_retains_typed_view_list_record() {
         loss.code == crate::loss::RhinoLossCode::ViewportUserdataDropped.kind()
             && loss.message.contains("no typed CADIR owner")
     }));
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000015-20008036-")
-        })
-        .map(|(_, record)| record)
-        .expect("view list record is retained");
-    assert_eq!(retained.data(), Some(named_views.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000015-20008036-",
+        &named_views,
+        "view list record is retained",
+    );
     assert_valid(&result);
 }
 
@@ -336,21 +352,7 @@ fn malformed_viewport_userdata_retains_typed_view_list_record() {
     let malformed_userdata =
         crate::test_support::test_dump::crc_chunk(archive, 0x2000_8d3b, &[0xde, 0xad]);
     let named_views = named_views_record_with_userdata(archive, malformed_userdata);
-    let bytes = crate::test_support::test_dump::minimal_document(
-        "80",
-        &[
-            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-            crate::test_support::test_dump::table(
-                archive,
-                0x1000_0015,
-                &[
-                    crate::test_support::test_dump::units_record(archive, 2),
-                    named_views.clone(),
-                ],
-            ),
-            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-        ],
-    );
+    let bytes = document_with_views(archive, named_views.clone());
     let result = decode(bytes);
 
     let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
@@ -359,68 +361,26 @@ fn malformed_viewport_userdata_retains_typed_view_list_record() {
         loss.code == crate::loss::RhinoLossCode::ViewportUserdataDropped.kind()
             && loss.message.contains("could not be framed")
     }));
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000015-20008036-")
-        })
-        .map(|(_, record)| record)
-        .expect("malformed view list record is retained");
-    assert_eq!(retained.data(), Some(named_views.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000015-20008036-",
+        &named_views,
+        "malformed view list record is retained",
+    );
     assert_valid(&result);
 }
 
 #[test]
 fn view_list_with_native_or_unavailable_units_is_retained_without_scale_one() {
-    let archive = ArchiveVersion::V8;
     for unit in [Some(0), Some(255), None] {
-        let named_views = named_views_record(archive);
-        let settings = unit
-            .map(|value| vec![crate::test_support::test_dump::units_record(archive, value)])
-            .unwrap_or_default();
-        let bytes = crate::test_support::test_dump::minimal_document(
-            "80",
-            &[
-                crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-                crate::test_support::test_dump::table(
-                    archive,
-                    0x1000_0015,
-                    &[settings, vec![named_views.clone()]].concat(),
-                ),
-                crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-            ],
+        let result = assert_retained_without_unit_binding(
+            unit,
+            &named_views_record(ArchiveVersion::V8),
+            "rhino:opaque:record#10000015-20008036-",
+            &cadmpeg_ir::unknown::part::record_undecoded_kind(),
         );
-        let result = decode(bytes);
         let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
         assert!(views.is_empty(), "unit {unit:?} unexpectedly entered CADIR");
-        let retained = result
-            .source_fidelity()
-            .retained_records()
-            .iter()
-            .find(|(id, record)| {
-                id.as_str()
-                    .starts_with("rhino:opaque:record#10000015-20008036-")
-                    && record.data() == Some(named_views.as_slice())
-            });
-        assert!(
-            retained.is_some(),
-            "unit {unit:?} list source was not retained"
-        );
-        let label = if unit == Some(0) {
-            "native"
-        } else {
-            "unavailable"
-        };
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss
-                    .message
-                    .contains(&format!("no physical millimetre binding ({label})"))
-        }));
-        assert_valid(&result);
     }
 }
 
@@ -429,25 +389,7 @@ fn complete_decode_propagates_nested_view_file_reference_crc_loss() {
     let archive = ArchiveVersion::V8;
     let valid = named_views_record_with_trace(archive, false);
     let invalid = named_views_record_with_trace(archive, true);
-    let document = |named_views: Vec<u8>| {
-        crate::test_support::test_dump::minimal_document(
-            "80",
-            &[
-                crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-                crate::test_support::test_dump::table(
-                    archive,
-                    0x1000_0015,
-                    &[
-                        crate::test_support::test_dump::units_record(archive, 2),
-                        named_views,
-                    ],
-                ),
-                crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-            ],
-        )
-    };
-
-    let valid_result = decode(document(valid));
+    let valid_result = decode(document_with_views(archive, valid));
     let valid_views = &valid_result
         .ir()
         .native
@@ -463,7 +405,7 @@ fn complete_decode_propagates_nested_view_file_reference_crc_loss() {
     }));
     assert_valid(&valid_result);
 
-    let invalid_result = decode(document(invalid.clone()));
+    let invalid_result = decode(document_with_views(archive, invalid.clone()));
     let invalid_views = &invalid_result
         .ir()
         .native
@@ -498,6 +440,34 @@ fn complete_decode_propagates_nested_view_file_reference_crc_loss() {
     assert_valid(&invalid_result);
 }
 
+/// Decodes a list of `malformed` and a valid view. The decode gives up the
+/// malformed view with its charge as the one loss, so no loss has the tag
+/// `reference_tag`.
+#[track_caller]
+fn assert_malformed_view_given_up(malformed: Vec<u8>, reference_tag: &str) {
+    let archive = ArchiveVersion::V8;
+    let valid = trace_view(
+        archive,
+        &crate::test_support::test_dump::file_reference(archive, "/trace/valid.png", "valid.png"),
+    );
+    let named_views = view_list_record(archive, 0x2000_8036, &[malformed, valid]);
+    let bytes = document_with_views(archive, named_views.clone());
+
+    let result = decode(bytes);
+    assert_only_second_view(&result, "");
+    assert!(
+        !has_tagged_loss(&result, reference_tag),
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+            && loss.message.contains("named view record")
+    }));
+    assert_record_retained(&result, &named_views);
+    assert_valid(&result);
+}
+
 #[test]
 fn malformed_trace_reference_gives_up_its_view_with_one_loss_and_recovers_later_view() {
     let archive = ArchiveVersion::V8;
@@ -509,52 +479,7 @@ fn malformed_trace_reference_gives_up_its_view_with_one_loss_and_recovers_later_
             "malformed.png",
         ),
     );
-    let valid = trace_view(
-        archive,
-        &crate::test_support::test_dump::file_reference(archive, "/trace/valid.png", "valid.png"),
-    );
-    let named_views = view_list_record(archive, 0x2000_8036, &[malformed, valid]);
-    let bytes = crate::test_support::test_dump::minimal_document(
-        "80",
-        &[
-            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-            crate::test_support::test_dump::table(
-                archive,
-                0x1000_0015,
-                &[
-                    crate::test_support::test_dump::units_record(archive, 2),
-                    named_views.clone(),
-                ],
-            ),
-            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-        ],
-    );
-
-    let result = decode(bytes);
-    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
-    assert_eq!(views.len(), 1);
-    assert_eq!(
-        views[0]
-            .field("list_index")
-            .and_then(|value| value.as_u64()),
-        Some(1)
-    );
-    // The given-up view record has one loss: its charge.
-    assert!(
-        !has_tagged_loss(&result, "VIEW/TRACE_IMAGE/FILE_REFERENCE"),
-        "{:#?}",
-        result.report().losses
-    );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
-            && loss.message.contains("named view record")
-    }));
-    assert!(result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .any(|(_, record)| record.data() == Some(named_views.as_slice())));
-    assert_valid(&result);
+    assert_malformed_view_given_up(malformed, "VIEW/TRACE_IMAGE/FILE_REFERENCE");
 }
 
 #[test]
@@ -568,52 +493,7 @@ fn malformed_wallpaper_reference_gives_up_its_view_with_one_loss_and_recovers_la
             "malformed.png",
         ),
     );
-    let valid = trace_view(
-        archive,
-        &crate::test_support::test_dump::file_reference(archive, "/trace/valid.png", "valid.png"),
-    );
-    let named_views = view_list_record(archive, 0x2000_8036, &[malformed, valid]);
-    let bytes = crate::test_support::test_dump::minimal_document(
-        "80",
-        &[
-            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-            crate::test_support::test_dump::table(
-                archive,
-                0x1000_0015,
-                &[
-                    crate::test_support::test_dump::units_record(archive, 2),
-                    named_views.clone(),
-                ],
-            ),
-            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-        ],
-    );
-
-    let result = decode(bytes);
-    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
-    assert_eq!(views.len(), 1);
-    assert_eq!(
-        views[0]
-            .field("list_index")
-            .and_then(|value| value.as_u64()),
-        Some(1)
-    );
-    // The given-up view record has one loss: its charge.
-    assert!(
-        !has_tagged_loss(&result, "VIEW/WALLPAPER/FILE_REFERENCE"),
-        "{:#?}",
-        result.report().losses
-    );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
-            && loss.message.contains("named view record")
-    }));
-    assert!(result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .any(|(_, record)| record.data() == Some(named_views.as_slice())));
-    assert_valid(&result);
+    assert_malformed_view_given_up(malformed, "VIEW/WALLPAPER/FILE_REFERENCE");
 }
 
 #[test]
@@ -652,14 +532,7 @@ fn later_view_recovery_gives_up_a_view_whose_following_child_fails_with_one_loss
     let document = document_with_views(archive, named_views.clone());
     let result = decode(document.clone());
 
-    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
-    assert_eq!(views.len(), 1);
-    assert_eq!(
-        views[0]
-            .field("list_index")
-            .and_then(|value| value.as_u64()),
-        Some(1)
-    );
+    assert_only_second_view(&result, "");
 
     // The given-up view record has one loss: its charge.
     for tag in ["VIEW/TRACE_IMAGE/FILE_REFERENCE", "VIEW/TARGET"] {
@@ -670,46 +543,20 @@ fn later_view_recovery_gives_up_a_view_whose_following_child_fails_with_one_loss
         );
     }
 
-    let dropped: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
-                && loss
-                    .message
-                    .contains("was omitted after child parsing failed")
-        })
-        .collect();
-    assert_eq!(dropped.len(), 1);
+    let dropped = dropped_view_loss(&result, &document, &malformed_view, "");
     assert!(
-        dropped[0].message.contains("exceeds bound"),
+        dropped.message.contains("exceeds bound"),
         "unexpected target failure: {}",
-        dropped[0].message
+        dropped.message
     );
     assert_eq!(
-        cadmpeg_core::decode::index_from_u64(
-            dropped[0]
-                .provenance
-                .as_ref()
-                .expect("dropped view loss is located")
-                .offset
-        )
-        .expect("fixture offset fits usize"),
-        source_offset(&document, &malformed_view)
-    );
-    assert_eq!(
-        dropped[0]
+        dropped
             .provenance
             .as_ref()
             .and_then(|provenance| provenance.tag.as_deref()),
         Some("view-record")
     );
-    assert!(result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .any(|(_, record)| record.data() == Some(named_views.as_slice())));
+    assert_record_retained(&result, &named_views);
     assert_valid(&result);
 }
 
@@ -743,20 +590,13 @@ fn later_view_recovery_gives_up_a_view_with_a_bad_end_marker_with_one_loss() {
         let document = document_with_views(archive, named_views.clone());
         let result = decode(document.clone());
 
-        let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
-        assert_eq!(views.len(), 1, "invalid_end={has_invalid_end_marker}");
-        assert_eq!(
-            views[0]
-                .field("list_index")
-                .and_then(|value| value.as_u64()),
-            Some(1),
-            "invalid_end={has_invalid_end_marker}"
-        );
+        let case = format!("invalid_end={has_invalid_end_marker}");
+        assert_only_second_view(&result, &case);
 
         // The given-up view record has one loss: its charge.
         assert!(
             !has_tagged_loss(&result, "VIEW/VIEWPORT"),
-            "invalid_end={has_invalid_end_marker}: {:#?}",
+            "{case}: {:#?}",
             result.report().losses
         );
 
@@ -765,40 +605,13 @@ fn later_view_recovery_gives_up_a_view_with_a_bad_end_marker_with_one_loss() {
         } else {
             "view is missing its end marker"
         };
-        let dropped: Vec<_> = result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| {
-                loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
-                    && loss
-                        .message
-                        .contains("was omitted after child parsing failed")
-            })
-            .collect();
-        assert_eq!(dropped.len(), 1, "invalid_end={has_invalid_end_marker}");
+        let dropped = dropped_view_loss(&result, &document, &malformed_view, &case);
         assert!(
-            dropped[0].message.contains(end_error),
-            "invalid_end={has_invalid_end_marker}: {}",
-            dropped[0].message
+            dropped.message.contains(end_error),
+            "{case}: {}",
+            dropped.message
         );
-        assert_eq!(
-            cadmpeg_core::decode::index_from_u64(
-                dropped[0]
-                    .provenance
-                    .as_ref()
-                    .expect("end-marker loss is located")
-                    .offset
-            )
-            .expect("fixture offset fits usize"),
-            source_offset(&document, &malformed_view),
-            "invalid_end={has_invalid_end_marker}"
-        );
-        assert!(result
-            .source_fidelity()
-            .retained_records()
-            .iter()
-            .any(|(_, record)| record.data() == Some(named_views.as_slice())));
+        assert_record_retained(&result, &named_views);
         assert_valid(&result);
     }
 }
@@ -968,11 +781,7 @@ fn active_view_recovery_gives_up_the_view_with_one_loss_and_keeps_exact_source()
                 offset
             );
         }
-        assert!(result
-            .source_fidelity()
-            .retained_records()
-            .iter()
-            .any(|(_, record)| record.data() == Some(list.as_slice())));
+        assert_record_retained(&result, &list);
         assert_valid(&result);
     }
 }

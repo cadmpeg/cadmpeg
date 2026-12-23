@@ -3,6 +3,7 @@
 
 use std::io::Write;
 
+use cadmpeg_core::decode::{DecodePolicy, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::EncodeError;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
@@ -11,6 +12,34 @@ use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::SldprtCodec;
+
+/// An MFC `CString` of `text`: `ff fe ff`, the count of UTF-16 units as a u8, then the units.
+pub(crate) fn cstring(text: &str) -> Vec<u8> {
+    let units = text.encode_utf16().collect::<Vec<_>>();
+    let mut bytes = vec![
+        0xff,
+        0xfe,
+        0xff,
+        u8::try_from(units.len()).expect("a short string"),
+    ];
+    bytes.extend(units.into_iter().flat_map(u16::to_le_bytes));
+    bytes
+}
+
+/// Appends [`cstring`] of `text`.
+pub(crate) fn put_cstring(bytes: &mut Vec<u8>, text: &str) {
+    bytes.extend(cstring(text));
+}
+
+/// The desktop policy with the nesting limit `max_recursion_depth`.
+pub(crate) fn recursion_depth_policy(max_recursion_depth: u64) -> DecodePolicy {
+    DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth,
+            ..ResourceLimits::desktop()
+        },
+    }
+}
 
 /// Plans a write that names no target, which inherits the dialect of a
 /// same-format source, through the sealed encoder and writes its bytes.

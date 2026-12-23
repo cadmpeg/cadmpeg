@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Supported constructions remain writable without a solved surface cache.
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction;
@@ -10,7 +9,8 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
-use std::io::Cursor;
+
+use crate::test_support::exchange::decode_source;
 
 #[test]
 fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
@@ -68,9 +68,7 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
             .losses
             .iter()
             .any(|loss| loss.code == crate::loss::StepLossCode::UnknownSurfaceFaceOmitted.kind()));
-        let decoded = crate::StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.faces.len(), 6);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
         let checked = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();

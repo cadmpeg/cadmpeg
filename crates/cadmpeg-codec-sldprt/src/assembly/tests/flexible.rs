@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    codes, ctx, display_record, named_block, occurrence, owned, prototype, reference,
+    codes, ctx, display_record, named_block, occurrence, owned, project_of, prototype, reference,
     synthetic_scan, tree_with, IDENTITY, ROTATED, SHIFTED_X, SHIFTED_X_10, TURN_X, TURN_Z, TURN_ZX,
 };
-use crate::assembly::{placement, project, project_with_display};
+use crate::assembly::{placement, project_with_display};
 use crate::loss::SldprtLossCode;
 
 #[test]
@@ -29,7 +29,7 @@ fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() 
         placed("11", r#" swFlexible="YES""#),
     ]
     .concat();
-    let projection = project(&ctx(), &tree_with(&references, &sub_assembly)).expect("project");
+    let projection = project_of(&references, &sub_assembly);
     let messages = projection
         .losses()
         .iter()
@@ -48,7 +48,7 @@ fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() 
     );
 
     let rigid = [placed("7", r#" swFlexible="NO""#), placed("10", "")].concat();
-    let projection = project(&ctx(), &tree_with(&rigid, &sub_assembly)).expect("project");
+    let projection = project_of(&rigid, &sub_assembly);
     assert!(!codes(&projection).contains(&flexible));
 }
 
@@ -316,7 +316,7 @@ fn a_rigid_instance_that_no_record_reaches_below_is_reported() {
         sub_instance("21", "Sub", "5", "YES", IDENTITY)
     );
     let references = sub_instance("30", "Hub", "20", "NO", SHIFTED_X_10);
-    let projection = project(&ctx(), &tree_with(&references, &models)).expect("project");
+    let projection = project_of(&references, &models);
 
     let messages = flexible_loss_messages(&projection);
     assert_eq!(messages.len(), 1, "{messages:?}");
