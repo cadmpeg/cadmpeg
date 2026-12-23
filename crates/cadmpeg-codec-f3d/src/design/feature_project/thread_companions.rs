@@ -16,7 +16,7 @@ pub(super) fn insert_positions<'a>(
         let Some(construction) = thread.thread_construction() else {
             continue;
         };
-        let Some(owner) = construction.form.hole_reference() else {
+        let Some(owner) = construction.hole else {
             continue;
         };
         let owner = owner.value.get();

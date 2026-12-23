@@ -501,17 +501,10 @@ fn the_thread_of_a_tapped_hole_states_its_tap_type_and_internal_side() {
     assert!(!internal.native("f3d:hole_tap_type") && !internal.native("f3d:external"));
 
     let mut external = m4();
-    external.extended.as_mut().unwrap().external = true;
+    external.external = true;
     assert_eq!(
         options(&tapped(HOLE_TAP_TAPPED, Some(external))),
         [false, true]
-    );
-
-    let mut unread_side = m4();
-    unread_side.extended = None;
-    assert_eq!(
-        options(&tapped(HOLE_TAP_TAPPED, Some(unread_side))),
-        [false, false]
     );
 
     assert_eq!(options(&tapped(HOLE_TAP_TAPPED, None)), [true, false]);
@@ -525,7 +518,7 @@ fn the_thread_of_a_tapped_hole_states_its_tap_type_and_internal_side() {
     }
 
     let mut external = m4();
-    external.extended.as_mut().unwrap().external = true;
+    external.external = true;
     assert_eq!(
         options(&tapped(HOLE_TAP_TAPER_TAPPED, Some(external))),
         [true, true]
@@ -1159,17 +1152,15 @@ fn a_hole_to_a_construction_plane_ends_at_the_plane_that_its_selection_names() {
 
 fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
     let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "standard_extended", "class": "6H", "designation_offset": 100,
+        "external": false, "class": "6H", "designation_offset": 100,
         "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
         "profile": "ISO Metric profile", "major_diameter": major,
         "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
-        "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-        "extended": {"external": false, "right_handed": true}
+        "modeled": false, "angle": 60.0, "full_length": true,
+        "right_handed": true, "face_group_record_indices": []
     }))
     .unwrap();
-    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
-        std::num::NonZeroU32::new(SCOPE).unwrap(),
-    ));
+    thread.hole = Some(located(std::num::NonZeroU32::new(SCOPE).unwrap()));
     thread
 }
 
@@ -1231,17 +1222,16 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
     use cadmpeg_ir::design::ops::dressup::ThreadLength;
     let mut thread: crate::records::feature::thread::DesignThreadConstruction =
         json::from_value(cadmpeg_core::json!({
-            "form": "standard_extended", "class": "6H", "designation_offset": 100,
+            "external": false, "class": "6H", "designation_offset": 100,
             "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
             "profile": "ISO Metric profile", "major_diameter": 0.41095,
             "minor_diameter": 0.3332, "pitch_diameter": 0.3645, "pitch": 0.07,
-            "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-            "extended": {"external": false, "right_handed": true}
+            "modeled": false, "angle": 60.0, "full_length": false,
+            "owners": {"length_record_index": 41, "offset_record_index": 42},
+            "right_handed": true, "face_group_record_indices": []
         }))
         .unwrap();
-    thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
-        std::num::NonZeroU32::new(SCOPE).unwrap(),
-    ));
+    thread.hole = Some(located(std::num::NonZeroU32::new(SCOPE).unwrap()));
     let listed = |depth: Option<f64>, list: u32, role: &str| {
         let mut document = document(DesignHoleExtent {
             leading_word: Some(located(2)),

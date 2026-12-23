@@ -2,11 +2,12 @@
 
 use crate::records::feature::thread::{
     DesignThreadConstruction, DesignThreadConstructionWire, DesignThreadDiameters,
+    DesignThreadOwners,
 };
 use cadmpeg_core::serde_erase::json;
 
 fn thread_wire() -> serde_json::Value {
-    cadmpeg_core::json!({"form":"standard", "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "face_group_record_indices":[10]})
+    cadmpeg_core::json!({"external":true, "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "full_length":true, "right_handed":true, "face_group_record_indices":[10]})
 }
 
 #[test]
@@ -74,149 +75,65 @@ fn thread_wire_rejects_blank_names_and_invalid_dimensions() {
 }
 
 #[test]
-fn standard_compact_form_round_trips_and_refuses_a_trailing_reference() {
-    use crate::records::feature::thread::DesignThreadForm;
-
+fn a_hole_reference_needs_its_record_and_its_offset() {
     let mut wire = thread_wire();
-    wire["form"] = cadmpeg_core::json!("standard_compact");
-    let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
-    assert_eq!(construction.form, DesignThreadForm::StandardCompact);
-    assert_eq!(json::to_value(&construction).unwrap(), wire);
-
     wire["trailing_reference_record_index"] = cadmpeg_core::json!(7);
-    wire["trailing_reference_offset"] = cadmpeg_core::json!(99);
-    assert!(json::from_value::<DesignThreadConstruction>(wire).is_err());
-}
-
-#[test]
-fn reference_table_shape_follows_the_form() {
-    use crate::records::feature::thread::DesignThreadForm;
-
-    for form in [
-        DesignThreadForm::Standard,
-        DesignThreadForm::StandardLegacy,
-        DesignThreadForm::StandardCompact,
-    ] {
-        assert!(form.has_standard_reference_table(), "{form:?}");
-    }
-    for form in [
-        DesignThreadForm::Compact(None),
-        DesignThreadForm::CompactLegacy,
-        DesignThreadForm::StandardExtended,
-    ] {
-        assert!(!form.has_standard_reference_table(), "{form:?}");
-    }
-}
-
-#[test]
-fn extended_standard_form_round_trips_and_refuses_a_hole_reference() {
-    use crate::records::feature::thread::DesignThreadForm;
-    let mut wire = thread_wire();
-    wire["form"] = cadmpeg_core::json!("standard_extended");
-    wire["designation_offset"] = cadmpeg_core::json!(46);
-    let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
-    assert_eq!(construction.form, DesignThreadForm::StandardExtended);
-    assert_eq!(json::to_value(construction).unwrap(), wire);
-    wire["trailing_reference_record_index"] = cadmpeg_core::json!(7);
-    wire["trailing_reference_offset"] = cadmpeg_core::json!(99);
-    assert!(json::from_value::<DesignThreadConstruction>(wire).is_err());
-}
-
-#[test]
-fn extended_compact_form_round_trips_its_hole_reference() {
-    use crate::records::feature::thread::DesignThreadForm;
-    let mut wire = thread_wire();
-    wire["form"] = cadmpeg_core::json!("compact_extended");
-    wire["designation_offset"] = cadmpeg_core::json!(46);
     assert!(json::from_value::<DesignThreadConstruction>(wire.clone()).is_err());
-    wire["trailing_reference_record_index"] = cadmpeg_core::json!(7);
     wire["trailing_reference_offset"] = cadmpeg_core::json!(99);
     let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
-    assert!(matches!(
-        construction.form,
-        DesignThreadForm::CompactExtended(_)
-    ));
-    assert_eq!(json::to_value(construction).unwrap(), wire);
+    let hole = construction.hole.unwrap();
+    assert_eq!((hole.value.get(), hole.offset), (7, 99));
+    assert_eq!(json::to_value(&construction).unwrap(), wire);
+    wire.as_object_mut()
+        .unwrap()
+        .remove("trailing_reference_record_index");
+    assert!(json::from_value::<DesignThreadConstruction>(wire).is_err());
 }
 
 #[test]
-fn compact_owned_thread_forms_preserve_wire_identity_and_reference_shape() {
-    use crate::records::feature::thread::DesignThreadForm;
-
-    for (name, form, references) in [
-        (
-            "compact_owners_leading",
-            DesignThreadForm::CompactOwnersLeading,
-            [120, 123, 101, 102],
-        ),
-        (
-            "compact_owners_trailing",
-            DesignThreadForm::CompactOwnersTrailing,
-            [101, 102, 120, 123],
-        ),
-    ] {
-        let mut wire = thread_wire();
-        wire["form"] = cadmpeg_core::json!(name);
-        wire["class"] = cadmpeg_core::json!("6H");
-        wire["designation_offset"] = cadmpeg_core::json!(46);
+fn a_thread_without_owners_has_the_full_length() {
+    let mut wire = thread_wire();
+    wire["full_length"] = cadmpeg_core::json!(false);
+    assert!(json::from_value::<DesignThreadConstruction>(wire.clone()).is_err());
+    for full_length in [false, true] {
+        wire["full_length"] = cadmpeg_core::json!(full_length);
+        wire["owners"] =
+            cadmpeg_core::json!({"length_record_index": 123, "offset_record_index": 120});
         let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
-        assert_eq!(construction.form, form);
-        assert_eq!(construction.class.as_str(), "6H");
-        assert_eq!(construction.external(), None);
+        assert_eq!(construction.full_length, full_length);
+        assert_eq!(
+            construction.owners,
+            Some(DesignThreadOwners {
+                length_record_index: 123,
+                offset_record_index: 120,
+            })
+        );
         assert_eq!(json::to_value(&construction).unwrap(), wire);
-        assert!(form.designation_offset_holds(46, 0, "6H"));
-        assert!(!form.designation_offset_holds(42, 0, "6H"));
-        assert!(form.reference_count_holds(4));
-        assert!(!form.reference_count_holds(2));
-        assert_eq!(form.face_groups(&references), [101]);
-        wire["trailing_reference_record_index"] = cadmpeg_core::json!(7);
-        wire["trailing_reference_offset"] = cadmpeg_core::json!(99);
+    }
+}
+
+#[test]
+fn the_side_and_the_hand_are_required_and_round_trip() {
+    for field in ["external", "right_handed"] {
+        for flag in [false, true] {
+            let mut wire = thread_wire();
+            wire[field] = cadmpeg_core::json!(flag);
+            let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+            assert_eq!(json::to_value(&construction).unwrap(), wire);
+        }
+        let mut wire = thread_wire();
+        wire.as_object_mut().unwrap().remove(field);
         assert!(json::from_value::<DesignThreadConstruction>(wire).is_err());
     }
 }
 
 #[test]
-fn standard_owners_leading_form_preserves_wire_identity_and_reference_shape() {
-    use crate::records::feature::thread::DesignThreadForm;
-
-    let mut wire = thread_wire();
-    wire["form"] = cadmpeg_core::json!("standard_owners_leading");
-    wire["designation_offset"] = cadmpeg_core::json!(42);
-    let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
-    assert_eq!(construction.form, DesignThreadForm::StandardOwnersLeading);
-    assert!(!construction.form.has_standard_reference_table());
-    assert_eq!(construction.form.face_reference_start(), 2);
-    assert!(construction.form.reference_count_holds(4));
-    assert!(!construction.form.reference_count_holds(2));
-    assert!(construction.form.designation_offset_holds(42, 0, "6g"));
-    assert!(construction.form.designation_offset_holds(38, 0, "6g"));
-    assert_eq!(
-        construction
-            .form
-            .face_groups(&[120, 123, 101, 102, 105, 106]),
-        [101, 105]
-    );
-    assert_eq!(json::to_value(&construction).unwrap(), wire);
-    wire["trailing_reference_record_index"] = cadmpeg_core::json!(7);
-    wire["trailing_reference_offset"] = cadmpeg_core::json!(99);
-    assert!(json::from_value::<DesignThreadConstruction>(wire).is_err());
-}
-
-#[test]
-fn every_form_states_its_thread_class() {
-    for (form, class) in [
-        ("standard", "6g"),
-        ("standard_legacy", "2A"),
-        ("standard_compact", "4g6g"),
-        ("compact", "3B"),
-        ("compact_legacy", "6H"),
-    ] {
+fn a_thread_states_its_class() {
+    for class in ["6g", "2A", "4g6g", "3B", "6H"] {
         let mut wire = thread_wire();
-        wire["form"] = cadmpeg_core::json!(form);
         wire["class"] = cadmpeg_core::json!(class);
         let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
         assert_eq!(construction.class.as_str(), class);
-        assert_eq!(construction.external(), None);
         assert_eq!(json::to_value(&construction).unwrap(), wire);
     }
     let mut blank = thread_wire();

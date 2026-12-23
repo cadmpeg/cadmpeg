@@ -17,10 +17,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     };
     use crate::records::{
         dimensions::DesignRecipeReference,
-        feature::{
-            scope::DesignParameterScope,
-            thread::{DesignThreadConstruction, DesignThreadForm},
-        },
+        feature::{scope::DesignParameterScope, thread::DesignThreadConstruction},
         recipes::ConstructionRecipeKind,
         topology::{
             construction::DesignConstructionOperandGroup,
@@ -252,7 +249,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     {
         *slot = Some(DesignThreadConstruction {
             angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
-            form: DesignThreadForm::Standard,
+            external: false,
             class: cadmpeg_core::text::NonBlankString::new("6g").unwrap(),
             designation_offset: 0,
             designation: cadmpeg_core::text::NonBlankString::new("M4x0.7").unwrap(),
@@ -266,8 +263,10 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             diameters: crate::records::feature::thread::DesignThreadDiameters::new(0.4, 0.2, 0.3)
                 .unwrap(),
             modeled: false,
-            full_length: None,
-            extended: None,
+            full_length: true,
+            hole: None,
+            owners: None,
+            right_handed: true,
         });
     }
     let mut cylinder_operand = operand.clone();
@@ -408,7 +407,7 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
     };
     use crate::records::feature::{
         scope::{DesignFeatureKind, DesignParameterScope},
-        thread::{DesignThreadConstruction, DesignThreadDiameters, DesignThreadExtended},
+        thread::{DesignThreadConstruction, DesignThreadDiameters},
     };
     use cadmpeg_ir::ids::FaceId;
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -467,7 +466,7 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
             Vec::new(),
         )],
     );
-    let scope = |external: Option<bool>| {
+    let scope = |external: bool| {
         let mut scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:scope#42",
             DesignFeatureKind::Thread,
@@ -483,22 +482,17 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
         {
             let mut construction: DesignThreadConstruction =
                 cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                    "form": "standard_extended", "class": "6g",
+                    "external": external, "class": "6g",
                     "designation_offset": 100,
                     "designation": "M8x1.25", "nominal_size_text": "8",
                     "nominal_size": 8.0, "profile": "ISO Metric profile",
                     "major_diameter": 0.7866, "minor_diameter": 0.6466,
                     "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
-                    "angle": 60.0, "face_group_record_indices": [100],
-                    "full_length": true,
-                    "extended": {"external": true, "right_handed": true}
+                    "angle": 60.0, "full_length": true, "right_handed": true,
+                    "face_group_record_indices": [100]
                 }))
                 .unwrap();
             construction.diameters = DesignThreadDiameters::new(0.7866, 0.6466, 0.7188).unwrap();
-            construction.extended = external.map(|external| DesignThreadExtended {
-                external,
-                right_handed: None,
-            });
             *slot = Some(construction);
         }
         scope
@@ -513,16 +507,12 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
             &changed.iter().copied().collect::<HashSet<_>>(),
         )
     };
-    assert_eq!(resolve(Some(true), &[3.9], &[0]), Some((0, false)));
-    assert_eq!(resolve(Some(true), &[3.9625], &[0]), Some((0, true)));
-    assert_eq!(resolve(Some(false), &[3.9625], &[0]), None);
-    assert_eq!(resolve(None, &[3.9625], &[0]), None);
-    assert_eq!(resolve(Some(true), &[3.9625, 4.5], &[0, 1]), None);
-    assert_eq!(
-        resolve(Some(true), &[3.9625, 3.9], &[0, 1]),
-        Some((1, false))
-    );
-    assert_eq!(resolve(Some(true), &[3.0], &[0]), None);
+    assert_eq!(resolve(true, &[3.9], &[0]), Some((0, false)));
+    assert_eq!(resolve(true, &[3.9625], &[0]), Some((0, true)));
+    assert_eq!(resolve(false, &[3.9625], &[0]), None);
+    assert_eq!(resolve(true, &[3.9625, 4.5], &[0, 1]), None);
+    assert_eq!(resolve(true, &[3.9625, 3.9], &[0, 1]), Some((1, false)));
+    assert_eq!(resolve(true, &[3.0], &[0]), None);
 }
 
 #[test]

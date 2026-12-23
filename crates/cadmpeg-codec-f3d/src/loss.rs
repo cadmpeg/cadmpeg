@@ -484,16 +484,11 @@ pub(crate) enum F3dLossCode {
     FeatureEdgeGroupMembersLost,
     /// Feature scopes have no complete neutral feature definition.
     FeatureDefinitionIncomplete,
-    /// The first construction-marker byte of a word-prefixed compact Thread or
-    /// an external extended compact Thread is read as the full-length flag.
-    ThreadFullLengthAssumed,
-    /// A Thread scope without the extended prefix stores modeled flag `0`, which is read as a cosmetic thread.
+    /// A Thread scope without face entries stores modeled flag `0`, which is read as a cosmetic thread.
     ThreadModeledFlagAssumed,
-    /// An extended Thread prefix stores no face entries for a thread whose
+    /// A Thread scope stores face-entry count `0` for a thread whose
     /// modeled flag is `1`; the thread is read as modeled.
     ThreadModeledEntriesAbsent,
-    /// A Thread scope does not state its side or its hand; the missing value stays unread.
-    ThreadDetailNative,
     /// The stored radius of the face an external Thread names exceeds half its
     /// major diameter; it is read as the radius before the operation resizes the
     /// face to the major diameter.
@@ -2021,10 +2016,8 @@ impl F3dLossCode {
             Self::FeatureBoxSupportFrameAssumed => "feature.box-support-frame-assumed",
             Self::FeatureBoxSupportFlagsAssumed => "feature.box-support-flags-assumed",
             Self::FeatureDefinitionIncomplete => "feature.definition-incomplete",
-            Self::ThreadFullLengthAssumed => "feature.thread-full-length-assumed",
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
-            Self::ThreadDetailNative => "feature.thread-detail-native",
             Self::ThreadFaceRadiusAboveMajorAssumed => {
                 "feature.thread-face-radius-above-major-assumed"
             }
@@ -3064,10 +3057,8 @@ impl F3dLossCode {
             | Self::FeatureFilletOffsetSideAssumed
             | Self::FeatureFilletSetFlagAssumed
             | Self::FeatureFilletSetInputUnresolved
-            | Self::ThreadFullLengthAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
-            | Self::ThreadDetailNative
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
             | Self::ThreadConstructionUnresolved
@@ -3769,10 +3760,8 @@ impl F3dLossCode {
             | Self::FeatureFilletOffsetSideAssumed
             | Self::FeatureFilletSetFlagAssumed
             | Self::FeatureFilletSetInputUnresolved
-            | Self::ThreadFullLengthAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
-            | Self::ThreadDetailNative
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
             | Self::ThreadConstructionUnresolved
@@ -4555,10 +4544,8 @@ mod tests {
                 "feature.edge-reference-lost",
                 "feature.edge-group-members-lost",
                 "feature.definition-incomplete",
-                "feature.thread-full-length-assumed",
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
-                "feature.thread-detail-native",
                 "feature.thread-face-radius-above-major-assumed",
                 "feature.thread-hole-native",
                 "feature.thread-construction-unresolved",

@@ -476,7 +476,7 @@ fn beside_thread_companions(
             feature
                 .scope
                 .thread_construction()
-                .is_some_and(|thread| thread.form.hole_reference().is_some())
+                .is_some_and(|thread| thread.hole.is_some())
         })
         .map(|feature| feature.ordinal)
         .collect::<HashSet<_>>();

@@ -2517,15 +2517,15 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-142. Thread construction option bytes
 
-**Question.** Which controls state side and hand outside the extended prefix for a Thread without helical result faces? Does the final byte of the extended compact trailer state hand in the direct and word-prefixed compact forms, which store `1` there? Which table identity and revision, with the thread type, designation, and class, determine the exact groove section, including crest and root truncation and radii? What does the second byte of the Thread construction marker select? In the forms other than the extended standard form and the extended compact form of an internal thread, what do the first marker byte and the zero bytes before the trailer `01` select? In a form without the extended prefix, which field separates a cosmetic thread from a modeled thread whose scope has a null current history-state identity?
+**Question.** What does the second marker byte of the Thread construction scalars select? In a type version without the face entries, which field separates a cosmetic thread from a modeled thread whose scope has a null current history-state identity? Which table identity and revision, with the thread type, designation, and class, determine the exact groove section, including crest and root truncation and radii? Which type version stores the face entries without the designation copy? Which type version omits the Hole reference? What does the declared normal of the final cylinder of a modeled internal Thread state?
 
-**Known.** `f3d.md` §3.1 "The three LP-UTF16 fields are the designation, nominal-size text, and profile name" defines the thread type string and four physical scalars. Every admitted Thread prefix carries the thread class. The extended prefix also carries side; its extended standard and extended compact trailers carry hand. The direct and owner-marked prefixes store side byte `1` with the standard form and side byte `0` with the compact form. The helical result faces of a modeled Thread state its hand in every form. The native construction retains these values and the flank angle. The construction marker first byte is `0` or `1` and its second byte is `1` or `2`. In the extended standard form and in the extended compact form of an internal thread, the first marker byte is the full-length flag. In the extended standard form, the second marker byte is `1` or `2`: threads on one external face store `1`, threads on two external faces and a thread on one internal face store `2`, and threads edited after other features store either value on one face. Thread type, designation, class, length, offset, hand, and the modeled option leave it unchanged. The other admitted forms fix each combination they accept. In the standard-prefix compact-marker form, the run before the trailer `01` is two or three zero bytes. Every byte in that run is zero in each Thread scope that carries it. A form without the extended prefix stores modeled flag `0` for both a cosmetic thread and a modeled thread whose scope has a null current history-state identity; in a scope with a null current history-state identity the decoder reads `0` as a cosmetic thread and reports `feature.thread-modeled-flag-assumed`.
+**Known.** `f3d.md` §3.1 "A `Thread` scope record has the type `584D9526-EF22-4F6F-9FE1-5FCF1F3CE575`" gives the member order of type versions `1`, `2`, and `5`, with the side, the hand, and the full-length flag. The second marker byte is `1` or `2`. In type version `5`, threads on one external face store `1`, threads on two external faces and a thread on one internal face store `2`, and threads edited after other features store either value on one face. Thread type, designation, class, length, offset, hand, and the modeled option leave it unchanged. A type version without the face entries stores modeled flag `0` for both a cosmetic thread and a modeled thread whose scope has a null current history-state identity.
 
-**Need.** Raw final ASM face and cylinder orientation records for a modeled Thread with side flag `0` and class `6H`, compared with its selected historical face and its thread side flag. External and internal compact and compact owned Thread counterparts that separate the prefix zero lanes from the side control. Thread table identities and revisions tied to measured groove sections for each type, designation, class, and side. Final helical faces with opposite hands and final cylindrical carriers with opposite material sides. Thread scopes of the direct, owner-marked, and extended compact forms saved with one dialog option changed at a time. A direct and a word-prefixed compact Thread, each saved right-handed and left-handed, and each saved with the full length and with a set length. An external Thread of the extended compact form, saved with the full length and with a set length. A cosmetic thread and a modeled thread of one form without the extended prefix, each saved with a null current history-state identity. For the second marker byte of the extended standard form: one external and one internal thread on faces made by the same feature, each saved before and after an edit of its face selection.
+**Need.** One external and one internal thread on faces made by the same feature, each saved before and after an edit of its face selection. A cosmetic thread and a modeled thread of type version `2`, each saved with a null current history-state identity. Thread table identities and revisions tied to measured groove sections for each type, designation, class, and side. Thread scopes of type versions `3` and `4` with their type-table rows. Raw final ASM face and cylinder orientation records for a modeled Thread with side byte `0` and class `6H`, compared with its selected historical face.
 
-**Conflict.** A modeled Thread can store side flag `0` and class `6H` while its decoded final minor cylinder has radius `2.117` mm and a forward declared normal. The measurement of that face has an undetermined loop normal because its procedural boundary curves lack a derivative evaluator. The declared normal and the internal-side reading require reconciliation.
+**Conflict.** A modeled Thread can store side byte `0` and class `6H` while its decoded final minor cylinder has radius `2.117` mm and a forward declared normal. The measurement of that face has an undetermined loop normal because its procedural boundary curves lack a derivative evaluator. The declared normal and the internal-side reading require reconciliation.
 
-**Note.** `feature.thread-detail-native` records that a Thread scope outside the extended prefix states neither its side nor its hand. The designation, class, profile name, pitch, diameters, and modeled flag enter the thread specification, and the flank angle enters the `f3d:flank_angle` native option; the scope stores no further groove table. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage. The decoder reads first marker byte `1` of the word-prefixed compact form, and of the extended compact form of an external thread, as the full-length flag and reports `feature.thread-full-length-assumed`.
+**Note.** The decoder reads each record in the three layouts that the face entries and the designation copy give, and takes the first layout that reads the record through its last face-selection group. In a record without the face entries and with a null current history-state identity, it reads modeled flag `0` as a cosmetic thread and reports `feature.thread-modeled-flag-assumed`. A record that no layout reads stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
 
 ### DR-152. Mirror selection run with role 0x10
 
@@ -2849,23 +2849,23 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** The decoder moves past the text and does not report it.
 
-### DR-205. Entries of a modeled extended Thread prefix
+### DR-205. Face entries of a modeled Thread
 
-**Question.** What do the two u64 values of each 16-byte entry after the entry count of an extended Thread prefix state?
+**Question.** What do the two u64 values of each 16-byte entry after the face-entry count of a Thread scope state?
 
-**Known.** A modeled extended Thread stores one entry for each selected face, and a cosmetic extended Thread stores count `0` and no entry. The first u64 values of one thread are `1` on one face, `1` and `6` on two faces, and `1`, `6`, and `7` on three faces. The second u64 values of one thread are consecutive, and they increase through the modeled threads of a design in timeline order. The Design stream has no indexed record with a second value.
+**Known.** A modeled Thread of a type version with face entries stores one entry for each selected face, and a cosmetic Thread stores count `0` and no entry. The first u64 values of one thread are `1` on one face, `1` and `6` on two faces, and `1`, `6`, and `7` on three faces. The second u64 values of one thread are consecutive, and they increase through the modeled threads of a design in timeline order. The Design stream has no indexed record with a second value.
 
 **Need.** Modeled threads on four or more faces, and the entity that carries a second value as its identity.
 
-**Conflict.** An extended standard Thread scope with modeled flag `1`, a result state, and helical result faces can store entry count `0`.
+**Conflict.** A Thread scope with modeled flag `1`, a result state, and helical result faces can store entry count `0`.
 
-**Note.** The decoder admits an entry count of `0` or one entry for each face-selection pair. It reads an extended standard Thread with modeled flag `1` and entry count `0` as modeled and charges `feature.thread-modeled-entries-absent`. It reads the thread class after the entries and keeps the entry bytes only in the retained source image.
+**Note.** The decoder admits an entry count of `0` or one entry for each face-selection group. It reads a Thread with modeled flag `1` and entry count `0` as modeled and charges `feature.thread-modeled-entries-absent`. It reads the thread class after the entries and keeps the entry bytes only in the retained source image.
 
 ### DR-897. Diameter of a fractional Thread nominal size
 
 **Question.** Which diameter does a fractional Thread nominal size state?
 
-**Known.** `f3d.md` §3.1 "The three LP-UTF16 fields are the designation, nominal-size text, and profile name" gives the fraction grammar and states the size in the units of the profile. A pipe thread with nominal size `1/8` stores major diameter `0.9728` cm; the fraction in inches is `0.3175` cm.
+**Known.** `f3d.md` §3.1 "The profile name is the thread type string, such as `ISO Metric profile`" gives the fraction grammar and states the size in the units of the profile. A pipe thread with nominal size `1/8` stores major diameter `0.9728` cm; the fraction in inches is `0.3175` cm.
 
 **Need.** Pipe threads of several fractional sizes and profiles, compared against the diameter the source application reports for each.
 
@@ -4202,18 +4202,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Conflict.** None.
 
 **Note.** DR-358 covers compact selections whose curve identities all resolve.
-
-### DR-357. Compact owned Thread option semantics
-
-**Question.** What property does the prefix word encode, and what construction option does the byte `C` encode beyond its owner-reference order?
-
-**Known.** The version-four class-`326/263` compact owned frame has a zero u32 at primary-relative offset 33. The compact marker starts at offset 37, the `6H` token at offset 42, and the designation at offset 46. Construction marker `00 01 00 00 00` has leading offset and length owners; marker `00 02 00 00 00` has trailing offset and length owners. Both trailers repeat the length and offset owner references. The selected internal cylinders have the stored minor diameters. The decoder retains these forms and their owner order.
-
-**Need.** Controlled changes to the prefix word and construction option, with complete scope bytes, face orientation, and resulting geometry.
-
-**Conflict.** None.
-
-**Note.** DR-142 covers construction options. DR-205 covers modeled extended-prefix entries.
 
 ### DR-334. Persistent tag token integer meaning
 

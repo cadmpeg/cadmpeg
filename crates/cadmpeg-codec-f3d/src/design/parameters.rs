@@ -395,7 +395,7 @@ fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
         };
         let Some(hole) = thread
             .thread_construction()
-            .and_then(|construction| construction.form.hole_reference())
+            .and_then(|construction| construction.hole)
         else {
             continue;
         };

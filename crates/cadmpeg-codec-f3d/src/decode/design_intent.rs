@@ -1908,7 +1908,7 @@ pub(super) fn scope_related_indices(
         let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
         let thread_trailer = scope
             .thread_construction()
-            .and_then(|construction| construction.form.hole_reference())
+            .and_then(|construction| construction.hole)
             .map(|reference| reference.value.get());
         scope
             .reference_members()
