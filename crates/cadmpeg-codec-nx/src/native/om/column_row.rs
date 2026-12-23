@@ -241,8 +241,7 @@ mod tests {
         data_block_index_rows, data_block_linked_index_rows, data_block_target_index_rows,
     };
     use crate::container::{self, Container};
-    use crate::test_support::test_om::offset_only_indexed_om_section;
-    use crate::test_support::test_prt::prt_with_named_payloads;
+    use crate::test_support::test_prt::prt_with_indexed_section_tail;
 
     use cadmpeg_core::CodecError;
 
@@ -253,14 +252,7 @@ mod tests {
         b"\x02\x01\x01\x01\x16\x01\xff\xff\x90\xfe\x01\x01\x01\x00\x47\x03\x07\x01\xc0\x44\x04\x00";
 
     fn column_container(row: &[u8]) -> Container<'static> {
-        let mut section = offset_only_indexed_om_section();
-        section.extend_from_slice(row);
-        let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-        let end_at = index_start + 3 * 4;
-        let section_len = u32::try_from(section.len()).expect("test section length");
-        section[end_at..end_at + 4].copy_from_slice(&section_len.to_le_bytes());
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)]);
-        container::scan_bytes(file).expect("column row container")
+        container::scan_bytes(prt_with_indexed_section_tail(row)).expect("column row container")
     }
 
     type Route = fn(&Container<'_>) -> Result<usize, CodecError>;

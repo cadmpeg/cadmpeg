@@ -180,7 +180,7 @@ mod tests {
         CsysDescriptor, CsysDescriptorSlot, CsysIdentity, LocatedCsysDescriptor,
         CSYS_IDENTITY_INTO_WIRE_COUNT,
     };
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
 
     #[test]
     fn identity_lengths_and_maximal_runs_are_checked_at_construction() {
@@ -221,19 +221,15 @@ mod tests {
             identity: &'a CsysIdentity,
         }
         let identity = CsysIdentity::try_from("a".repeat(30)).unwrap();
-        assert_eq!(
-            json::to_vec(&identity).unwrap(),
-            json::to_vec(&String::from(identity.clone())).unwrap()
-        );
+        assert_borrowed_matches_owned::<_, String>(&identity);
         let record = Record {
             id: "nx:feature:csys-identity#0",
             identity: &identity,
         };
-        CSYS_IDENTITY_INTO_WIRE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(
+        crate::test_support::test_wire::assert_native_limit_without_copy(
             &record,
             cadmpeg_core::json!({"id":"nx:feature:csys-identity#0", "identity": "a".repeat(30)}),
+            &CSYS_IDENTITY_INTO_WIRE_COUNT,
         );
-        CSYS_IDENTITY_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
     }
 }

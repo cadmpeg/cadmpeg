@@ -2,20 +2,17 @@
 //! End-to-end contracts for BODY nodes whose first use declares the 33-,
 //! 34-, 35-, or 36-field list.
 
-use std::io::Cursor;
+use crate::test_support::decode_prt;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::unknown::part::record_undecoded_kind;
 
 use crate::loss::NxLossCode;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_streams::primary_terminated_declared_body_stream;
-use crate::NxCodec;
 
 fn decode(bytes: &[u8]) -> DecodeResult {
-    NxCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
+    decode_prt(bytes.to_vec())
 }
 
 fn unprojected(result: &DecodeResult) -> Vec<&str> {

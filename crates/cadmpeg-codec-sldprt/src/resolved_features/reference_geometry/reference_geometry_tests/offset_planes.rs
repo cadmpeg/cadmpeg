@@ -1,11 +1,12 @@
 use super::super::{
     classed_offset_plane_sources, legacy_offset_plane_face_alias, offset_plane_reference_source,
-    select_reference_plane_frame_source, structured_offset_plane_sources,
+    structured_offset_plane_sources,
 };
 use crate::classification::PrincipalPlane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::curves::{sketch_plane_frames, SketchPlaneUAxisSource};
 use crate::resolved_features::datums::{Datums, Plane};
+use crate::sole::unanimous;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
@@ -168,34 +169,16 @@ fn typed_offset_plane_reference_requires_one_known_plane_target() {
 
 #[test]
 fn frame_only_offset_plane_reference_requires_one_unique_source() {
-    assert_eq!(
-        select_reference_plane_frame_source(["derived", "principal", "older"].into_iter(),),
-        None
-    );
-    assert_eq!(
-        select_reference_plane_frame_source(["same", "same"].into_iter()),
-        Some("same")
-    );
-    assert_eq!(
-        select_reference_plane_frame_source(["first", "second"].into_iter()),
-        None
-    );
+    assert_eq!(unanimous(["derived", "principal", "older"]), None);
+    assert_eq!(unanimous(["same", "same"]), Some("same"));
+    assert_eq!(unanimous(["first", "second"]), None);
 }
 
 #[test]
 fn frame_only_offset_plane_reference_does_not_use_feature_order() {
-    assert_eq!(
-        select_reference_plane_frame_source(["older", "latest", "latest"].into_iter(),),
-        None
-    );
-    assert_eq!(
-        select_reference_plane_frame_source(["source", "source"].into_iter()),
-        Some("source")
-    );
-    assert_eq!(
-        select_reference_plane_frame_source(["first", "second"].into_iter()),
-        None
-    );
+    assert_eq!(unanimous(["older", "latest", "latest"]), None);
+    assert_eq!(unanimous(["source", "source"]), Some("source"));
+    assert_eq!(unanimous(["first", "second"]), None);
 }
 
 /// The sketch-plane frame of an offset plane 3 mm above the Top plane that

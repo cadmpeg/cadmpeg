@@ -1,24 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::validate_native;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::native::NativeNamespace;
 use serde_json::Value;
 
 use super::{DisplayJtGraph, DisplayJtGraphWire};
-
-fn validate_native(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
-    crate::test_support::with_decode_context(|ctx| {
-        crate::NxCodec::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            ir,
-            None,
-        )
-        .expect("native validation stays within session limits")
-    })
-}
 
 fn graph_wire() -> Value {
     json!({

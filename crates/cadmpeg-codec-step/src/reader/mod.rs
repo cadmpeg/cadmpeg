@@ -2035,7 +2035,9 @@ fn named_parameter<'a>(record: &'a RawRecord, name: &str, index: usize) -> Optio
 /// The partial names of a surface curve instance.
 const SURFACE_CURVE_NAMES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
 
-/// The first of `names` that `record` states as a partial.
+/// The first of `names` that `record` states as a partial. A complex instance
+/// states every type it inherits, so `names` lists a subtype before its
+/// supertypes when the most specific type must govern.
 fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
     names
         .iter()

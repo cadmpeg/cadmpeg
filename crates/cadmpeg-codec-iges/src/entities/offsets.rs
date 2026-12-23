@@ -3,7 +3,7 @@
 
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
-    admit, declared_unit_vector, resolve_transform, source_object, WireProjectionOutcome,
+    admit, declared_unit_vector, entry_transform, source_object, WireProjectionOutcome,
 };
 use crate::directory::DirectoryEntry;
 use crate::global::ProjectedGlobal;
@@ -457,13 +457,12 @@ pub(super) fn project(
         let mut offset_source_id = source_id.clone();
         let mut offset_source_geometry = Cow::Borrowed(source_geometry);
         if entry.transform != 0 {
-            let transform = match resolve_transform(
-                entry.transform,
+            let transform = match entry_transform(
+                entry,
                 &entries,
                 &records,
                 factor,
                 global.real_precision(),
-                &mut BTreeSet::new(),
                 ctx,
             ) {
                 Ok(transform) => transform,

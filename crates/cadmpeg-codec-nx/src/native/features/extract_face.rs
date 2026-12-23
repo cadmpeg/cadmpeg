@@ -95,48 +95,42 @@ pub(in crate::native) fn feature_extract_face_construction_envelopes(
     try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
-            let projected = (|| -> Result<Option<_>, CodecError> {
-                let Some(field) = ExtractFaceEnvelope::read(record.payload_view()) else {
-                    return Ok(None);
-                };
-                if section
-                    .types
-                    .get(usize::from(field.parameter_class_index.get()) - 1)
-                    .is_none_or(|class| class.name != PARAMETER_CLASS)
-                {
-                    return Ok(None);
-                }
-                let Some(source_offset) = entry_offset
-                    .checked_add(u64_from_index(record.payload_offset()))
-                    .filter(|offset| {
-                        offset
-                            .checked_add(u64_from_index(field.byte_len()))
-                            .is_some()
-                    })
-                else {
-                    return Ok(None);
-                };
-                let envelope = FeatureExtractFaceConstructionEnvelope {
-                    id: format_feature_history_id(
-                        "extract-face-construction-envelope",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    operation_label: format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    field,
-                    source_offset,
-                };
-                Ok(Some(envelope))
-            })();
-            if let Some(envelope) = projected? {
-                envelopes.push(envelope);
+            let Some(field) = ExtractFaceEnvelope::read(record.payload_view()) else {
+                return Ok(());
+            };
+            if section
+                .types
+                .get(usize::from(field.parameter_class_index.get()) - 1)
+                .is_none_or(|class| class.name != PARAMETER_CLASS)
+            {
+                return Ok(());
             }
+            let Some(source_offset) = entry_offset
+                .checked_add(u64_from_index(record.payload_offset()))
+                .filter(|offset| {
+                    offset
+                        .checked_add(u64_from_index(field.byte_len()))
+                        .is_some()
+                })
+            else {
+                return Ok(());
+            };
+            envelopes.push(FeatureExtractFaceConstructionEnvelope {
+                id: format_feature_history_id(
+                    "extract-face-construction-envelope",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                ),
+                operation_label: format_feature_history_id(
+                    "operation-label",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                ),
+                field,
+                source_offset,
+            });
             Ok(())
         },
     )?;

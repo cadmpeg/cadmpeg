@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::decode_prt;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -1200,7 +1201,6 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     use cadmpeg_ir::design::expr::{Expression, Neutral};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_test_support::EditableDecodeResult;
 
     let mut payload =
@@ -1216,12 +1216,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
         "/Root/UG_PART/UG_PART",
         payload,
     )]);
-    let decoded = crate::NxCodec
-        .decode(
-            &mut std::io::Cursor::new(fixture),
-            &DecodeOptions::default(),
-        )
-        .expect("synthetic NX part");
+    let decoded = decode_prt(fixture);
     let decoded = EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
     let sum = ir

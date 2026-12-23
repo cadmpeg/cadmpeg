@@ -47,6 +47,13 @@ pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
     Some(value)
 }
 
+/// Read one [`complete_compact_int`] and advance past it.
+pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
+    let (value, end) = complete_compact_int(view.window(), view.position())?;
+    view.seek(end)?;
+    Some(value)
+}
+
 /// The offset of `needle`, when `region` holds it exactly once.
 pub(crate) fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
     let first = cadmpeg_core::bytes::find(region, needle)?;

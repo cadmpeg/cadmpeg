@@ -8,6 +8,7 @@
 /// Implements [`WireWalk`] for each listed type. An entry states the type's
 /// fields, or its variants, as the patterns that destructure it: the walk
 /// visits every name a pattern binds, in written order, and `_` skips a field.
+/// That order decides the order of the findings, so do not sort the names.
 ///
 /// `by_id` makes the value's `id` the owner of what it walks. `recorded` first
 /// records the value's native options under the owner.

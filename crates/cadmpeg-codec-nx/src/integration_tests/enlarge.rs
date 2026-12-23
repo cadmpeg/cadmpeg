@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ENLARGE extraction, unresolved semantics, and registered native admission.
 
+use super::decode_single_operation;
+use crate::test_support::native_findings;
+use crate::test_support::set_nx_arena;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
 
 fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
     // Independent bounded grammar: two payload references, a compact middle
@@ -14,15 +16,7 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
     prefix.extend([
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0,
     ]);
-    let part = crate::test_support::test_om::composed_feature_history_payload(
-        &[(&[0xff; 4], "ENLARGE", prefix)],
-        &[],
-    );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
+    decode_single_operation("ENLARGE", prefix)
 }
 
 #[test]
@@ -53,27 +47,16 @@ fn enlarge_pipeline_resolves_the_owning_class_without_inventing_face_roles() {
     let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
-        assert!(<crate::NxCodec as CodecBackend>::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None
-        )
-        .unwrap()
-        .is_empty());
+        assert!(native_findings(ctx, &ir).is_empty());
         let mut invalid = wire;
         invalid["scalars"][0] = cadmpeg_core::json!(2.0);
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-            .set_arena(ctx, "feature_enlarge_construction_envelopes", &[invalid])
-            .unwrap();
-        let findings = <crate::NxCodec as CodecBackend>::validate_native(
+        set_nx_arena(
             ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None,
-        )
-        .unwrap();
+            &mut ir,
+            "feature_enlarge_construction_envelopes",
+            &[&invalid],
+        );
+        let findings = native_findings(ctx, &ir);
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("values must match raw_values"));
     });

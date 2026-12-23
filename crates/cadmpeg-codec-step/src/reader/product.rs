@@ -95,10 +95,7 @@ pub(super) fn decode(
         let Some(product) = subtype_parameters(
             record,
             "PRODUCT_DEFINITION_FORMATION",
-            &[
-                "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE",
-                "FINAL_SOLUTION",
-            ],
+            PRODUCT_DEFINITION_FORMATION_TYPES,
         )
         .and_then(|parameters| parameters.get(2))
         .and_then(ValueExt::reference) else {

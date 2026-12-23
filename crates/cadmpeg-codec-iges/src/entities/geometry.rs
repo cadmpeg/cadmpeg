@@ -2070,13 +2070,12 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
-    let transform = match resolve_transform(
-        entry.transform,
+    let transform = match entry_transform(
+        entry,
         entries,
         records,
         factor,
         global.real_precision(),
-        &mut BTreeSet::new(),
         ctx,
     ) {
         Ok(transform) => transform,
@@ -2433,13 +2432,12 @@ pub(crate) fn project_geometry(
             continue;
         }
         let values = values.map(|value| value.get() * factor);
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,
@@ -2688,13 +2686,12 @@ pub(crate) fn project_geometry(
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::DisplayDataNotProjected,
                 format_args!("Type 116 display symbol pointer is invalid for the effective specification family"));
         }
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,
@@ -2828,13 +2825,12 @@ pub(crate) fn project_geometry(
                 format_args!("Type 125 Form 0 has no defining entity pointer that resolves to a live Directory entry that defines a closed area; the flash keeps its reference point and its shape stays native"),
             );
         }
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,
@@ -2919,13 +2915,12 @@ pub(crate) fn project_geometry(
             continue;
         }
         let coordinates = coordinates.map(|coordinate| coordinate.get() * factor);
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,

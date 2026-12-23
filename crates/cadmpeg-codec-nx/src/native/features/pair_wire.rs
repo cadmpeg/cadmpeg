@@ -292,6 +292,7 @@ mod tests {
         FeatureSketchPayloadMixedPairWire,
     };
     use crate::om::scalar_pair::SketchPairForm;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -308,14 +309,10 @@ mod tests {
             source_offset: 1020,
             value_source_offsets: [1035, 1044],
         };
-        assert_eq!(
-            json::to_vec(&pair).unwrap(),
-            json::to_vec(&FeatureDatumCsysPayloadFixedPairWire::from(pair.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &pair,
-            json::to_value(&pair).unwrap(),
-        );
+        crate::test_support::test_wire::assert_borrowed_record_and_limit::<
+            _,
+            FeatureDatumCsysPayloadFixedPairWire,
+        >(&pair);
     }
 
     #[test]
@@ -330,14 +327,10 @@ mod tests {
             source_offset: 1020,
             value_source_offsets: [1028, 1037],
         };
-        assert_eq!(
-            json::to_vec(&pair).unwrap(),
-            json::to_vec(&FeatureSketchPayloadFixedPairWire::from(pair.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &pair,
-            json::to_value(&pair).unwrap(),
-        );
+        crate::test_support::test_wire::assert_borrowed_record_and_limit::<
+            _,
+            FeatureSketchPayloadFixedPairWire,
+        >(&pair);
     }
 
     #[test]
@@ -357,14 +350,10 @@ mod tests {
             source_offset: 1020,
             value_source_offsets: [1028, 1037],
         };
-        assert_eq!(
-            json::to_vec(&pair).unwrap(),
-            json::to_vec(&FeatureSketchPayloadMixedPairWire::from(pair.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &pair,
-            json::to_value(&pair).unwrap(),
-        );
+        crate::test_support::test_wire::assert_borrowed_record_and_limit::<
+            _,
+            FeatureSketchPayloadMixedPairWire,
+        >(&pair);
     }
 
     #[test]
@@ -389,10 +378,10 @@ mod tests {
             ("value_payload_offsets", cadmpeg_core::json!([28, 38])),
             ("payload_offset", cadmpeg_core::json!(u64::MAX)),
         ] {
-            let mut invalid_wire = wire.clone();
-            invalid_wire[field] = invalid;
-            let error =
-                json::from_value::<FeatureSketchPayloadFixedPair>(invalid_wire).unwrap_err();
+            let error = json::from_value::<FeatureSketchPayloadFixedPair>(with_member(
+                &wire, field, invalid,
+            ))
+            .unwrap_err();
             assert!(error.to_string().contains(field), "{error}");
         }
     }

@@ -18,8 +18,8 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_ranges, verify_checksum_ranges, ArchiveVersion,
-    BoundedReader, ChecksumStatus, FramingError,
+    checked_count_bytes, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::container::{give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan};
 use crate::instances::hex;
@@ -1967,14 +1967,8 @@ fn parse_light_record_attributes(
         let child = attributes
             .as_ref()
             .and_then(|value| value.rendering_range.clone());
-        let direct = direct_checksum_ranges(&item.body(), child.as_slice())?;
-        if let ChecksumStatus::Mismatch { expected, actual } =
-            verify_checksum_ranges(data, item, &direct)?
-        {
-            warnings.push_coded(RhinoLossCode::IntegrityFailure, format_args!(
-                "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-                item.header_start, item.typecode
-            ));
+        if let Some(note) = direct_checksum_note(data, item, child.as_slice())? {
+            warnings.push_coded(RhinoLossCode::IntegrityFailure, note);
         }
     }
     let Some(attributes) = attributes.as_mut() else {

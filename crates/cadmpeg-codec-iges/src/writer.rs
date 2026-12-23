@@ -7919,15 +7919,23 @@ fn closed_edge_full_period(
 }
 
 fn edge_topology_tolerance(records: &impl ModelRecords, edge: &Edge) -> Result<f64, CodecError> {
+    let mut tolerance = edge
+        .tolerance
+        .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
     for vertex_id in edge.vertices() {
-        records.vertex(vertex_id.as_str()).ok_or_else(|| {
+        let vertex = records.vertex(vertex_id.as_str()).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "IGES edge {} references missing vertex {}",
                 edge.id, vertex_id
             ))
         })?;
+        tolerance = tolerance.max(
+            vertex
+                .tolerance
+                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
+        );
     }
-    Ok(topology_edge_explicit_tolerance(records, edge))
+    Ok(tolerance)
 }
 
 fn default_range(geometry: &SolvedCurveGeometry) -> Result<FiniteVector<2>, CodecError> {

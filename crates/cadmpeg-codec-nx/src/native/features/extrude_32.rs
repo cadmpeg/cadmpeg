@@ -372,34 +372,27 @@ impl TryFrom<FeatureExtrudePayload32BranchWire> for FeatureExtrudePayload32Branc
 #[cfg(test)]
 mod tests {
     use super::{ConstructionWire, FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
+    use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::assert_rejects_edit;
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
 
     const CONSTRUCTION_WIRE: &str = r#"{"id":"nx:feature:extrude32#0","operation_label":"operation","branch":"branch","body_object_index":0,"profile_references":["a","b"],"profile_data_blocks":["first","second"],"atom_data_blocks":["atom"],"first_data_blocks":["first"],"second_data_blocks":["second"]}"#;
 
     #[test]
     fn extrude32_construction_borrowed_wire_preserves_bytes() {
-        let record: FeatureExtrude32Construction = serde_json::from_str(CONSTRUCTION_WIRE).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), CONSTRUCTION_WIRE.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&ConstructionWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_wire::<FeatureExtrude32Construction, ConstructionWire>(CONSTRUCTION_WIRE);
     }
 
     #[test]
     fn extrude32_construction_native_limit_refuses_before_clone() {
-        let record: FeatureExtrude32Construction = serde_json::from_str(CONSTRUCTION_WIRE).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(CONSTRUCTION_WIRE).unwrap(),
-        );
+        assert_wire_native_limit::<FeatureExtrude32Construction>(CONSTRUCTION_WIRE);
     }
 
     #[test]
     fn construction_keeps_paired_nonempty_profiles_and_the_exact_wire() {
         let wire = r#"{"id":"c","operation_label":"o","branch":"b","body_object_index":0,"profile_references":["","r"],"profile_data_blocks":["a",""],"atom_data_blocks":["atom"],"first_data_blocks":["first"],"second_data_blocks":["second"]}"#;
-        let value: FeatureExtrude32Construction = serde_json::from_str(wire).unwrap();
-        assert_eq!(json::to_string(&value).unwrap(), wire);
+        assert_canonical_wire::<FeatureExtrude32Construction>(wire);
         for fields in [
             vec!["profile_references"],
             vec!["profile_data_blocks"],
@@ -444,27 +437,26 @@ mod tests {
     #[test]
     fn branch_rejects_impossible_positions_and_lane_counts() {
         let wire = r#"{"id":"b","operation_label":"o","body_object_index":0,"scalar":1.0,"raw_scalar":"2ff0000000000000","atoms_be":[1031798784],"atom_source_offsets":[113],"atom_indices":[0],"atom_data_blocks":[""],"first_indices":[0,4096],"raw_first_indices":["00","9000"],"first_index_source_offsets":[119,120],"first_data_blocks":[null,""],"second_indices":[0],"raw_second_indices":["8000"],"second_index_source_offsets":[124],"second_data_blocks":[null],"terminal_object_index":0,"raw_terminal_object_index":"900000","terminal_source_offset":128,"source_offset":100}"#;
-        let parsed: FeatureExtrudePayload32Branch = serde_json::from_str(wire).unwrap();
-        assert_eq!(json::to_string(&parsed).unwrap(), wire);
+        assert_canonical_wire::<FeatureExtrudePayload32Branch>(wire);
         for field in [
             "atom_source_offsets",
             "first_index_source_offsets",
             "second_index_source_offsets",
         ] {
-            let mut invalid: serde_json::Value = serde_json::from_str(wire).unwrap();
-            invalid[field][0] = cadmpeg_core::json!(1000);
-            assert!(json::from_value::<FeatureExtrudePayload32Branch>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert_rejects_edit::<FeatureExtrudePayload32Branch>(
+                wire,
+                &format!("/{field}/0"),
+                cadmpeg_core::json!(1000),
+                field,
+            );
         }
         for field in ["source_offset", "terminal_source_offset"] {
-            let mut invalid: serde_json::Value = serde_json::from_str(wire).unwrap();
-            invalid[field] = cadmpeg_core::json!(u64::MAX);
-            assert!(json::from_value::<FeatureExtrudePayload32Branch>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert_rejects_edit::<FeatureExtrudePayload32Branch>(
+                wire,
+                &format!("/{field}"),
+                cadmpeg_core::json!(u64::MAX),
+                field,
+            );
         }
         for fields in [
             [

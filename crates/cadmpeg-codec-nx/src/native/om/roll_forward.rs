@@ -297,6 +297,8 @@ impl TryFrom<OmRollForwardStateTableWire> for OmRollForwardStateTable {
 #[cfg(test)]
 mod tests {
     use super::OmRollForwardStateGroup;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_wire_native_limit;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -315,10 +317,7 @@ mod tests {
         let table: super::OmRollForwardStateTable = json::from_value(wire.clone()).unwrap();
         assert_eq!(table.groups().len(), 2);
         assert_eq!(json::to_value(&table).unwrap(), wire);
-        assert_eq!(
-            json::to_vec(&table).unwrap(),
-            json::to_vec(&super::OmRollForwardStateTableWire::from(table.clone())).unwrap()
-        );
+        assert_borrowed_matches_owned::<_, super::OmRollForwardStateTableWire>(&table);
 
         let mut invalid = wire;
         invalid["table_trailing_bytes"] = cadmpeg_core::json!("01");
@@ -334,10 +333,7 @@ mod tests {
         let group: OmRollForwardStateGroup = serde_json::from_str(json).unwrap();
         assert_eq!(group.frame.end_offset(), 13);
         assert_eq!(json::to_string(&group).unwrap(), json);
-        assert_eq!(
-            json::to_vec(&group).unwrap(),
-            json::to_vec(&super::OmRollForwardStateGroupWire::from(group.clone())).unwrap()
-        );
+        assert_borrowed_matches_owned::<_, super::OmRollForwardStateGroupWire>(&group);
         let wire: serde_json::Value = serde_json::from_str(json).unwrap();
         for (index, kind) in [(0, "List"), (1, "Pair")] {
             let mut invalid = wire.clone();
@@ -358,11 +354,7 @@ mod tests {
     #[test]
     fn roll_forward_group_native_limit_refuses_before_row_copy() {
         let json = r#"{"id":"nx:om:roll-forward-state-group#0","opener":"0100","count_prefix":1,"declared_count":2,"rows":[{"List":{"ordinal":0,"object_index":1,"raw_object_index":"01","position":1,"raw_position":"01","source_offset":4}}],"source_offset":0}"#;
-        let group: OmRollForwardStateGroup = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &group,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<OmRollForwardStateGroup>(json);
     }
 
     #[test]

@@ -2,6 +2,10 @@
 use super::{read, CLASSES};
 use crate::om::operation_core::{core_for_decode, OperationCore};
 use crate::om::operation_record::OperationPayload;
+use crate::om::tests::assert_classes_required;
+use crate::test_support::test_bytes::with_byte;
+use crate::test_support::type_definitions;
+use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -57,9 +61,7 @@ fn curve_mesh_requires_two_nonempty_groups_and_exact_complete_wire() {
         empty[group + 1] = 1;
         assert!(read(&empty).is_none(), "empty group at {group}");
     }
-    let mut direct_reference = bytes.clone();
-    direct_reference[5] = 17;
-    assert!(read(&direct_reference).is_none());
+    assert!(read(&with_byte(&bytes, 5, 17)).is_none());
     for offset in [
         0,
         groups[0] - 1,
@@ -69,15 +71,13 @@ fn curve_mesh_requires_two_nonempty_groups_and_exact_complete_wire() {
         groups[1] + 2,
         bytes.len() - 3,
     ] {
-        let mut changed = bytes.clone();
-        changed[offset] = 0;
-        assert!(read(&changed).is_none(), "offset {offset}");
+        assert!(
+            read(&with_byte(&bytes, offset, 0)).is_none(),
+            "offset {offset}"
+        );
     }
     let mut changed = bytes.clone();
-    let atom = bytes
-        .windows(8)
-        .position(|w| w == b"\x2f\xf0\0\0\0\0\0\0")
-        .unwrap();
+    let atom = find(&bytes, b"\x2f\xf0\0\0\0\0\0\0").unwrap();
     changed[atom + 17] = 1;
     assert!(read(&changed).is_none());
     let mut changed = bytes;
@@ -87,23 +87,13 @@ fn curve_mesh_requires_two_nonempty_groups_and_exact_complete_wire() {
 #[test]
 fn curve_mesh_requires_owning_profile_refit_and_endpoint_classes() {
     let bytes = core();
-    let mut classes: Vec<_> = CLASSES
-        .into_iter()
-        .enumerate()
-        .map(|(offset, name)| crate::om::TypeDefinition {
-            offset,
-            name,
-            registry_tail: &[],
-        })
-        .collect();
+    let mut classes = type_definitions(CLASSES);
     crate::test_support::with_decode_context(|_ctx| {
         let payload = OperationPayload::new(&bytes, 0, "THRU_CURVE_MESH").unwrap();
         assert!(core_for_decode(payload, &classes).is_some());
-        for index in 0..classes.len() {
-            let name = classes[index].name;
-            classes[index].name = "UGS::OTHER";
-            assert!(core_for_decode(payload, &classes).is_none());
-            classes[index].name = name;
-        }
+        let count = classes.len();
+        assert_classes_required(&mut classes, 0..count, |classes| {
+            core_for_decode(payload, classes).is_some()
+        });
     });
 }

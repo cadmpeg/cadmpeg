@@ -2,7 +2,7 @@
 //! Constructive-solid primitive validation and native semantic ownership.
 
 use super::geometry::{
-    declared_orthogonal_vectors, declared_unit_vector, resolve_transform, ProjectionOutcome,
+    declared_orthogonal_vectors, declared_unit_vector, entry_transform, ProjectionOutcome,
 };
 use super::pointer;
 
@@ -159,13 +159,12 @@ pub(super) fn project(
             continue;
         };
         let factor = global.length_factor_mm();
-        if let Err(error) = resolve_transform(
-            entry.transform,
+        if let Err(error) = entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             error.non_resource()?;
@@ -407,13 +406,12 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = resolve_transform(
-            entry.transform,
+        if let Err(error) = entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             error.non_resource()?;
@@ -532,13 +530,12 @@ pub(super) fn project(
             continue;
         }
         let factor = global.length_factor_mm();
-        if let Err(error) = resolve_transform(
-            entry.transform,
+        if let Err(error) = entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             error.non_resource()?;
@@ -587,13 +584,12 @@ pub(super) fn project(
             continue;
         }
         let factor = global.length_factor_mm();
-        if let Err(error) = resolve_transform(
-            entry.transform,
+        if let Err(error) = entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             error.non_resource()?;

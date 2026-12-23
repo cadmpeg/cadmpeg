@@ -103,6 +103,8 @@ impl TryFrom<Wire> for SegmentStreamLink {
 mod tests {
     use super::{Wire, LINK_INTO_WIRE_COUNT};
     use crate::native::segments::{SegmentStreamLink, STREAM_LINK_CLONE_COUNT};
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -114,10 +116,7 @@ mod tests {
         });
         let link: SegmentStreamLink = json::from_value(wire.clone()).unwrap();
         assert_eq!(link.row, 2);
-        assert_eq!(
-            json::to_vec(&link).unwrap(),
-            json::to_vec(&Wire::from(link.clone())).unwrap()
-        );
+        assert_borrowed_matches_owned::<_, Wire>(&link);
         assert_eq!(json::to_value(link).unwrap(), wire);
         for row in [
             "",
@@ -125,12 +124,12 @@ mod tests {
             "nx:segment-index:row#02",
             "nx:segment-index:row#-1",
         ] {
-            let mut invalid = wire.clone();
-            invalid["row"] = row.into();
-            assert!(json::from_value::<SegmentStreamLink>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains("row"));
+            assert!(
+                json::from_value::<SegmentStreamLink>(with_member(&wire, "row", row.into()))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("row")
+            );
         }
     }
 

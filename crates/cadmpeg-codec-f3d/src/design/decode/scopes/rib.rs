@@ -3,6 +3,7 @@
 
 use super::shared_frames::located_flag;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{
     rib_scope_head as rib_head, rib_scope_head_no_block as rib_no_block_head,
@@ -19,7 +20,6 @@ pub(super) const RIB_TYPE_GUID: &str = "3ADC8F37-EE17-4A94-AFC6-36188081F201";
 pub(super) const WEB_TYPE_GUID: &str = "0D9CECE3-B155-4796-8422-2F1F29C072AC";
 const RIB_TYPE_VERSION: u32 = 5;
 const WEB_TYPE_VERSION: u32 = 2;
-const MARKED_REFERENCE_LEN: usize = 11;
 const NULL_REFERENCE: u8 = 0;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const EXTENT_TO_NEXT: u32 = 0;

@@ -295,6 +295,8 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
 #[cfg(test)]
 mod tests {
     use super::super::RmCreationDisplayDataRelation;
+    use crate::test_support::test_wire::assert_rejects_edit;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -317,12 +319,12 @@ mod tests {
             ("first_index_source_offset", cadmpeg_core::json!(9)),
             ("source_offset", cadmpeg_core::json!(u64::MAX)),
         ] {
-            let mut invalid = wire.clone();
-            invalid[field] = value;
-            assert!(json::from_value::<RmCreationDisplayDataRelation>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert!(
+                json::from_value::<RmCreationDisplayDataRelation>(with_member(&wire, field, value))
+                    .unwrap_err()
+                    .to_string()
+                    .contains(field)
+            );
         }
         for index in 0..4 {
             let mut invalid = wire.clone();
@@ -351,10 +353,12 @@ mod tests {
             );
             let relation: RmCreationDisplayDataRelation = serde_json::from_str(&json).unwrap();
             assert_eq!(json::to_string(&relation).unwrap(), json);
-            let mut wire: serde_json::Value = serde_json::from_str(&json).unwrap();
-            wire["encoding"]["raw_indices"][0] = cadmpeg_core::json!("ff");
-            let error = json::from_value::<RmCreationDisplayDataRelation>(wire).unwrap_err();
-            assert!(error.to_string().contains("raw_indices"), "{error}");
+            assert_rejects_edit::<RmCreationDisplayDataRelation>(
+                &json,
+                "/encoding/raw_indices/0",
+                cadmpeg_core::json!("ff"),
+                "raw_indices",
+            );
         }
     }
 }

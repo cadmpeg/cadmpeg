@@ -192,6 +192,11 @@ mod tests {
         FeatureOperationRecord, OperationRecordSpan, OperationRecordWire,
         OPERATION_RECORD_INTO_WIRE_COUNT,
     };
+    use crate::test_support::native_findings;
+    use crate::test_support::set_nx_arena;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_rejects_edit;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -202,22 +207,19 @@ mod tests {
             );
             let record: FeatureOperationRecord = serde_json::from_str(&wire).unwrap();
             assert_eq!(json::to_string(&record).unwrap(), wire);
-            assert_eq!(
-                json::to_vec(&record).unwrap(),
-                json::to_vec(&OperationRecordWire::from(record.clone())).unwrap()
-            );
+            assert_borrowed_matches_owned::<_, OperationRecordWire>(&record);
             for (field, value) in [
                 ("byte_len", 80),
                 ("payload_source_offset", 89),
                 ("payload_byte_len", u64::MAX),
                 ("source_offset", 121),
             ] {
-                let mut invalid: serde_json::Value = serde_json::from_str(&wire).unwrap();
-                invalid[field] = cadmpeg_core::json!(value);
-                assert!(json::from_value::<FeatureOperationRecord>(invalid)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(field));
+                assert_rejects_edit::<FeatureOperationRecord>(
+                    &wire,
+                    &format!("/{field}"),
+                    cadmpeg_core::json!(value),
+                    field,
+                );
             }
         }
     }
@@ -233,9 +235,11 @@ mod tests {
             "payload_source_offset": 120, "source_offset": 90
         });
         let record: FeatureOperationRecord = json::from_value(wire.clone()).unwrap();
-        OPERATION_RECORD_INTO_WIRE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(&record, wire);
-        OPERATION_RECORD_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
+        crate::test_support::test_wire::assert_native_limit_without_copy(
+            &record,
+            wire,
+            &OPERATION_RECORD_INTO_WIRE_COUNT,
+        );
     }
 
     #[test]
@@ -272,8 +276,6 @@ mod tests {
 
     #[test]
     fn operation_record_core_is_admitted_by_native_check() {
-        use cadmpeg_ir::codec::CodecBackend;
-
         let bytes = crate::test_support::move_face::core(2);
         let length = bytes.len();
         let wire = cadmpeg_core::json!({
@@ -295,14 +297,7 @@ mod tests {
                     std::slice::from_ref(&wire),
                 )
                 .unwrap();
-            assert!(crate::NxCodec::validate_native(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-                &ir,
-                None
-            )
-            .unwrap()
-            .is_empty());
+            assert!(native_findings(ctx, &ir).is_empty());
             for (field, value) in [
                 (
                     "core",
@@ -316,19 +311,13 @@ mod tests {
                 ),
                 ("byte_len", cadmpeg_core::json!(length + 31)),
             ] {
-                let mut bad = wire.clone();
-                bad[field] = value;
-                ir.native
-                    .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-                    .set_arena(ctx, "feature_operation_records", &[bad])
-                    .unwrap();
-                let findings = crate::NxCodec::validate_native(
+                set_nx_arena(
                     ctx,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-                    &ir,
-                    None,
-                )
-                .unwrap();
+                    &mut ir,
+                    "feature_operation_records",
+                    &[&with_member(&wire, field, value)],
+                );
+                let findings = native_findings(ctx, &ir);
                 assert_eq!(findings.len(), 1, "{field}");
                 assert!(findings[0].message.contains(field), "{field}: {findings:?}");
             }

@@ -1714,9 +1714,7 @@ pub(super) fn decode(
             e.insert(curve_index);
         }
     }
-    for (id, record) in
-        exchange.entities_any(&["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"])
-    {
+    for (id, record) in exchange.entities_any(&SURFACE_CURVE_NAMES) {
         let Some(basis) = surface_curve_basis(record) else {
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "{} #{id} has no decoded 3D curve",
@@ -3623,9 +3621,7 @@ pub(super) fn associate_surface_curve_supports(
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     let retained = retained_surface_curve_ids(exchange, index, owned, ctx)?;
-    for (surface_curve_id, record) in
-        exchange.entities_any(&["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"])
-    {
+    for (surface_curve_id, record) in exchange.entities_any(&SURFACE_CURVE_NAMES) {
         if !retained.contains(&surface_curve_id) {
             continue;
         }

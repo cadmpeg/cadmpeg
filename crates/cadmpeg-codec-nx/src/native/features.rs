@@ -3945,46 +3945,40 @@ pub(super) fn feature_operation_records(
             else {
                 return Ok(());
             };
-            let item = (|| -> Result<FeatureOperationRecord, CodecError> {
-                if let Some(key) = &stable_identity {
-                    *identity_counts.entry(key.clone()).or_default() += 1;
-                }
-                let ordinal = u32::try_from(operation_ordinal).map_err(|_| {
-                    CodecError::malformed("NX operation record ordinal exceeds u32")
-                })?;
-                Ok(FeatureOperationRecord {
-                    id: format_feature_history_id(
-                        "operation-record",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    operation_label: format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    ordinal,
-                    sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(record.bytes()),
-                    payload_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
-                        record.payload(),
-                    ),
-                    stable_identity,
-                    span,
-                    core: crate::om::operation_core::core_for_decode(
-                        record.payload_view(),
-                        &section.types,
-                    )
-                    .map(|core| core.retain())
-                    .transpose()?,
-                    linked_face_payload: crate::om::linked_face::payload_for_decode(
-                        record.payload_view(),
-                        &section.types,
-                    ),
-                })
-            })();
-            records.push(item?);
+            if let Some(key) = &stable_identity {
+                *identity_counts.entry(key.clone()).or_default() += 1;
+            }
+            let ordinal = u32::try_from(operation_ordinal)
+                .map_err(|_| CodecError::malformed("NX operation record ordinal exceeds u32"))?;
+            records.push(FeatureOperationRecord {
+                id: format_feature_history_id(
+                    "operation-record",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                ),
+                operation_label: format_feature_history_id(
+                    "operation-label",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                ),
+                ordinal,
+                sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(record.bytes()),
+                payload_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(record.payload()),
+                stable_identity,
+                span,
+                core: crate::om::operation_core::core_for_decode(
+                    record.payload_view(),
+                    &section.types,
+                )
+                .map(|core| core.retain())
+                .transpose()?,
+                linked_face_payload: crate::om::linked_face::payload_for_decode(
+                    record.payload_view(),
+                    &section.types,
+                ),
+            });
             Ok(())
         },
     )?;
@@ -4117,38 +4111,35 @@ pub(super) fn feature_operation_body_writes(
                 let Some(frame) = write.relocated(entry_offset) else {
                     continue;
                 };
-                let item = (|| -> Result<FeatureOperationBodyWrite, CodecError> {
-                    let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                        CodecError::malformed("NX operation body write ordinal exceeds u32")
-                    })?;
-                    Ok(FeatureOperationBodyWrite {
-                        id: format_feature_history_id(
-                            "operation-body-write",
-                            section_key,
-                            operation_ordinal,
-                            Some(ordinal),
-                        ),
-                        operation_label: Some(format_feature_history_id(
-                            "operation-label",
-                            section_key,
-                            operation_ordinal,
-                            None,
-                        )),
-                        operation_record: format_feature_history_id(
-                            "operation-record",
-                            section_key,
-                            operation_ordinal,
-                            None,
-                        ),
-                        ordinal: ordinal_u32,
-                        body_image_data_block: unique_offset_data_block_id(
-                            &indexed,
-                            frame.body_image().value(),
-                        ),
-                        frame,
-                    })
-                })();
-                writes.push(item?);
+                let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
+                    CodecError::malformed("NX operation body write ordinal exceeds u32")
+                })?;
+                writes.push(FeatureOperationBodyWrite {
+                    id: format_feature_history_id(
+                        "operation-body-write",
+                        section_key,
+                        operation_ordinal,
+                        Some(ordinal),
+                    ),
+                    operation_label: Some(format_feature_history_id(
+                        "operation-label",
+                        section_key,
+                        operation_ordinal,
+                        None,
+                    )),
+                    operation_record: format_feature_history_id(
+                        "operation-record",
+                        section_key,
+                        operation_ordinal,
+                        None,
+                    ),
+                    ordinal: ordinal_u32,
+                    body_image_data_block: unique_offset_data_block_id(
+                        &indexed,
+                        frame.body_image().value(),
+                    ),
+                    frame,
+                });
             }
             Ok(())
         },

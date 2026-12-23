@@ -757,7 +757,7 @@ pub(crate) fn direct_checksum_note(
 }
 
 /// [`checksum_note`] over the direct byte ranges of a container chunk.
-pub(crate) fn checksum_note_ranges<I, R>(
+fn checksum_note_ranges<I, R>(
     data: &[u8],
     chunk: &Chunk,
     ranges: I,

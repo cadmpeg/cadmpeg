@@ -1,366 +1,123 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::super::ExpressionUnit;
+use super::{assert_evaluated, parameter_formula};
+
+const TABLE: &str = "nx:test:expression-table#table";
+const TABLE_A: &str = "nx:test:expression-table#table-a";
+const TABLE_B: &str = "nx:test:expression-table#table-b";
+
+/// A millimeter expression of the one test table, identified by its name.
+fn named(name: &str, formula: &str, value: Option<f64>) -> crate::native::om::ParameterFormula {
+    parameter_formula(
+        &format!("nx:test:expression#{name}"),
+        TABLE,
+        name,
+        ExpressionUnit::Millimeter,
+        formula,
+        value,
+    )
+}
+
 #[test]
 fn nx_expression_graph_rejects_noncanonical_parameter_tokens() {
-    let expression =
-        |name: &str, formula: &str, value: Option<f64>| crate::native::om::ParameterFormula {
-            id: format!("nx:test:expression#{name}"),
-            owner: None,
-            declaration: None,
-            name: crate::om::parameter_name::ParameterName::new(name.to_string()),
-            unit: crate::native::om::ExpressionUnit::Millimeter,
-            expression: formula.into(),
-            value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
-            cached_value: None,
-            source_entry: "part".into(),
-            source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
-                .unwrap(),
-            source_offset: 0,
-        };
-    let mut expressions = vec![
-        expression("p4", "3", Some(3.0)),
-        expression("p5", "p4bad + 2", None),
-        expression("p6", "p4_ + 2", None),
+    let expressions = vec![
+        named("p4", "3", Some(3.0)),
+        named("p5", "p4bad + 2", None),
+        named("p6", "p4_ + 2", None),
     ];
-
-    {
-        crate::native::om::evaluate_expression_graphs(&mut expressions);
-    };
-
-    assert_eq!(
-        expressions[1]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        None
-    );
-    assert_eq!(
-        expressions[2]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        None
-    );
+    assert_evaluated(expressions, &[(1, None), (2, None)]);
 }
 
 #[test]
 fn nx_expression_graph_evaluates_exact_qualified_dependencies() {
-    let expression =
-        |name: &str, formula: &str, value: Option<f64>| crate::native::om::ParameterFormula {
-            id: format!("nx:test:expression#{name}"),
-            owner: None,
-            declaration: None,
-            name: crate::om::parameter_name::ParameterName::new(name.to_string()),
-            unit: crate::native::om::ExpressionUnit::Millimeter,
-            expression: formula.into(),
-            value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
-            cached_value: None,
-            source_entry: "part".into(),
-            source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
-                .unwrap(),
-            source_offset: 0,
-        };
-    let mut expressions = vec![
-        expression("p7", "3", Some(3.0)),
-        expression("p7_radius", "5", Some(5.0)),
-        expression("p8", "p7_radius * 2", None),
-        expression("p9", "p8 + p7", None),
+    let expressions = vec![
+        named("p7", "3", Some(3.0)),
+        named("p7_radius", "5", Some(5.0)),
+        named("p8", "p7_radius * 2", None),
+        named("p9", "p8 + p7", None),
     ];
-
-    {
-        crate::native::om::evaluate_expression_graphs(&mut expressions);
-    };
-
-    assert_eq!(
-        expressions[2]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(10.0)
-    );
-    assert_eq!(
-        expressions[3]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(13.0)
-    );
+    assert_evaluated(expressions, &[(2, Some(10.0)), (3, Some(13.0))]);
 }
 
 #[test]
 fn nx_expression_graph_substitutes_dependencies_as_atomic_operands() {
-    let expression =
-        |name: &str, formula: &str, value: Option<f64>| crate::native::om::ParameterFormula {
-            id: format!("nx:test:expression#{name}"),
-            owner: None,
-            declaration: None,
-            name: crate::om::parameter_name::ParameterName::new(name.to_string()),
-            unit: crate::native::om::ExpressionUnit::Millimeter,
-            expression: formula.into(),
-            value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
-            cached_value: None,
-            source_entry: "part".into(),
-            source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
-                .unwrap(),
-            source_offset: 0,
-        };
-    let mut expressions = vec![
-        expression("p1", "-2", Some(-2.0)),
-        expression("p2", "p1^2", None),
-        expression("p3", "-p1^2", None),
+    let expressions = vec![
+        named("p1", "-2", Some(-2.0)),
+        named("p2", "p1^2", None),
+        named("p3", "-p1^2", None),
     ];
-
-    {
-        crate::native::om::evaluate_expression_graphs(&mut expressions);
-    };
-
-    assert_eq!(
-        expressions[1]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(4.0)
-    );
-    assert_eq!(
-        expressions[2]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(-4.0)
-    );
+    assert_evaluated(expressions, &[(1, Some(4.0)), (2, Some(-4.0))]);
 }
 
 #[test]
 fn nx_expression_graph_scopes_names_to_their_expression_table() {
-    let expression = |id: &str, table: &str, name: &str, formula: &str, value: Option<f64>| {
-        crate::native::om::ParameterFormula {
-            id: id.into(),
-            owner: None,
-            declaration: None,
-            name: crate::om::parameter_name::ParameterName::new(name.to_string()),
-            unit: crate::native::om::ExpressionUnit::Millimeter,
-            expression: formula.into(),
-            value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
-            cached_value: None,
-            source_entry: "part".into(),
-            source_table: cadmpeg_core::text::NonBlankString::new(table).unwrap(),
-            source_offset: 0,
-        }
+    let expression = |id, table, name, formula, value| {
+        parameter_formula(id, table, name, ExpressionUnit::Millimeter, formula, value)
     };
-    let mut expressions = vec![
-        expression(
-            "a-p2",
-            "nx:test:expression-table#table-a",
-            "p2",
-            "5",
-            Some(5.0),
-        ),
-        expression(
-            "a-p3",
-            "nx:test:expression-table#table-a",
-            "p3",
-            "p2 * 2",
-            None,
-        ),
-        expression(
-            "b-p2",
-            "nx:test:expression-table#table-b",
-            "p2",
-            "7",
-            Some(7.0),
-        ),
-        expression(
-            "b-p3",
-            "nx:test:expression-table#table-b",
-            "p3",
-            "p2 * 2",
-            None,
-        ),
+    let expressions = vec![
+        expression("a-p2", TABLE_A, "p2", "5", Some(5.0)),
+        expression("a-p3", TABLE_A, "p3", "p2 * 2", None),
+        expression("b-p2", TABLE_B, "p2", "7", Some(7.0)),
+        expression("b-p3", TABLE_B, "p3", "p2 * 2", None),
     ];
-
-    {
-        crate::native::om::evaluate_expression_graphs(&mut expressions);
-    };
-
-    assert_eq!(
-        expressions[1]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(10.0)
-    );
-    assert_eq!(
-        expressions[3]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(14.0)
-    );
+    assert_evaluated(expressions, &[(1, Some(10.0)), (3, Some(14.0))]);
 }
 
 #[test]
 fn nx_expression_graph_rejects_every_duplicate_name_in_one_table() {
-    let expression = |id: &str, table: &str, name: &str, formula: &str, value: Option<f64>| {
-        crate::native::om::ParameterFormula {
-            id: id.into(),
-            owner: None,
-            declaration: None,
-            name: crate::om::parameter_name::ParameterName::new(name.to_string()),
-            unit: crate::native::om::ExpressionUnit::Millimeter,
-            expression: formula.into(),
-            value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
-            cached_value: None,
-            source_entry: "part".into(),
-            source_table: cadmpeg_core::text::NonBlankString::new(table).unwrap(),
-            source_offset: 0,
-        }
+    let expression = |id, table, name, formula, value| {
+        parameter_formula(id, table, name, ExpressionUnit::Millimeter, formula, value)
     };
-    let mut expressions = vec![
-        expression(
-            "a-p1-first",
-            "nx:test:expression-table#table-a",
-            "p1",
-            "3",
-            Some(3.0),
-        ),
-        expression(
-            "a-p1-second",
-            "nx:test:expression-table#table-a",
-            "p1",
-            "5",
-            Some(5.0),
-        ),
-        expression(
-            "a-p2",
-            "nx:test:expression-table#table-a",
-            "p2",
-            "p1 * 2",
-            None,
-        ),
-        expression(
-            "b-p1",
-            "nx:test:expression-table#table-b",
-            "p1",
-            "7",
-            Some(7.0),
-        ),
-        expression(
-            "b-p2",
-            "nx:test:expression-table#table-b",
-            "p2",
-            "p1 * 2",
-            None,
-        ),
+    let expressions = vec![
+        expression("a-p1-first", TABLE_A, "p1", "3", Some(3.0)),
+        expression("a-p1-second", TABLE_A, "p1", "5", Some(5.0)),
+        expression("a-p2", TABLE_A, "p2", "p1 * 2", None),
+        expression("b-p1", TABLE_B, "p1", "7", Some(7.0)),
+        expression("b-p2", TABLE_B, "p2", "p1 * 2", None),
     ];
-
-    {
-        crate::native::om::evaluate_expression_graphs(&mut expressions);
-    };
-
-    assert_eq!(
-        expressions[0]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        None
-    );
-    assert_eq!(
-        expressions[1]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        None
-    );
-    assert_eq!(
-        expressions[2]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        None
-    );
-    assert_eq!(
-        expressions[3]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(7.0)
-    );
-    assert_eq!(
-        expressions[4]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(14.0)
+    assert_evaluated(
+        expressions,
+        &[
+            (0, None),
+            (1, None),
+            (2, None),
+            (3, Some(7.0)),
+            (4, Some(14.0)),
+        ],
     );
 }
 
 #[test]
 fn nx_expression_graph_scopes_equal_names_by_declared_unit() {
-    let expression = |id: &str,
-                      name: &str,
-                      unit: crate::native::om::ExpressionUnit,
-                      formula: &str,
-                      value: Option<f64>| {
-        crate::native::om::ParameterFormula {
-            id: id.into(),
-            owner: None,
-            declaration: None,
-            name: crate::om::parameter_name::ParameterName::new(name.to_string()),
-            unit,
-            expression: formula.into(),
-            value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
-            cached_value: None,
-            source_entry: "part".into(),
-            source_table: cadmpeg_core::text::NonBlankString::new("nx:test:expression-table#table")
-                .unwrap(),
-            source_offset: 0,
-        }
-    };
-    let mut expressions = vec![
+    let expression =
+        |id, name, unit, formula, value| parameter_formula(id, TABLE, name, unit, formula, value);
+    let expressions = vec![
         expression(
             "length-p1",
             "p1",
-            crate::native::om::ExpressionUnit::Millimeter,
+            ExpressionUnit::Millimeter,
             "5",
             Some(5.0),
         ),
-        expression(
-            "angle-p1",
-            "p1",
-            crate::native::om::ExpressionUnit::Degree,
-            "45",
-            Some(45.0),
-        ),
+        expression("angle-p1", "p1", ExpressionUnit::Degree, "45", Some(45.0)),
         expression(
             "length-p2",
             "p2",
-            crate::native::om::ExpressionUnit::Millimeter,
+            ExpressionUnit::Millimeter,
             "p1 * 2",
             None,
         ),
-        expression(
-            "angle-p2",
-            "p2",
-            crate::native::om::ExpressionUnit::Degree,
-            "p1 / 3",
-            None,
-        ),
+        expression("angle-p2", "p2", ExpressionUnit::Degree, "p1 / 3", None),
     ];
-
-    {
-        crate::native::om::evaluate_expression_graphs(&mut expressions);
-    };
-
-    assert_eq!(
-        expressions[0]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(5.0)
-    );
-    assert_eq!(
-        expressions[1]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(45.0)
-    );
-    assert_eq!(
-        expressions[2]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(10.0)
-    );
-    assert_eq!(
-        expressions[3]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(15.0)
+    assert_evaluated(
+        expressions,
+        &[
+            (0, Some(5.0)),
+            (1, Some(45.0)),
+            (2, Some(10.0)),
+            (3, Some(15.0)),
+        ],
     );
 }
 

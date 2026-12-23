@@ -157,7 +157,6 @@ pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec
     counts.iter().all(|count| *count > 0).then_some(counts)
 }
 
-/// `count` consecutive distinct marked references from `cursor`.
 /// Dimensional specification a set form stores.
 #[derive(Clone, Copy)]
 enum SpecForm {

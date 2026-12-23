@@ -484,30 +484,6 @@ pub(super) struct LanePass {
     started: bool,
 }
 
-/// The exact sum of the factors `factors` gives each pole of the block,
-/// skipping each pole whose blend is zero.
-fn exact_pole_sum<P: Copy, const N: usize>(
-    rows_slice: &[Vec<P>],
-    columns: &std::ops::Range<usize>,
-    u_values: &[f64],
-    v_values: &[f64],
-    factors: impl Fn(f64, f64, P) -> [f64; N],
-) -> Option<ScaledValue> {
-    let mut sum = ExactSignedSum::default();
-    for (row, &u_value) in rows_slice.iter().zip(u_values) {
-        if u_value == 0.0 {
-            continue;
-        }
-        for (&pole, &v_value) in row[columns.clone()].iter().zip(v_values) {
-            if v_value == 0.0 {
-                continue;
-            }
-            sum.add_factors(factors(u_value, v_value, pole));
-        }
-    }
-    sum.finish()
-}
-
 impl LanePass {
     /// Add a term whose blends and weight are finite.
     #[inline]
@@ -680,6 +656,30 @@ impl LanePass {
             constant: self.constant,
         })
     }
+}
+
+/// The exact sum of the factors `factors` gives each pole of the block,
+/// skipping each pole whose blend is zero.
+fn exact_pole_sum<P: Copy, const N: usize>(
+    rows_slice: &[Vec<P>],
+    columns: &std::ops::Range<usize>,
+    u_values: &[f64],
+    v_values: &[f64],
+    factors: impl Fn(f64, f64, P) -> [f64; N],
+) -> Option<ScaledValue> {
+    let mut sum = ExactSignedSum::default();
+    for (row, &u_value) in rows_slice.iter().zip(u_values) {
+        if u_value == 0.0 {
+            continue;
+        }
+        for (&pole, &v_value) in row[columns.clone()].iter().zip(v_values) {
+            if v_value == 0.0 {
+                continue;
+            }
+            sum.add_factors(factors(u_value, v_value, pole));
+        }
+    }
+    sum.finish()
 }
 
 /// The weight lane sum of a polynomial surface patch (`weight == 1.0`).

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry decode carrier give-up contracts.
 
+use crate::test_support::decode_prt;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 
 fn cone_record(xmt: u16, sine: f64, cosine: f64) -> Vec<u8> {
@@ -20,11 +21,8 @@ const TEST_PROLOGUE: &[u8] =
     b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00";
 
 fn decode_partition(stream: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let file = crate::test_support::test_prt::prt_with_partition(stream);
-    crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .expect("a permissive decode reports its give-ups")
+    decode_prt(file)
 }
 
 /// The `record.undecoded` that gives up the record at `pos` of stream 0.

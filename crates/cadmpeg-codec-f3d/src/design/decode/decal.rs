@@ -7,6 +7,7 @@ use crate::bytes::typed_local_reference;
 use crate::container::ContainerScan;
 use crate::design::decode::image::{embedded_image_asset, image_media_type};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::next_indexed_record_offset;
 
 use crate::ids;
@@ -262,9 +263,6 @@ const PLACEMENT_REFERENCE_SEPARATORS: [usize; 2] = [0, 1];
 
 /// Zero-run lengths between the second trailing reference and the normal.
 const PLACEMENT_NORMAL_GAPS: [usize; 2] = [4, 5];
-
-/// Byte length of a marked record reference: `01`, a u32 record index, and six zero bytes.
-const MARKED_REFERENCE_LEN: usize = 11;
 
 /// The class tag of a record at `at` that carries the image-asset record index
 /// and the fixed prefix of a Decal placement record.

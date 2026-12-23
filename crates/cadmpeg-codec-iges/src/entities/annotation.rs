@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text annotation entities.
 
-use super::geometry::{curve_geometry_coplanar, resolve_transform, ProjectionOutcome};
+use super::geometry::{curve_geometry_coplanar, entry_transform, ProjectionOutcome};
 use super::presentation::{
     general_note_font_valid_for_global_table, new_general_note_charset_valid,
     new_general_note_font_valid,
@@ -1066,13 +1066,12 @@ pub(super) fn project(
         let valid = records
             .get(&entry.sequence)
             .map(|record| -> Result<bool, CodecError> {
-                let resolved_transform = match resolve_transform(
-                    entry.transform,
+                let resolved_transform = match entry_transform(
+                    entry,
                     &entries,
                     &records,
                     global.length_factor_mm(),
                     global.real_precision(),
-                    &mut BTreeSet::new(),
                     ctx,
                 ) {
                     Ok(transform) => Some(transform),

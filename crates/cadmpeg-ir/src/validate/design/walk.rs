@@ -17,7 +17,8 @@
 
 /// Implements [`Walk`] for each listed type. An entry states the type's fields,
 /// or its variants, as the patterns that destructure it: the walk visits every
-/// name a pattern binds, in written order, and `_` skips a field.
+/// name a pattern binds, in written order, and `_` skips a field. That order
+/// decides the order of the findings, so do not sort the names.
 ///
 /// `scoped` first records the definition whose design scope the value's `scope`
 /// names.

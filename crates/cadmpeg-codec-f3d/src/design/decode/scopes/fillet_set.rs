@@ -136,7 +136,6 @@ pub(super) fn fillet_set_list(
     ))
 }
 
-/// `count` consecutive marked references from `cursor`, each distinct.
 /// Radius law a set form stores at its law-owner offset.
 #[derive(Clone, Copy)]
 enum LawRole {

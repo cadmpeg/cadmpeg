@@ -216,6 +216,8 @@ mod tests {
     use crate::om::compact::CompactIndexAtom;
     use crate::om::compact::CompactIndexTarget;
     use crate::om::compact_lane::AbrLane;
+    use crate::test_support::test_wire::assert_rejects_edit;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -229,9 +231,12 @@ mod tests {
         let lane: DataBlockCountedIndexLane = json::from_value(json.clone()).unwrap();
         assert_eq!(json::to_value(lane).unwrap(), json);
         for field in ["source_offset", "anchor_source_offset"] {
-            let mut invalid = json.clone();
-            invalid[field] = cadmpeg_core::json!(u64::MAX);
-            let error = json::from_value::<DataBlockCountedIndexLane>(invalid).unwrap_err();
+            let error = json::from_value::<DataBlockCountedIndexLane>(with_member(
+                &json,
+                field,
+                cadmpeg_core::json!(u64::MAX),
+            ))
+            .unwrap_err();
             assert!(error.to_string().contains(field), "{error}");
         }
         for member in 0..2 {
@@ -319,13 +324,12 @@ mod tests {
             ("raw_anchor_index", cadmpeg_core::json!("ff")),
             ("raw_member_indices", cadmpeg_core::json!(["03"])),
         ] {
-            let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-            malformed[field] = invalid;
-            let error = json::from_value::<
-                crate::native::om::compact_lane::DataBlockCountedIndexLane,
-            >(malformed)
-            .unwrap_err();
-            assert!(error.to_string().contains(field), "{error}");
+            assert_rejects_edit::<crate::native::om::compact_lane::DataBlockCountedIndexLane>(
+                json,
+                &format!("/{field}"),
+                invalid,
+                field,
+            );
         }
     }
 
@@ -379,14 +383,12 @@ mod tests {
             );
         }
         for (slot, raw) in [(0, vec![3]), (1, vec![0])] {
-            let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-            malformed["raw_slot_indices"][slot] =
-                cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(raw));
-            let error = json::from_value::<
-                crate::native::om::compact_lane::DataBlockAbrReferenceLane,
-            >(malformed)
-            .unwrap_err();
-            assert!(error.to_string().contains("raw_slot_indices"), "{error}");
+            assert_rejects_edit::<crate::native::om::compact_lane::DataBlockAbrReferenceLane>(
+                json,
+                &format!("/raw_slot_indices/{slot}"),
+                cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(raw)),
+                "raw_slot_indices",
+            );
         }
     }
 }

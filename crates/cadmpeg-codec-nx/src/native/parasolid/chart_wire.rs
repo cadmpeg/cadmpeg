@@ -190,7 +190,8 @@ impl TryFrom<ChartWire> for ParasolidChartRecord {
 #[cfg(test)]
 mod tests {
     use super::super::ParasolidChartRecord;
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_wire_native_limit;
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_rejects_edit};
 
     #[test]
     fn chart_fields_keep_wire_order_and_reject_mismatched_layouts() {
@@ -202,19 +203,9 @@ mod tests {
                 r#"{{"id":"chart","stream_ordinal":0,"xmt":2,"count":2,"base_parameter":2.0,"base_scale":1.0,"chart_count":2,"chordal_error":0.01,"angular_error":0.1,"parameter_errors":[-31415800000000.0,-31415800000000.0],"points":[[0.0,0.0,0.0],[1.0,0.0,0.0]],"native_parameters":{parameters},"ext_support_uv":{uv},"point_layout":"{layout}","framing":"direct","inflated_offset":10}}"#
             );
             for identity in [0, 1] {
-                let mut wire: serde_json::Value = serde_json::from_str(&json).unwrap();
-                wire["xmt"] = cadmpeg_core::json!(identity);
-                assert!(json::from_value::<ParasolidChartRecord>(wire)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("xmt"));
+                assert_rejects_edit::<ParasolidChartRecord>(&json, "/xmt", identity, "xmt");
             }
-            let chart: ParasolidChartRecord = serde_json::from_str(&json).unwrap();
-            assert_eq!(json::to_string(&chart).unwrap(), json);
-            assert_eq!(
-                json::to_vec(&chart).unwrap(),
-                json::to_vec(&super::ChartWire::from(chart.clone())).unwrap()
-            );
+            assert_borrowed_wire::<ParasolidChartRecord, super::ChartWire>(&json);
             for (field, invalid) in [
                 ("count", cadmpeg_core::json!(1)),
                 ("chart_count", cadmpeg_core::json!(1)),
@@ -223,10 +214,12 @@ mod tests {
                 ("native_parameters", cadmpeg_core::json!([2.0])),
                 ("ext_support_uv", cadmpeg_core::json!([[[0.0, 0.0]], null])),
             ] {
-                let mut wire: serde_json::Value = serde_json::from_str(&json).unwrap();
-                wire[field] = invalid;
-                let error = json::from_value::<ParasolidChartRecord>(wire).unwrap_err();
-                assert!(error.to_string().contains(field), "{error}");
+                assert_rejects_edit::<ParasolidChartRecord>(
+                    &json,
+                    &format!("/{field}"),
+                    invalid,
+                    field,
+                );
             }
         }
     }
@@ -234,10 +227,6 @@ mod tests {
     #[test]
     fn chart_native_limit_refuses_before_nested_column_copies() {
         let json = r#"{"id":"nx:parasolid:chart#0","stream_ordinal":0,"xmt":2,"count":2,"base_parameter":2.0,"base_scale":1.0,"chart_count":2,"chordal_error":0.01,"angular_error":0.1,"parameter_errors":[-31415800000000.0,-31415800000000.0],"points":[[0.0,0.0,0.0],[1.0,0.0,0.0]],"native_parameters":[2.0,5.0],"ext_support_uv":[[[0.0,1.0],[2.0,3.0]],null],"point_layout":"ext11","framing":"direct","inflated_offset":10}"#;
-        let chart: ParasolidChartRecord = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &chart,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<ParasolidChartRecord>(json);
     }
 }

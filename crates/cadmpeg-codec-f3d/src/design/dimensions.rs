@@ -2325,7 +2325,7 @@ fn unordered_pairs<T: Copy>(
 
 /// Group `lines` into carriers of mutually collinear members, and return the
 /// only two carriers, not both of one line, whose span distance `rejects`
-/// keeps. `None` also when a line joins more than one carrier.
+/// does not drop. `None` also when a line joins more than one carrier.
 fn only_line_carrier_pair<T: Copy>(
     lines: Vec<T>,
     collinear: impl Fn(T, T) -> bool,

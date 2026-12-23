@@ -341,6 +341,8 @@ impl TryFrom<MemberWire> for ParasolidGroupMember {
 mod tests {
     use super::super::{ParasolidGroupMember, GROUP_MEMBER_CLONE_COUNT};
     use super::MemberWire;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_rejects_edit;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -420,16 +422,13 @@ mod tests {
             );
             let member: ParasolidGroupMember = serde_json::from_str(&json).unwrap();
             assert_eq!(json::to_string(&member).unwrap(), json);
-            assert_eq!(
-                json::to_vec(&member).unwrap(),
-                json::to_vec(&MemberWire::from(member.clone())).unwrap()
+            assert_borrowed_matches_owned::<_, MemberWire>(&member);
+            assert_rejects_edit::<ParasolidGroupMember>(
+                &json,
+                "/member_node_id",
+                serde_json::Value::Null,
+                "member_node_id",
             );
-            let mut wire: serde_json::Value = serde_json::from_str(&json).unwrap();
-            wire["member_node_id"] = serde_json::Value::Null;
-            assert!(json::from_value::<ParasolidGroupMember>(wire)
-                .unwrap_err()
-                .to_string()
-                .contains("member_node_id"));
         }
     }
 
@@ -444,9 +443,11 @@ mod tests {
             );
             let record: ParasolidGroupMember = serde_json::from_str(&json).unwrap();
             let expected: serde_json::Value = serde_json::from_str(&json).unwrap();
-            GROUP_MEMBER_CLONE_COUNT.with(|count| count.set(0));
-            cadmpeg_test_support::native_serialization::assert_native_limit(&record, expected);
-            GROUP_MEMBER_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
+            crate::test_support::test_wire::assert_native_limit_without_copy(
+                &record,
+                expected,
+                &GROUP_MEMBER_CLONE_COUNT,
+            );
         }
     }
 }

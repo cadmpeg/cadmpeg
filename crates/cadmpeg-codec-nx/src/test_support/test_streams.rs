@@ -9,9 +9,11 @@ use super::test_bytes::put_ref;
 use super::test_bytes::put_vec3;
 use super::test_bytes::record;
 use super::test_bytes::zlib_compress_at_level;
+use super::test_bytes::{base_record, face_record, fin_record, loop_record};
 use super::test_deltas::link_partition_face;
 use super::test_deltas::DELTAS_PREAMBLE;
 use super::test_prt::prt_with_streams;
+use cadmpeg_core::bytes::find;
 use cadmpeg_parasolid::xt::carrier::intersection as shared_intersection;
 
 /// A synthetic Parasolid partition stream: the `PS 00 00` header, a prologue with
@@ -174,26 +176,9 @@ pub(crate) fn external_reference_stream_with_strings(strings: &[&str]) -> Vec<u8
     p
 }
 
-/// Raw bytes for a `/Root/UG_PART/DisplayJT` container entry: a one-row outer
-/// index pointing at a single embedded JT 9.4 document whose table of contents
-/// declares one compressed segment. Decoding walks
-/// `display_jt_indices -> display_jt_documents -> display_jt_segments ->
-/// display_jt_compressed_element_sequences`, populating those arenas plus
-/// `display_jt_compressed_elements`.
-pub(crate) fn display_jt_basic_stream() -> Vec<u8> {
-    let mut inflated = Vec::new();
-    inflated.extend_from_slice(&24_u32.to_le_bytes());
-    inflated.extend_from_slice(&[3; 16]);
-    inflated.push(1);
-    inflated.extend_from_slice(&5_u32.to_le_bytes());
-    inflated.extend_from_slice(&[9, 8, 7]);
-    inflated.extend_from_slice(&16_u32.to_le_bytes());
-    inflated.extend_from_slice(&[0xff; 16]);
-    inflated.extend_from_slice(&[6, 5]);
-    let compressed = zlib_compress_at_level(&inflated, 1);
-    let segment_byte_len =
-        24 + 9 + u32::try_from(compressed.len()).expect("fixture value fits u32");
-
+/// A `DisplayJT` entry: a one-row version 9 index, the JT 9.4 document header
+/// it points at, a one-entry table of contents, and `segment` at offset 137.
+pub(crate) fn display_jt_document(segment_type: u32, segment: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     // Outer index: version 9, one row.
     data.extend_from_slice(&9_u32.to_le_bytes());
@@ -211,23 +196,53 @@ pub(crate) fn display_jt_basic_stream() -> Vec<u8> {
     data.extend_from_slice(&0_u32.to_le_bytes());
     data.extend_from_slice(&105_u32.to_le_bytes()); // toc offset
     data.extend_from_slice(&[1; 16]); // lsg segment id
-                                      // Table of contents at offset 105: one entry.
+
+    // Table of contents at offset 105: one entry.
     data.extend_from_slice(&1_u32.to_le_bytes());
     data.extend_from_slice(&[2; 16]); // segment id
     data.extend_from_slice(&137_u32.to_le_bytes()); // segment offset
-    data.extend_from_slice(&segment_byte_len.to_le_bytes());
-    data.extend_from_slice(&1_u32.to_be_bytes()); // attribute (segment type 1)
-                                                  // Segment at offset 137.
-    data.extend_from_slice(&[2; 16]); // segment id
-    data.extend_from_slice(&1_u32.to_le_bytes()); // segment type
-    data.extend_from_slice(&segment_byte_len.to_le_bytes()); // header byte len
-    data.extend_from_slice(&2_u32.to_le_bytes()); // compression flag
     data.extend_from_slice(
-        &(u32::try_from(compressed.len()).expect("fixture value fits u32") + 1).to_le_bytes(),
+        &u32::try_from(segment.len())
+            .expect("fixture value fits u32")
+            .to_le_bytes(),
     );
-    data.push(2); // algorithm
-    data.extend_from_slice(&compressed);
+    data.extend_from_slice(&segment_type.to_be_bytes()); // attribute
+    data.extend_from_slice(segment);
     data
+}
+
+/// [`display_jt_document`] over one segment whose payload is the zlib stream
+/// `compressed`.
+pub(crate) fn display_jt_compressed_document(segment_type: u32, compressed: &[u8]) -> Vec<u8> {
+    let compressed_len = u32::try_from(compressed.len()).expect("fixture value fits u32");
+    let mut segment = Vec::new();
+    segment.extend_from_slice(&[2; 16]); // segment id
+    segment.extend_from_slice(&segment_type.to_le_bytes());
+    segment.extend_from_slice(&(24 + 9 + compressed_len).to_le_bytes()); // header byte len
+    segment.extend_from_slice(&2_u32.to_le_bytes()); // compression flag
+    segment.extend_from_slice(&(compressed_len + 1).to_le_bytes());
+    segment.push(2); // algorithm
+    segment.extend_from_slice(compressed);
+    display_jt_document(segment_type, &segment)
+}
+
+/// Raw bytes for a `/Root/UG_PART/DisplayJT` container entry: a one-row outer
+/// index pointing at a single embedded JT 9.4 document whose table of contents
+/// declares one compressed segment. Decoding walks
+/// `display_jt_indices -> display_jt_documents -> display_jt_segments ->
+/// display_jt_compressed_element_sequences`, populating those arenas plus
+/// `display_jt_compressed_elements`.
+pub(crate) fn display_jt_basic_stream() -> Vec<u8> {
+    let mut inflated = Vec::new();
+    inflated.extend_from_slice(&24_u32.to_le_bytes());
+    inflated.extend_from_slice(&[3; 16]);
+    inflated.push(1);
+    inflated.extend_from_slice(&5_u32.to_le_bytes());
+    inflated.extend_from_slice(&[9, 8, 7]);
+    inflated.extend_from_slice(&16_u32.to_le_bytes());
+    inflated.extend_from_slice(&[0xff; 16]);
+    inflated.extend_from_slice(&[6, 5]);
+    display_jt_compressed_document(1, &zlib_compress_at_level(&inflated, 1))
 }
 
 /// Raw bytes for a `/Root/UG_PART/DisplayJT` container entry whose single type-7
@@ -269,28 +284,7 @@ pub(crate) fn display_jt_shape_lod_stream_with_representation(representation: &[
     segment.extend_from_slice(&segment_byte_len.to_le_bytes()); // header byte len
     segment.extend_from_slice(&payload);
 
-    let mut data = Vec::new();
-    data.extend_from_slice(&9_u32.to_le_bytes());
-    data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&100_u32.to_le_bytes());
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&28_u32.to_le_bytes());
-    data.extend_from_slice(&[0; 4]);
-    let mut version = [b' '; 80];
-    version[..14].copy_from_slice(b"Version 9.4 JT");
-    data.extend_from_slice(&version);
-    data.push(0);
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&105_u32.to_le_bytes());
-    data.extend_from_slice(&[1; 16]);
-    data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&[2; 16]);
-    data.extend_from_slice(&137_u32.to_le_bytes());
-    data.extend_from_slice(&segment_byte_len.to_le_bytes());
-    data.extend_from_slice(&7_u32.to_be_bytes()); // attribute type 7
-    data.extend_from_slice(&segment);
-    data
+    display_jt_document(7, &segment)
 }
 
 /// A JT Int32 packet whose arithmetic-coded lane declares one million values
@@ -335,40 +329,7 @@ pub(crate) fn display_jt_string_property_stream() -> Vec<u8> {
     inflated.extend_from_slice(&16u32.to_le_bytes());
     inflated.extend_from_slice(&[0xff; 16]);
 
-    let compressed = zlib_compress_at_level(&inflated, 1);
-    let segment_byte_len =
-        24 + 9 + u32::try_from(compressed.len()).expect("fixture value fits u32");
-
-    let mut data = Vec::new();
-    data.extend_from_slice(&9_u32.to_le_bytes());
-    data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&100_u32.to_le_bytes());
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&28_u32.to_le_bytes());
-    data.extend_from_slice(&[0; 4]);
-    let mut version = [b' '; 80];
-    version[..14].copy_from_slice(b"Version 9.4 JT");
-    data.extend_from_slice(&version);
-    data.push(0);
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&105_u32.to_le_bytes());
-    data.extend_from_slice(&[1; 16]);
-    data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&[2; 16]);
-    data.extend_from_slice(&137_u32.to_le_bytes());
-    data.extend_from_slice(&segment_byte_len.to_le_bytes());
-    data.extend_from_slice(&31_u32.to_be_bytes()); // attribute type 31
-    data.extend_from_slice(&[2; 16]);
-    data.extend_from_slice(&31_u32.to_le_bytes()); // segment type 31
-    data.extend_from_slice(&segment_byte_len.to_le_bytes());
-    data.extend_from_slice(&2_u32.to_le_bytes());
-    data.extend_from_slice(
-        &(u32::try_from(compressed.len()).expect("fixture value fits u32") + 1).to_le_bytes(),
-    );
-    data.push(2);
-    data.extend_from_slice(&compressed);
-    data
+    display_jt_compressed_document(31, &zlib_compress_at_level(&inflated, 1))
 }
 
 /// Frame one JT logical element: length-prefixed `[type_id][base_type][object_id]
@@ -525,40 +486,7 @@ pub(crate) fn display_jt_scene_graph_stream() -> Vec<u8> {
     inflated.extend_from_slice(&16u32.to_le_bytes());
     inflated.extend_from_slice(&[0xff; 16]);
 
-    let compressed = zlib_compress_at_level(&inflated, 1);
-    let segment_byte_len =
-        24 + 9 + u32::try_from(compressed.len()).expect("fixture value fits u32");
-
-    let mut data = Vec::new();
-    data.extend_from_slice(&9_u32.to_le_bytes());
-    data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&100_u32.to_le_bytes());
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&28_u32.to_le_bytes());
-    data.extend_from_slice(&[0; 4]);
-    let mut version = [b' '; 80];
-    version[..14].copy_from_slice(b"Version 9.4 JT");
-    data.extend_from_slice(&version);
-    data.push(0);
-    data.extend_from_slice(&0_u32.to_le_bytes());
-    data.extend_from_slice(&105_u32.to_le_bytes());
-    data.extend_from_slice(&[1; 16]);
-    data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&[2; 16]);
-    data.extend_from_slice(&137_u32.to_le_bytes());
-    data.extend_from_slice(&segment_byte_len.to_le_bytes());
-    data.extend_from_slice(&1_u32.to_be_bytes());
-    data.extend_from_slice(&[2; 16]);
-    data.extend_from_slice(&1_u32.to_le_bytes());
-    data.extend_from_slice(&segment_byte_len.to_le_bytes());
-    data.extend_from_slice(&2_u32.to_le_bytes());
-    data.extend_from_slice(
-        &(u32::try_from(compressed.len()).expect("fixture value fits u32") + 1).to_le_bytes(),
-    );
-    data.push(2);
-    data.extend_from_slice(&compressed);
-    data
+    display_jt_compressed_document(1, &zlib_compress_at_level(&inflated, 1))
 }
 
 /// A Parasolid `(partition)` stream carrying the neutral-binary attribute and
@@ -741,11 +669,7 @@ pub(crate) fn primary_stopped_stream(
     res_linear: f64,
 ) -> Vec<u8> {
     let marker = b"SCH_TEST_1_9999\x00";
-    let records = fixed
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .unwrap()
-        + marker.len();
+    let records = find(fixed, marker).unwrap() + marker.len();
     let mut s = b"PS".to_vec();
     for field in [description, "SCH_999_13006"] {
         s.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
@@ -754,21 +678,16 @@ pub(crate) fn primary_stopped_stream(
     s.extend(0u32.to_be_bytes());
     // Node type 0 stops the primary sequence.
     s.extend([0, 0]);
-    push_base_body(&mut s, body_node_id, res_linear);
+    s.extend(base_body(2, body_node_id, res_linear));
     s.extend_from_slice(&fixed[records + 24..]);
     s
 }
 
-/// Appends a base-schema BODY 2 of node id `node_id` that stores
-/// `res_linear` (metres).
-fn push_base_body(s: &mut Vec<u8>, node_id: u32, res_linear: f64) {
+/// A base-schema BODY at `xmt` of node id `node_id` that stores `res_linear`
+/// (metres).
+pub(crate) fn base_body(xmt: u32, node_id: u32, res_linear: f64) -> Vec<u8> {
     use super::test_bytes::encoded_xmt;
-    s.extend(12u16.to_be_bytes());
-    s.extend(encoded_xmt(2));
-    s.extend(node_id.to_be_bytes());
-    for _ in 0..6 {
-        s.extend(encoded_xmt(1));
-    }
+    let mut s = base_record(12, xmt, node_id, &[1; 6]);
     s.extend(1.0e3f64.to_be_bytes());
     s.extend(res_linear.to_be_bytes());
     for _ in 0..3 {
@@ -780,6 +699,7 @@ fn push_base_body(s: &mut Vec<u8>, node_id: u32, res_linear: f64) {
     for _ in 0..7 {
         s.extend(encoded_xmt(1));
     }
+    s
 }
 
 /// A BODY at `xmt` whose first use declares the field list of edit-program
@@ -815,12 +735,8 @@ pub(crate) fn declared_body(form: u8, xmt: u32, set: &[(&str, u32)]) -> Vec<u8> 
 /// that it keeps its base fields.
 pub(crate) fn primary_terminated_declared_body_stream(form: u8, set: &[(&str, u32)]) -> Vec<u8> {
     let base = primary_terminated_topology_stream([0.01, 0.02, 0.03]);
-    let mut body = Vec::new();
-    push_base_body(&mut body, 60, 1.0e-8);
-    let start = base
-        .windows(body.len())
-        .position(|window| window == body.as_slice())
-        .expect("fixture states its base BODY");
+    let body = base_body(2, 60, 1.0e-8);
+    let start = find(&base, body.as_slice()).expect("fixture states its base BODY");
     let mut s = b"PS".to_vec();
     for field in [
         ": TRANSMIT FILE (partition) created by modeller",
@@ -869,11 +785,7 @@ pub(crate) fn primary_terminated_topology_stream(point: [f64; 3]) -> Vec<u8> {
     use super::test_bytes::encoded_xmt;
     let fixed = topology_partition_stream();
     let marker = b"SCH_TEST_1_9999\x00";
-    let records = fixed
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .unwrap()
-        + marker.len();
+    let records = find(&fixed, marker).unwrap() + marker.len();
     // SHELL, FACE, LOOP, FIN, EDGE, PLANE, LINE, and VERTEX follow the BODY.
     let region = records + 24 + 24 + 39 + 16 + 23 + 32 + 91 + 67 + 28;
     assert_eq!(fixed[region..region + 4], [0, 19, 0, 12]);
@@ -886,7 +798,7 @@ pub(crate) fn primary_terminated_topology_stream(point: [f64; 3]) -> Vec<u8> {
         s.extend(field.as_bytes());
     }
     s.extend(0u32.to_be_bytes());
-    push_base_body(&mut s, 60, 1.0e-8);
+    s.extend(base_body(2, 60, 1.0e-8));
     let mut topology = fixed[records + 24..region].to_vec();
     let mut at = 0;
     let mut node_id = 41;
@@ -932,11 +844,7 @@ pub(crate) fn primary_terminated_topology_stream(point: [f64; 3]) -> Vec<u8> {
 pub(crate) fn widen_topology_xmts(stream: &[u8], widen: impl Fn(u16) -> bool) -> Vec<u8> {
     const WIDE_BASE: u32 = 40_000;
     let marker = b"SCH_TEST_1_9999\x00";
-    let mut pos = stream
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .unwrap()
-        + marker.len();
+    let mut pos = find(stream, marker).unwrap() + marker.len();
     let records: [(usize, &[usize]); 11] = [
         (24, &[2]),
         (24, &[2, 8, 10, 12, 14, 16, 18, 20, 22]),
@@ -1111,10 +1019,7 @@ pub(crate) fn surface_curve_topology_partition_stream() -> Vec<u8> {
     let mut stream = topology_partition_stream();
     for (tag, xmt, offset) in [(16, 8, 24), (17, 7, 18)] {
         let marker = [0, tag, 0, xmt];
-        let record = stream
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .expect("topology record");
+        let record = find(&stream, &marker).expect("topology record");
         put_ref(&mut stream, record + offset, 12);
     }
     let mut surface_curve = record(137, 33);
@@ -1130,15 +1035,9 @@ pub(crate) fn surface_curve_topology_partition_stream() -> Vec<u8> {
 
 pub(crate) fn pcurve_topology_partition_stream() -> Vec<u8> {
     let mut stream = topology_partition_stream();
-    let fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("fin record");
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
     put_ref(&mut stream, fin + 18, 25);
-    let point = stream
-        .windows(4)
-        .position(|window| window == [0, 29, 0, 11])
-        .expect("point record");
+    let point = find(&stream, &[0, 29, 0, 11]).expect("point record");
     put_vec3(&mut stream, point + 16, [0.01, 0.02, 0.0]);
 
     let mut wrapper = record(134, 23);
@@ -1194,6 +1093,21 @@ pub(crate) fn pcurve_topology_partition_stream() -> Vec<u8> {
     stream
 }
 
+/// Append FACE 14 of shell `shell` on surface `surface`, with LOOP 15, FIN 16
+/// and EDGE 17.
+pub(crate) fn push_face_14(stream: &mut Vec<u8>, previous: u16, shell: u16, surface: u16) {
+    stream.extend(face_record(14, 0.000_2, [1, previous, 15, shell, surface]));
+    stream.extend(loop_record(15, [16, 14, 1]));
+    stream.extend(fin_record(16, [15, 16, 16, 10, 1, 17, 9], b'+'));
+
+    let mut edge = record(16, 32);
+    put_ref(&mut edge, 2, 17);
+    put_f64(&mut edge, 10, 0.000_3);
+    put_ref(&mut edge, 18, 16);
+    put_ref(&mut edge, 24, 9);
+    stream.extend(edge);
+}
+
 pub(crate) fn shared_region_shells_partition_stream() -> Vec<u8> {
     let mut stream = topology_partition_stream();
     let mut shell = record(13, 24);
@@ -1211,43 +1125,7 @@ pub(crate) fn shared_region_shells_partition_stream() -> Vec<u8> {
         put_ref(&mut shell, offset, reference);
     }
     stream.extend(shell);
-
-    let mut face = record(14, 39);
-    put_ref(&mut face, 2, 14);
-    put_f64(&mut face, 10, 0.000_2);
-    put_ref(&mut face, 18, 1);
-    put_ref(&mut face, 20, 1);
-    put_ref(&mut face, 22, 15);
-    put_ref(&mut face, 24, 13);
-    put_ref(&mut face, 26, 6);
-    face[28] = b'+';
-    stream.extend(face);
-
-    let mut loop_ = record(15, 16);
-    put_ref(&mut loop_, 2, 15);
-    put_ref(&mut loop_, 10, 16);
-    put_ref(&mut loop_, 12, 14);
-    put_ref(&mut loop_, 14, 1);
-    stream.extend(loop_);
-
-    let mut fin = record(17, 23);
-    put_ref(&mut fin, 2, 16);
-    put_ref(&mut fin, 6, 15);
-    put_ref(&mut fin, 8, 16);
-    put_ref(&mut fin, 10, 16);
-    put_ref(&mut fin, 12, 10);
-    put_ref(&mut fin, 14, 1);
-    put_ref(&mut fin, 16, 17);
-    put_ref(&mut fin, 18, 9);
-    fin[22] = b'+';
-    stream.extend(fin);
-
-    let mut edge = record(16, 32);
-    put_ref(&mut edge, 2, 17);
-    put_f64(&mut edge, 10, 0.000_3);
-    put_ref(&mut edge, 18, 16);
-    put_ref(&mut edge, 24, 9);
-    stream.extend(edge);
+    push_face_14(&mut stream, 1, 13, 6);
     stream
 }
 
@@ -1291,29 +1169,16 @@ pub(crate) fn blend_surface_with_extended_support_reference() -> Vec<u8> {
 
 pub(crate) fn blend_surface_with_intersection_spine() -> Vec<u8> {
     let mut stream = blend_surface_topology_partition_stream();
-    let blend = stream
-        .windows(4)
-        .position(|window| window == [0, 56, 0, 12])
-        .expect("blend record");
+    let blend = find(&stream, &[0, 56, 0, 12]).expect("blend record");
     put_ref(&mut stream, blend + 24, 18);
 
-    let mut intersection = record(38, 31);
-    put_ref(&mut intersection, 2, 18);
-    put_ref(&mut intersection, 8, 1);
-    intersection[18] = b'+';
-    for (index, reference) in [6, 6, 1, 1, 1, 1].into_iter().enumerate() {
-        put_ref(&mut intersection, 19 + index * 2, reference);
-    }
-    stream.extend(intersection);
+    push_intersection_record(&mut stream, 18);
     stream
 }
 
 pub(crate) fn blend_surface_with_forward_blend_support() -> Vec<u8> {
     let mut stream = blend_surface_topology_partition_stream();
-    let first = stream
-        .windows(4)
-        .position(|window| window == [0, 56, 0, 12])
-        .expect("first blend record");
+    let first = find(&stream, &[0, 56, 0, 12]).expect("first blend record");
     put_ref(&mut stream, first + 20, 20);
 
     let mut second = record(56, 66);
@@ -1334,24 +1199,26 @@ pub(crate) fn blend_surface_with_forward_blend_support() -> Vec<u8> {
     stream
 }
 
-pub(crate) fn intersection_curve_topology_partition_stream() -> Vec<u8> {
-    let mut stream = topology_partition_stream();
-    for (tag, xmt, offset) in [(16, 8, 24), (17, 7, 18)] {
-        let marker = [0, tag, 0, xmt];
-        let record = stream
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .expect("topology record");
-        put_ref(&mut stream, record + offset, 12);
-    }
+/// An intersection record on surface 6 at both sides, with no charts.
+fn push_intersection_record(stream: &mut Vec<u8>, xmt: u16) {
     let mut intersection = record(38, 31);
-    put_ref(&mut intersection, 2, 12);
+    put_ref(&mut intersection, 2, xmt);
     put_ref(&mut intersection, 8, 1);
     intersection[18] = b'+';
     for (index, reference) in [6, 6, 1, 1, 1, 1].into_iter().enumerate() {
         put_ref(&mut intersection, 19 + index * 2, reference);
     }
     stream.extend(intersection);
+}
+
+pub(crate) fn intersection_curve_topology_partition_stream() -> Vec<u8> {
+    let mut stream = topology_partition_stream();
+    for (tag, xmt, offset) in [(16, 8, 24), (17, 7, 18)] {
+        let marker = [0, tag, 0, xmt];
+        let record = find(&stream, &marker).expect("topology record");
+        put_ref(&mut stream, record + offset, 12);
+    }
+    push_intersection_record(&mut stream, 12);
     stream
 }
 
@@ -1359,10 +1226,7 @@ pub(crate) fn charted_intersection_curve_topology_partition_stream() -> Vec<u8> 
     let mut stream = topology_partition_stream();
     for (tag, xmt, offset) in [(16, 8, 24), (17, 7, 18)] {
         let marker = [0, tag, 0, xmt];
-        let record = stream
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .expect("topology record");
+        let record = find(&stream, &marker).expect("topology record");
         put_ref(&mut stream, record + offset, 12);
     }
 
@@ -1411,29 +1275,13 @@ pub(crate) fn charted_intersection_curve_topology_partition_stream() -> Vec<u8> 
 
 pub(crate) fn charted_intersection_with_edge_endpoint_witnesses_stream() -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
-    let first_fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("first fin record");
+    let first_fin = find(&stream, &[0, 17, 0, 7]).expect("first fin record");
     put_ref(&mut stream, first_fin + 8, 13);
     put_ref(&mut stream, first_fin + 10, 13);
-    let first_point = stream
-        .windows(4)
-        .position(|window| window == [0, 29, 0, 11])
-        .expect("first point record");
+    let first_point = find(&stream, &[0, 29, 0, 11]).expect("first point record");
     put_vec3(&mut stream, first_point + 16, [0.01, 0.0, 0.0]);
 
-    let mut second_fin = record(17, 23);
-    put_ref(&mut second_fin, 2, 13);
-    put_ref(&mut second_fin, 6, 5);
-    put_ref(&mut second_fin, 8, 7);
-    put_ref(&mut second_fin, 10, 7);
-    put_ref(&mut second_fin, 12, 14);
-    put_ref(&mut second_fin, 14, 1);
-    put_ref(&mut second_fin, 16, 8);
-    put_ref(&mut second_fin, 18, 12);
-    second_fin[22] = b'+';
-    stream.extend(second_fin);
+    stream.extend(fin_record(13, [5, 7, 7, 14, 1, 8, 12], b'+'));
 
     let mut second_vertex = record(18, 28);
     put_ref(&mut second_vertex, 2, 14);
@@ -1450,20 +1298,14 @@ pub(crate) fn charted_intersection_with_edge_endpoint_witnesses_stream() -> Vec<
 
 pub(crate) fn charted_intersection_without_uv_stream() -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
-    let intersection = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .expect("intersection record");
+    let intersection = find(&stream, &[0, 38, 0, 12]).expect("intersection record");
     put_ref(&mut stream, intersection + 29, 1);
     stream
 }
 
 pub(crate) fn charted_intersection_with_approximated_term_stream() -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
-    let end = stream
-        .windows(8)
-        .position(|window| window == [0, 41, 0, 0, 0, 1, 0, 22])
-        .expect("end term record");
+    let end = find(&stream, &[0, 41, 0, 0, 0, 1, 0, 22]).expect("end term record");
     put_f64(&mut stream, end + 10, 0.010_005);
     stream
 }
@@ -1472,10 +1314,7 @@ pub(crate) fn charted_intersection_with_approximated_term_stream() -> Vec<u8> {
 fn replace_intersection_hvec_storage(stream: &mut Vec<u8>, chart: usize, entries: Vec<u8>) {
     assert_eq!(entries.len(), 2 * 88);
     for (xmt, index) in [(22_u8, 1_usize), (21, 0)] {
-        let term = stream
-            .windows(8)
-            .position(|w| w == [0, 41, 0, 0, 0, 1, 0, xmt])
-            .expect("LIMIT row");
+        let term = find(stream, &[0, 41, 0, 0, 0, 1, 0, xmt]).expect("LIMIT row");
         stream.splice(
             term + 10..term + 34,
             entries[index * 88..(index + 1) * 88].iter().copied(),
@@ -1486,10 +1325,7 @@ fn replace_intersection_hvec_storage(stream: &mut Vec<u8>, chart: usize, entries
 
 pub(crate) fn ext11_charted_intersection_curve_stream() -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
-    let chart = stream
-        .windows(8)
-        .position(|window| window == [0, 40, 0, 0, 0, 2, 0, 20])
-        .expect("chart record");
+    let chart = find(&stream, &[0, 40, 0, 0, 0, 2, 0, 20]).expect("chart record");
     let mut entries = vec![0u8; 2 * 11 * 8];
     for (index, point) in [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]].into_iter().enumerate() {
         let at = index * 88;
@@ -1503,24 +1339,15 @@ pub(crate) fn ext11_charted_intersection_curve_stream() -> Vec<u8> {
 
 pub(crate) fn two_support_ext11_charted_intersection_curve_stream(ambiguous: bool) -> Vec<u8> {
     let mut stream = two_support_charted_intersection_curve_stream();
-    let intersection = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .expect("intersection record");
+    let intersection = find(&stream, &[0, 38, 0, 12]).expect("intersection record");
     put_ref(&mut stream, intersection + 29, 1);
 
-    let second_plane = stream
-        .windows(4)
-        .position(|window| window == [0, 50, 0, 13])
-        .expect("second plane");
+    let second_plane = find(&stream, &[0, 50, 0, 13]).expect("second plane");
     if !ambiguous {
         put_vec3(&mut stream, second_plane + 67, [0.0, 0.0, 1.0]);
     }
 
-    let chart = stream
-        .windows(8)
-        .position(|window| window == [0, 40, 0, 0, 0, 2, 0, 20])
-        .expect("chart record");
+    let chart = find(&stream, &[0, 40, 0, 0, 0, 2, 0, 20]).expect("chart record");
     let mut entries = vec![0u8; 2 * 11 * 8];
     for (index, x) in [0.0, 0.01].into_iter().enumerate() {
         let at = index * 88;
@@ -1535,10 +1362,7 @@ pub(crate) fn two_support_ext11_charted_intersection_curve_stream(ambiguous: boo
     }
     replace_intersection_hvec_storage(&mut stream, chart, entries);
     if !ambiguous {
-        let uv = stream
-            .windows(8)
-            .position(|window| window == [0, 204, 0, 0, 0, 8, 0, 23])
-            .expect("UV record");
+        let uv = find(&stream, &[0, 204, 0, 0, 0, 8, 0, 23]).expect("UV record");
         put_f64(&mut stream, uv + 9 + 6 * 8, 0.0);
         put_f64(&mut stream, uv + 9 + 7 * 8, 0.01);
     }
@@ -1547,10 +1371,7 @@ pub(crate) fn two_support_ext11_charted_intersection_curve_stream(ambiguous: boo
 
 pub(crate) fn partial_ext11_charted_intersection_curve_stream() -> Vec<u8> {
     let mut stream = two_support_ext11_charted_intersection_curve_stream(false);
-    let chart = stream
-        .windows(8)
-        .position(|window| window == [0, 40, 0, 0, 0, 2, 0, 20])
-        .expect("chart record");
+    let chart = find(&stream, &[0, 40, 0, 0, 0, 2, 0, 20]).expect("chart record");
     for index in 0..2 {
         put_f64(
             &mut stream,
@@ -1619,16 +1440,10 @@ pub(crate) fn two_support_charted_intersection_curve_stream_with_second_plane_ax
     second_plane_axis: [f64; 3],
 ) -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
-    let intersection = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .expect("intersection record");
+    let intersection = find(&stream, &[0, 38, 0, 12]).expect("intersection record");
     put_ref(&mut stream, intersection + 21, 13);
 
-    let uv = stream
-        .windows(8)
-        .position(|window| window == [0, 204, 0, 0, 0, 4, 0, 23])
-        .expect("UV record");
+    let uv = find(&stream, &[0, 204, 0, 0, 0, 4, 0, 23]).expect("UV record");
     stream[uv + 2..uv + 6].copy_from_slice(&8u32.to_be_bytes());
     stream[uv + 8] = 4;
     let mut values = vec![0u8; 8 * 8];
@@ -1652,10 +1467,7 @@ pub(crate) fn two_support_charted_intersection_curve_stream_with_second_plane_ax
 
 pub(crate) fn blend_bound_charted_intersection_curve_stream() -> Vec<u8> {
     let mut stream = two_support_charted_intersection_curve_stream();
-    let intersection = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .expect("intersection record");
+    let intersection = find(&stream, &[0, 38, 0, 12]).expect("intersection record");
     put_ref(&mut stream, intersection + 21, 14);
 
     let mut bridge = record(59, 24);
@@ -1673,10 +1485,7 @@ pub(crate) fn blend_bound_charted_intersection_curve_stream() -> Vec<u8> {
 
 pub(crate) fn inline_descriptor_intersection_curve_stream() -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
-    let uv = stream
-        .windows(8)
-        .position(|window| window == [0, 204, 0, 0, 0, 4, 0, 23])
-        .expect("UV record");
+    let uv = find(&stream, &[0, 204, 0, 0, 0, 4, 0, 23]).expect("UV record");
     let mut inline_uv = b"values\x00\x00\x00\x02\x01\x66\x01".to_vec();
     inline_uv.extend_from_slice(&4u32.to_be_bytes());
     inline_uv.extend_from_slice(&23u16.to_be_bytes());
@@ -1697,10 +1506,7 @@ pub(crate) fn inline_descriptor_intersection_curve_stream() -> Vec<u8> {
             u8::try_from(xmt >> 8).expect("fixture value fits u8"),
             u8::try_from(xmt & 0xff).expect("fixture value fits u8"),
         ];
-        let term = stream
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .expect("term record");
+        let term = find(&stream, &marker).expect("term record");
         let mut inline = b"term_use\x00\x00\x00\x01\x01\x63\x43\x5a".to_vec();
         inline.extend_from_slice(&1u32.to_be_bytes());
         inline.extend_from_slice(&xmt.to_be_bytes());

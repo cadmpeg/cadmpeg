@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::blend_history::primary_partition;
+use crate::test_support::decode_prt;
 use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_om::composed_feature_history_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::Picks;
-use std::io::Cursor;
 
 #[test]
 fn historical_blends_share_a_body_without_inheriting_its_carriers() {
@@ -116,9 +115,7 @@ fn historical_blends_share_a_body_without_inheriting_its_carriers() {
     payload.extend_from_slice(&u32::try_from(compressed.len()).unwrap().to_le_bytes());
     payload.extend(compressed);
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-    let result = crate::NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("four historical body writers");
+    let result = decode_prt(file);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     let historical = &ir.design.features;

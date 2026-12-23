@@ -13,7 +13,8 @@
 
 /// Implements [`Walk`] for each listed type. An entry states the type's fields,
 /// or its variants, as the patterns that destructure it: the walk visits every
-/// name a pattern binds, in written order, and `_` skips a field.
+/// name a pattern binds, in written order, and `_` skips a field. That order
+/// decides the order of what the walk reports, so do not sort the names.
 macro_rules! normalize_fields {
     ($($shape:ident $type:ty $(where $param:ident $(: $bound:path)?)? { $($body:tt)* })*) => {$(
         impl<$($param $(: $bound)?)?> Walk for $type {

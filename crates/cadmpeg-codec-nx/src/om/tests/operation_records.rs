@@ -2,6 +2,8 @@
 //! Operation-header validation and record-boundary tests.
 
 use crate::om::operation_record::OperationPayload;
+use crate::om::tests::with_payload;
+use crate::om::tests::{operation_labels, operation_records_with_labels_and_ordinals};
 use crate::om::UnlabeledOperationRecord;
 
 fn operation_body_write_frames(
@@ -14,31 +16,6 @@ fn unlabeled_operation_body_write_frames(
     record: UnlabeledOperationRecord<'_>,
 ) -> Vec<crate::om::body_write::BodyWriteFrame<usize>> {
     crate::om::unlabeled_operation_body_write_frames(record)
-}
-
-fn operation_labels(bytes: &[u8], base_offset: usize) -> Vec<crate::om::OperationLabel<'_>> {
-    {
-        crate::om::operation_labels(
-            bytes,
-            base_offset,
-            &crate::om::validated_operation_headers(bytes, base_offset),
-        )
-    }
-}
-
-fn operation_records_with_labels_and_ordinals<'a>(
-    bytes: &'a [u8],
-    base_offset: usize,
-    labels: &[crate::om::OperationLabel<'a>],
-) -> Vec<(usize, crate::om::operation_record::OperationRecord<'a>)> {
-    {
-        crate::om::operation_records_with_labels_and_ordinals(
-            bytes,
-            base_offset,
-            &crate::om::validated_operation_headers(bytes, base_offset),
-            labels,
-        )
-    }
 }
 
 fn unlabeled_operation_records_with_ordinals<'a>(
@@ -114,9 +91,7 @@ fn every_body_identity_opens_a_body_write_frame() {
     for endpoint_class_index in [0x11, 0x12, 0x14, 0x15, 0xff] {
         let mut generation = payload;
         generation[9] = endpoint_class_index;
-        let writes = operation_body_write_frames(
-            OperationPayload::new(&generation, record.payload_offset(), record.name()).unwrap(),
-        );
+        let writes = operation_body_write_frames(with_payload(record, &generation));
         let [write] = writes.as_slice() else {
             panic!("generation body-write frame");
         };
@@ -125,10 +100,7 @@ fn every_body_identity_opens_a_body_write_frame() {
 
     let mut invalid_endpoint = payload;
     invalid_endpoint[9] = 0;
-    assert!(operation_body_write_frames(
-        OperationPayload::new(&invalid_endpoint, record.payload_offset(), record.name()).unwrap()
-    )
-    .is_empty());
+    assert!(operation_body_write_frames(with_payload(record, &invalid_endpoint)).is_empty());
 }
 
 #[test]

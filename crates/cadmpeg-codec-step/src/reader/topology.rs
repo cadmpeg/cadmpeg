@@ -2501,7 +2501,7 @@ fn edge_defs(
     // A coedge reads its orientation from the source record and needs only
     // its edge element here. Resolve oriented nodes themselves when a parent
     // chain or a connected wire set uses them as edges.
-    for (_, record) in exchange.entities_any(&["ORIENTED_EDGE", "SEAM_EDGE"]) {
+    for (_, record) in exchange.entities_any(&ORIENTED_EDGE_NAMES) {
         if let Some(element) = oriented_edge_reference(record) {
             drop(edge_def_for(
                 element,
@@ -2655,7 +2655,7 @@ fn edge_curve_id_reported(
     carrier.map(|curve| CurveId::from(ids::data(kind!("curve"), curve)))
 }
 fn oriented_def(record: &RawRecord) -> Option<OrientedDef> {
-    entity_type(record, &["ORIENTED_EDGE", "SEAM_EDGE"])?;
+    entity_type(record, &ORIENTED_EDGE_NAMES)?;
     let edge = oriented_edge_reference(record)?;
     let forward = oriented_edge_forward(record)?;
     let kind = if record.partial("SEAM_EDGE").is_some() {

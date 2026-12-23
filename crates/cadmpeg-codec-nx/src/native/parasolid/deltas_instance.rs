@@ -484,6 +484,7 @@ pub(in crate::native) fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_wire::with_member;
     use crate::test_support::with_decode_context;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_parasolid::test_support::owned_deltas;
@@ -512,9 +513,8 @@ mod tests {
                 ("stream_ordinal", cadmpeg_core::json!(2)),
                 ("variable_length", cadmpeg_core::json!(3)),
             ] {
-                let mut bad = wire.clone();
-                bad[key] = value;
-                let value: ParasolidDeltasInstance = json::from_value(bad).unwrap();
+                let value: ParasolidDeltasInstance =
+                    json::from_value(with_member(&wire, key, value)).unwrap();
                 assert!(value.validate(&schema).is_err());
             }
             let mut changed = bytes.clone();

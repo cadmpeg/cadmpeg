@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::assert_valid_ir;
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
+use crate::test_support::test_om::global_variable_expressions;
 use crate::test_support::test_om::offset_only_indexed_om_section;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_control;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_index_values;
@@ -9,8 +13,52 @@ use crate::test_support::test_prt::prt_with_arrangements;
 use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_size_framed_om_section;
+use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::assert_rejects_edit;
+use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
+
+fn parameter_formula(
+    id: &str,
+    table: &str,
+    name: &str,
+    unit: super::ExpressionUnit,
+    formula: &str,
+    value: Option<f64>,
+) -> super::ParameterFormula {
+    super::ParameterFormula {
+        id: id.into(),
+        owner: None,
+        declaration: None,
+        name: crate::om::parameter_name::ParameterName::new(name.to_string()),
+        unit,
+        expression: formula.into(),
+        value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
+        cached_value: None,
+        source_entry: "part".into(),
+        source_table: cadmpeg_core::text::NonBlankString::new(table).unwrap(),
+        source_offset: 0,
+    }
+}
+
+/// Evaluate the expression graphs and check the value at each listed index.
+#[track_caller]
+fn assert_evaluated(
+    mut expressions: Vec<super::ParameterFormula>,
+    expected: &[(usize, Option<f64>)],
+) {
+    super::evaluate_expression_graphs(&mut expressions);
+    for &(index, value) in expected {
+        assert_eq!(
+            expressions[index]
+                .value
+                .map(cadmpeg_ir::scalar::FiniteReal::get),
+            value,
+            "expression {index}"
+        );
+    }
+}
 
 #[test]
 fn data_block_reference_wire_preserves_feature_token_and_rejects_mismatch() {
@@ -44,13 +92,8 @@ fn data_block_reference_wire_preserves_feature_token_and_rejects_mismatch() {
 mod expression_wire;
 mod native_units;
 mod state_counters;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::container;
-
-use crate::NxCodec;
 
 #[test]
 fn om_offset_store_values_precede_unique_product_anchor() {
@@ -332,34 +375,26 @@ fn stable_data_block_identity_excludes_position_and_scopes_role() {
 #[test]
 fn control_form_wire_checks_nonempty_counts_and_derived_length() {
     let json = r#"{"id":"c","data_block":"b","kind":"zero_prefixed","value_count":2,"byte_len":8,"source_offset":0}"#;
-    let value: super::DataBlockControlForm = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&value).unwrap(), json);
+    assert_canonical_wire::<super::DataBlockControlForm>(json);
     for (field, invalid) in [("value_count", 0), ("byte_len", 0), ("byte_len", 7)] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire[field] = invalid.into();
-        assert!(json::from_value::<super::DataBlockControlForm>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains(field));
+        assert_rejects_edit::<super::DataBlockControlForm>(
+            json,
+            &format!("/{field}"),
+            invalid,
+            field,
+        );
     }
     let json = r#"{"id":"c","data_block":"b","kind":"product_anchored","value_count":2,"byte_len":1,"source_offset":0}"#;
-    let value: super::DataBlockControlForm = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&value).unwrap(), json);
+    assert_canonical_wire::<super::DataBlockControlForm>(json);
     for field in ["value_count", "byte_len"] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire[field] = 0.into();
-        assert!(json::from_value::<super::DataBlockControlForm>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains(field));
+        assert_rejects_edit::<super::DataBlockControlForm>(json, &format!("/{field}"), 0, field);
     }
 }
 
 #[test]
 fn control_leading_value_preserves_wire_and_rejects_width_mismatch() {
     let json = r#"{"id":"c","data_block":"b","kind":"product_anchored","value_count":2,"leading_value_width":2,"leading_value":0,"byte_len":26,"source_offset":0}"#;
-    let value: super::DataBlockControlForm = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&value).unwrap(), json);
+    assert_canonical_wire::<super::DataBlockControlForm>(json);
     let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
     wire["leading_value_width"] = 4.into();
     assert!(
@@ -380,10 +415,7 @@ fn control_leading_value_preserves_wire_and_rejects_width_mismatch() {
 fn data_block_control_index_value_resolves_in_range_target() {
     let mut section = offset_only_indexed_om_section_with_index_values();
     let control = [0, 0, 7, 0, 0, 0, 0x20, 0x10, 0, 0];
-    let at = section
-        .windows(control.len())
-        .position(|window| window == control)
-        .expect("control prefix in synthetic section");
+    let at = find(&section, &control).expect("control prefix in synthetic section");
     section[at + 2..at + 6].copy_from_slice(&1u32.to_le_bytes());
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)]);
     let container =
@@ -466,14 +498,7 @@ fn offset_store_class_identities_span_ordered_registries() {
 #[test]
 fn om_numeric_expression_retains_formula_without_literal_value() {
     let text = b"(Number [mm]) p9: p2 * 2 + p7_radius; ";
-    let mut bytes = b"hostglobalvariables".to_vec();
-    bytes.extend_from_slice(&[
-        0x99,
-        0x04,
-        u8::try_from(text.len() + 2).expect("fixture value fits u8"),
-    ]);
-    bytes.extend_from_slice(text);
-    bytes.push(0);
+    let bytes = global_variable_expressions(&[text]);
 
     let expressions = crate::om::numeric_expressions(&bytes);
     assert_eq!(expressions.len(), 1);
@@ -484,19 +509,8 @@ fn om_numeric_expression_retains_formula_without_literal_value() {
 
 #[test]
 fn decode_retains_typed_nx_numeric_expression() {
-    let mut cur = Cursor::new(prt_with_indexed_om_section());
-    let result = EditableDecodeResult::from(
-        NxCodec
-            .decode(&mut cur, &DecodeOptions::default())
-            .expect("required invariant"),
-    );
-    let expressions = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::ParameterFormula>("expressions")
-        .expect("required invariant");
+    let result = EditableDecodeResult::from(decode_prt(prt_with_indexed_om_section()));
+    let expressions = nx_arena::<super::ParameterFormula>(result.ir(), "expressions");
     assert_eq!(expressions.len(), 1);
     assert_eq!(
         expressions[0].owner.as_ref().map(|owner| owner.object_id),
@@ -524,13 +538,8 @@ fn decode_retains_typed_nx_numeric_expression() {
         .source_table
         .as_str()
         .starts_with("nx:om-entry-0:expression-table#"));
-    let declarations = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::ExpressionDeclaration>("expression_declarations")
-        .expect("required invariant");
+    let declarations =
+        nx_arena::<super::ExpressionDeclaration>(result.ir(), "expression_declarations");
     assert_eq!(declarations.len(), 1);
     assert_eq!(declarations[0].object_id, 0x102);
     assert_eq!(declarations[0].name.index(), 8);
@@ -572,21 +581,9 @@ fn decode_retains_typed_nx_numeric_expression() {
                 && cadmpeg_ir::hash::sha256_hex(data) == record.sha256()
         })
     }));
-    let object_records = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::ObjectRecord>("object_records")
-        .expect("required invariant");
+    let object_records = nx_arena::<super::ObjectRecord>(result.ir(), "object_records");
     assert_eq!(object_records.len(), 2);
-    let headers = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::StoreHeader>("store_headers")
-        .expect("required invariant");
+    let headers = nx_arena::<super::StoreHeader>(result.ir(), "store_headers");
     assert_eq!(headers.len(), 1);
     assert_eq!(headers[0].header().version.as_str(), "NX 2027.3102");
     let super::StoreHeader::Fixed(header) = &headers[0] else {
@@ -617,24 +614,12 @@ fn decode_retains_typed_nx_numeric_expression() {
         object_records[0].dependents,
         vec![object_records[1].id.clone()]
     );
-    let strings = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::StringValue>("string_values")
-        .expect("required invariant");
+    let strings = nx_arena::<super::StringValue>(result.ir(), "string_values");
     assert_eq!(strings.len(), 1);
     assert_eq!(strings[0].record, object_records[1].id);
     assert_eq!(strings[0].object_id, 0x102);
     assert_eq!(strings[0].value.as_str(), "SKETCH_001");
-    let references = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::ObjectReference>("object_references")
-        .expect("required invariant");
+    let references = nx_arena::<super::ObjectReference>(result.ir(), "object_references");
     assert_eq!(references.len(), 3);
     assert_eq!(references[0].record, object_records[1].id);
     assert_eq!(references[0].object_id, 0x102);
@@ -650,13 +635,7 @@ fn decode_retains_typed_nx_numeric_expression() {
         wire[2]["target_record"].as_str(),
         Some(object_records[0].id.as_str())
     );
-    let handles = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::PersistentHandle>("persistent_handles")
-        .expect("required invariant");
+    let handles = nx_arena::<super::PersistentHandle>(result.ir(), "persistent_handles");
     assert_eq!(handles.len(), 1);
     assert_eq!(handles[0].value, 0x1234_5678);
     assert_eq!(handles[0].records, vec![object_records[1].id.clone()]);
@@ -682,9 +661,7 @@ fn decode_retains_typed_nx_numeric_expression() {
             .map(cadmpeg_ir::ids::Identity::as_str),
         Some(expressions[0].id.as_str())
     );
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -724,9 +701,7 @@ fn nx_part_attributes_require_typed_atomic_xml() {
     .expect("malformed part attributes stay within session limits")
     .is_none());
 
-    let malformed = xml
-        .windows(b"pdmBased=\"false\"".len())
-        .position(|window| window == b"pdmBased=\"false\"")
+    let malformed = find(xml, b"pdmBased=\"false\"")
         .map(|at| {
             let mut malformed = xml.to_vec();
             malformed[at + b"pdmBased=\"".len()..at + b"pdmBased=\"false".len()]
@@ -743,17 +718,9 @@ fn nx_part_attributes_require_typed_atomic_xml() {
 
 #[test]
 fn decode_retains_length_framed_nx_class_definition() {
-    let mut cur = Cursor::new(prt_with_indexed_om_section());
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
-    let classes = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::ClassDefinition>("class_definitions")
-        .expect("required invariant");
+    let result = crate::test_support::decode_prt(prt_with_indexed_om_section());
+    let classes =
+        crate::test_support::nx_arena::<super::ClassDefinition>(result.ir(), "class_definitions");
     assert_eq!(classes.len(), 1);
     assert_eq!(classes[0].name, "UGS::EXP_expression");
     assert_eq!(classes[0].ordinal, 0);
@@ -763,17 +730,8 @@ fn decode_retains_length_framed_nx_class_definition() {
 
 #[test]
 fn decode_retains_length_framed_nx_field_definitions() {
-    let mut cur = Cursor::new(prt_with_size_framed_om_section());
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
-    let fields = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::FieldDefinition>("field_definitions")
-        .expect("required invariant");
+    let result = decode_prt(prt_with_size_framed_om_section());
+    let fields = nx_arena::<super::FieldDefinition>(result.ir(), "field_definitions");
     let fields: Vec<_> = fields
         .iter()
         .cloned()
@@ -789,13 +747,7 @@ fn decode_retains_length_framed_nx_field_definitions() {
     assert_eq!(fields[1].trailing_code, 0x81);
     assert!(fields[1].registry_suffix.is_empty());
     assert_eq!(fields[1].source_entry, "/Root/UG_PART/UG_PART");
-    let classes = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::ClassDefinition>("class_definitions")
-        .expect("required invariant");
+    let classes = nx_arena::<super::ClassDefinition>(result.ir(), "class_definitions");
     let classes: Vec<_> = classes
         .iter()
         .cloned()
@@ -875,17 +827,8 @@ fn class_registry_metadata_requires_a_complete_tail() {
 
 #[test]
 fn decode_retains_nx_arrangement_configurations() {
-    let mut cur = Cursor::new(prt_with_arrangements());
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
-    let configurations = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<super::Configuration>("configurations")
-        .expect("required invariant");
+    let result = decode_prt(prt_with_arrangements());
+    let configurations = nx_arena::<super::Configuration>(result.ir(), "configurations");
     assert_eq!(configurations.len(), 2);
     assert_eq!(configurations[0].name, "Model");
     assert!(configurations[0].is_default);
@@ -914,48 +857,26 @@ fn decode_retains_nx_arrangement_configurations() {
     assert!(!result.ir().design.scopes[0]
         .active_arrangements
         .contains(&arrangements[1].id));
-    let uses = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::ConfigurationAttributeUse>("configuration_attribute_uses")
-        .expect("required invariant");
+    let uses =
+        nx_arena::<super::ConfigurationAttributeUse>(result.ir(), "configuration_attribute_uses");
     assert_eq!(uses.len(), 1);
     assert_eq!(uses[0].configuration, configurations[0].id);
     assert_eq!(uses[0].name, "Model");
-    let attributes = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::PartAttribute>("part_attributes")
-        .expect("required invariant");
+    let attributes = nx_arena::<super::PartAttribute>(result.ir(), "part_attributes");
     let mut mismatch = attributes.clone();
     mismatch[0].value = "Other".to_string();
     assert!(super::configuration_attribute_uses(&configurations, &mismatch).is_empty());
     let mut duplicate = attributes.clone();
     duplicate.push(attributes[0].clone());
     assert!(super::configuration_attribute_uses(&configurations, &duplicate).is_empty());
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
 fn nx_neutral_active_configuration_requires_the_exact_attribute_join() {
     for active_name in [None, Some("Other")] {
-        let mut cur = Cursor::new(prt_with_arrangement_attribute(active_name));
-        let result = NxCodec
-            .decode(&mut cur, &DecodeOptions::default())
-            .expect("required invariant");
-        let native = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("required invariant")
-            .arena_as::<super::Configuration>("configurations")
-            .expect("required invariant");
+        let result = decode_prt(prt_with_arrangement_attribute(active_name));
+        let native = nx_arena::<super::Configuration>(result.ir(), "configurations");
         assert!(native[0].is_default);
         assert!(result
             .ir()

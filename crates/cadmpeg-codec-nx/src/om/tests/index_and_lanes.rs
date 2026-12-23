@@ -2,6 +2,10 @@
 //! Unit and fixture tests for OM wire parsers owned by `om`.
 
 use crate::om::construction_payload_scalar_fields;
+use crate::om::tests::with_payload;
+use crate::om::tests::{operation_labels, operation_records_with_labels_and_ordinals};
+use crate::test_support::test_bytes::with_byte;
+use cadmpeg_core::bytes::find;
 fn data_block_object_frames(bytes: &[u8]) -> Vec<crate::om::compact::LocatedCompactIndex> {
     crate::om::data_block_object_frames(bytes)
 }
@@ -67,31 +71,6 @@ use crate::test_support::test_om::size_framed_om_section_with_record_area;
 
 const EPS_NAMED_POINT_ROUNDING: f64 = 1.0e-12;
 const EPS_SHIFTED_SCALAR_ROUNDING: f64 = 2.0e-12;
-
-fn operation_labels(bytes: &[u8], base_offset: usize) -> Vec<crate::om::OperationLabel<'_>> {
-    {
-        crate::om::operation_labels(
-            bytes,
-            base_offset,
-            &crate::om::validated_operation_headers(bytes, base_offset),
-        )
-    }
-}
-
-fn operation_records_with_labels_and_ordinals<'a>(
-    bytes: &'a [u8],
-    base_offset: usize,
-    labels: &[crate::om::OperationLabel<'a>],
-) -> Vec<(usize, crate::om::operation_record::OperationRecord<'a>)> {
-    {
-        crate::om::operation_records_with_labels_and_ordinals(
-            bytes,
-            base_offset,
-            &crate::om::validated_operation_headers(bytes, base_offset),
-            labels,
-        )
-    }
-}
 
 fn operation_payload_strings(
     record: crate::om::operation_record::OperationPayload<'_>,
@@ -176,10 +155,7 @@ fn om_index_pairs_object_ids_with_bounded_entity_records() {
 fn om_index_rejects_unframed_six_tagged_product_record() {
     let mut bytes = indexed_om_section();
     let product = b"\x04\x01\x0eNX 2027.3102\0";
-    let start = bytes
-        .windows(product.len())
-        .position(|window| window == product)
-        .unwrap();
+    let start = find(&bytes, product).unwrap();
     bytes[start] = 6;
 
     assert!(indexed_sections(&bytes, &section_budget()).is_empty());
@@ -468,15 +444,7 @@ fn om_simple_hole_lane_requires_two_identical_nonempty_scalar_runs() {
 
     let mut mismatched = payload.clone();
     mismatched[18 + 7] ^= 1;
-    assert!(simple_hole_repeated_scalar_lane(
-        crate::om::operation_record::OperationPayload::new(
-            &mismatched,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(simple_hole_repeated_scalar_lane(with_payload(record, &mismatched)).is_none());
 }
 
 #[test]
@@ -562,15 +530,7 @@ fn om_simple_hole_lane_block_references_follow_both_scalar_runs() {
     wrapped.extend_from_slice(&[0xf0, 0xe9, 0xf0, 0xea]);
     wrapped.extend_from_slice(&[0x04, 0x08]);
     wrapped.extend_from_slice(b"Hole_X\0");
-    let wrapped_references = simple_hole_references_test(
-        crate::om::operation_record::OperationPayload::new(
-            &wrapped,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let wrapped_references = simple_hole_references_test(with_payload(record, &wrapped)).unwrap();
     assert_eq!(
         wrapped_references[0]
             .references()
@@ -593,27 +553,11 @@ fn om_simple_hole_lane_block_references_follow_both_scalar_runs() {
     );
     let mut malformed_wrapper = wrapped.clone();
     malformed_wrapper[16] ^= 1;
-    assert!(simple_hole_references_test(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed_wrapper,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap(),
-    )
-    .is_none());
+    assert!(simple_hole_references_test(with_payload(record, &malformed_wrapper),).is_none());
 
-    let mut null = payload.clone();
-    null[16] = 0xff;
-    assert!(simple_hole_references_test(
-        crate::om::operation_record::OperationPayload::new(
-            &null,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        simple_hole_references_test(with_payload(record, &with_byte(&payload, 16, 0xff))).is_none()
+    );
 }
 
 #[test]
@@ -645,15 +589,9 @@ fn om_hole_package_lane_retains_the_exact_four_block_group() {
 
     let mut mismatched_branch = payload;
     mismatched_branch[17] = 0x12;
-    assert!(hole_package_construction_group_lane(
-        crate::om::operation_record::OperationPayload::new(
-            &mismatched_branch,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        hole_package_construction_group_lane(with_payload(record, &mismatched_branch)).is_none()
+    );
 }
 
 #[test]
@@ -683,32 +621,20 @@ fn om_datum_csys_reference_lane_requires_eight_canonical_indices() {
         (42..50).map(|value| vec![0xf0, value]).collect::<Vec<_>>()
     );
 
-    let mut alternate_control = payload.clone();
-    alternate_control[0] = 0x1a;
     assert_eq!(
-        crate::om::datum_csys::datum_csys_references(
-            crate::om::operation_record::OperationPayload::new(
-                &alternate_control,
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
+        crate::om::datum_csys::datum_csys_references(with_payload(
+            record,
+            &with_byte(&payload, 0, 0x1a)
+        ))
         .unwrap()
         .control(),
         0x1a
     );
 
-    let mut malformed = payload.clone();
-    malformed[14] = 0x2a;
-    assert!(crate::om::datum_csys::datum_csys_references(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
+    assert!(crate::om::datum_csys::datum_csys_references(with_payload(
+        record,
+        &with_byte(&payload, 14, 0x2a)
+    ))
     .is_none());
 }
 
@@ -729,27 +655,17 @@ fn om_datum_plane_header_requires_common_prefix_and_nontrivial_count() {
     );
     let mut malformed = payload;
     malformed[6] = 1;
-    assert!(crate::om::datum_plane_header::datum_plane_payload_header(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        crate::om::datum_plane_header::datum_plane_payload_header(with_payload(record, &malformed))
+            .is_none()
+    );
 
     let branch_payload = [
         0x22, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02, 0x23, 0x01, 0x02, 0x80, 0x4c, 0x01, 0xf1, 0x02,
         0xbb, 0x00, 0x14, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
     ];
     let branch = crate::om::datum_plane_header::datum_plane_descriptor_reference_branch(
-        crate::om::operation_record::OperationPayload::new(
-            &branch_payload,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
+        with_payload(record, &branch_payload),
     )
     .unwrap();
     assert_eq!(branch.descriptor().unwrap().0.value(), 76);
@@ -768,14 +684,10 @@ fn om_datum_plane_header_requires_common_prefix_and_nontrivial_count() {
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x0d,
     ];
-    let double = crate::om::datum_plane_header::datum_plane_double_reference_branch(
-        crate::om::operation_record::OperationPayload::new(
-            &double_payload,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
+    let double = crate::om::datum_plane_header::datum_plane_double_reference_branch(with_payload(
+        record,
+        &double_payload,
+    ))
     .unwrap();
     assert_eq!(
         double
@@ -799,12 +711,7 @@ fn om_datum_plane_header_requires_common_prefix_and_nontrivial_count() {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d,
     ];
     let count_three = crate::om::datum_plane_header::datum_plane_double_reference_branch(
-        crate::om::operation_record::OperationPayload::new(
-            &count_three_payload,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
+        with_payload(record, &count_three_payload),
     )
     .unwrap();
     assert_eq!(
@@ -829,14 +736,10 @@ fn om_datum_plane_header_requires_common_prefix_and_nontrivial_count() {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d,
     ];
     let descriptor_count_three =
-        crate::om::datum_plane_header::datum_plane_descriptor_reference_branch(
-            crate::om::operation_record::OperationPayload::new(
-                &descriptor_count_three_payload,
-                record.payload_offset(),
-                record.name(),
-            )
-            .unwrap(),
-        )
+        crate::om::datum_plane_header::datum_plane_descriptor_reference_branch(with_payload(
+            record,
+            &descriptor_count_three_payload,
+        ))
         .unwrap();
     assert_eq!(descriptor_count_three.descriptor().unwrap().0.value(), 77);
     assert_eq!(
@@ -1143,50 +1046,19 @@ fn om_operation_object_relation_requires_complete_canonical_endpoints() {
 
     let mut noncanonical_first = payload;
     noncanonical_first[3] = 0x80;
-    assert!(operation_body_write_frames(
-        crate::om::operation_record::OperationPayload::new(
-            &noncanonical_first,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_empty());
+    assert!(operation_body_write_frames(with_payload(record, &noncanonical_first)).is_empty());
 
     let mut truncated = payload[..13].to_vec();
     truncated.pop();
-    assert!(operation_body_write_frames(
-        crate::om::operation_record::OperationPayload::new(
-            &truncated,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_empty());
+    assert!(operation_body_write_frames(with_payload(record, &truncated)).is_empty());
 
     let direct_body = [0x01, 0x02, 0x10, 0x81, 0x23, 0xff];
-    assert!(operation_body_write_frames(
-        crate::om::operation_record::OperationPayload::new(
-            &direct_body,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_empty());
+    assert!(operation_body_write_frames(with_payload(record, &direct_body)).is_empty());
 
     let nested = [
         0x01, 0x02, 0x11, 0x80, 0xa9, 0x97, 0x75, 0x01, 0x02, 0x10, 0x86, 0x93, 0xff,
     ];
-    let nested_relations = operation_body_write_frames(
-        crate::om::operation_record::OperationPayload::new(
-            &nested,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    );
+    let nested_relations = operation_body_write_frames(with_payload(record, &nested));
     assert_eq!(nested_relations.len(), 1);
     assert_eq!(nested_relations[0].body_identity(), 0x11);
     assert_eq!(nested_relations[0].group_node().value(), 0xa9);

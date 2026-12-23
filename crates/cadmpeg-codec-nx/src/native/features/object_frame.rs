@@ -82,6 +82,7 @@ impl TryFrom<ObjectFrameWire> for DataBlockObjectFrame {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
     // Wire fixtures exercise both legal compact encodings and malformed input.
     use super::DataBlockObjectFrame;
     use cadmpeg_core::serde_erase::json;
@@ -101,10 +102,7 @@ mod tests {
             let frame: DataBlockObjectFrame = serde_json::from_str(&wire).unwrap();
             assert_eq!(frame.object.atom.value(), value);
             assert_eq!(json::to_string(&frame).unwrap(), wire);
-            assert_eq!(
-                json::to_vec(&frame).unwrap(),
-                json::to_vec(&super::ObjectFrameWire::from(frame.clone())).unwrap()
-            );
+            assert_borrowed_matches_owned::<_, super::ObjectFrameWire>(&frame);
             let mut invalid = json::to_value(frame).unwrap();
             invalid["object_id"] = cadmpeg_core::json!(value + 1);
             assert!(json::from_value::<DataBlockObjectFrame>(invalid)

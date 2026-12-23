@@ -188,13 +188,8 @@ pub(in crate::design) fn extrude_operation_at(
 
 /// The boolean that the byte at `at` stores as 0 or 1.
 pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
-    let value = match *bytes.get(at)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
     Some(Located {
-        value,
+        value: super::prologue_fields::flag_byte_at(bytes, at)?,
         offset: u64_from_index(at),
     })
 }

@@ -426,7 +426,6 @@ pub(super) fn decode_scope_images(
     })
 }
 
-/// Add design assets that neither the geometry nor earlier design assets hold.
 /// Part kind of an ASM history partition whose states do not read.
 pub(super) const HISTORY_PART: &str = "asm-history";
 

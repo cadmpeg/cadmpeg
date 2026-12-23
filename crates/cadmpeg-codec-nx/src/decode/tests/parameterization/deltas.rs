@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::assert_valid_ir;
+use crate::test_support::decode_prt;
 use crate::test_support::{test_deltas as d, test_prt, test_streams as s};
-use crate::NxCodec;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use std::io::Cursor;
 
 #[test]
 fn every_unselected_deltas_family_preserves_its_paired_primary_model() {
@@ -86,25 +85,13 @@ fn every_unselected_deltas_family_preserves_its_paired_primary_model() {
         ),
     ];
     for (primary, delta) in cases {
-        let baseline = NxCodec
-            .decode(
-                &mut Cursor::new(test_prt::prt_with_partition(&primary)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        let paired = NxCodec
-            .decode(
-                &mut Cursor::new(test_prt::prt_with_streams(&[&primary, &delta])),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let baseline = decode_prt(test_prt::prt_with_partition(&primary));
+        let paired = decode_prt(test_prt::prt_with_streams(&[&primary, &delta]));
         assert_eq!(
             json::to_value((&paired.ir().geometry, &paired.ir().model)).unwrap(),
             json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
         );
-        assert!(cadmpeg_ir::validate::validate_neutral(paired.ir())
-            .unwrap()
-            .is_ok());
+        assert_valid_ir(paired.ir());
     }
 }
 
@@ -133,12 +120,7 @@ fn unpaired_deltas_and_schema_only_streams_contribute_no_geometry() {
             cadmpeg_parasolid::test_support::owned_deltas::body_stream(36),
         )),
     ] {
-        let decoded = NxCodec
-            .decode(
-                &mut Cursor::new(test_prt::prt_with_partition(&bytes)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let decoded = decode_prt(test_prt::prt_with_partition(&bytes));
         assert!(decoded.ir().geometry.points.is_empty());
         assert!(decoded.ir().geometry.bodies.is_empty());
         assert!(decoded.ir().geometry.curves.is_empty());

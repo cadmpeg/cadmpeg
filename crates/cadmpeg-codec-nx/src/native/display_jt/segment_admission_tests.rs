@@ -3,16 +3,11 @@
 
 use cadmpeg_core::decode::{ResourceDimension, View};
 use cadmpeg_core::CodecError;
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
-use std::io::Write;
 
 use crate::container::{Container, DirEntry, DirEntryBody, Region};
 
 fn compressed_member() -> Vec<u8> {
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(b"DisplayJT payload").unwrap();
-    encoder.finish().unwrap()
+    crate::test_support::test_bytes::zlib_compress(b"DisplayJT payload")
 }
 
 #[test]

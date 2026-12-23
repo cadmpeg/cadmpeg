@@ -5,7 +5,7 @@ use super::composite::{
     bounded_parameter_range_for_curve, curve_carrier_id, curve_carrier_sequence, CompositeIndex,
 };
 use super::geometry::{
-    declared_unit_vector, resolve_transform, source_object, unit_vector, DeclaredInterval,
+    declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
     ProjectionOutcome,
 };
 use super::nurbs_controls::{
@@ -1660,13 +1660,12 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let transform = match resolve_transform(
-        entry.transform,
+    let transform = match entry_transform(
+        entry,
         entries,
         records,
         factor,
         global.real_precision(),
-        &mut BTreeSet::new(),
         ctx,
     ) {
         Ok(transform) => transform,
@@ -1929,13 +1928,12 @@ pub(super) fn project(
             b * d / normal_squared * factor,
             c * d / normal_squared * factor,
         );
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,
@@ -2272,13 +2270,12 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,
@@ -2752,13 +2749,12 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,

@@ -2,7 +2,7 @@
 //! Explicit IGES B-rep topology projection.
 
 use super::composite::CompositeIndex;
-use super::geometry::{resolve_transform, ProjectionOutcome};
+use super::geometry::{entry_transform, ProjectionOutcome};
 use super::pointer;
 use super::trimming::pcurve_geometry;
 use cadmpeg_ir::unknown::part::Cause;
@@ -1968,13 +1968,12 @@ pub(super) fn project(
         for (sequence, _) in &shell_uses {
             referenced_closed_shells.insert(*sequence);
         }
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => (entry.transform != 0).then_some(transform),

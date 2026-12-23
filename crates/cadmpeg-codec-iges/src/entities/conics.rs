@@ -2,7 +2,7 @@
 //! Conic-arc classification and bounded neutral projection.
 
 use super::curve_conversion::angularly_equal;
-use super::geometry::{admit, resolve_transform, source_object, WireProjectionOutcome};
+use super::geometry::{admit, entry_transform, source_object, WireProjectionOutcome};
 use super::{push_geometry_loss, push_geometry_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -181,13 +181,12 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,

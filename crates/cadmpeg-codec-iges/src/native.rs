@@ -8,9 +8,7 @@ use crate::card::{CardScan, ScannedLine, Section};
 
 use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
 use crate::entities::drawing::drawing_property_value;
-use crate::entities::geometry::{
-    entry_transform, resolve_transform, BoundaryEndpoint, BoundaryVertexDerivation,
-};
+use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
 use crate::entities::structure::{
     array_base_type, flow_join_target_valid, placement_affine, signal_string_geometry_target,
     PlacementRejection,
@@ -5532,13 +5530,12 @@ pub(crate) fn store(
             }
         }
         let transform = if let Some(length_factor) = occurrence_length_factor {
-            match resolve_transform(
-                entry.transform,
+            match entry_transform(
+                entry,
                 &entries,
                 &by_directory,
                 length_factor,
                 global.real_precision(),
-                &mut BTreeSet::new(),
                 ctx,
             ) {
                 Ok(transform) => transform,

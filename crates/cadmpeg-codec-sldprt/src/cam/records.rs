@@ -230,17 +230,16 @@ pub(super) fn label_declarations(declarations: &Declarations<'_>) -> Vec<&'stati
     }
 }
 
-/// The values that `read` takes from the `class` record. `None` without that
+/// The values that `read` takes from the `CMillcStruct` record. `None` without that
 /// record, or when the record does not hold them.
-fn read_declared<T>(
+fn read_mill<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     declarations: &Declarations<'_>,
-    class: &str,
     read: impl FnOnce(
         &mut crate::carchive::reader::Reader<'_>,
     ) -> Result<T, crate::carchive::reader::Stop>,
 ) -> Result<Option<T>, cadmpeg_core::CodecError> {
-    let Some(record) = declarations.declared(class) else {
+    let Some(record) = declarations.declared("CMillcStruct") else {
         return Ok(None);
     };
     let mut reader = crate::carchive::reader::Reader::new(
@@ -264,7 +263,7 @@ pub(super) fn mill_dimensions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     declarations: &Declarations<'_>,
 ) -> Result<Option<(u32, [f64; 3])>, cadmpeg_core::CodecError> {
-    let read = read_declared(ctx, declarations, "CMillcStruct", |reader| {
+    let read = read_mill(ctx, declarations, |reader| {
         let selector = reader.u32()?;
         reader.cstring()?;
         let values = [reader.f64()?, reader.f64()?, reader.f64()?];
@@ -280,7 +279,7 @@ pub(super) fn mill_tail(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     declarations: &Declarations<'_>,
 ) -> Result<Option<MillTail>, cadmpeg_core::CodecError> {
-    let read = read_declared(ctx, declarations, "CMillcStruct", |reader| {
+    let read = read_mill(ctx, declarations, |reader| {
         reader.u32()?;
         reader.cstring()?;
         for _ in 0..3 {

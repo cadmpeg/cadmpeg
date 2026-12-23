@@ -202,9 +202,7 @@ impl<'a> ParameterResolver<'a> {
     }
 
     /// Resolves a raw pointer to its target sequence, recording the
-    /// reference edge. A zero raw pointer resolves to `None` before any edge
-    /// is recorded or predicate runs; this check is the single owner of that
-    /// rule, and link builders pass raw pointer fields unguarded.
+    /// reference edge. Link builders pass raw pointer fields unguarded.
     pub(crate) fn resolve(
         &self,
         source: u32,
@@ -241,6 +239,9 @@ impl<'a> ParameterResolver<'a> {
         )
     }
 
+    /// Records the reference edge of `raw_pointer` to `target_sequence`. A zero
+    /// raw pointer resolves to `None` before any edge is recorded or predicate
+    /// runs.
     fn resolve_sequence(
         &self,
         source: u32,
@@ -285,9 +286,6 @@ impl<'a> ParameterResolver<'a> {
         entity_type: i64,
         forms: &[i64],
     ) -> Option<u32> {
-        if raw_pointer == 0 {
-            return None;
-        }
         let expected = ReferenceExpectation::Type {
             entity_type,
             forms: forms.to_vec(),

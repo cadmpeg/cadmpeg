@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Symbolic-thread witness extraction, neutral projection, and native admission.
 
+use super::decode_single_operation;
+use crate::test_support::native_findings;
+use crate::test_support::set_nx_arena;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::selection::Picks;
@@ -20,15 +22,7 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
     payload.extend(tuple);
     payload.extend([1, 3, 0xf0, 0, 0xf0, 255, 0xf1, 1, 0, 255]);
     payload.extend(b"\x03\x05Cut\0");
-    let part = crate::test_support::test_om::composed_feature_history_payload(
-        &[(&[0xff; 4], "SYMBOLIC_THREAD", payload)],
-        &[],
-    );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
+    decode_single_operation("SYMBOLIC_THREAD", payload)
 }
 
 #[test]
@@ -57,42 +51,17 @@ fn symbolic_thread_pipeline_checks_witness_without_inventing_faces_or_extent() {
     let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
-        assert!(<crate::NxCodec as CodecBackend>::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None
-        )
-        .unwrap()
-        .is_empty());
+        assert!(native_findings(ctx, &ir).is_empty());
         let mut invalid = wire.clone();
         invalid["construction"]["coordinates"][2]["value"] = cadmpeg_core::json!(1.0);
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-            .set_arena(ctx, "feature_symbolic_threads", &[invalid])
-            .unwrap();
-        let findings = <crate::NxCodec as CodecBackend>::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None,
-        )
-        .unwrap();
+        set_nx_arena(ctx, &mut ir, "feature_symbolic_threads", &[&invalid]);
+        let findings = native_findings(ctx, &ir);
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("value"));
         let mut null = wire;
         null["construction"] = serde_json::Value::Null;
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-            .set_arena(ctx, "feature_symbolic_threads", &[null])
-            .unwrap();
-        let findings = <crate::NxCodec as CodecBackend>::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None,
-        )
-        .unwrap();
+        set_nx_arena(ctx, &mut ir, "feature_symbolic_threads", &[&null]);
+        let findings = native_findings(ctx, &ir);
         assert_eq!(findings.len(), 1);
         assert!(findings[0]
             .message

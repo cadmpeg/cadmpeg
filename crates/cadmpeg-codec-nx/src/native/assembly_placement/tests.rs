@@ -2,6 +2,8 @@
 //! Placement atom, frame, and wire admission invariants.
 
 use super::*;
+use crate::test_support::test_bytes::with_byte;
+use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
 fn frame() -> Vec<u8> {
@@ -49,9 +51,7 @@ fn placement_frame_requires_complete_text_terminators_and_proper_rotation() {
     for length in 0..bytes.len() {
         assert!(parse_frame(View::over_retained(&bytes[..length])).is_none());
     }
-    let mut reflection = bytes.clone();
-    reflection[4] = 0x81;
-    assert!(parse_frame(View::over_retained(&reflection)).is_none());
+    assert!(parse_frame(View::over_retained(&with_byte(&bytes, 4, 0x81))).is_none());
     let mut malformed = bytes;
     *malformed.last_mut().unwrap() = 1;
     assert!(parse_frame(View::over_retained(&malformed)).is_none());
@@ -73,12 +73,8 @@ fn placement_frame_reads_weight_wide_reference_and_identifier_text() {
     let mut narrow_wide = bytes.clone();
     narrow_wide[29..31].copy_from_slice(&[0, 0xff]);
     assert!(parse_frame(View::over_retained(&narrow_wide)).is_none());
-    let mut negative = bytes.clone();
-    negative[19] = 0xb0;
-    assert!(parse_frame(View::over_retained(&negative)).is_none());
-    let mut projective = bytes.clone();
-    projective[18] = 1;
-    assert!(parse_frame(View::over_retained(&projective)).is_none());
+    assert!(parse_frame(View::over_retained(&with_byte(&bytes, 19, 0xb0))).is_none());
+    assert!(parse_frame(View::over_retained(&with_byte(&bytes, 18, 1))).is_none());
     let mut empty_identity = bytes[..bytes.len() - 13].to_vec();
     empty_identity.extend([3, 2, 0]);
     assert!(parse_frame(View::over_retained(&empty_identity)).is_none());
@@ -97,15 +93,13 @@ fn placement_trailer_reads_two_byte_compact_indices_around_the_part_reference() 
     assert_eq!(parsed.part_reference, 7);
     assert_eq!(parsed.label, "A");
 
-    let mut null_lead = narrow.clone();
-    null_lead[lead] = 0xff;
     assert_eq!(
-        parse_frame(View::over_retained(&null_lead)).unwrap().length,
+        parse_frame(View::over_retained(&with_byte(&narrow, lead, 0xff)))
+            .unwrap()
+            .length,
         narrow.len()
     );
-    let mut unpaired_lead = narrow.clone();
-    unpaired_lead[lead] = 0x80;
-    assert!(parse_frame(View::over_retained(&unpaired_lead)).is_none());
+    assert!(parse_frame(View::over_retained(&with_byte(&narrow, lead, 0x80))).is_none());
     for length in 0..wide.len() {
         assert!(parse_frame(View::over_retained(&wide[..length])).is_none());
     }
@@ -143,9 +137,12 @@ fn placement_wire_rejects_derived_field_and_source_identity_changes() {
     });
     let record: AssemblyPlacement = json::from_value(wire.clone()).unwrap();
     assert_eq!(json::to_value(record).unwrap(), wire);
-    let mut null_reference = wire.clone();
-    null_reference["object_record"] = serde_json::Value::Null;
-    assert!(json::from_value::<AssemblyPlacement>(null_reference).is_err());
+    assert!(json::from_value::<AssemblyPlacement>(with_member(
+        &wire,
+        "object_record",
+        serde_json::Value::Null
+    ))
+    .is_err());
     for (field, value) in [
         ("id", cadmpeg_core::json!("nx:assembly:placement#124")),
         (
@@ -160,53 +157,60 @@ fn placement_wire_rejects_derived_field_and_source_identity_changes() {
         ("weight", cadmpeg_core::json!(2.0)),
         ("part_reference", cadmpeg_core::json!(1)),
     ] {
-        let mut changed = wire.clone();
-        changed[field] = value;
-        assert!(json::from_value::<AssemblyPlacement>(changed).is_err());
+        assert!(json::from_value::<AssemblyPlacement>(with_member(&wire, field, value)).is_err());
     }
     let mut changed = wire;
     changed["matrix"][3] = cadmpeg_core::json!(1.0);
     assert!(json::from_value::<AssemblyPlacement>(changed).is_err());
 }
 
+/// A placement of `raw` at `offset`, not yet bound to an object record.
+fn placement_at(raw: &[u8], offset: u64) -> AssemblyPlacement {
+    json::from_value(cadmpeg_core::json!({
+        "id":format!("nx:assembly:placement#{offset}"), "raw_frame":NativeBytes::new(raw),
+        "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
+        "weight":1.0, "part_reference":0, "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
+        "source_entry":ENTRY_NAME, "source_offset":offset,
+    }))
+    .unwrap()
+}
+
+/// An object record of `length` bytes at `offset`.
+fn object_at(id: &str, offset: u64, length: usize) -> ObjectRecord {
+    json::from_value(cadmpeg_core::json!({
+        "id":id, "object_id":17, "object_id_source_offset":16,
+        "section_ordinal":0, "record_ordinal":0, "section_offset":0,
+        "byte_len":length, "sha256":"0000000000000000000000000000000000000000000000000000000000000000",
+        "source_entry":ENTRY_NAME, "source_offset":offset,
+    }))
+    .unwrap()
+}
+
 #[test]
 fn placement_object_binding_requires_one_nearest_record_that_holds_the_frame() {
     let raw = frame();
-    let placement = |offset: u64| -> AssemblyPlacement {
-        json::from_value(cadmpeg_core::json!({
-            "id":format!("nx:assembly:placement#{offset}"), "raw_frame":NativeBytes::new(raw.as_slice()),
-            "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
-            "weight":1.0, "part_reference":0,
-        "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
-            "source_entry":ENTRY_NAME, "source_offset":offset,
-        })).unwrap()
-    };
-    let object = |id: &str, offset: u64, length: usize| -> ObjectRecord {
-        json::from_value(cadmpeg_core::json!({
-            "id":id, "object_id":17, "object_id_source_offset":16,
-            "section_ordinal":0, "record_ordinal":0, "section_offset":0,
-            "byte_len":length, "sha256":"0000000000000000000000000000000000000000000000000000000000000000",
-            "source_entry":ENTRY_NAME, "source_offset":offset,
-        })).unwrap()
-    };
-    let mut placements = vec![placement(100), placement(300), placement(500)];
+    let mut placements = vec![
+        placement_at(&raw, 100),
+        placement_at(&raw, 300),
+        placement_at(&raw, 500),
+    ];
     let records = vec![
-        object("second", 300, raw.len()),
-        object("first", 100, raw.len() + 7),
-        object("short", 500, raw.len() - 1),
+        object_at("second", 300, raw.len()),
+        object_at("first", 100, raw.len() + 7),
+        object_at("short", 500, raw.len() - 1),
     ];
     bind_object_records(&mut placements, &records);
     assert_eq!(placements[0].object_record.as_deref(), Some("first"));
     assert_eq!(placements[1].object_record.as_deref(), Some("second"));
     assert_eq!(placements[2].object_record, None);
 
-    let mut inner = vec![placement(102), placement(310)];
+    let mut inner = vec![placement_at(&raw, 102), placement_at(&raw, 310)];
     bind_object_records(&mut inner, &records);
     assert_eq!(inner[0].object_record.as_deref(), Some("first"));
     assert_eq!(inner[1].object_record, None);
 
     let mut ambiguous = records;
-    ambiguous.push(object("duplicate", 100, raw.len()));
+    ambiguous.push(object_at("duplicate", 100, raw.len()));
     bind_object_records(&mut placements, &ambiguous);
     assert_eq!(placements[0].object_record, None);
     assert_eq!(placements[1].object_record.as_deref(), Some("second"));
@@ -214,27 +218,15 @@ fn placement_object_binding_requires_one_nearest_record_that_holds_the_frame() {
 #[test]
 fn placement_object_binding_requires_one_complete_record_at_the_frame_start() {
     let raw = frame();
-    let placement = |offset: u64| -> AssemblyPlacement {
-        json::from_value(cadmpeg_core::json!({
-            "id":format!("nx:assembly:placement#{offset}"), "raw_frame":NativeBytes::new(raw.as_slice()),
-            "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
-            "weight":1.0, "part_reference":0, "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
-            "source_entry":ENTRY_NAME, "source_offset":offset,
-        })).unwrap()
-    };
-    let object = |id: &str, offset: u64, length: usize| -> ObjectRecord {
-        json::from_value(cadmpeg_core::json!({
-            "id":id, "object_id":17, "object_id_source_offset":16,
-            "section_ordinal":0, "record_ordinal":0, "section_offset":0,
-            "byte_len":length, "sha256":"0000000000000000000000000000000000000000000000000000000000000000",
-            "source_entry":ENTRY_NAME, "source_offset":offset,
-        })).unwrap()
-    };
-    let mut placements = vec![placement(100), placement(300), placement(500)];
+    let mut placements = vec![
+        placement_at(&raw, 100),
+        placement_at(&raw, 300),
+        placement_at(&raw, 500),
+    ];
     let records = vec![
-        object("second", 300, raw.len()),
-        object("first", 100, raw.len() + 7),
-        object("short", 500, raw.len() - 1),
+        object_at("second", 300, raw.len()),
+        object_at("first", 100, raw.len() + 7),
+        object_at("short", 500, raw.len() - 1),
     ];
     bind_object_records(&mut placements, &records);
     assert_eq!(placements[0].object_record.as_deref(), Some("first"));
@@ -242,7 +234,7 @@ fn placement_object_binding_requires_one_complete_record_at_the_frame_start() {
     assert_eq!(placements[2].object_record, None);
 
     let mut ambiguous = records;
-    ambiguous.push(object("duplicate", 100, raw.len()));
+    ambiguous.push(object_at("duplicate", 100, raw.len()));
     bind_object_records(&mut placements, &ambiguous);
     assert_eq!(placements[0].object_record, None);
     assert_eq!(placements[1].object_record.as_deref(), Some("second"));

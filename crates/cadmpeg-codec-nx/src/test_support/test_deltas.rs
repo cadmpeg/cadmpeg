@@ -9,39 +9,104 @@ use super::test_bytes::put_f64;
 use super::test_bytes::put_ref;
 use super::test_bytes::put_vec3;
 use super::test_bytes::record;
+use super::test_bytes::{face_record, fin_record, loop_record};
 use super::test_bytes::{record_offset, rewrite_cells};
 use super::test_streams::offset_surface_topology_partition_stream;
 use super::test_streams::topology_partition_stream;
+use cadmpeg_core::bytes::find;
 
 /// Shared `PS`-signatured deltas-stream transmit preamble used by the deltas
 /// fixture builders.
 pub(crate) const DELTAS_PREAMBLE: &[u8] =
     b"PS\x00\x00\x00,: TRANSMIT FILE (deltas) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00";
 
-/// Append `count` deltas topology references, each the placeholder index `1`
-/// followed by a set status byte, matching the deltas record framing.
-fn push_reference_run(record: &mut Vec<u8>, count: usize) {
-    for _ in 0..count {
-        record.extend_from_slice(&1u16.to_be_bytes());
+/// Append each reference followed by a set status byte, matching the deltas
+/// record framing.
+fn push_references(record: &mut Vec<u8>, references: &[u16]) {
+    for reference in references {
+        record.extend_from_slice(&reference.to_be_bytes());
         record.push(1);
     }
 }
 
+/// The type code, XMT and node id that start a deltas record.
+fn deltas_record(type_code: u16, xmt: u16, node_id: u32) -> Vec<u8> {
+    let mut record = type_code.to_be_bytes().to_vec();
+    record.extend_from_slice(&xmt.to_be_bytes());
+    record.extend_from_slice(&node_id.to_be_bytes());
+    record
+}
+
+/// The descriptor and pole data of a degree 2 by 2 surface with 12 pole
+/// coordinates.
+fn push_bspline_surface_data(
+    stream: &mut Vec<u8>,
+    [descriptor_xmt, data_xmt, poles_xmt]: [u16; 3],
+    poles: [f64; 12],
+) {
+    let mut descriptor = record(126, 49);
+    put_ref(&mut descriptor, 2, descriptor_xmt);
+    put_ref(&mut descriptor, 6, 1);
+    put_ref(&mut descriptor, 8, 1);
+    put_ref(&mut descriptor, 12, 2);
+    put_ref(&mut descriptor, 16, 2);
+    descriptor[18] = 5;
+    descriptor[19] = 5;
+    descriptor[20..24].copy_from_slice(&2u32.to_be_bytes());
+    descriptor[24..28].copy_from_slice(&2u32.to_be_bytes());
+    put_ref(&mut descriptor, 32, 3);
+    for (index, reference) in [poles_xmt, 30, 31, 32, 33].into_iter().enumerate() {
+        put_ref(&mut descriptor, 34 + index * 3, reference);
+    }
+    stream.extend(descriptor);
+
+    let mut data = record(125, 97 + 12 * 8);
+    put_ref(&mut data, 2, data_xmt);
+    data[90] = b'+';
+    data[91..95].copy_from_slice(&12u32.to_be_bytes());
+    put_ref(&mut data, 95, poles_xmt);
+    for (index, value) in poles.into_iter().enumerate() {
+        put_f64(&mut data, 97 + index * 8, value);
+    }
+    stream.extend(data);
+}
+
+/// The descriptor and pole data of a curve with 6 pole coordinates.
+fn push_bspline_curve_data(
+    stream: &mut Vec<u8>,
+    [descriptor_xmt, data_xmt, poles_xmt]: [u16; 3],
+    poles: [f64; 6],
+) {
+    let mut descriptor = record(136, 30);
+    put_ref(&mut descriptor, 2, descriptor_xmt);
+    put_ref(&mut descriptor, 4, 1);
+    put_ref(&mut descriptor, 8, 2);
+    put_ref(&mut descriptor, 10, 3);
+    put_ref(&mut descriptor, 14, 2);
+    descriptor[16] = 5;
+    for (index, reference) in [poles_xmt, 42, 43].into_iter().enumerate() {
+        put_ref(&mut descriptor, 21 + index * 3, reference);
+    }
+    stream.extend(descriptor);
+
+    let mut data = record(135, 15 + 6 * 8);
+    put_ref(&mut data, 2, data_xmt);
+    data[9..13].copy_from_slice(&6u32.to_be_bytes());
+    put_ref(&mut data, 13, poles_xmt);
+    for (index, value) in poles.into_iter().enumerate() {
+        put_f64(&mut data, 15 + index * 8, value);
+    }
+    stream.extend(data);
+}
+
 pub(crate) fn status_framed_deltas_stream() -> Vec<u8> {
     let mut stream = DELTAS_PREAMBLE.to_vec();
-    let mut face = Vec::new();
-    face.extend_from_slice(&14u16.to_be_bytes());
-    face.extend_from_slice(&100u16.to_be_bytes());
-    face.extend_from_slice(&7u32.to_be_bytes());
-    let push_ref = |record: &mut Vec<u8>, reference: u16| {
-        record.extend_from_slice(&reference.to_be_bytes());
-        record.push(1);
-    };
-    push_ref(&mut face, 1);
+    let mut face = deltas_record(14, 100, 7);
+    push_references(&mut face, &[1]);
     face.extend_from_slice(&(-31_415_800_000_000.0f64).to_be_bytes());
-    push_reference_run(&mut face, 5);
+    push_references(&mut face, &[1; 5]);
     face.push(b'+');
-    push_reference_run(&mut face, 5);
+    push_references(&mut face, &[1; 5]);
     stream.extend(face);
     stream.extend_from_slice(&16u16.to_be_bytes());
     stream.extend_from_slice(&50_000u16.to_be_bytes());
@@ -55,29 +120,15 @@ pub(crate) fn variable_status_framed_deltas_stream() -> Vec<u8> {
     stream.extend_from_slice(&(-100i16).to_be_bytes());
     stream.extend_from_slice(&0u16.to_be_bytes());
     stream.extend_from_slice(&8u32.to_be_bytes());
-    for reference in [1u16, 2, 3, 4] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
-    stream.extend_from_slice(&17u16.to_be_bytes());
-    stream.extend_from_slice(&101u16.to_be_bytes());
-    stream.extend_from_slice(&9u32.to_be_bytes());
-    for reference in [1u16, 2] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
+    push_references(&mut stream, &[1, 2, 3, 4]);
+    stream.extend(deltas_record(17, 101, 9));
+    push_references(&mut stream, &[1, 2]);
     stream
 }
 
 pub(crate) fn status_framed_deltas_point_stream() -> Vec<u8> {
-    let mut stream = Vec::new();
-    stream.extend_from_slice(&29u16.to_be_bytes());
-    stream.extend_from_slice(&50u16.to_be_bytes());
-    stream.extend_from_slice(&900u32.to_be_bytes());
-    for reference in [1u16; 4] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
+    let mut stream = deltas_record(29, 50, 900);
+    push_references(&mut stream, &[1; 4]);
     for value in [0.0125f64, -0.002, 0.004] {
         stream.extend_from_slice(&value.to_be_bytes());
     }
@@ -85,86 +136,50 @@ pub(crate) fn status_framed_deltas_point_stream() -> Vec<u8> {
 }
 
 pub(crate) fn deltas_point_partition_stream() -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend(status_framed_deltas_point_stream());
-    stream
+    deltas_stream_with_record(status_framed_deltas_point_stream())
 }
 
 pub(crate) fn deltas_edge_partition_stream() -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&16u16.to_be_bytes());
-    stream.extend_from_slice(&8u16.to_be_bytes());
-    stream.extend_from_slice(&901u32.to_be_bytes());
-    stream.extend_from_slice(&1u16.to_be_bytes());
-    stream.push(1);
-    stream.extend_from_slice(&0.000_9f64.to_be_bytes());
-    for reference in [7u16, 1, 1, 9, 1, 1, 1] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
-    stream
+    let mut edge = deltas_record(16, 8, 901);
+    push_references(&mut edge, &[1]);
+    edge.extend_from_slice(&0.000_9f64.to_be_bytes());
+    push_references(&mut edge, &[7, 1, 1, 9, 1, 1, 1]);
+    deltas_stream_with_record(edge)
 }
 
 pub(crate) fn deltas_face_vertex_partition_stream() -> Vec<u8> {
     let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&14u16.to_be_bytes());
-    stream.extend_from_slice(&4u16.to_be_bytes());
-    stream.extend_from_slice(&902u32.to_be_bytes());
-    stream.extend_from_slice(&1u16.to_be_bytes());
-    stream.push(1);
+    stream.extend(deltas_record(14, 4, 902));
+    push_references(&mut stream, &[1]);
     stream.extend_from_slice(&0.000_8f64.to_be_bytes());
-    for reference in [1u16, 1, 5, 3, 6] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
+    push_references(&mut stream, &[1, 1, 5, 3, 6]);
     stream.push(b'+');
-    push_reference_run(&mut stream, 5);
+    push_references(&mut stream, &[1; 5]);
 
-    stream.extend_from_slice(&18u16.to_be_bytes());
-    stream.extend_from_slice(&10u16.to_be_bytes());
-    stream.extend_from_slice(&903u32.to_be_bytes());
-    for reference in [1u16, 1, 1, 1, 11] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
+    stream.extend(deltas_record(18, 10, 903));
+    push_references(&mut stream, &[1, 1, 1, 1, 11]);
     stream.extend_from_slice(&0.000_7f64.to_be_bytes());
-    stream.extend_from_slice(&1u16.to_be_bytes());
-    stream.push(1);
+    push_references(&mut stream, &[1]);
     stream
 }
 
 pub(crate) fn deltas_loop_partition_stream() -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&15u16.to_be_bytes());
-    stream.extend_from_slice(&5u16.to_be_bytes());
-    stream.extend_from_slice(&904u32.to_be_bytes());
-    for reference in [1u16, 7, 4, 1] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
-    stream
+    let mut loop_ = deltas_record(15, 5, 904);
+    push_references(&mut loop_, &[1, 7, 4, 1]);
+    deltas_stream_with_record(loop_)
 }
 
 pub(crate) fn deltas_shell_partition_stream() -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&13u16.to_be_bytes());
-    stream.extend_from_slice(&3u16.to_be_bytes());
-    stream.extend_from_slice(&905u32.to_be_bytes());
-    for reference in [1u16, 2, 1, 4, 1, 1, 12, 1] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
-    stream
+    let mut shell = deltas_record(13, 3, 905);
+    push_references(&mut shell, &[1, 2, 1, 4, 1, 1, 12, 1]);
+    deltas_stream_with_record(shell)
 }
 
 pub(crate) fn deltas_fin_partition_stream() -> Vec<u8> {
     let mut stream = DELTAS_PREAMBLE.to_vec();
     stream.extend_from_slice(&17u16.to_be_bytes());
     stream.extend_from_slice(&7u16.to_be_bytes());
-    for reference in [1u16, 5, 7, 7, 10, 1, 8, 9, 1] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
+    push_references(&mut stream, &[1, 5, 7, 7, 10, 1, 8, 9, 1]);
     stream.push(b'-');
     stream
 }
@@ -178,16 +193,13 @@ fn deltas_analytic_partition_stream(
     node_id: u32,
     values: &[f64],
 ) -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&type_code.to_be_bytes());
-    stream.extend_from_slice(&xmt.to_be_bytes());
-    stream.extend_from_slice(&node_id.to_be_bytes());
-    push_reference_run(&mut stream, 5);
-    stream.push(b'+');
+    let mut record = deltas_record(type_code, xmt, node_id);
+    push_references(&mut record, &[1; 5]);
+    record.push(b'+');
     for value in values {
-        stream.extend_from_slice(&value.to_be_bytes());
+        record.extend_from_slice(&value.to_be_bytes());
     }
-    stream
+    deltas_stream_with_record(record)
 }
 
 pub(crate) fn deltas_line_partition_stream() -> Vec<u8> {
@@ -204,19 +216,28 @@ pub(crate) fn deltas_plane_partition_stream() -> Vec<u8> {
 }
 
 pub(crate) fn deltas_offset_surface_partition_stream() -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&60u16.to_be_bytes());
-    stream.extend_from_slice(&12u16.to_be_bytes());
-    stream.extend_from_slice(&907u32.to_be_bytes());
-    push_reference_run(&mut stream, 5);
-    stream.push(b'+');
-    stream.extend_from_slice(b"V");
-    stream.push(1);
-    stream.extend_from_slice(&6u16.to_be_bytes());
-    stream.push(1);
-    stream.extend_from_slice(&0.004_5f64.to_be_bytes());
-    stream.extend_from_slice(&0xc2bc_928f_996e_0000u64.to_be_bytes());
-    stream
+    let mut surface = deltas_record(60, 12, 907);
+    push_references(&mut surface, &[1; 5]);
+    surface.push(b'+');
+    surface.extend_from_slice(b"V");
+    surface.push(1);
+    push_references(&mut surface, &[6]);
+    surface.extend_from_slice(&0.004_5f64.to_be_bytes());
+    surface.extend_from_slice(&0xc2bc_928f_996e_0000u64.to_be_bytes());
+    deltas_stream_with_record(surface)
+}
+
+/// A forward-sense geometry record of `tag` at xmt 12 with unit leading
+/// references.
+fn unlinked_geometry_record(tag: u8, len: usize, node_id: u32) -> Vec<u8> {
+    let mut geometry = record(tag, len);
+    put_ref(&mut geometry, 2, 12);
+    geometry[4..8].copy_from_slice(&node_id.to_be_bytes());
+    for at in [8, 10, 12, 14, 16] {
+        put_ref(&mut geometry, at, 1);
+    }
+    geometry[18] = b'+';
+    geometry
 }
 
 fn status_frame_compact_references(mut record: Vec<u8>, reference_offsets: &[usize]) -> Vec<u8> {
@@ -233,13 +254,7 @@ fn deltas_stream_with_record(record: Vec<u8>) -> Vec<u8> {
 }
 
 pub(crate) fn deltas_blend_surface_partition_stream() -> Vec<u8> {
-    let mut blend = record(56, 66);
-    put_ref(&mut blend, 2, 12);
-    blend[4..8].copy_from_slice(&908u32.to_be_bytes());
-    for at in [8, 10, 12, 14, 16] {
-        put_ref(&mut blend, at, 1);
-    }
-    blend[18] = b'+';
+    let mut blend = unlinked_geometry_record(56, 66, 908);
     blend[19] = b'R';
     put_ref(&mut blend, 20, 6);
     put_ref(&mut blend, 22, 6);
@@ -258,13 +273,7 @@ pub(crate) fn deltas_blend_surface_partition_stream() -> Vec<u8> {
 }
 
 pub(crate) fn deltas_trimmed_curve_partition_stream() -> Vec<u8> {
-    let mut trim = record(133, 85);
-    put_ref(&mut trim, 2, 12);
-    trim[4..8].copy_from_slice(&909u32.to_be_bytes());
-    for at in [8, 10, 12, 14, 16] {
-        put_ref(&mut trim, at, 1);
-    }
-    trim[18] = b'+';
+    let mut trim = unlinked_geometry_record(133, 85, 909);
     put_ref(&mut trim, 19, 9);
     put_f64(&mut trim, 69, 0.000_3);
     put_f64(&mut trim, 77, 0.000_7);
@@ -275,13 +284,7 @@ pub(crate) fn deltas_trimmed_curve_partition_stream() -> Vec<u8> {
 }
 
 pub(crate) fn deltas_surface_curve_partition_stream() -> Vec<u8> {
-    let mut surface_curve = record(137, 33);
-    put_ref(&mut surface_curve, 2, 12);
-    surface_curve[4..8].copy_from_slice(&910u32.to_be_bytes());
-    for at in [8, 10, 12, 14, 16] {
-        put_ref(&mut surface_curve, at, 1);
-    }
-    surface_curve[18] = b'+';
+    let mut surface_curve = unlinked_geometry_record(137, 33, 910);
     put_ref(&mut surface_curve, 19, 6);
     put_ref(&mut surface_curve, 21, 9);
     put_ref(&mut surface_curve, 23, 9);
@@ -294,10 +297,7 @@ pub(crate) fn deltas_surface_curve_partition_stream() -> Vec<u8> {
 
 /// Point the single partition face record at geometry reference `reference`.
 pub(super) fn link_partition_face(stream: &mut [u8], reference: u16) {
-    let face = stream
-        .windows(4)
-        .position(|window| window == [0, 14, 0, 4])
-        .expect("face record");
+    let face = find(stream, &[0, 14, 0, 4]).expect("face record");
     put_ref(stream, face + 26, reference);
 }
 
@@ -305,10 +305,7 @@ pub(super) fn link_partition_face(stream: &mut [u8], reference: u16) {
 /// `reference`.
 fn link_partition_edge_and_fin(stream: &mut [u8], reference: u16) {
     for (kind, xmt, field) in [(16u8, 8u8, 24usize), (17, 7, 18)] {
-        let record = stream
-            .windows(4)
-            .position(|window| window == [0, kind, 0, xmt])
-            .expect("topology record");
+        let record = find(stream, &[0, kind, 0, xmt]).expect("topology record");
         put_ref(stream, record + field, reference);
     }
 }
@@ -550,36 +547,13 @@ pub(crate) fn bspline_partition_stream() -> Vec<u8> {
     put_ref(&mut surface, 21, 21);
     s.extend(surface);
 
-    let mut descriptor = record(126, 49);
-    put_ref(&mut descriptor, 2, 20);
-    put_ref(&mut descriptor, 6, 1);
-    put_ref(&mut descriptor, 8, 1);
-    put_ref(&mut descriptor, 12, 2);
-    put_ref(&mut descriptor, 16, 2);
-    descriptor[18] = 5;
-    descriptor[19] = 5;
-    descriptor[20..24].copy_from_slice(&2u32.to_be_bytes());
-    descriptor[24..28].copy_from_slice(&2u32.to_be_bytes());
-    put_ref(&mut descriptor, 32, 3);
-    for (index, reference) in [22, 30, 31, 32, 33].into_iter().enumerate() {
-        put_ref(&mut descriptor, 34 + index * 3, reference);
-    }
-    s.extend(descriptor);
-
-    let mut data = record(125, 97 + 12 * 8);
-    put_ref(&mut data, 2, 21);
-    data[90] = b'+';
-    data[91..95].copy_from_slice(&12u32.to_be_bytes());
-    put_ref(&mut data, 95, 22);
-    for (index, value) in [
-        0.0, 0.0, 0.0, 0.0, 0.02, 0.0, 0.01, 0.0, 0.0, 0.01, 0.02, 0.0,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        put_f64(&mut data, 97 + index * 8, value);
-    }
-    s.extend(data);
+    push_bspline_surface_data(
+        &mut s,
+        [20, 21, 22],
+        [
+            0.0, 0.0, 0.0, 0.0, 0.02, 0.0, 0.01, 0.0, 0.0, 0.01, 0.02, 0.0,
+        ],
+    );
 
     for (tag, reference, values) in [(127, 30, vec![2u16, 2]), (127, 31, vec![2, 2])] {
         let mut array = record(tag, 8 + values.len() * 2);
@@ -607,25 +581,7 @@ pub(crate) fn bspline_partition_stream() -> Vec<u8> {
     put_ref(&mut curve, 19, 40);
     put_ref(&mut curve, 21, 41);
     s.extend(curve);
-    let mut curve_descriptor = record(136, 30);
-    put_ref(&mut curve_descriptor, 2, 40);
-    put_ref(&mut curve_descriptor, 4, 1);
-    put_ref(&mut curve_descriptor, 8, 2);
-    put_ref(&mut curve_descriptor, 10, 3);
-    put_ref(&mut curve_descriptor, 14, 2);
-    curve_descriptor[16] = 5;
-    for (index, reference) in [44, 42, 43].into_iter().enumerate() {
-        put_ref(&mut curve_descriptor, 21 + index * 3, reference);
-    }
-    s.extend(curve_descriptor);
-    let mut curve_data = record(135, 15 + 6 * 8);
-    put_ref(&mut curve_data, 2, 41);
-    curve_data[9..13].copy_from_slice(&6u32.to_be_bytes());
-    put_ref(&mut curve_data, 13, 44);
-    for (index, value) in [0.0, 0.0, 0.0, 0.02, 0.0, 0.0].into_iter().enumerate() {
-        put_f64(&mut curve_data, 15 + index * 8, value);
-    }
-    s.extend(curve_data);
+    push_bspline_curve_data(&mut s, [40, 41, 44], [0.0, 0.0, 0.0, 0.02, 0.0, 0.0]);
     for (tag, reference) in [(127, 42), (128, 43)] {
         let mut array = record(tag, if tag == 127 { 12 } else { 24 });
         array[4..6].copy_from_slice(&2u16.to_be_bytes());
@@ -735,98 +691,47 @@ pub(crate) fn extended_bspline_surface_stream() -> Vec<u8> {
 
 pub(crate) fn bspline_surface_replacement_partition_stream() -> Vec<u8> {
     let mut stream = bspline_partition_stream();
-    let mut descriptor = record(126, 49);
-    put_ref(&mut descriptor, 2, 60);
-    put_ref(&mut descriptor, 6, 1);
-    put_ref(&mut descriptor, 8, 1);
-    put_ref(&mut descriptor, 12, 2);
-    put_ref(&mut descriptor, 16, 2);
-    descriptor[18] = 5;
-    descriptor[19] = 5;
-    descriptor[20..24].copy_from_slice(&2u32.to_be_bytes());
-    descriptor[24..28].copy_from_slice(&2u32.to_be_bytes());
-    put_ref(&mut descriptor, 32, 3);
-    for (index, reference) in [62, 30, 31, 32, 33].into_iter().enumerate() {
-        put_ref(&mut descriptor, 34 + index * 3, reference);
-    }
-    stream.extend(descriptor);
-
-    let mut data = record(125, 97 + 12 * 8);
-    put_ref(&mut data, 2, 61);
-    data[90] = b'+';
-    data[91..95].copy_from_slice(&12u32.to_be_bytes());
-    put_ref(&mut data, 95, 62);
-    for (index, value) in [
-        0.0, 0.0, 0.0, 0.0, 0.03, 0.0, 0.015, 0.0, 0.0, 0.015, 0.03, 0.0,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        put_f64(&mut data, 97 + index * 8, value);
-    }
-    stream.extend(data);
+    push_bspline_surface_data(
+        &mut stream,
+        [60, 61, 62],
+        [
+            0.0, 0.0, 0.0, 0.0, 0.03, 0.0, 0.015, 0.0, 0.0, 0.015, 0.03, 0.0,
+        ],
+    );
     stream
 }
 
+/// A deltas B-spline wrapper record that points at `descriptor` and `data`.
+fn deltas_bspline_wrapper_stream(
+    type_code: u16,
+    xmt: u16,
+    node_id: u32,
+    links: [u16; 2],
+) -> Vec<u8> {
+    let mut wrapper = deltas_record(type_code, xmt, node_id);
+    push_references(&mut wrapper, &[1; 5]);
+    wrapper.push(b'+');
+    push_references(&mut wrapper, &links);
+    deltas_stream_with_record(wrapper)
+}
+
 pub(crate) fn deltas_bspline_surface_wrapper_stream() -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&124u16.to_be_bytes());
-    stream.extend_from_slice(&10u16.to_be_bytes());
-    stream.extend_from_slice(&914u32.to_be_bytes());
-    push_reference_run(&mut stream, 5);
-    stream.push(b'+');
-    for reference in [60u16, 61] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
-    stream
+    deltas_bspline_wrapper_stream(124, 10, 914, [60, 61])
 }
 
 pub(crate) fn bspline_curve_replacement_partition_stream() -> Vec<u8> {
     let mut stream = bspline_partition_stream();
-    let mut descriptor = record(136, 30);
-    put_ref(&mut descriptor, 2, 70);
-    put_ref(&mut descriptor, 4, 1);
-    put_ref(&mut descriptor, 8, 2);
-    put_ref(&mut descriptor, 10, 3);
-    put_ref(&mut descriptor, 14, 2);
-    descriptor[16] = 5;
-    for (index, reference) in [72, 42, 43].into_iter().enumerate() {
-        put_ref(&mut descriptor, 21 + index * 3, reference);
-    }
-    stream.extend(descriptor);
-
-    let mut data = record(135, 15 + 6 * 8);
-    put_ref(&mut data, 2, 71);
-    data[9..13].copy_from_slice(&6u32.to_be_bytes());
-    put_ref(&mut data, 13, 72);
-    for (index, value) in [0.0, 0.0, 0.0, 0.02, 0.01, 0.0].into_iter().enumerate() {
-        put_f64(&mut data, 15 + index * 8, value);
-    }
-    stream.extend(data);
+    push_bspline_curve_data(&mut stream, [70, 71, 72], [0.0, 0.0, 0.0, 0.02, 0.01, 0.0]);
     stream
 }
 
 pub(crate) fn deltas_bspline_curve_wrapper_stream() -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&134u16.to_be_bytes());
-    stream.extend_from_slice(&50u16.to_be_bytes());
-    stream.extend_from_slice(&915u32.to_be_bytes());
-    push_reference_run(&mut stream, 5);
-    stream.push(b'+');
-    for reference in [70u16, 71] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
-    stream
+    deltas_bspline_wrapper_stream(134, 50, 915, [70, 71])
 }
 
 pub(crate) fn trimmed_topology_partition_stream() -> Vec<u8> {
     let mut stream = topology_partition_stream();
-    let edge = stream
-        .windows(4)
-        .position(|window| window == [0, 16, 0, 8])
-        .expect("edge record");
+    let edge = find(&stream, &[0, 16, 0, 8]).expect("edge record");
     put_ref(&mut stream, edge + 24, 12);
     let mut trim = record(133, 85);
     put_ref(&mut trim, 2, 12);
@@ -853,57 +758,19 @@ pub(crate) fn mismatched_trimmed_topology_partition_stream() -> Vec<u8> {
 
 pub(crate) fn partnered_trimmed_topology_partition_stream() -> Vec<u8> {
     let mut stream = trimmed_topology_partition_stream();
-    let trim = stream
-        .windows(4)
-        .position(|window| window == [0, 133, 0, 12])
-        .expect("trimmed curve");
+    let trim = find(&stream, &[0, 133, 0, 12]).expect("trimmed curve");
     put_f64(&mut stream, trim + 69, 0.000_75);
     put_f64(&mut stream, trim + 77, 0.000_25);
-    let face = stream
-        .windows(4)
-        .position(|window| window == [0, 14, 0, 4])
-        .expect("first face");
+    let face = find(&stream, &[0, 14, 0, 4]).expect("first face");
     put_ref(&mut stream, face + 18, 20);
-    let fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("first fin");
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("first fin");
     put_ref(&mut stream, fin + 14, 22);
-    let first_point = stream
-        .windows(4)
-        .position(|window| window == [0, 29, 0, 11])
-        .expect("first point");
+    let first_point = find(&stream, &[0, 29, 0, 11]).expect("first point");
     put_vec3(&mut stream, first_point + 16, [0.000_25, 0.0, 0.0]);
 
-    let mut second_face = record(14, 39);
-    put_ref(&mut second_face, 2, 20);
-    put_f64(&mut second_face, 10, 0.000_2);
-    put_ref(&mut second_face, 18, 1);
-    put_ref(&mut second_face, 20, 4);
-    put_ref(&mut second_face, 22, 21);
-    put_ref(&mut second_face, 24, 3);
-    put_ref(&mut second_face, 26, 6);
-    second_face[28] = b'+';
-    stream.extend(second_face);
-
-    let mut second_loop = record(15, 16);
-    put_ref(&mut second_loop, 2, 21);
-    put_ref(&mut second_loop, 10, 22);
-    put_ref(&mut second_loop, 12, 20);
-    put_ref(&mut second_loop, 14, 1);
-    stream.extend(second_loop);
-
-    let mut second_fin = record(17, 23);
-    put_ref(&mut second_fin, 2, 22);
-    put_ref(&mut second_fin, 6, 21);
-    put_ref(&mut second_fin, 8, 22);
-    put_ref(&mut second_fin, 10, 22);
-    put_ref(&mut second_fin, 12, 23);
-    put_ref(&mut second_fin, 14, 7);
-    put_ref(&mut second_fin, 16, 8);
-    put_ref(&mut second_fin, 18, 1);
-    second_fin[22] = b'-';
-    stream.extend(second_fin);
+    stream.extend(face_record(20, 0.000_2, [1, 4, 21, 3, 6]));
+    stream.extend(loop_record(21, [22, 20, 1]));
+    stream.extend(fin_record(22, [21, 22, 22, 23, 7, 8, 1], b'-'));
 
     let mut second_vertex = record(18, 28);
     put_ref(&mut second_vertex, 2, 23);
@@ -920,10 +787,7 @@ pub(crate) fn partnered_trimmed_topology_partition_stream() -> Vec<u8> {
 
 pub(crate) fn forward_trimmed_curve_chain_stream() -> Vec<u8> {
     let mut stream = trimmed_topology_partition_stream();
-    let first = stream
-        .windows(4)
-        .position(|window| window == [0, 133, 0, 12])
-        .expect("first trimmed curve");
+    let first = find(&stream, &[0, 133, 0, 12]).expect("first trimmed curve");
     put_ref(&mut stream, first + 19, 20);
 
     let mut second = record(133, 85);
@@ -984,10 +848,7 @@ pub(crate) fn topology_with_fully_extended_geometry_headers() -> Vec<u8> {
 pub(crate) fn topology_with_escaped_geometry_envelopes() -> Vec<u8> {
     let mut stream = topology_partition_stream();
     for marker in [[0, 50, 0, 6], [0, 30, 0, 9]] {
-        let record = stream
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .expect("geometry record");
+        let record = find(&stream, &marker).expect("geometry record");
         stream.insert(record + 2, 0xff);
     }
     stream
@@ -1002,10 +863,7 @@ pub(crate) fn offset_surface_with_fully_extended_common_header() -> Vec<u8> {
 /// Give the five common-header pointers after the identity of the record
 /// that starts with `marker` the four-byte cell of a wide pointer.
 pub(crate) fn fully_extend_common_header(stream: &mut Vec<u8>, marker: [u8; 4]) {
-    let record = stream
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .expect("compact geometry record");
+    let record = find(stream, &marker).expect("compact geometry record");
     let sites = [0, 1, 2, 3, 4].map(|index| (record + 8 + index * 2, WIDE_DANGLING));
     rewrite_cells(stream, &sites);
 }

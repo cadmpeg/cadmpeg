@@ -2,6 +2,7 @@
 //! Dimension rows from the binary `FullMData` and `BasFullData` `dim_array`
 //! and the round design-radius join shared with the legacy ASCII graph.
 
+use crate::psb::complete_compact;
 use crate::psb::framing;
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
@@ -185,16 +186,18 @@ fn slots(payload: &[u8], field: usize) -> Option<Vec<(ElementSpan, Option<ModelD
     view.seek(field.checked_add(DIM_ARRAY_FIELD.len())?)?;
     optional_token(&mut view)?;
     expect(&mut view, &[0xf8])?;
-    let count = view.counted(u64::from(compact(&mut view)?), 1)?.get();
+    let count = view
+        .counted(u64::from(complete_compact(&mut view)?), 1)?
+        .get();
     expect(&mut view, &[CLASS_REFERENCE])?;
-    compact(&mut view)?;
+    complete_compact(&mut view)?;
     expect(&mut view, &[0xfb])?;
     let mut elements = Vec::new();
     let mut layout = None;
     for slot in 0..count {
         while view.unread().first() == Some(&CLASS_REFERENCE) {
             view.skip(1)?;
-            compact(&mut view)?;
+            complete_compact(&mut view)?;
         }
         let start = view.position();
         match *view.unread().first()? {
@@ -242,9 +245,9 @@ fn prototype(
         view.skip(SYMBOL_TOKEN.len())?;
     }
     expect(view, SYMBOL_TYPE_LABEL)?;
-    compact(view)?;
+    complete_compact(view)?;
     expect(view, SYMBOL_INDEX_LABEL)?;
-    (usize::try_from(compact(view)?).ok()? == slot).then_some(())?;
+    (usize::try_from(complete_compact(view)?).ok()? == slot).then_some(())?;
     expect(view, &[PROTOTYPE_SYMBOL_CLOSE])?;
     let mut fields = View::over_retained(payload.get(..symbol)?);
     fields.seek(opener)?;
@@ -261,7 +264,7 @@ fn prototype_fields(view: &mut View<'_>) -> Option<(ModelDimension, Layout)> {
             view.skip(ITEM_LABELS.len())?;
         } else {
             expect(view, &[CLASS_REFERENCE])?;
-            compact(view)?;
+            complete_compact(view)?;
             expect(view, &[0xe2])?;
         }
         labeled_byte(view, NULL_NAME)?;
@@ -273,18 +276,18 @@ fn prototype_fields(view: &mut View<'_>) -> Option<(ModelDimension, Layout)> {
     labeled_byte(view, DIMENSION_TYPE)?;
     expect(view, b"\xe0\x01dim_type\x00")?;
     framing(view)?;
-    let dim_type = compact(view)?;
+    let dim_type = complete_compact(view)?;
     expect(view, b"\xe0\x01feat_id\x00")?;
     framing(view)?;
     let feature_id = if null_feature(view)? {
         None
     } else {
-        Some(compact(view)?)
+        Some(complete_compact(view)?)
     };
     expect(view, b"\xe0\x01attr_arr\x00")?;
     framing(view)?;
     expect(view, &[0xf8])?;
-    let attributes = view.counted(u64::from(compact(view)?), 1)?.get();
+    let attributes = view.counted(u64::from(complete_compact(view)?), 1)?.get();
     attribute_values(view, attributes)?;
     expect(view, b"\xe0\x00dim_dat_ptr\x00")?;
     labeled_byte(view, COMPOUND_OPEN)?;
@@ -324,8 +327,8 @@ fn later_symbol(payload: &[u8], from: usize, slot: usize, last: bool) -> Option<
         let symbol = from.checked_add(relative)?;
         let mut view = View::over_retained(payload);
         view.seek(symbol.checked_add(1)?)?;
-        compact(&mut view)?;
-        (usize::try_from(compact(&mut view)?).ok()? == slot).then_some(())?;
+        complete_compact(&mut view)?;
+        (usize::try_from(complete_compact(&mut view)?).ok()? == slot).then_some(())?;
         let next = view.unread().first();
         (last
             || matches!(
@@ -343,18 +346,18 @@ fn positional_fields(view: &mut View<'_>, layout: Layout) -> Option<ModelDimensi
     expect(view, &[COMPOUND_OPEN])?;
     if view.unread().first() == Some(&CLASS_REFERENCE) {
         view.skip(1)?;
-        compact(view)?;
+        complete_compact(view)?;
     }
     let offset = view.position();
     if layout.form == ElementForm::NamedItem {
         expect(view, NAMED_ITEM_FIELDS)?;
     }
     expect(view, &[DIMENSION_TYPE])?;
-    let dim_type = compact(view)?;
+    let dim_type = complete_compact(view)?;
     let feature_id = if null_feature(view)? {
         None
     } else {
-        Some(compact(view)?)
+        Some(complete_compact(view)?)
     };
     attribute_values(view, layout.attributes)?;
     expect(view, &[COMPOUND_OPEN])?;
@@ -376,7 +379,7 @@ fn attribute_values(view: &mut View<'_>, count: usize) -> Option<()> {
         }
         match view.unread().first()? {
             0x00..=0xbf => {
-                compact(view)?;
+                complete_compact(view)?;
             }
             0xc0..=0xdf => view.skip(3)?,
             0xeb => view.skip(5)?,
@@ -417,12 +420,6 @@ fn labeled_byte(view: &mut View<'_>, byte: u8) -> Option<()> {
 
 fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
-}
-
-fn compact(view: &mut View<'_>) -> Option<u32> {
-    let (value, end) = crate::psb::complete_compact_int(view.window(), view.position())?;
-    view.seek(end)?;
-    Some(value)
 }
 
 #[cfg(test)]

@@ -159,34 +159,26 @@ impl TryFrom<UnlabeledRecordWire> for FeatureUnlabeledOperationRecord {
 #[cfg(test)]
 mod tests {
     use super::{FeatureUnlabeledOperationRecord, UnlabeledRecordWire};
+    use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
 
     const WIRE: &str = r#"{"id":"record","ordinal":0,"object_indices":[null,0,0,0],"object_index_source_offsets":[115,116,117,119],"byte_len":25,"sha256":"e3435e1ec46c3583cddf3562de1ac4b15f5cf950be3f42d3dd273d6f5b756b95","payload_byte_len":3,"payload_sha256":"47ac2ba87d3f6c174479809b0a1ea8f32a654ec0044301278e6c822375d33e75","payload_source_offset":122,"source_offset":100}"#;
 
     #[test]
     fn unlabeled_record_borrowed_wire_preserves_bytes() {
-        let record: FeatureUnlabeledOperationRecord = serde_json::from_str(WIRE).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), WIRE.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&UnlabeledRecordWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_wire::<FeatureUnlabeledOperationRecord, UnlabeledRecordWire>(WIRE);
     }
 
     #[test]
     fn unlabeled_record_native_limit_refuses_before_clone() {
         let wire = WIRE.replace("\"id\":\"record\"", "\"id\":\"nx:feature:unlabeled#0\"");
-        let record: FeatureUnlabeledOperationRecord = serde_json::from_str(&wire).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(&wire).unwrap(),
-        );
+        assert_wire_native_limit::<FeatureUnlabeledOperationRecord>(&wire);
     }
 
     #[test]
     fn unlabeled_record_wire_retains_header_widths_and_payload_extent() {
-        let record: FeatureUnlabeledOperationRecord = serde_json::from_str(WIRE).unwrap();
-        assert_eq!(json::to_string(&record).unwrap(), WIRE);
+        let record = assert_canonical_wire::<FeatureUnlabeledOperationRecord>(WIRE);
         assert_eq!(
             record
                 .header

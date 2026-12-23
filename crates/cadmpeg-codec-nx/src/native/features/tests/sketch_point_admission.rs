@@ -9,6 +9,7 @@ use crate::native::features::{
     feature_sketch_point_uses, feature_sketch_points, feature_sketch_records,
     feature_sketch_references,
 };
+use crate::test_support::test_prt::composed_history_container;
 
 #[derive(Clone, Copy)]
 enum SketchPointRoute {
@@ -17,10 +18,7 @@ enum SketchPointRoute {
 }
 
 fn assert_sketch_point_admits(route: SketchPointRoute) {
-    let container = {
-        crate::container::scan_bytes(crate::test_support::test_prt::composed_feature_history_prt())
-    }
-    .expect("composed feature-history container");
+    let container = composed_history_container();
     let (records, names, scalars, pairs) = crate::test_support::with_decode_context(|_| {
         let labels = feature_operation_labels(&container)?;
         let operations = feature_operation_records(&container)?;

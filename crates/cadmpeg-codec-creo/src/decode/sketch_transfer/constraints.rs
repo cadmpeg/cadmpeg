@@ -1874,18 +1874,9 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                                         Ok(section_point_locus(definition, sketch, second_id)),
                                     )?,
                                 ) {
-                                    return Some(match coordinate {
-                                        SectionAxis::U => SectionRelationKind::HorizontalDistance {
-                                            first,
-                                            second,
-                                            parameter,
-                                        },
-                                        SectionAxis::V => SectionRelationKind::VerticalDistance {
-                                            first,
-                                            second,
-                                            parameter,
-                                        },
-                                    });
+                                    return Some(section_axis_distance_relation(
+                                        coordinate, first, second, parameter,
+                                    ));
                                 }
                             }
                         }

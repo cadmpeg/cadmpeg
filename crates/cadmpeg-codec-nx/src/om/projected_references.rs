@@ -226,6 +226,7 @@ impl ProjectedCurveReferences {
 mod tests {
     use super::ProjectedCurveReferences;
     use crate::om::operation_record::OperationPayload;
+    use crate::test_support::test_bytes::with_byte;
 
     fn read_for_test(record: OperationPayload<'_>) -> Option<ProjectedCurveReferences> {
         crate::test_support::with_decode_context(|_ctx| ProjectedCurveReferences::read(record))
@@ -286,12 +287,8 @@ mod tests {
             refs.iter().map(|r| r.token.value()).collect::<Vec<_>>(),
             [712, 713, 712, 713, 714]
         );
-        let mut mismatch = bytes.clone();
-        mismatch[58] = 0x58;
-        assert!(read(&mismatch).is_none());
-        let mut count = bytes.clone();
-        count[24] = 2;
-        assert!(read(&count).is_none());
+        assert!(read(&with_byte(&bytes, 58, 0x58)).is_none());
+        assert!(read(&with_byte(&bytes, 24, 2)).is_none());
         let mut alternate = bytes.clone();
         let n = alternate.len();
         alternate[n - 5..].copy_from_slice(&super::CPROJ_ALTERNATE_SUFFIX);

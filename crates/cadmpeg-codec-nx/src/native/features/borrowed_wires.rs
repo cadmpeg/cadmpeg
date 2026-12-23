@@ -614,6 +614,7 @@ mod tests {
         FeaturePayloadScalar, FeatureSketchConstructionInputs, FeatureSketchPayloadScalarLane,
         FeatureSketchPointUse, OffsetStoreNamedPoint,
     };
+    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
     use cadmpeg_core::serde_erase::json;
 
     macro_rules! route_tests {
@@ -782,15 +783,8 @@ mod tests {
             json::to_string(&references).unwrap(),
             json::to_string(&blocks).unwrap()
         );
-        let record: FeatureBlockConstruction = serde_json::from_str(&json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&FeatureBlockConstructionWire::from(record.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        assert_borrowed_wire_and_limit::<FeatureBlockConstruction, FeatureBlockConstructionWire>(
+            &json,
         );
     }
 

@@ -3,6 +3,7 @@
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -23,7 +24,6 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteReal;
 
 const MODE_SINGLE_ANGLE: u32 = 1;
-const MARKED_REFERENCE_LEN: usize = 11;
 
 pub(super) fn exact_draft_operation_with_owners(
     bytes: &[u8],

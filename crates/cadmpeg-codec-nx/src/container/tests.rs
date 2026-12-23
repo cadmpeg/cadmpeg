@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::default_trait_access)]
 
+use crate::test_support::decode_prt;
 use crate::test_support::test_cfb::legacy_cfb_with_two_streams;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_index_values;
 use crate::test_support::test_om::segment_index_payload;
@@ -11,6 +12,7 @@ use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::without_footer;
+use cadmpeg_core::bytes::rfind;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -506,10 +508,7 @@ fn external_reference_record_parser_accepts_sorted_repeated_handles() {
     assert!(records[0].handles.closing_duplicate());
     assert_eq!(records[0].tail_byte_len, 0);
 
-    let duplicate = payload
-        .windows(5)
-        .rposition(|window| window == [0xe0, 0x20, 0x30, 0x40, 0x50])
-        .expect("closing duplicate");
+    let duplicate = rfind(&payload, &[0xe0, 0x20, 0x30, 0x40, 0x50]).expect("closing duplicate");
     payload[duplicate + 1] = 0x10;
     assert!(crate::container::parse_extref_records(&payload).is_empty());
     assert_eq!(
@@ -555,9 +554,7 @@ fn overlapping_extref_candidates_resolve_in_one_pass() {
     assert_eq!(super::locate_extref_string_table(&bytes), None);
 
     let file = prt_with_named_payloads(&[("/Root/ExternalReferences", bytes)]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
     assert!(!result
         .report()
         .losses

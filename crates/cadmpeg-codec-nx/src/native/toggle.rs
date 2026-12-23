@@ -475,6 +475,7 @@ mod tests {
         SavedToggleEntryWire, SavedToggleState, SavedToggleStreamWire, ENTRY_CLONE_COUNT,
         ENTRY_INTO_WIRE_COUNT, STREAM_INTO_WIRE_COUNT,
     };
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     fn stream(members: &[&str], trailer: [u8; 4]) -> Vec<u8> {
@@ -532,9 +533,11 @@ mod tests {
             json::to_vec(&old).unwrap()
         );
         let expected = json::to_value(&old).unwrap();
-        STREAM_INTO_WIRE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(&parsed.stream, expected);
-        STREAM_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
+        crate::test_support::test_wire::assert_native_limit_without_copy(
+            &parsed.stream,
+            expected,
+            &STREAM_INTO_WIRE_COUNT,
+        );
     }
 
     #[test]
@@ -552,9 +555,12 @@ mod tests {
             ["other", "nx:saved-toggle:entry#1"],
             ["nx:saved-toggle:entry#00", "nx:saved-toggle:entry#1"],
         ] {
-            let mut invalid = wire.clone();
-            invalid["entries"] = cadmpeg_core::json!(entries);
-            assert!(json::from_value::<super::SavedToggleStream>(invalid).is_err());
+            assert!(json::from_value::<super::SavedToggleStream>(with_member(
+                &wire,
+                "entries",
+                cadmpeg_core::json!(entries)
+            ))
+            .is_err());
         }
     }
 
@@ -593,9 +599,12 @@ mod tests {
             ("raw_byte_len", cadmpeg_core::json!("2300")),
             ("value_source_offset", cadmpeg_core::json!(108)),
         ] {
-            let mut wire = entry_wire.clone();
-            wire[field] = invalid;
-            assert!(json::from_value::<super::SavedToggleEntry>(wire).is_err());
+            assert!(json::from_value::<super::SavedToggleEntry>(with_member(
+                &entry_wire,
+                field,
+                invalid
+            ))
+            .is_err());
         }
         let stream_wire = json::to_value(&parsed.stream).unwrap();
         assert_eq!(
@@ -607,9 +616,12 @@ mod tests {
             ("version", cadmpeg_core::json!(2)),
             ("raw_count", cadmpeg_core::json!("02000000")),
         ] {
-            let mut wire = stream_wire.clone();
-            wire[field] = invalid;
-            assert!(json::from_value::<super::SavedToggleStream>(wire).is_err());
+            assert!(json::from_value::<super::SavedToggleStream>(with_member(
+                &stream_wire,
+                field,
+                invalid
+            ))
+            .is_err());
         }
         assert_eq!(
             super::SavedToggleEntryWire::from(parsed.entries[0].clone()).value_source_offset,

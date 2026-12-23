@@ -421,7 +421,7 @@ pub(super) fn reference_planes(
         }
         let mut sources = Vec::new();
         for &reference in frames {
-            let selected = select_reference_plane_frame_source(
+            let selected = unanimous(
                 frames_by_reference
                     .iter()
                     .filter(|(_, candidate_index, candidate)| {
@@ -454,7 +454,7 @@ pub(super) fn reference_planes(
         let Some(distance) = distance(index) else {
             continue;
         };
-        if let Some(source) = select_reference_plane_frame_source(
+        if let Some(source) = unanimous(
             frames_by_reference
                 .iter()
                 .filter(|(_, candidate_index, candidate)| {
@@ -1561,12 +1561,6 @@ fn coordinate_system_frame_key(
         bits(z_axis.y),
         bits(z_axis.z),
     ]
-}
-
-fn select_reference_plane_frame_source<'a>(
-    candidates: impl Iterator<Item = &'a str>,
-) -> Option<&'a str> {
-    unanimous(candidates)
 }
 
 fn offset_plane_reference_frame_matches(

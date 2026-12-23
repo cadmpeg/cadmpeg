@@ -226,6 +226,7 @@ impl<'de> Deserialize<'de> for StateStatusPayload<String, Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::OmOperationStateStatus;
+    use crate::test_support::test_wire::assert_extent_bounds;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -260,23 +261,12 @@ mod tests {
             );
             let row: OmOperationStateStatus = serde_json::from_str(&json).unwrap();
             assert_eq!(json::to_string(&row).unwrap(), json);
-            let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
-            let mut mismatch = wire.clone();
-            mismatch["end_offset"] = (end + 1).into();
-            assert!(json::from_value::<OmOperationStateStatus>(mismatch)
-                .unwrap_err()
-                .to_string()
-                .contains("end_offset"));
-            let mut boundary = wire.clone();
-            boundary["source_offset"] = (u64::MAX - end).into();
-            boundary["end_offset"] = u64::MAX.into();
-            assert!(json::from_value::<OmOperationStateStatus>(boundary).is_ok());
-            let mut overflow = wire;
-            overflow["source_offset"] = (u64::MAX - end + 1).into();
-            assert!(json::from_value::<OmOperationStateStatus>(overflow)
-                .unwrap_err()
-                .to_string()
-                .contains("source_offset"));
+            assert_extent_bounds::<OmOperationStateStatus>(
+                &json,
+                ("end_offset", end + 1),
+                &[("source_offset", u64::MAX - end), ("end_offset", u64::MAX)],
+                &[("source_offset", u64::MAX - end + 1)],
+            );
         }
     }
 }

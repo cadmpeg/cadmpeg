@@ -3863,7 +3863,6 @@ mod tests {
         assert!(validate_rings(&mismatched, &degenerate_trim_resolved(None)).is_err());
     }
 
-    /// Reads the version 5 mesh cache of a one-face body with `read`.
     type MeshSides = Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError>;
 
     type MeshSideReader = fn(
@@ -3875,6 +3874,7 @@ mod tests {
         &mut Diagnostics,
     ) -> MeshSides;
 
+    /// Reads the version 5 mesh cache of a one-face body with `read`.
     fn read_one_face_sides(
         read: MeshSideReader,
         bytes: &[u8],

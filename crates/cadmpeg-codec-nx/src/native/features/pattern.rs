@@ -893,34 +893,29 @@ pub(in crate::native) fn feature_pattern_references(
             };
             let layout = decoded.layout();
             for (ordinal, reference) in decoded.into_references().into_iter().enumerate() {
-                let item = (|| -> Result<FeaturePatternReference, cadmpeg_core::CodecError> {
-                    let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
-                        cadmpeg_core::CodecError::malformed(
-                            "NX pattern reference ordinal exceeds u32",
-                        )
-                    })?;
-                    Ok(FeaturePatternReference {
-                        id: format_feature_history_id(
-                            "pattern-reference",
-                            section_key,
-                            operation_ordinal,
-                            Some(ordinal),
-                        ),
-                        operation_label: format_feature_history_id(
-                            "operation-label",
-                            section_key,
-                            operation_ordinal,
-                            None,
-                        ),
-                        layout,
-                        ordinal: ordinal_u32,
-                        token: reference.token,
-                        data_block: unique_offset_data_block_id(&indexed, reference.token.value()),
-                        source_offset: entry_offset
-                            + cadmpeg_core::decode::u64_from_index(reference.offset),
-                    })
-                })();
-                references.push(item?);
+                let ordinal_u32 = u32::try_from(ordinal).map_err(|_| {
+                    cadmpeg_core::CodecError::malformed("NX pattern reference ordinal exceeds u32")
+                })?;
+                references.push(FeaturePatternReference {
+                    id: format_feature_history_id(
+                        "pattern-reference",
+                        section_key,
+                        operation_ordinal,
+                        Some(ordinal),
+                    ),
+                    operation_label: format_feature_history_id(
+                        "operation-label",
+                        section_key,
+                        operation_ordinal,
+                        None,
+                    ),
+                    layout,
+                    ordinal: ordinal_u32,
+                    token: reference.token,
+                    data_block: unique_offset_data_block_id(&indexed, reference.token.value()),
+                    source_offset: entry_offset
+                        + cadmpeg_core::decode::u64_from_index(reference.offset),
+                });
             }
             Ok(())
         },
