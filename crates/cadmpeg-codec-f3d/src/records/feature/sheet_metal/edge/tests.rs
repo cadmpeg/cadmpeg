@@ -75,8 +75,8 @@ fn reference_edge_scope_wire_keeps_one_source_form() {
         "width_distance_owner_record_indices":[],
         "width_parameter_source":"edge_width",
         "settings_record_index":40,
-        "bend_radius":0.25,
-        "bend_radius_offset":50,
+        "thickness_copy":0.25,
+        "thickness_copy_offset":50,
         "reference_side_code":4,
         "height_datum":"inner_faces",
         "bend_position":"inside"

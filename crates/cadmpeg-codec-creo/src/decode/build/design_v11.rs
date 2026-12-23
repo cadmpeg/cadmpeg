@@ -148,6 +148,21 @@ pub(super) fn project(
             )),
         );
     }
+    let assumed = timeline
+        .iter()
+        .filter(
+            |record| matches!(&record.operation, Operation::Hole(hole) if hole.direction_from_axis),
+        )
+        .map(|record| record.id.to_string())
+        .collect::<Vec<_>>();
+    for ids in assumed.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
+        losses.push(
+            crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.note(format!(
+                "The stored axis sign of each hole is read as its drilling direction; no record that confirms the sense is read: {}",
+                ids.join(", ")
+            )),
+        );
+    }
     for record in timeline
         .iter()
         .filter(|record| matches!(record.operation, Operation::Shell { side: Some(_), .. }))
