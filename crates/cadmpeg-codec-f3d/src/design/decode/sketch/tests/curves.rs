@@ -5,8 +5,9 @@ use crate::design::decode::sketch::{
     CURRENT_SKETCH_NURBS_TYPE, SKETCH_CIRCULAR_TYPES, SKETCH_ELLIPSE_TYPE, SKETCH_LINE_TYPES,
     SKETCH_TEXT_FRAME_LINE_TYPE_GUID,
 };
-use crate::records::sketch_geometry::SketchCurveGeometry;
+use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 
 fn tested_decode_sketch_curve_geometry(
     payload: &[u8],
@@ -341,35 +342,42 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
         .starts_with(&format!("1 sketch curve(s) in {scope} store")));
 }
 
-#[test]
-fn a_two_reference_arc_tail_with_the_fixed_line_byte_states_no_fixed_line() {
+/// The curve and the losses of a circular curve record with the point slots
+/// `slots` and the fixed byte `fixed`, in the layout of `version`.
+#[track_caller]
+fn decode_circular(version: u32, slots: &[u32], fixed: u8) -> (SketchCurveIdentity, Vec<LossNote>) {
     let mut bytes = curve_record_head("256", 41, 41);
     for value in ARC_VALUES {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(&curve_members_bytes(9, &[10, 11, 0], &[], 0, 1, 1));
-    let (curves, losses, _) = decode_curve_records(
+    bytes.extend_from_slice(&curve_members_bytes(version, slots, &[], 0, fixed, 1));
+    let (mut curves, losses, _) = decode_curve_records(
         &bytes,
         super::super::CURRENT_SKETCH_CIRCULAR_TYPE,
-        Some(9),
+        Some(version),
         &[(41, 0)],
     );
-    let [arc] = curves.as_slice() else {
-        panic!("one curve: {curves:#?}");
-    };
+    assert_eq!(curves.len(), 1, "{curves:#?}");
+    let curve = curves.remove(0);
     assert!(matches!(
-        arc.geometry,
+        curve.geometry,
         Some(SketchCurveGeometry::Arc { .. })
     ));
-    assert_eq!(arc.fixed, None);
-    assert_eq!(
-        losses
-            .iter()
-            .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchFixedLineUnprojected.kind())
-            .count(),
-        1,
-        "{losses:?}"
-    );
+    (curve, losses)
+}
+
+#[test]
+fn a_circular_curve_reads_its_fixed_byte_in_each_version() {
+    for version in [7, 8, 9] {
+        for slots in [[10, 11, 12], [10, 11, 0], [10, 0, 0]] {
+            for fixed in [0, 1] {
+                let (curve, losses) = decode_circular(version, &slots, fixed);
+                let case = format!("v{version} slots={slots:?} fixed={fixed}");
+                assert_eq!(curve.fixed, Some(fixed == 1), "{case}");
+                assert!(losses.is_empty(), "{case}: {losses:?}");
+            }
+        }
+    }
 }
 
 /// Appends curve record 42 to the damaged first record and requires that only

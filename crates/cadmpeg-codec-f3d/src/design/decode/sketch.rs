@@ -4602,9 +4602,8 @@ fn decode_sketch_curve_identities_with_frames(
             Some(SketchCurveGeometry::Ellipse { .. } | SketchCurveGeometry::Nurbs { .. })
             | None => false,
         };
-        let unit_line = analytic && matches!(geometry, Some(SketchCurveGeometry::Line { .. }));
         let fixed = members.map(|members| members.fixed);
-        if !unit_line && fixed == Some(true) {
+        if !analytic && fixed == Some(true) {
             unread_fixed += 1;
         }
         let Some(geometry_offset) = super::record::recover_frame(
@@ -4642,14 +4641,14 @@ fn decode_sketch_curve_identities_with_frames(
             planar_z_noise,
             tail_marker: None,
             construction,
-            fixed: fixed.filter(|_| unit_line),
+            fixed: fixed.filter(|_| analytic),
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
     if unread_fixed != 0 {
         let scope = ids::native_scope(stream);
         losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
-            "{unread_fixed} sketch curve(s) in {scope} store the fixed byte `1` but are not lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
+            "{unread_fixed} sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
         )));
     }
     if open_construction != 0 {

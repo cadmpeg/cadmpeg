@@ -751,6 +751,20 @@ const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
 /// The class of a component that names an entity of a sketch.
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
+/// What a `Chamfer_c` that the walk read selects.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedChamfer {
+    /// The name of the chamfer feature.
+    pub(crate) name: String,
+    /// What the entries of its object lists name, and none for each null entry after them.
+    pub(crate) selected: Vec<Option<WalkedEntity>>,
+    /// The faces of the edge after its dimensions, on which its first dimension is measured.
+    pub(crate) edge: Vec<Vec<u32>>,
+    /// Which of the first two faces of that edge the distance runs along, by the flag byte
+    /// before the edge, where its lead has one.
+    pub(crate) reference: Option<usize>,
+}
+
 /// One `moFromEndSpec_c` object read inside an archive walk whose start type names a face, a
 /// plane or a vertex.
 #[derive(Debug, Clone, PartialEq)]
@@ -897,6 +911,8 @@ pub(crate) struct Reader<'b> {
     /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
     /// order.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The chamfers read, in stream order.
+    pub(crate) chamfers: Vec<WalkedChamfer>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
@@ -1094,6 +1110,7 @@ pub(crate) struct Snapshot {
     edge_refs: usize,
     threads: usize,
     thin_walls: usize,
+    chamfers: usize,
     hop_reads: usize,
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     entity_reads: usize,
@@ -1165,6 +1182,7 @@ impl<'b> Reader<'b> {
             edge_refs: Vec::new(),
             threads: Vec::new(),
             thin_walls: Vec::new(),
+            chamfers: Vec::new(),
             hop_reads: Vec::new(),
             entities: SharedMap::default(),
             entity_reads: Vec::new(),
@@ -1285,6 +1303,7 @@ impl<'b> Reader<'b> {
             edge_refs: self.edge_refs.len(),
             threads: self.threads.len(),
             thin_walls: self.thin_walls.len(),
+            chamfers: self.chamfers.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
@@ -1345,6 +1364,7 @@ impl<'b> Reader<'b> {
         self.edge_refs.truncate(snapshot.edge_refs);
         self.threads.truncate(snapshot.threads);
         self.thin_walls.truncate(snapshot.thin_walls);
+        self.chamfers.truncate(snapshot.chamfers);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);
@@ -2262,6 +2282,13 @@ impl<'b> Reader<'b> {
             };
             self.entities.insert(at, Some(point));
         }
+    }
+
+    /// What each component that the objects read from `start` on hold names, in stream order.
+    pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {
+        let first = self.entity_reads.partition_point(|(end, _)| *end <= start);
+        let read = self.entity_reads[first..].iter();
+        read.map(|(_, entity)| entity.clone()).collect()
     }
 
     /// The entity of the one component that the objects read from `start` on name.

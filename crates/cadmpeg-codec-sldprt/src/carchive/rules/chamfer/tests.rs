@@ -353,3 +353,21 @@ fn a_word_lead_of_one_to_four_and_four_zero_bytes_stands_before_an_edge_face_or_
         assert_eq!(read_lead(&bytes, HashMap::new()).0, None);
     }
 }
+
+#[test]
+fn the_flag_of_an_edge_lead_stands_before_its_tail() {
+    for (lead, flag) in [
+        (&[0, 0, 0, 0x0a, 1][..], Some(0)),
+        (&[0, 0, 1, 0x0a, 1], Some(1)),
+        (&[0, 0x0a, 1], Some(0)),
+        (&[0, 0x0a, 0], None),
+        (&[0x0a, 1], None),
+        (&[], None),
+    ] {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(lead, &arena, &DecodePolicy::desktop()).unwrap();
+        let reader = Reader::new(&ctx, lead, 0, HashMap::new(), 0, None);
+        assert_eq!(lead_flag(&reader, lead.len()), flag, "{lead:?}");
+    }
+}

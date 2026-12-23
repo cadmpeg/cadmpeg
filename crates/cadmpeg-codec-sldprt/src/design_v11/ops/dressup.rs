@@ -22,6 +22,7 @@ use super::super::break_corner;
 use super::super::read::selections::{Stored, StoredEdges};
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
+use crate::carchive::reader::WalkedEntity;
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
 use crate::resolved_features::projections::RadiusStation;
@@ -447,20 +448,13 @@ fn reference_side(holds: [Option<bool>; 2]) -> Option<usize> {
 /// How far a stored point can lie from the face that holds it, in millimetres.
 const EPS_SETBACK: f64 = 1.0e-5;
 
-/// The reference face of a chamfer of the one edge `edges`, whose dimension `setback` is the
-/// distance on it. The dimension is measured along the reference face, from the setback to the
-/// edge: of the two faces that the edge stores, the reference face holds both points, and the
-/// other holds the end on the edge only. Every lane that writes the points and every face of the
-/// solid that carries a stored identity has to agree.
-fn chamfer_reference(
-    reader: &mut Reader<'_>,
-    setback: &str,
-    edges: &[Stored<'_>],
-) -> Option<SetSelection> {
-    let [edge] = edges else {
-        return None;
-    };
-    let [first, second, ..] = edge.hops else {
+/// Which of the first two faces `hops` of an edge the distance `setback` of the chamfer runs
+/// along. The dimension is measured along the reference face, from the setback to the edge: of
+/// the two faces, the reference face holds both points, and the other holds the end on the edge
+/// only. Every lane that writes the points and every face of the solid that carries a stored
+/// identity has to agree.
+fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Option<usize> {
+    let [first, second, ..] = hops else {
         return None;
     };
     let context = reader.context;
@@ -494,16 +488,140 @@ fn chamfer_reference(
         .iter()
         .map(|&(start, end)| reference_side([holds(first, start, end), holds(second, start, end)]));
     let side = sides.next()??;
-    if !sides.all(|other| other == Some(side)) {
-        return None;
-    }
-    let face = Stored {
-        hops: std::slice::from_ref([first, second][side]),
-        path: String::new(),
-        owner: None,
-        producers: &[],
+    sides.all(|other| other == Some(side)).then_some(side)
+}
+
+/// The reference faces of a chamfer of the edges `edges`, whose dimension `setback` is the
+/// distance on them. The dimension is measured on the edge that the object of the chamfer writes
+/// after its dimensions, and the points of the dimension, else the flag byte before that edge,
+/// give the reference face there. Where that edge bounds a selected face, each edge of a selected
+/// face takes the same side: the selected face, or the other face of the edge. A chamfer that
+/// lists no selection takes the one face that all of its edges share, where the points of the
+/// dimension give the side.
+fn chamfer_reference(
+    reader: &mut Reader<'_>,
+    setback: &str,
+    edges: &[Stored<'_>],
+) -> Option<SetSelection> {
+    let walked = reader.context.read.walked_chamfer(reader.record);
+    let bounds = edges
+        .iter()
+        .map(|edge| match edge.hops.get(..2)? {
+            [one, other] => Some([one, other]),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let none = Vec::new();
+    let flagged;
+    let selected = walked.map_or(&none, |walked| &walked.selected);
+    let faces = match (&bounds[..], selected.is_empty()) {
+        ([edge], true) => {
+            let measured = measured_side(reader, setback, edges[0].hops);
+            flagged = measured.is_none();
+            let side = measured.or_else(|| {
+                let walked = walked?;
+                (walked.edge.get(..2)? == edges[0].hops.get(..2)?).then_some(walked.reference?)
+            })?;
+            vec![edge[side]]
+        }
+        (bounds, _) => {
+            // The measured edge: the walked one, else the one that the points give a side.
+            let (sides, measured) = match walked {
+                Some(walked) => {
+                    let sides = walked.edge.get(..2)?;
+                    (sides, measured_side(reader, setback, sides))
+                }
+                None => edges.iter().find_map(|edge| {
+                    let sides = edge.hops.get(..2)?;
+                    Some((sides, Some(measured_side(reader, setback, sides)?)))
+                })?,
+            };
+            flagged = measured.is_none();
+            let flag = walked.and_then(|walked| walked.reference);
+            edge_references(bounds, selected, [&sides[0], &sides[1]], measured, flag)?
+        }
     };
-    reader.faces(std::iter::once(&face))
+    let picks = faces.into_iter().map(|list| reader.named_face(list));
+    let picks = super::picks::named(picks)?;
+    let chamfer = &reader.feature.id;
+    if flagged {
+        reader.out.chamfer_flags.push(chamfer.clone());
+    }
+    if edges.len() > 1 {
+        reader.out.chamfer_references.push(chamfer.clone());
+        reader.inferred("definition.operation.value.sets");
+    }
+    Some(reader.selection(picks))
+}
+
+/// The reference face of each edge between the faces `bounds` of a chamfer that selects the
+/// entries `selected`. The dimension is measured on the edge between `sides`; `measured` is the
+/// side that its points give, and `flag` the one that the flag byte before that edge gives.
+fn edge_references<'a>(
+    bounds: &[[&'a Vec<u32>; 2]],
+    selected: &'a [Option<WalkedEntity>],
+    sides: [&Vec<u32>; 2],
+    measured: Option<usize>,
+    flag: Option<usize>,
+) -> Option<Vec<&'a Vec<u32>>> {
+    let (selected, side) = if selected.is_empty() {
+        (vec![shared_face(bounds)?], measured?)
+    } else {
+        (selected_faces(selected, bounds)?, measured.or(flag)?)
+    };
+    let of = |edge: [&Vec<u32>; 2]| {
+        let mut faces = selected.iter().copied();
+        faces.find(|face| edge.contains(face))
+    };
+    let on_selected = of(sides)? == sides[side];
+    let faces = bounds.iter().map(|&edge| {
+        let face = of(edge)?;
+        let other = if edge[0] == face { edge[1] } else { edge[0] };
+        Some(if on_selected { face } else { other })
+    });
+    faces.collect()
+}
+
+/// The one face that every edge between the faces `bounds` bounds.
+fn shared_face<'a>(bounds: &[[&'a Vec<u32>; 2]]) -> Option<&'a Vec<u32>> {
+    let (first, others) = bounds.split_first()?;
+    let mut shared = first
+        .iter()
+        .filter(|face| others.iter().all(|edge| edge.contains(face)));
+    let face = shared.next()?;
+    shared.next().is_none().then_some(*face)
+}
+
+/// The faces that a chamfer of the edges between the faces `bounds` selects by the entries
+/// `selected`. One entry that names no face is the one face that all edges of no other selected
+/// face share.
+fn selected_faces<'a>(
+    selected: &'a [Option<WalkedEntity>],
+    bounds: &[[&'a Vec<u32>; 2]],
+) -> Option<Vec<&'a Vec<u32>>> {
+    let mut faces = Vec::new();
+    let mut unnamed = 0_usize;
+    for entry in selected {
+        match entry {
+            Some(WalkedEntity::Face(list)) => faces.push(list),
+            Some(_) => return None,
+            None => unnamed += 1,
+        }
+    }
+    let rest = bounds
+        .iter()
+        .filter(|edge| !edge.iter().any(|face| faces.contains(face)))
+        .collect::<Vec<_>>();
+    match (unnamed, rest.split_first()) {
+        (_, None) if !faces.is_empty() => Some(faces),
+        (1, Some(_)) => {
+            let rest = rest.into_iter().copied().collect::<Vec<_>>();
+            let face = shared_face(&rest)?;
+            faces.push(face);
+            Some(faces)
+        }
+        _ => None,
+    }
 }
 
 /// The number `n` of a dimension named `D<n>`.
@@ -516,7 +634,43 @@ fn numbered(name: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::reference_side;
+    use super::{edge_references, reference_side, selected_faces, shared_face};
+    use crate::carchive::reader::WalkedEntity;
+
+    /// The points go before the flag. A selected face needs one of them, and a face that all
+    /// edges share needs the points.
+    #[test]
+    fn each_edge_takes_the_side_of_the_measured_one() {
+        let [a, b, c] = [1, 2, 3].map(|face| vec![face]);
+        let ring = [[&a, &b], [&c, &a]];
+        let selected = [Some(WalkedEntity::Face(vec![1]))];
+        let of =
+            |selected, measured, flag| edge_references(&ring, selected, [&a, &b], measured, flag);
+        assert_eq!(of(&selected, None, Some(0)), Some(vec![&a, &a]));
+        assert_eq!(of(&selected, Some(1), Some(0)), Some(vec![&b, &c]));
+        assert_eq!(of(&selected, None, None), None);
+        assert_eq!(of(&[], Some(1), None), Some(vec![&b, &c]));
+        assert_eq!(of(&[], None, Some(1)), None);
+    }
+
+    #[test]
+    fn an_unnamed_selected_face_is_the_one_that_the_other_edges_share() {
+        let list = |face: u32| vec![74, 5, 9, 0, face];
+        let lists = [list(3), list(5), list(6), list(7)];
+        let [side, back, near, far] = &lists;
+        let named = Some(WalkedEntity::Face(near.clone()));
+        let ring = [[far, side], [back, far], [near, back], [side, near]];
+        let both = [named.clone(), None];
+        assert_eq!(selected_faces(&both, &ring), Some(vec![near, far]));
+        // With no unnamed entry, each edge has to bound a named face.
+        let one = [named];
+        assert_eq!(selected_faces(&one, &ring[2..]), Some(vec![near]));
+        assert_eq!(selected_faces(&one, &ring), None);
+        // Edges that share no face, and one edge whose two faces they share, give none.
+        assert_eq!(shared_face(&ring), None);
+        assert_eq!(shared_face(&ring[..1]), None);
+        assert_eq!(shared_face(&ring[..2]), Some(far));
+    }
 
     #[test]
     fn the_face_that_holds_the_setback_is_the_reference_face() {

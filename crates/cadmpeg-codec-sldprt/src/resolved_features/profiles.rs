@@ -143,6 +143,8 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane read a thin wall spec, and its wall type, in
     /// stream order.
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
+    /// The chamfers that the walk of each lane read.
+    chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
@@ -236,6 +238,26 @@ impl ExactProfiles {
         let mut walls = walls.filter(|(at, _)| span.contains(at));
         let (_, wall) = walls.next()?;
         walls.next().is_none().then_some(*wall)
+    }
+
+    /// Keep the chamfers that the walk of the lane `lane` read.
+    pub(crate) fn insert_chamfers(
+        &mut self,
+        lane: &str,
+        chamfers: Vec<crate::carchive::reader::WalkedChamfer>,
+    ) {
+        self.chamfers.insert(lane.to_owned(), chamfers);
+    }
+
+    /// The one chamfer named `name` that the walk of the lane `lane` read.
+    pub(crate) fn chamfer(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedChamfer> {
+        let chamfers = self.chamfers.get(lane)?.iter();
+        let mut named = chamfers.filter(|chamfer| chamfer.name == name);
+        named.next().filter(|_| named.next().is_none())
     }
 
     /// Keep what the components that the walk of the lane `lane` read name.

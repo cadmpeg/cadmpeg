@@ -426,6 +426,10 @@ pub(crate) enum SldprtLossCode {
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
     FeatureChamferDistanceOrderAssumed,
+    /// A chamfer of several edges states the reference face of one edge, and
+    /// the other edges take theirs on the same side of the face they share;
+    /// or the reference face rests on the flag byte of the edge alone.
+    FeatureChamferReferenceAssumed,
     /// A chamfer whose one edge vector outside its mark records repeats a
     /// reference of the records takes the edge references of the records as
     /// its edges; those references also name edges that it does not blend
@@ -1312,6 +1316,7 @@ impl SldprtLossCode {
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureComponentSourceFormAssumed => "feature.component-source-form-assumed",
             Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
+            Self::FeatureChamferReferenceAssumed => "feature.chamfer-reference-assumed",
             Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
             Self::FeatureChamferStoppedOperandsKept => "feature.chamfer-stopped-operands-kept",
             Self::FeatureChamferSurfaceIdentityAssumed => {
@@ -1775,6 +1780,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureComponentSourceFormAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferReferenceAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureChamferStoppedOperandsKept
             | Self::FeatureChamferSurfaceIdentityAssumed
@@ -2365,6 +2371,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureComponentSourceFormAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferReferenceAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureChamferStoppedOperandsKept
             | Self::FeatureChamferSurfaceIdentityAssumed
@@ -2680,6 +2687,7 @@ mod tests {
                 "feature.loft-section-order-assumed",
                 "feature.component-source-form-assumed",
                 "feature.chamfer-distance-order-assumed",
+                "feature.chamfer-reference-assumed",
                 "feature.chamfer-record-edges-assumed",
                 "feature.chamfer-stopped-operands-kept",
                 "feature.chamfer-surface-identity-assumed",
