@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
-use cadmpeg_core::decode::{ByteRange, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{index_from_u32, ByteRange, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::{CodecError, ContainerEntry};
 mod admission;
 mod entry;
@@ -354,6 +354,52 @@ impl<'a> ArchiveSnapshot<'a> {
     /// Returns declarations in directory order, or physical order during recovery.
     pub fn entries(&self) -> &[EntryRecord] {
         &self.entries
+    }
+
+    /// Detection probe for bytes that do not start at a local header: whether
+    /// they end in a ZIP directory that lists a member `matches`. A directory
+    /// that does not parse answers `false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of reading the directory.
+    pub fn footer_lists(
+        ctx: &DecodeContext<'_>,
+        bytes: &[u8],
+        matches: impl FnMut(&str) -> bool,
+    ) -> Result<bool, CodecError> {
+        if !Self::has_footer(bytes) {
+            return Ok(false);
+        }
+        match Self::contains_matching_name(ctx, View::over_retained(bytes), matches) {
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            found => Ok(found.unwrap_or(false)),
+        }
+    }
+
+    /// The stored bytes of member `name`, at their offsets in `root`, the
+    /// bytes this archive was read from.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no member has the name, or its stored range is
+    /// unbounded or lies outside `root`.
+    pub fn stored_member<'root>(
+        &self,
+        root: View<'root>,
+        name: &str,
+    ) -> Result<View<'root>, CodecError> {
+        let entry = self
+            .entry(name)
+            .ok_or_else(|| CodecError::malformed(format_args!("no member named {name:?}")))?;
+        let range = entry.stored_range()?;
+        usize::try_from(range.start)
+            .ok()
+            .zip(usize::try_from(range.end).ok())
+            .and_then(|(start, end)| View::over_retained(root.window()).child(start, end))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("member {name:?} escapes the package"))
+            })
     }
 
     /// Finds an entry record by its exact archive name.
@@ -1313,6 +1359,48 @@ fn declared_storage(
                 uncompressed_size,
             )
         }
+    }
+}
+
+/// The member that the local header at the start of a ZIP states.
+#[derive(Debug, Clone, Copy)]
+pub struct LeadingMember<'a> {
+    /// The stated member name.
+    pub name: &'a str,
+    /// The stated compression method.
+    pub method: u16,
+    /// The bytes after the header: the stated compressed size of them, or all
+    /// of them where the header states no size or more than the buffer holds.
+    /// `None` when the buffer ends before the data starts.
+    pub payload: Option<&'a [u8]>,
+}
+
+impl<'a> LeadingMember<'a> {
+    /// Reads the local header at the start of `bytes`, without a check of its
+    /// signature. `None` when the fixed fields or the name are not whole, or
+    /// the name is not UTF-8.
+    #[must_use]
+    pub fn read(bytes: &'a [u8]) -> Option<Self> {
+        /// Length of the fixed part of a local file header.
+        const HEADER_LEN: usize = 30;
+        let method = View::u16_le_at(bytes, 8)?;
+        let compressed = View::u32_le_at(bytes, 18)?;
+        let name_len = View::u16_le_at(bytes, 26)?;
+        let extra_len = View::u16_le_at(bytes, 28)?;
+        let name_end = HEADER_LEN.checked_add(usize::from(name_len))?;
+        let data_start = name_end.checked_add(usize::from(extra_len))?;
+        let name = std::str::from_utf8(bytes.get(HEADER_LEN..name_end)?).ok()?;
+        let payload = bytes
+            .get(data_start..)
+            .map(|rest| match index_from_u32(compressed) {
+                0 => rest,
+                declared => rest.get(..declared).unwrap_or(rest),
+            });
+        Some(Self {
+            name,
+            method,
+            payload,
+        })
     }
 }
 

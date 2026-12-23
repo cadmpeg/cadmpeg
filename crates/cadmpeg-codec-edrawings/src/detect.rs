@@ -8,9 +8,9 @@
 //! eDrawings package, so the codec stays out of the tie among generic ZIPs.
 //! The file extension never takes part.
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, LeadingMember};
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
@@ -19,16 +19,6 @@ use crate::stream::COMMENT_PREFIX;
 
 /// ZIP local file header signature.
 const LOCAL_HEADER_MAGIC: &[u8; 4] = b"PK\x03\x04";
-/// Length of the fixed part of a ZIP local file header.
-const LOCAL_HEADER_LEN: usize = 30;
-/// Local-header offset of the compression method.
-const LOCAL_METHOD: usize = 8;
-/// Local-header offset of the compressed size.
-const LOCAL_COMPRESSED_SIZE: usize = 18;
-/// Local-header offset of the name length.
-const LOCAL_NAME_LEN: usize = 26;
-/// Local-header offset of the extra-field length.
-const LOCAL_EXTRA_LEN: usize = 28;
 /// ZIP compression method of a stored member.
 const METHOD_STORED: u16 = 0;
 /// ZIP compression method of a raw-DEFLATE member.
@@ -42,16 +32,8 @@ const DETECTION_EXPANDED_BYTES: usize = 64 * 1024;
 /// How strongly a byte prefix names an eDrawings package.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     if !prefix.starts_with(LOCAL_HEADER_MAGIC) {
-        if ArchiveSnapshot::has_footer(prefix) {
-            match ArchiveSnapshot::contains_matching_name(
-                ctx,
-                View::over_retained(prefix),
-                is_model_name,
-            ) {
-                Ok(true) => return Ok(Confidence::Medium),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Ok(false) | Err(_) => {}
-            }
+        if ArchiveSnapshot::footer_lists(ctx, prefix, is_model_name)? {
+            return Ok(Confidence::Medium);
         }
         return Ok(Confidence::No);
     }
@@ -74,38 +56,16 @@ enum Leading {
 }
 
 fn leading_member(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Leading, CodecError> {
-    let (Some(method), Some(compressed), Some(name_len), Some(extra_len)) = (
-        View::u16_le_at(prefix, LOCAL_METHOD),
-        View::u32_le_at(prefix, LOCAL_COMPRESSED_SIZE),
-        View::u16_le_at(prefix, LOCAL_NAME_LEN),
-        View::u16_le_at(prefix, LOCAL_EXTRA_LEN),
-    ) else {
+    let Some(member) = LeadingMember::read(prefix) else {
         return Ok(Leading::Other);
     };
-    let Some(name_end) = LOCAL_HEADER_LEN.checked_add(usize::from(name_len)) else {
-        return Ok(Leading::Other);
-    };
-    let Some(data_start) = name_end.checked_add(usize::from(extra_len)) else {
-        return Ok(Leading::Other);
-    };
-    let Some(name) = prefix
-        .get(LOCAL_HEADER_LEN..name_end)
-        .and_then(|name| std::str::from_utf8(name).ok())
-    else {
-        return Ok(Leading::Other);
-    };
-    if !is_model_name(name) {
+    if !is_model_name(member.name) {
         return Ok(Leading::Other);
     }
-    let Some(rest) = prefix.get(data_start..) else {
+    let Some(payload) = member.payload else {
         return Ok(Leading::Model);
     };
-    let declared = index_from_u32(compressed);
-    let payload = match declared {
-        0 => rest,
-        _ => rest.get(..declared).unwrap_or(rest),
-    };
-    let signed = match method {
+    let signed = match member.method {
         METHOD_STORED => payload.starts_with(COMMENT_PREFIX),
         METHOD_DEFLATE => {
             let head = payload.get(..DETECTION_COMPRESSED_BYTES).unwrap_or(payload);

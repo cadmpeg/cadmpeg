@@ -838,16 +838,10 @@ impl CodecBackend for FcstdCodec {
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
         let prefix = prefix.window();
         if !prefix.starts_with(b"PK\x03\x04") {
-            if cadmpeg_container::ArchiveSnapshot::has_footer(prefix) {
-                match cadmpeg_container::ArchiveSnapshot::contains_matching_name(
-                    ctx,
-                    cadmpeg_core::decode::View::over_retained(prefix),
-                    |name| name == "Document.xml",
-                ) {
-                    Ok(true) => return Ok(Confidence::Medium),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Ok(false) | Err(_) => {}
-                }
+            if cadmpeg_container::ArchiveSnapshot::footer_lists(ctx, prefix, |name| {
+                name == "Document.xml"
+            })? {
+                return Ok(Confidence::Medium);
             }
             return Ok(Confidence::No);
         }
