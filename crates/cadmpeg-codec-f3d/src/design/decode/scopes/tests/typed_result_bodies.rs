@@ -154,6 +154,32 @@ fn typed_result_bodies_name_the_run_that_the_repeat_omits() {
 }
 
 #[test]
+fn typed_result_bodies_read_the_flag_of_the_count_field() {
+    const FLAG: usize = 24 + 4 * 55 + 6;
+    let scope = scope();
+    let passive_first = [(301, 0), (302, 0), (101, 0), (102, 3)];
+    let body_first = [(101, 0), (102, 3), (301, 0), (302, 0)];
+    for runs in [passive_first, body_first] {
+        for (flag, offset) in [(0, None), (1, Some(u64::try_from(FLAG).unwrap()))] {
+            let mut bytes = frame_of_runs(0, runs);
+            bytes[FLAG] = flag;
+            let construction = exact_base_feature_construction(&bytes, &scope)
+                .unwrap()
+                .expect("typed result-body frame");
+            assert!(construction.body_entity_suffixes().eq([101, 102]));
+            assert_eq!(construction.null_reference_flag_offset(), offset);
+        }
+    }
+    for at in [FLAG - 5, FLAG - 1, FLAG] {
+        let mut bytes = frame_of_runs(0, passive_first);
+        bytes[at] = 2;
+        assert!(exact_base_feature_construction(&bytes, &scope)
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[test]
 fn typed_result_bodies_report_the_result_run_flag() {
     let scope = scope();
     assert_eq!(

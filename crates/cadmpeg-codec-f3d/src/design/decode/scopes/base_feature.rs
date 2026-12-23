@@ -1952,7 +1952,7 @@ fn typed_plain_entry<'a>(
 
 /// The ordinary result-body form whose local references all use the 51-byte
 /// inline-typed spelling: `N` body entries and `N` passive-reference entries
-/// with members, in either order, the expanded count, `N` references that
+/// with members, in either order, the count with its flag, `N` references that
 /// repeat the passive run and so tell the two runs apart, the
 /// result-run flag, the typed metadata reference, `u32 N`, and `N` typed
 /// result references.
@@ -1994,13 +1994,20 @@ fn exact_typed_result_bodies(
     for _ in 0..body_count {
         second_run.push(typed_body_run_entry(bytes, &mut cursor)?);
     }
-    if bytes.get(cursor) != Some(&1)
-        || bytes.get(cursor + 1..cursor + 7)? != [0; 6]
-        || usize::try_from(View::u32_le_at(bytes, cursor + 7)?).ok()? != body_count
+    if bytes.get(cursor + compact_count::COUNT_MARKER) != Some(&1)
+        || bytes.get(cursor + compact_count::ZERO_RUN_5..cursor + compact_count::REPEAT_MARKER)?
+            != [0; 5]
+        || usize::try_from(View::u32_le_at(bytes, cursor + compact_count::BODY_COUNT)?).ok()?
+            != body_count
     {
         return None;
     }
-    cursor += 11;
+    let null_reference_flag_offset = match bytes.get(cursor + compact_count::REPEAT_MARKER)? {
+        0 => None,
+        1 => Some(u64::try_from(cursor + compact_count::REPEAT_MARKER).ok()?),
+        _ => return None,
+    };
+    cursor += compact_count::LEN;
     let mut repeated_run = Vec::new();
     for _ in 0..body_count {
         let (repeated, guid) = typed_plain_entry(bytes, &mut cursor)?;
@@ -2080,7 +2087,7 @@ fn exact_typed_result_bodies(
     let first = rows.next()?;
     Some((
         DesignBaseFeatureConstruction::ResultBodies {
-            null_reference_flag_offset: None,
+            null_reference_flag_offset,
             repeats_body_suffixes: false,
             bodies: DesignBaseFeatureResults::WithRepeatedFields {
                 first,
