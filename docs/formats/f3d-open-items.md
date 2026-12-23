@@ -422,15 +422,15 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 ### DR-4284A. Timeline item of a consuming scope without one owner
 
-**Question.** Which timeline item consumes the bodies that a consuming scope selects when the scope is no timeline item and no one item owns it?
+**Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the consuming scopes. It gives an unlisted `RemoveBody` scope to the one item whose primary record names the scope by a same-segment reference. The rule selects no item where no such record, or more than one, names the scope.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the consuming scopes. It gives an unlisted `RemoveBody` scope to the one item whose primary record names the scope by a same-segment reference. The rule selects no item where no such record, or more than one, names the scope. A body that a timeline item also consumes leaves the states at that item.
 
 **Need.** A save with an unlisted consuming scope that no item or several items name, with the bodies that Fusion lists after each timeline item.
 
 **Conflict.** None.
 
-**Note.** The decoder keeps the bodies whose owner is known in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved` with the bodies and the scopes. The states omit a body whose owner is not known, and the decoder reports `history.state-body-omitted`. A body that a timeline item also consumes leaves the states at that item.
+**Note.** The decoder keeps the bodies whose owner is known in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved` with the bodies and the scopes. Where no evaluated state holds a body, or the owner of the body is not known, the decoder reports `history.state-body-omitted`. For a body that a timeline item also consumes, the decoder reports no loss for the scope without an owner.
 
 ### DR-260. Placement of a pasted copy
 
