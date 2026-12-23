@@ -367,6 +367,40 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
     }
 }
 
+/// The index of a circle that the Sketch lacks. A region of it has no measure.
+const MISSING: usize = CIRCLES.len();
+
+/// It is open whether a region without a measure covers the closed part.
+#[test]
+fn a_shown_region_without_a_measure_refuses_a_closed_part() {
+    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(MISSING)]).unwrap();
+    for (closed, assumed) in [(&[][..], true), (&[1], false)] {
+        let rings = stored(&[MISSING], &[MISSING, 1], closed, false);
+        let checked = check(&shown, rings);
+        assert_eq!(matches!(checked, Checked::Assumed(_)), assumed);
+        assert_eq!(matches!(checked, Checked::Refused), !assumed);
+    }
+}
+
+/// A region with a stored curve and without a measure leaves the side open.
+#[test]
+fn a_region_without_a_measure_shows_no_other_side() {
+    let shown =
+        PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(1), disc(MISSING)]).unwrap();
+    for (sides, assumed) in [(&[1][..], false), (&[1, MISSING], true)] {
+        let rings = Stored {
+            sides: sides
+                .iter()
+                .map(|index| (circle(*index), [false, true]))
+                .collect(),
+            ..stored(&[1, MISSING], &[1, MISSING], &[], false)
+        };
+        let checked = check(&shown, rings);
+        assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
+        assert_eq!(matches!(checked, Checked::Refused), !assumed, "{sides:?}");
+    }
+}
+
 /// Every case of a loop inside a shown region.
 #[test]
 fn the_stored_rings_decide_what_an_inner_loop_is() {

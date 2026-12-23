@@ -548,6 +548,48 @@ fn a_whole_loop_that_no_stored_curve_contradicts_is_an_assumption() {
     assert!(bound.inferred);
 }
 
+/// The transition shows a loop by its index. Another loop of the Sketch lies
+/// apart from it or shares a side with it.
+#[test]
+fn a_whole_loop_beside_a_loop_that_touches_it_stays_native() {
+    let near = [
+        (201, (20.0, 0.0), (30.0, 0.0)),
+        (202, (30.0, 0.0), (30.0, 10.0)),
+        (203, (30.0, 10.0), (20.0, 10.0)),
+        RECTANGLE[1],
+    ];
+    let mut apart = SQUARE;
+    for (_, start, end) in &mut apart {
+        start.0 += 30.0;
+        end.0 += 30.0;
+    }
+    for form in [Form::Counted, Form::Group] {
+        for (other, assumed) in [(&apart, true), (&near, false)] {
+            let mut segments = RECTANGLE.to_vec();
+            segments.extend(other.iter().filter(|(id, ..)| *id != RIGHT));
+            let bound = bind_form(
+                form,
+                &segments,
+                &[&RECTANGLE, other],
+                &[(0, false, &LEFT_PART)],
+                &[BOTTOM],
+            );
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+                assumed,
+                "{:?}",
+                bound.losses
+            );
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+                !assumed,
+                "{:?}",
+                bound.losses
+            );
+        }
+    }
+}
+
 /// The stored ring names a line that crosses the loop, and a lost curve keeps
 /// it open.
 #[test]
