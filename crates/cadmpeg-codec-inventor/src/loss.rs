@@ -334,6 +334,11 @@ pub(crate) enum InventorLossCode {
     FeatureDeleteFaceOperandsNative,
     /// Fillet construction operands remain native.
     FeatureFilletOperandsNative,
+    /// Variable-fillet interpolation and auxiliary controls retain the edge-fillet reading.
+    FeatureVariableFilletControlsAssumed,
+    /// A variable-fillet station is read as a point on the edge of its set
+    /// without a comparison with the edge ends.
+    FeatureVariableFilletStationAssumed,
     /// Chamfer construction operands remain native.
     FeatureChamferOperandsNative,
     /// Mirror operands differ from the identity-frame, zero-option construction.
@@ -898,6 +903,10 @@ impl InventorLossCode {
             Self::FeatureWorkAxisSpanNative => "feature.work-axis-span-native",
             Self::FeatureWorkPointOriginNative => "feature.work-point-origin-native",
             Self::FeatureWorkFrameAxesNative => "feature.work-frame-axes-native",
+            Self::FeatureVariableFilletControlsAssumed => {
+                "feature.variable-fillet-controls-assumed"
+            }
+            Self::FeatureVariableFilletStationAssumed => "feature.variable-fillet-station-assumed",
             Self::FeatureFilletOperandsNative => "feature.fillet-operands-native",
             Self::FeatureChamferOperandsNative => "feature.chamfer-operands-native",
             Self::FeatureRevolveOperandsNative => "feature.revolve-operands-native",
@@ -1183,6 +1192,8 @@ impl InventorLossCode {
             | Self::FeatureWorkAxisSpanNative
             | Self::FeatureWorkPointOriginNative
             | Self::FeatureWorkFrameAxesNative
+            | Self::FeatureVariableFilletControlsAssumed
+            | Self::FeatureVariableFilletStationAssumed
             | Self::FeatureFilletOperandsNative
             | Self::FeatureChamferOperandsNative
             | Self::FeatureRevolveOperandsNative
@@ -1485,6 +1496,8 @@ mod tests {
                 "feature.revolve-operands-native",
                 "feature.delete-face-operands-native",
                 "feature.fillet-operands-native",
+                "feature.variable-fillet-controls-assumed",
+                "feature.variable-fillet-station-assumed",
                 "feature.chamfer-operands-native",
                 "feature.mirror-operands-native",
                 "feature.mirror-boolean-native",

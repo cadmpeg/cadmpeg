@@ -35,7 +35,9 @@ struct Fixture {
     outside: Option<u32>,
     table: Vec<u32>,
     group_reference: u32,
-    gap_before_table: usize,
+    zeros_before_table: usize,
+    /// Counted references after the slots of a prefix other than `Counted`.
+    auxiliary: Vec<u32>,
     scalars: Vec<(u32, f64)>,
     corrupt: Option<(usize, u8)>,
     lead: usize,
@@ -57,7 +59,8 @@ impl Fixture {
             outside,
             table,
             group_reference: GROUP,
-            gap_before_table: 0,
+            zeros_before_table: 3,
+            auxiliary: Vec::new(),
             scalars: vec![(INSIDE, 0.25), (OUTSIDE, 0.5)],
             corrupt: None,
             lead: 0,
@@ -109,22 +112,22 @@ impl Fixture {
                 None => bytes.push(0),
             }
         }
-        match &self.prefix {
-            Prefix::Cornered | Prefix::CompactTwelveZero => bytes.extend_from_slice(&[0; 12]),
-            Prefix::Compact | Prefix::Marked => bytes.extend_from_slice(&[0; 8]),
-            Prefix::Counted(auxiliary) => {
-                bytes.extend_from_slice(&[0; 4]);
-                bytes.extend_from_slice(&u32::try_from(auxiliary.len()).unwrap().to_le_bytes());
-                for record in auxiliary {
-                    marked(&mut bytes, *record);
-                }
-                bytes.extend_from_slice(&[0; 4]);
-            }
+        if !matches!(self.prefix, Prefix::Compact | Prefix::Marked) {
+            bytes.extend_from_slice(&[0; 4]);
         }
+        let auxiliary = match &self.prefix {
+            Prefix::Counted(auxiliary) => auxiliary,
+            _ => &self.auxiliary,
+        };
+        bytes.extend_from_slice(&u32::try_from(auxiliary.len()).unwrap().to_le_bytes());
+        for record in auxiliary {
+            marked(&mut bytes, *record);
+        }
+        bytes.extend_from_slice(&[0; 4]);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
         marked(&mut bytes, self.group_reference);
         lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
-        bytes.resize(bytes.len() + 3 + self.gap_before_table, 0);
+        bytes.resize(bytes.len() + self.zeros_before_table, 0);
         let table_at = bytes.len();
         bytes.extend_from_slice(&u32::try_from(self.table.len()).unwrap().to_le_bytes());
         for record in &self.table {
@@ -198,8 +201,12 @@ impl Fixture {
     }
 
     fn decode_with_losses(&self) -> (Option<DesignShellOperation>, Vec<LossNote>) {
+        self.decode_bytes(self.bytes())
+    }
+
+    fn decode_bytes(&self, frame: Vec<u8>) -> (Option<DesignShellOperation>, Vec<LossNote>) {
         let mut bytes = vec![0; self.lead];
-        bytes.extend(self.bytes());
+        bytes.extend(frame);
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         let class_tag =
             DesignClassTag::try_from(String::from_utf8(self.class_tag.to_vec()).unwrap()).unwrap();
@@ -392,7 +399,7 @@ fn a_frame_outside_the_grammar_is_not_this_form() {
     assert_eq!(other_group.decode(), None);
 
     let mut gap = Fixture::new(Some(INSIDE), None);
-    gap.gap_before_table = 1;
+    gap.zeros_before_table = 4;
     assert_eq!(gap.decode(), None);
 }
 
@@ -604,13 +611,108 @@ fn the_marked_prefix_constants_admit_the_form() {
     marked_zero.corrupt = Some((25, 0));
     assert_eq!(marked_zero.decode().unwrap().thickness_record_index, INSIDE);
 
-    let mut counted_unmarked = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
-    counted_unmarked.corrupt = Some((25, 0));
-    assert_eq!(counted_unmarked.decode(), None);
-
     let mut counted_separator = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
     counted_separator.corrupt = Some((26, 2));
     assert_eq!(counted_separator.decode(), None);
+}
+
+#[test]
+fn the_option_bytes_are_reported_and_state_no_option() {
+    for (prefix, offsets) in [
+        (Prefix::Marked, &[25][..]),
+        (Prefix::Counted(Vec::new()), &[25, 26][..]),
+    ] {
+        let mut operations = Vec::new();
+        for values in [[0, 0], [0, 1], [1, 0], [1, 1]] {
+            let mut fixture = prefixed(prefix.clone(), Some(INSIDE), None);
+            fixture.lead = 48_192;
+            let mut bytes = fixture.bytes();
+            for (offset, value) in offsets.iter().zip(values) {
+                bytes[*offset] = value;
+            }
+            let (operation, losses) = fixture.decode_bytes(bytes);
+            let operation = operation.unwrap();
+            assert_eq!(operation.wall_slots, None);
+            let note = losses
+                .iter()
+                .find(|loss| loss.code.local_code() == "feature.shell-prefix-flag-assumed")
+                .unwrap();
+            for (offset, value) in offsets.iter().zip(values) {
+                let stored = format!(
+                    "byte {value} at byte {} (primary-header offset {offset})",
+                    48_192 + offset
+                );
+                assert!(note.message.contains(&stored), "{}", note.message);
+            }
+            operations.push(operation);
+        }
+        assert!(operations
+            .iter()
+            .all(|operation| *operation == operations[0]));
+    }
+
+    for (offset, value) in [(11, 1), (20, 0), (22, 1), (24, 1), (25, 2), (26, 2)] {
+        let mut fixture = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
+        fixture.corrupt = Some((offset, value));
+        assert_eq!(fixture.decode(), None, "offset {offset}");
+    }
+}
+
+#[test]
+fn the_marked_prefix_keeps_its_auxiliary_references() {
+    for typed in [false, true] {
+        let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
+        fixture.auxiliary = vec![95, 96];
+        fixture.typed = typed;
+        let operation = fixture.decode().unwrap();
+        assert_eq!(operation.auxiliary_references, vec![95, 96]);
+        assert_eq!(operation.thickness_record_index, INSIDE);
+        assert_eq!(operation.outward_offset, 26);
+    }
+
+    // The count at 38, its reference at 42 and the zero run at 53.
+    for (offset, value) in [(38, 2), (42, 2), (53, 1), (56, 1)] {
+        let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
+        fixture.auxiliary = vec![95];
+        fixture.corrupt = Some((offset, value));
+        assert_eq!(fixture.decode(), None, "offset {offset}");
+    }
+}
+
+#[test]
+fn a_reference_count_in_the_cornered_or_compact_prefix_is_not_this_form() {
+    for prefix in [Prefix::Cornered, Prefix::Compact, Prefix::CompactTwelveZero] {
+        let mut fixture = prefixed(prefix, Some(INSIDE), None);
+        assert!(fixture.decode().is_some());
+        fixture.auxiliary = vec![95];
+        assert_eq!(fixture.decode(), None);
+    }
+}
+
+#[test]
+fn typed_compact_and_marked_scopes_admit_one_zero_byte_before_the_table() {
+    for (prefix, admits_one) in [
+        (Prefix::Cornered, false),
+        (Prefix::Compact, true),
+        (Prefix::Marked, true),
+        (Prefix::Counted(Vec::new()), false),
+    ] {
+        for typed in [false, true] {
+            for (zeros, admitted) in [(1, typed && admits_one), (2, false), (3, true), (4, false)] {
+                let mut fixture = prefixed(prefix.clone(), Some(INSIDE), None);
+                fixture.typed = typed;
+                fixture.zeros_before_table = zeros;
+                let operation = fixture.decode();
+                assert_eq!(operation.is_some(), admitted, "{zeros} zero bytes");
+                assert!(operation.is_none_or(|shell| shell.thickness_record_index == INSIDE));
+                let table_at = fixture.encode().1;
+                for offset in table_at - zeros..table_at {
+                    fixture.corrupt = Some((offset, 1));
+                    assert_eq!(fixture.decode(), None, "offset {offset}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

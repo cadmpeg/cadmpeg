@@ -79,9 +79,12 @@ pub(crate) enum SolidEdgeLossCode {
     SketchDeletedMemberAssumed,
     SketchPatternProfileAssumed,
     SketchPatternLinkNotTransferred,
+    SketchCurrentMemberAssumed,
     SketchSharedCurveLinkNotTransferred,
     FeatureExtentUnread,
     FeatureRevolveSenseAssumed,
+    FeatureRevolveAngleAssumed,
+    FeatureLoftGuidesAssumed,
     FeatureProfileSideAssumed,
     FeatureOpenProfileSideUnread,
     FeatureOpenProfileSideAssumed,
@@ -181,6 +184,7 @@ pub(crate) enum SolidEdgeLossCode {
     BodyRoleAssumed,
     BodyDisplayUnread,
     BodyNameAssumed,
+    BodyDisplayAssumed,
 }
 }
 
@@ -406,6 +410,14 @@ impl SolidEdgeLossCode {
                 "feature.revolve-sense-assumed",
                 LossTaxonomy::CarrierAxisInferred,
             ),
+            Self::FeatureRevolveAngleAssumed => (
+                "feature.revolve-angle-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureLoftGuidesAssumed => (
+                "feature.loft-guides-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureKeyPointSidesAssumed => (
                 "feature.key-point-sides-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -572,6 +584,10 @@ impl SolidEdgeLossCode {
                 "sketch.deleted-member-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchCurrentMemberAssumed => (
+                "sketch.current-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchArcDirectionAssumed => (
                 "sketch.arc-direction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -734,6 +750,9 @@ impl SolidEdgeLossCode {
                 ("body.display-unread", LossTaxonomy::MetadataNotTransferred)
             }
             Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyDisplayAssumed => {
+                ("body.display-assumed", LossTaxonomy::MetadataNotTransferred)
+            }
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
             Self::ScaleBodyUnread => ("feature.scale-body-unread", LossTaxonomy::RecordNotTyped),
             Self::ScaleOriginUnread => {

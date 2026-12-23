@@ -21,6 +21,7 @@ fn a_sketch_text_is_stated_with_its_anchor_and_the_losses_of_what_it_drops() {
                 content: "Label A".to_owned(),
                 format: Some(("Font A".to_owned(), size)),
                 anchor,
+                outline: None,
             };
             read.sketch_texts.push(text(
                 PLACED,

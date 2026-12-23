@@ -59,7 +59,7 @@ const COLLECTION_CLASS: &str = "References Collection Object";
 /// The class of an occurrence.
 const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
 /// The class of a referenced document's site.
-const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
+pub(crate) const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// The up-level counts of the absolute and the relative moniker (§9.3).
 const ABSOLUTE_UP_LEVEL: u16 = 0;
 const RELATIVE_UP_LEVEL: u16 = 1;

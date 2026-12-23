@@ -41,6 +41,7 @@ mod fusion_combine_tools;
 mod fusion_copy_paste;
 mod fusion_cut_taper;
 mod fusion_cylinder_489;
+mod fusion_edge_recipe_nodes;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_face_side;
 mod fusion_extrude_start_offset;
@@ -69,9 +70,11 @@ mod history_scale;
 mod inconsistent_records;
 mod inline_mesh;
 mod measured_geometry;
+mod merged_history_rows;
 mod mesh_current_bodies;
 mod modeling_history_slice;
 mod module_layering;
+mod occurrence_appearances;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;
@@ -876,5 +879,6 @@ mod stale_region_certificate;
 mod move_face;
 
 mod form;
+mod hem_forms;
 
 mod history_floors;

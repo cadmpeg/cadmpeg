@@ -32,13 +32,16 @@ const SIZE_UNREAD: &str =
 /// height, and its position as a construction point that anchors it. A text
 /// with no anchor (on a path, or at a position that does not project) or a
 /// blank text states its native kind, with its content, font and size as
-/// native options.
+/// native options. Each curve of its outline is an entity whose role of the
+/// text states its loop and its place in the loop. A text whose outline is not
+/// read is in [`Sketches::texts`].
 pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
     let id = &stored.id;
     let content = NonBlankString::new(stored.content.clone());
-    if content.is_some() {
+    if content.is_some() && stored.outline.is_none() {
         out.texts.push(id.clone());
     }
+    outline(stored, out);
     let mut native_options = NativeOptions::new();
     let mut unstyled = |reason| out.unstyled_texts.push((id.clone(), reason));
     let (font, height) = match &stored.format {
@@ -166,6 +169,37 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
     });
 }
 
+/// States each curve of the outline of `stored`.
+fn outline(stored: &Stored, out: &mut Sketches) {
+    let id = &stored.id;
+    for (loop_index, curves) in stored.outline.iter().flatten().enumerate() {
+        for (index, curve) in curves.iter().enumerate() {
+            let place = format!("{loop_index}:{index}");
+            let Ok(curve_id) = SketchEntityId::mint(format!("{id}:outline:{place}")) else {
+                continue;
+            };
+            out.entities.push(SketchEntity {
+                id: curve_id,
+                sketch: stored.sketch.clone(),
+                definition: EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Native(native_name("text_outline"))),
+                    solved: Some(curve.clone()),
+                },
+                roles: vec![EntityRole {
+                    of: id.clone(),
+                    role: DefiningRole::Native(native_name(&format!("text_outline:{place}"))),
+                }],
+                construction: None,
+                centerline: None,
+                native: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: None,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
@@ -183,6 +217,7 @@ mod tests {
             content: "Label A".to_owned(),
             format: Some(("Font A".to_owned(), size)),
             anchor,
+            outline: None,
         }
     }
 
@@ -309,6 +344,48 @@ mod tests {
         unformatted.format = None;
         restate(&unformatted, &mut out);
         assert_eq!(out.unstyled_texts, [(unformatted.id.clone(), NO_FORMAT)]);
+    }
+
+    #[test]
+    fn a_text_states_each_outline_curve_with_its_loop_and_place() {
+        let point = |u, v| FinitePoint2::new(Point2::new(u, v)).unwrap();
+        let corners = [point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)];
+        let triangle = (0..3)
+            .map(|index| PlanarCurve::Line {
+                start: corners[index],
+                end: corners[(index + 1) % 3],
+            })
+            .collect::<Vec<_>>();
+        let mut out = Sketches::default();
+        let mut outlined = stored(cap_height(4.0), None);
+        outlined.outline = Some(vec![triangle.clone(), triangle.clone()]);
+        restate(&outlined, &mut out);
+        assert!(out.texts.is_empty());
+        let curves = out
+            .entities
+            .iter()
+            .filter(|entity| !entity.roles.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(curves.len(), 6);
+        for (at, entity) in curves.into_iter().enumerate() {
+            let (loop_index, index) = (at / 3, at % 3);
+            assert_eq!(
+                entity.definition,
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Native(native_name("text_outline"))),
+                    solved: Some(triangle[index].clone()),
+                }
+            );
+            assert_eq!(
+                entity.roles,
+                [EntityRole {
+                    of: outlined.id.clone(),
+                    role: DefiningRole::Native(native_name(&format!(
+                        "text_outline:{loop_index}:{index}"
+                    ))),
+                }]
+            );
+        }
     }
 
     #[test]
