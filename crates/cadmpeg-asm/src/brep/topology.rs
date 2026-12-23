@@ -97,6 +97,7 @@ pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
     /// The decoded carriers of the stream that the decode shares.
     pub(super) shared: Option<&'a super::carriers::StreamCarriers<'a>>,
+    pub(super) predecoded: Option<&'a super::predecode::PreDecodedCarriers>,
     pub(super) purpose: DecodePurpose,
     pub(super) format: IdFormat,
 }
@@ -121,6 +122,7 @@ pub(super) fn keep_faces_and_carriers_dense(
         ctx,
         token_table,
         shared,
+        predecoded,
         purpose,
         format,
         ..
@@ -189,7 +191,15 @@ pub(super) fn keep_faces_and_carriers_dense(
             {
                 let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
             }
-        } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
+        } else if let Some(procedural) = predecoded
+            .and_then(|p| p.surfaces.get(&surf_pos))
+            .and_then(|entry| entry.procedural.as_ref())
+            .and_then(|pre| {
+                ctx.accept_trace(&pre.trace)
+                    .then(|| pre.value.clone().map(Ok))
+            })
+            .unwrap_or_else(|| decodes.procedural_surface(ctx, &surf_rec.tokens))
+        {
             let procedural = procedural?;
             if procedural.has_unprojected_native_fields()
                 && !procedural_surface_defs.contains_key(&surf_ref)
@@ -219,10 +229,28 @@ pub(super) fn keep_faces_and_carriers_dense(
         {
             let untyped =
                 surf_kind == RecordKind::Spline && !procedural_surface_defs.contains_key(&surf_ref);
-            let cache = if untyped {
-                decodes.untyped_surface_cache(ctx, &surf_rec.tokens)
+            let pre_cache = predecoded
+                .and_then(|p| p.surfaces.get(&surf_pos))
+                .filter(|entry| entry.untyped == untyped);
+            let (cache, pre_fit) = if let Some(entry) = pre_cache {
+                if let Some(pre) = entry.cache.as_ref() {
+                    if ctx.accept_trace(&pre.trace) {
+                        (pre.value.clone().map(Ok), Some(entry.fit_tolerance))
+                    } else {
+                        (None, None)
+                    }
+                } else {
+                    (None, None)
+                }
             } else {
-                decodes.surface_cache(ctx, &surf_rec.tokens)
+                (None, None)
+            };
+            let (cache, pre_fit) = if pre_fit.is_some() {
+                (cache, pre_fit)
+            } else if untyped {
+                (decodes.untyped_surface_cache(ctx, &surf_rec.tokens), None)
+            } else {
+                (decodes.surface_cache(ctx, &surf_rec.tokens), None)
             };
             if let Some(ns) = cache {
                 surface_geo.insert(
@@ -230,13 +258,16 @@ pub(super) fn keep_faces_and_carriers_dense(
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns?)),
                 );
                 if untyped {
-                    reach.cached_unknown_procedural_surfaces.insert(
-                        surf_ref,
-                        nurbs::core::surface_cache_fit_tolerance_resolving_refs(
+                    let fit = match pre_fit {
+                        Some(fit) => fit,
+                        None => nurbs::core::surface_cache_fit_tolerance_resolving_refs(
                             &surf_rec.tokens,
                             token_table,
                         ),
-                    );
+                    };
+                    reach
+                        .cached_unknown_procedural_surfaces
+                        .insert(surf_ref, fit);
                     count_kind(
                         &mut out.stats.other_record_kinds,
                         "cached-procedural-surface-untyped",
@@ -343,6 +374,7 @@ fn walk_single_face(
         ctx,
         token_table,
         shared,
+        predecoded,
         purpose,
         format,
         ..
@@ -427,8 +459,17 @@ fn walk_single_face(
                                         .filter(|&ip| view.kinds[ip] == RecordKind::Intcurve)
                                         .and_then(|ip| {
                                             let intcurve = records[ip].as_ref();
-                                            decodes.pcurve(ctx, &intcurve.tokens, *selector).map(
-                                                |result| {
+                                            let pre_pc = predecoded
+                                                .and_then(|p| p.pcurves.get(&(ip, *selector)))
+                                                .and_then(|pre| {
+                                                    ctx.accept_trace(&pre.trace)
+                                                        .then(|| pre.value.clone().map(Ok))
+                                                });
+                                            pre_pc
+                                                .unwrap_or_else(|| {
+                                                    decodes.pcurve(ctx, &intcurve.tokens, *selector)
+                                                })
+                                                .map(|result| {
                                                     result.map(|(mut curve, native_chart)| {
                                                         if (*selector < 0) ^ record_reversed(intcurve) {
                                                             curve.reverse_parameterization();
@@ -572,8 +613,16 @@ fn walk_single_face(
                                                         .or_default()
                                                         .push(ei);
                                                 }
-                                            } else if let Some(decoded) = decodes
-                                                .procedural_curve(ctx, &crec.tokens)
+                                            } else if let Some(decoded) = predecoded
+                                                .and_then(|p| p.curves.get(&c_pos))
+                                                .and_then(|entry| entry.procedural.as_ref())
+                                                .and_then(|pre| {
+                                                    ctx.accept_trace(&pre.trace)
+                                                        .then(|| pre.value.clone().map(Ok))
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    decodes.procedural_curve(ctx, &crec.tokens)
+                                                })
                                                 .transpose()?
                                             {
                                                 let parsed_domain =
@@ -605,8 +654,16 @@ fn walk_single_face(
                                                 );
                                                 out.stats.nurbs_curves += 1;
                                                 reach.mark_curve(c_pos);
-                                            } else if let Some(definition) = decodes
-                                                .cacheless_curve(ctx, &crec.tokens)
+                                            } else if let Some(definition) = predecoded
+                                                .and_then(|p| p.curves.get(&c_pos))
+                                                .and_then(|entry| entry.cacheless.as_ref())
+                                                .and_then(|pre| {
+                                                    ctx.accept_trace(&pre.trace)
+                                                        .then(|| pre.value.clone().map(Ok))
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    decodes.cacheless_curve(ctx, &crec.tokens)
+                                                })
                                                 .transpose()?
                                                 .and_then(|definition| {
                                                     let axis_assumed =
@@ -643,8 +700,17 @@ fn walk_single_face(
                                                     ),
                                                 );
                                                 reach.mark_curve(c_pos);
-                                            } else if let Some(mut curve) =
-                                                decodes.isoline(ctx, &crec.tokens).transpose()?
+                                            } else if let Some(mut curve) = predecoded
+                                                .and_then(|p| p.curves.get(&c_pos))
+                                                .and_then(|entry| entry.isoline.as_ref())
+                                                .and_then(|pre| {
+                                                    ctx.accept_trace(&pre.trace)
+                                                        .then(|| pre.value.clone().map(Ok))
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    decodes.isoline(ctx, &crec.tokens)
+                                                })
+                                                .transpose()?
                                             {
                                                 if record_reversed(crec) {
                                                     curve.reverse_parameterization();

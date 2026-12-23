@@ -110,9 +110,9 @@ pub(crate) struct Sources<'a> {
     /// The stored records of the document.
     pub(crate) records: &'a mut Records,
     /// The sketches of the document.
-    pub(crate) sketches: &'a crate::design::sketches::Sketches,
+    pub(crate) sketches: &'a mut crate::design::sketches::Sketches,
     /// Parameters already read while decoding this document.
-    pub(crate) parameters: &'a [crate::design::parameters::Parameter],
+    pub(crate) parameters: &'a mut Vec<crate::design::parameters::Parameter>,
     pub(crate) body_tails:
         Result<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>, CodecError>,
 }
@@ -276,7 +276,7 @@ pub(crate) fn project_with_states(
     );
     joint::motion_suppression(&mut stored, &records.design_joint_motions, losses);
     let merged;
-    let sketches = match src_sketches {
+    let sketches = match src_sketches.as_deref() {
         Some(sketches) => sketches,
         // The decode of each document raises the losses of this read.
         None if !history => {
@@ -317,7 +317,7 @@ pub(crate) fn project_with_states(
     // Archive composition has qualified the native identities and reads its
     // merged records. A single document reuses its earlier parameter read.
     let merged_parameters;
-    let stated = match src_parameters {
+    let stated = match src_parameters.as_deref() {
         Some(parameters) => parameters,
         None => {
             merged_parameters = crate::design::parameters::read(
@@ -898,6 +898,13 @@ pub(crate) fn project_with_states(
         (Some(root), Some(walk)) => {
             drop(tails);
             drop_pre_state_records(records);
+            if let Some(sketches) = src_sketches {
+                *sketches = crate::design::sketches::Sketches::default();
+            }
+            if let Some(parameters) = src_parameters {
+                parameters.clear();
+                parameters.shrink_to_fit();
+            }
             if let Some(compact) = pre_compact {
                 pre_compact_dropped = compact(token, ir);
             }
