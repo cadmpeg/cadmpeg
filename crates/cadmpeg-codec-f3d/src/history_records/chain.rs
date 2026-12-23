@@ -795,32 +795,249 @@ fn apply_slot_repeats_inner(
     if rows.is_empty() && !family.windows(2).any(|pair| pair[0] == pair[1]) {
         return apply_membership_inner(membership, family, updated_records, trusted_sorted);
     }
-    let mut repeats = slot_repeats(family).ok_or(AsmTransitionError::UnsortedFamily)?;
-    let mut slots = distinct_slots(family);
-    apply_membership_inner(membership, &mut slots, updated_records, true)?;
-    rows.apply_inner(&mut repeats, true)?;
-    if repeats
-        .iter()
-        .any(|repeat| repeat.count < 2 || slots.binary_search(&repeat.slot).is_err())
-    {
-        return Err(AsmTransitionError::MembershipCoverage);
+    if !trusted_sorted && family.windows(2).any(|pair| pair[0] > pair[1]) {
+        return Err(AsmTransitionError::UnsortedFamily);
     }
-    let mut repeats = repeats.iter().peekable();
-    family.clear();
-    for slot in slots {
-        let count = if repeats.peek().is_some_and(|repeat| repeat.slot == slot) {
-            repeats.next().map_or(1, |repeat| repeat.count)
+    check_delta_order(membership)?;
+    let updates_match = if updated_records.is_empty() {
+        membership.updated.is_empty()
+    } else if updated_records.len() < family.len() / 4
+        && strictly_sorted(updated_records.iter().copied())
+    {
+        let mut deleted = membership.deleted.iter().peekable();
+        let mut cursor = 0usize;
+        let expected_updates = updated_records.iter().copied().filter(|slot| {
+            while deleted.peek().is_some_and(|&&key| key < *slot) {
+                deleted.next();
+            }
+            if deleted.peek().is_some_and(|&&key| key == *slot) {
+                return false;
+            }
+            cursor += gallop_partition_point(&family[cursor..], |&key| key < *slot);
+            family.get(cursor) == Some(slot)
+        });
+        expected_updates.eq(membership.updated.iter().copied())
+    } else {
+        let mut revisions = updated_records.iter().peekable();
+        let mut deleted = membership.deleted.iter().peekable();
+        let mut previous = None;
+        let expected_updates = family.iter().copied().filter(|&slot| {
+            if previous == Some(slot) {
+                return false;
+            }
+            previous = Some(slot);
+            while revisions.peek().is_some_and(|&&key| key < slot) {
+                revisions.next();
+            }
+            while deleted.peek().is_some_and(|&&key| key < slot) {
+                deleted.next();
+            }
+            revisions.peek().is_some_and(|&&key| key == slot)
+                && deleted.peek().is_none_or(|&&key| key != slot)
+        });
+        expected_updates.eq(membership.updated.iter().copied())
+    };
+    if !updates_match {
+        return Err(AsmTransitionError::InvalidUpdate);
+    }
+    if !membership.inserted.is_empty() || !membership.deleted.is_empty() {
+        if intersects(&membership.inserted, &membership.deleted) {
+            return Err(AsmTransitionError::InsertedPresent);
+        }
+        let mut ins_cursor = 0usize;
+        let mut first_inserted_present = None;
+        for &slot in &membership.inserted {
+            ins_cursor += gallop_partition_point(&family[ins_cursor..], |&key| key < slot);
+            if family.get(ins_cursor) == Some(&slot) {
+                first_inserted_present = Some(slot);
+                break;
+            }
+        }
+        let mut del_cursor = 0usize;
+        let mut first_deleted_absent = None;
+        for &slot in &membership.deleted {
+            del_cursor += gallop_partition_point(&family[del_cursor..], |&key| key < slot);
+            if family.get(del_cursor) != Some(&slot) {
+                first_deleted_absent = Some(slot);
+                break;
+            }
+        }
+        let follows = |keys: &[i64], low: i64, high: i64| {
+            keys.get(keys.partition_point(|&key| key <= low))
+                .is_some_and(|&key| key < high)
+        };
+        match (first_inserted_present, first_deleted_absent) {
+            (Some(inserted), Some(absent))
+                if absent < inserted
+                    && (follows(family, absent, inserted)
+                        || follows(&membership.inserted, absent, inserted)) =>
+            {
+                return Err(AsmTransitionError::DeletedAbsent);
+            }
+            (Some(_), _) => return Err(AsmTransitionError::InsertedPresent),
+            (None, Some(_)) => return Err(AsmTransitionError::DeletedAbsent),
+            (None, None) => {}
+        }
+    }
+    if !rows.is_empty()
+        && (!ordered_keys(&rows.set) || !strictly_sorted(rows.removed.iter().copied()))
+    {
+        return Err(AsmTransitionError::UnsortedFamily);
+    }
+    let mut cursor = 0usize;
+    let mut ins = membership.inserted.iter().copied().peekable();
+    let mut del = membership.deleted.iter().copied().peekable();
+    let mut set = rows.set.iter().peekable();
+    let mut rem = rows.removed.iter().copied().peekable();
+    let mut resized: Vec<(std::ops::Range<usize>, i64, usize)> = Vec::new();
+    let mut deferred_coverage_err = false;
+    loop {
+        let mut next: Option<i64> = None;
+        for candidate in [
+            ins.peek().copied(),
+            del.peek().copied(),
+            set.peek().map(|row| row.slot),
+            rem.peek().copied(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            next = Some(match next {
+                Some(current) => current.min(candidate),
+                None => candidate,
+            });
+        }
+        let Some(target) = next else { break };
+        let is_ins = ins.next_if_eq(&target).is_some();
+        let is_del = del.next_if_eq(&target).is_some();
+        let set_count = set.next_if(|row| row.slot == target).map(|row| row.count);
+        let is_rem = rem.next_if_eq(&target).is_some();
+
+        let start = cursor + gallop_partition_point(&family[cursor..], |&key| key < target);
+        cursor = start;
+        while cursor < family.len() && family[cursor] == target {
+            cursor += 1;
+        }
+        let old_count = cursor - start;
+        if u32::try_from(old_count).is_err() {
+            return Err(AsmTransitionError::UnsortedFamily);
+        }
+        if is_rem && old_count < 2 {
+            return Err(AsmTransitionError::RemovedRowAbsent);
+        }
+        let present_after = if is_ins {
+            true
+        } else if is_del {
+            false
+        } else {
+            old_count > 0
+        };
+        let post_repeat = if let Some(count) = set_count {
+            Some(count)
+        } else if is_rem {
+            None
+        } else if old_count >= 2 {
+            u32::try_from(old_count).ok()
+        } else {
+            None
+        };
+        if let Some(count) = post_repeat {
+            if count < 2 || !present_after {
+                deferred_coverage_err = true;
+            }
+        }
+        let new_count = if !present_after {
+            0
+        } else if let Some(count) = post_repeat {
+            usize::try_from(count).map_err(|_| AsmTransitionError::MembershipCoverage)?
         } else {
             1
         };
-        let count = usize::try_from(count).map_err(|_| AsmTransitionError::MembershipCoverage)?;
+        if old_count != new_count {
+            resized.push((start..cursor, target, new_count));
+        }
+    }
+    if deferred_coverage_err {
+        return Err(AsmTransitionError::MembershipCoverage);
+    }
+    let Some(first) = resized.first().map(|(run, _, _)| run.start) else {
+        return Ok(());
+    };
+    let (total_old, total_new) = resized
+        .iter()
+        .try_fold((0usize, 0usize), |(old, new), (run, _, count)| {
+            Some((old.checked_add(run.len())?, new.checked_add(*count)?))
+        })
+        .ok_or(AsmTransitionError::MembershipCoverage)?;
+    if let Some(growth) = total_new.checked_sub(total_old).filter(|&g| g > 0) {
         family
-            .try_reserve(count)
+            .try_reserve_exact(growth)
             .map_err(|_| AsmTransitionError::MembershipCoverage)?;
+    }
+    if let [(run, slot, count)] = resized.as_slice() {
+        family.splice(run.clone(), (0..*count).map(|_| *slot));
+        return Ok(());
+    }
+    if resized.iter().all(|(run, _, count)| *count <= run.len()) {
+        let mut write = first;
+        let mut read = first;
+        for (run, slot, count) in resized {
+            let keep = run.start - read;
+            if write != read && keep > 0 {
+                family.copy_within(read..run.start, write);
+            }
+            write += keep;
+            if count > 0 {
+                family[write..write + count].fill(slot);
+                write += count;
+            }
+            read = run.end;
+        }
+        if write != read && read < family.len() {
+            let old_len = family.len();
+            let tail = old_len - read;
+            family.copy_within(read..old_len, write);
+            write += tail;
+        } else if write == read {
+            write = family.len();
+        }
+        family.truncate(write);
+        return Ok(());
+    }
+    if resized.iter().all(|(run, _, count)| *count >= run.len()) {
+        let old_len = family.len();
+        let growth = total_new - total_old;
+        let mut write = old_len + growth;
+        for _ in 0..growth {
+            family.push(0);
+        }
+        let mut read = old_len;
+        for (run, slot, count) in resized.into_iter().rev() {
+            let keep = read - run.end;
+            if keep > 0 {
+                write -= keep;
+                family.copy_within(run.end..read, write);
+            }
+            if count > 0 {
+                write -= count;
+                family[write..write + count].fill(slot);
+            }
+            read = run.start;
+        }
+        return Ok(());
+    }
+    let tail = family.split_off(first);
+    let mut position = 0usize;
+    for (run, slot, count) in resized {
+        let rel_start = run.start - first;
+        let rel_end = run.end - first;
+        family.extend_from_slice(&tail[position..rel_start]);
         for _ in 0..count {
             family.push(slot);
         }
+        position = rel_end;
     }
+    family.extend_from_slice(&tail[position..]);
     Ok(())
 }
 
