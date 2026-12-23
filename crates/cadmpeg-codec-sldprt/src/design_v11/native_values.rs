@@ -201,12 +201,17 @@ pub(super) fn project(
                 feature.id
             )));
         }
-        if thin_revolve && !walled {
+        if thin_revolve {
+            let kept = if walled {
+                "the wall type and D3 state the wall; a second wall length D4 stays a native \
+                 value, and the end controls are unread"
+            } else {
+                "unitless D3 and D4 displays use millimetres and their length scalars use metres; \
+                 the thin revolve keeps its wall lengths as native values because wall placement \
+                 and end controls are unread"
+            };
             losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
-                "feature {}: unitless D3 and D4 displays use millimetres and their length \
-                 scalars use metres; the thin revolve keeps its wall lengths as native values \
-                 because wall placement and end controls are unread \
-                 (sldprt-open-items.md EV-70).",
+                "feature {}: {kept} (sldprt-open-items.md EV-70).",
                 feature.id
             )));
         }

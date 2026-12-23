@@ -951,11 +951,15 @@ dimension displays as millimetres. A dimension display can round a nonzero
 length to zero. The stored scalar supplies the full value. A dimension
 display can be absent when its scalar is present. Explicit angular units keep their
 angle reading. The loss
-`feature.thin-revolve-retained` names this reading and the unread wall
-placement and end controls (EV-70). The decoder states a thin revolve as a
-revolution whose result has no stated form. It keeps as native options the wall
-lengths `D3` and `D4`, and an angle that the span of the revolution does not
-state.
+`feature.thin-revolve-retained` names this reading and what stays unread
+(EV-70). Where the wall type of the `moThinSpec_c` of a thin revolve is `0`, `1`
+or `2` and its thickness is read (§2.3), the decoder states the result as a thin
+body whose thickness is `D3`. It keeps the second wall length `D4` as a native
+option, and the loss names that length and the unread end controls. Any other
+thin revolve is a revolution whose result has no stated form. The decoder then
+keeps both `D3` and `D4` as native options, and the loss names the unread wall
+placement too. An angle that the span of the revolution does not state also stays
+a native option.
 
 The revolution object interval may contain a declared or repeated `moLineRef_w` instance that stores its profile owner and placed revolution axis. Before the handle words, one source cell contains the u32 source identifier of one profile object in the same history, a nonzero opaque u32 identity, a non-null high-bit u16 class token of the line handle, the u16 position of the axis line, and `ff ff ff ff`. The position counts the line records of the profile sketch from `0` in stream order; the marker records and the curve-list records of lines are line records. The line at that position is the axis line and lies on the placed axis. The record layout is [revolution_line_reference_source_cell](../layouts/sldprt.md#revolution_line_reference_source_cell). Two or three consecutive `c7 cf ff ff` handle words are followed by a zero u32 and a nonzero u32 version number. Zero padding of 0, 4, or 8 bytes precedes a scalar record containing 7 to 10 little-endian f64 values. The record ends with its tail: the length of a segment of the line in metres, a positive value, at tail offset `+0`, the start of the segment, a point on the axis in metres, at tail offset `+8`, the unit axis direction, from the start of the segment to its end, at tail offset `+32`, and one zero byte at tail offset `+56`. The end of the segment is its start plus its length times the direction. The start and the end of the segment are the ends of the axis line. An eight-, nine- or ten-value record stores one, two or three zero values before the scalar. The next class declaration or non-null high-bit instance token follows the zero byte, except in the nested-sketch-handle variant below. Where the last values of a record are zero, a shorter read also ends in zero bytes before that boundary; the record is the longest read that ends in zero bytes before a class declaration or instance token. A read of eight, nine or ten values is the record only when its first one, two or three values are zero; a shorter record followed by zero bytes otherwise also reads as a longer record. The scalar record lies inside the object interval; the class declaration or instance token after it may lie after the interval end. Every `moLineRef_w` record in the object interval ends in this tail, whatever its words before the scalar record hold. The axis line lies in the plane of the profile sketch within the linear resolution, `1e-5` mm; an axis outside that plane is open item DI-85 in [sldprt-open-items.md](sldprt-open-items.md). A record whose words before the scalar record take a form that this section and the variants below do not describe is open item DI-86.
 
