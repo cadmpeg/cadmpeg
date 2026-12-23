@@ -196,6 +196,20 @@ pub(crate) mod profile_extended {
     pub(crate) const PLANE: usize = 308;
 }
 
+/// Byte offsets for the `pattern_profile` record.
+///
+/// Spec §5.4. Record length 20 B.
+///
+/// ```text
+/// The fixed part of a pattern profile with inline members. The repeated count, the curve entries and the frame follow the members.
+/// ```
+pub(crate) mod pattern_profile {
+    /// Offset of `member_count` (`u32`, little-endian). Spec §5.4.
+    pub(crate) const MEMBER_COUNT: usize = 12;
+    /// Offset of `first_member` (`u32`, little-endian). Spec §5.4.
+    pub(crate) const FIRST_MEMBER: usize = 16;
+}
+
 /// Byte offsets for the `profile_2d` record.
 ///
 /// Spec §5.1. Record length 16 B.
