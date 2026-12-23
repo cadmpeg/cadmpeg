@@ -162,13 +162,15 @@ fn the_references_after_the_lane_belong_to_the_fixed_tail() {
             let count_at = tail.len();
             tail.extend_from_slice(&closing_fields(count));
             assert!(read(&tail, false).is_some_and(|tail| tail.fixed_circular));
-            tail[count_at] += 1;
-            assert_eq!(read(&tail, false), None);
+            for at in [count_at, count_at + 4, count_at + 9, count_at + 14] {
+                let mut changed = tail.clone();
+                changed[at] += 1;
+                assert_eq!(read(&changed, false), None, "byte {at}");
+            }
         }
     }
 }
 
-/// An older tail stores the fixed state one byte after the pad (DR-4486).
 #[test]
 fn a_tail_whose_fields_sit_one_byte_off_states_no_fixed_circular_curve() {
     for references in [1, 3] {
