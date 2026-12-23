@@ -4,27 +4,41 @@
 #![allow(clippy::doc_markdown)]
 
 use super::{transfer_design_features, DesignFeatureTransfer};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::design::ids::FeatureId;
-use std::collections::HashMap;
 use std::io::Cursor;
 
+use crate::decode::ModelingGraphScope;
+use crate::native::named_records::NamedRecords;
 use crate::native::{
     CatiaDesignClass, CatiaDesignObject, CatiaDesignObjectRelation,
     CatiaDesignObjectRelationSource, CatiaNative, CatiaObjectGraph, CatiaObjectOwner,
     CatiaObjectRecord, CatiaObjectRecordReferenceSource,
 };
 use crate::object_graph::HeadToken;
+use crate::object_graph::ObjectPayload;
+use crate::object_graph::PayloadField;
 use crate::operation::{Operation, PrincipalPlane, Record};
-use crate::test_support::test_formula::standard_catpart_with_definition_value;
+use crate::test_support::test_feature_tree::stream_with_catalog;
 use crate::test_support::test_object_graph::{
-    bare_object_record, catalog_stream, design_object, entity_backed_object_graph,
-    object_graph_from_records, object_graph_record, standard_catpart_with_design_class,
-    standard_catpart_with_visualization_values_only, value_block_stream, SeparatorField,
+    catalog_stream, design_object, entity_backed_object_graph, object_graph_record,
+    standard_catpart_with_design_class, standard_catpart_with_visualization_values_only,
+    value_block_stream,
 };
 use crate::CatiaCodec;
 
 mod reference_planes;
+
+/// The features of `native`, whose records have no source bytes.
+fn transfer_native(
+    ctx: &DecodeContext<'_>,
+    native: &CatiaNative,
+) -> Result<DesignFeatureTransfer, CodecError> {
+    let named = NamedRecords::new(&[], native);
+    transfer_design_features(ctx, native, &named, &ModelingGraphScope::Unscoped)
+}
 
 /// The record of a feature the design object `object` is.
 fn feature(object: &str, ordinal: u64) -> Record {
@@ -98,11 +112,19 @@ fn object_record(
     class_entry: Option<&str>,
 ) -> CatiaObjectRecord {
     CatiaObjectRecord {
+        id: id.to_string(),
+        parent: "graph".to_string(),
         design_object: design_object.map(str::to_string),
         entity: entity_id.map(|id| crate::native::CatiaObjectEntity {
             record: String::new(),
             id,
         }),
+        ordinal: 0,
+        byte_offset: 0,
+        byte_len: 0,
+        lead: 0,
+        head: Vec::new(),
+        inline_body: None,
         owner: owner.map(CatiaObjectOwner::Entity),
         class: match (class_name, class_entry) {
             (None, None) => None,
@@ -112,12 +134,18 @@ fn object_record(
                 entry: class_entry.map(str::to_string),
             }),
         },
-        ..bare_object_record(id)
+        storage: None,
+        payload: ObjectPayload {
+            size: 1,
+            fields: vec![PayloadField::Terminator],
+            nonzero_list_openers: 0,
+        },
+        references: Vec::new(),
     }
 }
 
-/// Transfers a lone `Prism_ThickThin2` root that owns itself and carries `head`.
-fn transfer_compact_root(head: Vec<HeadToken>) -> DesignFeatureTransfer {
+#[test]
+fn compact_self_owned_operation_root_remains_an_identity_anchor() {
     let mut object = design_object("synthetic:test:object#operation-object", None);
     object.owner_entity_id = 1;
     object.owner_record = Some("operation-record".to_string());
@@ -131,8 +159,22 @@ fn transfer_compact_root(head: Vec<HeadToken>) -> DesignFeatureTransfer {
         Some("operation-entry"),
     );
     record.lead = 0x1a;
-    record.head = head;
-    record.class.as_mut().expect("classed record").ordinal = 7;
+    record.head = vec![
+        HeadToken::Lead(0x1a),
+        HeadToken::Class(7),
+        HeadToken::Reference(0),
+        HeadToken::NullHandle,
+        HeadToken::Reference(1),
+    ];
+    if let Some(class) = &mut record.class {
+        class.ordinal = 7;
+    } else {
+        record.class = Some(crate::native::CatiaObjectClass {
+            ordinal: 7,
+            name: None,
+            entry: None,
+        });
+    }
 
     let native = CatiaNative {
         design_objects: vec![object],
@@ -144,26 +186,14 @@ fn transfer_compact_root(head: Vec<HeadToken>) -> DesignFeatureTransfer {
             outer_container: None,
             catalog_byte_offset: None,
             catalog: None,
+            legacy_run: None,
             records: vec![record],
         }],
         ..CatiaNative::default()
     };
 
-    crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
-    })
-    .unwrap()
-}
-
-#[test]
-fn compact_self_owned_operation_root_remains_an_identity_anchor() {
-    let transfer = transfer_compact_root(vec![
-        HeadToken::Lead(0x1a),
-        HeadToken::Reference(7),
-        HeadToken::Reference(0),
-        HeadToken::NullHandle,
-        HeadToken::Reference(1),
-    ]);
+    let transfer =
+        crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native)).unwrap();
 
     assert!(transfer.operations.is_empty());
     assert_eq!(transfer.consumed_records().count(), 0);
@@ -171,14 +201,55 @@ fn compact_self_owned_operation_root_remains_an_identity_anchor() {
 
 #[test]
 fn malformed_compact_root_does_not_promote_an_operation() {
-    let transfer = transfer_compact_root(vec![
+    let mut object = design_object("synthetic:test:object#operation-object", None);
+    object.owner_entity_id = 1;
+    object.owner_record = Some("operation-record".to_string());
+
+    let mut record = object_record(
+        "operation-record",
+        Some("synthetic:test:object#operation-object"),
+        Some(1),
+        Some(1),
+        Some("Prism_ThickThin2"),
+        Some("operation-entry"),
+    );
+    record.lead = 0x1a;
+    record.head = vec![
         HeadToken::Lead(0x1a),
-        HeadToken::Reference(7),
+        HeadToken::Class(7),
         HeadToken::Reference(0),
         HeadToken::NullHandle,
         HeadToken::Reference(1),
         HeadToken::Literal(0),
-    ]);
+    ];
+    if let Some(class) = &mut record.class {
+        class.ordinal = 7;
+    } else {
+        record.class = Some(crate::native::CatiaObjectClass {
+            ordinal: 7,
+            name: None,
+            entry: None,
+        });
+    }
+
+    let native = CatiaNative {
+        design_objects: vec![object],
+        object_graphs: vec![CatiaObjectGraph {
+            id: "graph".to_string(),
+            byte_offset: 0,
+            byte_len: 0,
+            finjpl_segment: None,
+            outer_container: None,
+            catalog_byte_offset: None,
+            catalog: None,
+            legacy_run: None,
+            records: vec![record],
+        }],
+        ..CatiaNative::default()
+    };
+
+    let transfer =
+        crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native)).unwrap();
 
     assert!(transfer.operations.is_empty());
     assert_eq!(transfer.consumed_records().count(), 0);
@@ -252,37 +323,6 @@ fn assigns_only_prior_payload_feature_dependencies_in_relation_order() {
     }
 }
 
-fn sketch_owner_native() -> CatiaNative {
-    CatiaNative {
-        design_objects: vec![declared_object(
-            "synthetic:test:object#sketch-object",
-            None,
-            1,
-            "sketch-record",
-            "PRTSketch",
-            "sketch-entry",
-        )],
-        object_graphs: vec![CatiaObjectGraph {
-            id: "graph".to_string(),
-            byte_offset: 0,
-            byte_len: 0,
-            finjpl_segment: None,
-            outer_container: None,
-            catalog_byte_offset: None,
-            catalog: None,
-            records: vec![object_record(
-                "sketch-record",
-                None,
-                Some(1),
-                None,
-                Some("PRTSketch"),
-                Some("sketch-entry"),
-            )],
-        }],
-        ..CatiaNative::default()
-    }
-}
-
 /// An entity record of `graph` whose compact definition names `class`.
 fn compact_entity(
     object: &mut CatiaObjectRecord,
@@ -292,75 +332,93 @@ fn compact_entity(
     let entity_id = pair.id;
     pair.record = format!("entity-{entity_id}");
     crate::native::entity_record::CatiaEntityRecord {
+        id: pair.record.clone(),
         object_graph: object.parent.clone(),
+        object_record: object.id.clone(),
+        ordinal: 0,
+        byte_offset: 0,
+        lead: 0,
+        body: crate::native::entity_record::CatiaEntityRecordBody::empty_nested(),
+        definition_schema_selections: Vec::new(),
         compact_class: Some(crate::native::feature_tree::CatiaCompactClass {
             token: crate::native::feature_tree::CatiaFieldToken::Tag(0x40),
             ordinal: 12,
             entry: "class-entry".to_string(),
             name: class.to_string(),
         }),
-        ..crate::test_support::test_object_graph::bare_entity_record(
-            &pair.record,
-            &object.id,
-            entity_id,
-        )
+        entity_id,
+        value_schema_selections: Vec::new(),
+        relation_expression: None,
+        formula_relation: None,
+        reference_signature: None,
+        suffix_framing: None,
+        cached_value_views: crate::native::entity_record::CachedValueViews::default(),
     }
 }
 
-/// Only a unique reciprocal pair with a read class can contradict a sketch owner.
-#[test]
-fn a_sketch_owner_whose_entity_is_another_class_is_no_sketch() {
-    let sketches = |class: &str, paired: bool, duplicate: bool| {
-        let mut native = sketch_owner_native();
-        let mut entity = compact_entity(&mut native.object_graphs[0].records[0], class);
-        if !paired {
-            entity.object_record = "unpaired-record".to_owned();
-        }
-        native.entity_records = vec![entity.clone()];
-        if duplicate {
-            native.entity_records.push(entity);
-        }
-        crate::test_support::with_service_context(|ctx| {
-            transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
-        })
-        .unwrap()
-        .sketches()
-        .count()
-    };
-    assert_eq!(sketches("PRTSketch", true, false), 1);
-    assert_eq!(sketches("Pad", true, false), 0);
-    assert_eq!(sketches("", true, false), 1);
-    assert_eq!(sketches(" ", true, false), 1);
-    assert_eq!(sketches("Pad", false, false), 1);
-    assert_eq!(sketches("Pad", true, true), 1);
+/// One record whose compact definition names the entries at `class` and
+/// `second`.
+fn one_sketch(class: u8, second: u8) -> CatiaNative {
+    CatiaNative::decode(&stream_with_catalog(
+        &[(2, vec![0x00, 0x08, class, second], vec![0xfe])],
+        &[
+            "CATCatalogManager",
+            "catalogManager",
+            "catalogLinks",
+            "",
+            "Sketch",
+            "PRTSketch",
+            "Pad",
+        ],
+    ))
 }
 
-/// Transfer the sketch owner under `limit` entities and assert that `operation`
-/// refuses.
-#[track_caller]
-fn assert_sketch_transfer_stops_at(limit: u64, operation: &str) {
-    let native = sketch_owner_native();
-    let error = crate::test_support::with_entity_limit(limit, |ctx| {
-        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
-    });
-    let Err(error) = error else {
-        panic!("the transfer exceeds {limit} entities");
+/// A record is a sketch where its definition names `PRTSketch` and `Sketch`.
+#[test]
+fn a_sketch_is_a_record_whose_definition_names_it() {
+    let transfer = |class: u8, second: u8| {
+        let native = one_sketch(class, second);
+        crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native))
+            .expect("transfer design features")
     };
-    assert!(
-        matches!(error, cadmpeg_core::CodecError::ResourceLimit(refused)
-        if refused.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-            && refused.operation == operation)
-    );
+    let admitted = transfer(0x39, 0x38);
+    let [sketch] = admitted.sketches().collect::<Vec<_>>()[..] else {
+        panic!("one sketch");
+    };
+    assert_eq!(sketch.feature, admitted.operations[0].id);
+    assert!(sketch.frame.is_none());
+    assert_eq!(admitted.sketch_owner_records.len(), 1);
+    for (class, second) in [(0x39, 0x39), (0x38, 0x38), (0x3a, 0x38)] {
+        assert!(transfer(class, second).operations.is_empty());
+    }
 }
 
 #[test]
 fn design_sketch_entity_limit_refuses_the_sketch() {
-    assert_sketch_transfer_stops_at(0, "admit CATIA design sketch");
+    let native = one_sketch(0x39, 0x38);
+    let error = crate::test_support::with_entity_limit(0, |ctx| transfer_native(ctx, &native));
+    let Err(error) = error else {
+        panic!("one sketch exceeds zero entities");
+    };
+    assert!(
+        matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
+        if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
+            && limit.operation == "admit CATIA design sketch")
+    );
 }
 
 #[test]
 fn design_sketch_feature_limit_refuses_its_feature() {
-    assert_sketch_transfer_stops_at(1, "admit CATIA design feature");
+    let native = one_sketch(0x39, 0x38);
+    let error = crate::test_support::with_entity_limit(1, |ctx| transfer_native(ctx, &native));
+    let Err(error) = error else {
+        panic!("sketch and feature exceed one entity");
+    };
+    assert!(
+        matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
+        if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
+            && limit.operation == "admit CATIA design feature")
+    );
 }
 
 #[test]
@@ -442,15 +500,14 @@ fn operation_schema_owner_declarations_do_not_establish_features() {
             outer_container: None,
             catalog_byte_offset: None,
             catalog: None,
+            legacy_run: None,
             records,
         }],
         ..CatiaNative::default()
     };
 
-    let transfer = crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
-    })
-    .unwrap();
+    let transfer =
+        crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native)).unwrap();
 
     assert!(transfer.operations.is_empty());
 }
@@ -475,6 +532,7 @@ fn does_not_promote_an_unadmitted_helper_owner_class() {
             outer_container: None,
             catalog_byte_offset: None,
             catalog: None,
+            legacy_run: None,
             records: vec![object_record(
                 "helper-record",
                 None,
@@ -487,54 +545,18 @@ fn does_not_promote_an_unadmitted_helper_owner_class() {
         ..CatiaNative::default()
     };
 
-    let transfer = crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
-    })
-    .unwrap();
+    let transfer =
+        crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native)).unwrap();
 
     assert!(transfer.operations.is_empty());
     assert_eq!(transfer.consumed_records().count(), 0);
 }
 
 #[test]
-fn pattern_schema_definition_does_not_create_a_feature_instance() {
-    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0];
-    let mut native = crate::native::CatiaNative::decode(&standard_catpart_with_definition_value(
-        &definition,
-        &[0xfe],
-        &[0xd1, 0x67, 0x88, 0x81, 0xbd, 0xe8, 0x81, 0x49],
-    ));
-    native.entity_records[0]
-        .definition_value_mut()
-        .expect("definition value")
-        .definition
-        .value = "CircPattern".to_string();
-    if let Some(class) = &mut native.object_graphs[0].records[0].class {
-        class.name = Some("Element1".to_string());
-    } else {
-        native.object_graphs[0].records[0].class = Some(crate::native::CatiaObjectClass {
-            ordinal: 0,
-            name: Some("Element1".to_string()),
-            entry: None,
-        });
-    }
-    let transfer = crate::test_support::with_service_context(|ctx| {
-        crate::design_feature::transfer_design_features(
-            ctx,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
-    })
-    .unwrap();
-    assert!(transfer.operations.is_empty());
-    assert!(transfer.consumed_records().next().is_none());
-}
-
-#[test]
 fn prt_sketch_schema_field_does_not_create_a_feature_instance() {
     let records = [
-        object_graph_record(&[0x12, 0x82, 0x83], &[0xfe]),
-        object_graph_record(&[0x12, 0x82, 0x84], &[0xfe]),
+        object_graph_record(&[0x12, 0x84, 0x83], &[0xfe]),
+        object_graph_record(&[0x12, 0x85, 0x83], &[0xfe]),
     ];
     let mut bytes = entity_backed_object_graph(&records, &[2, 3]);
     bytes.extend(catalog_stream(&[
@@ -549,82 +571,12 @@ fn prt_sketch_schema_field_does_not_create_a_feature_instance() {
         native.object_graphs[0].records[1].class_name(),
         Some("PRTSketch")
     );
-    let transfer = crate::test_support::with_service_context(|ctx| {
-        crate::design_feature::transfer_design_features(
-            ctx,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
-    })
-    .unwrap();
+    let transfer =
+        crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native)).unwrap();
 
     assert!(transfer.operations.is_empty());
     assert!(transfer.sketches().next().is_none());
     assert!(transfer.consumed_records().next().is_none());
-}
-
-#[test]
-fn exact_sketch_owner_declaration_transfers_identity_without_geometry() {
-    let mut native = crate::native::CatiaNative::decode(&standard_catpart_with_definition_value(
-        &[0x00, 0x08, 0x32, 5, 0, 0, 0],
-        &[0xfe],
-        &[0xd1, 0x67, 0x88, 0x81, 0xbd, 0xe8, 0x81, 0x49],
-    ));
-    let owner_record = native
-        .object_graphs
-        .iter()
-        .flat_map(|graph| graph.records.iter())
-        .find(|record| record.design_object.is_some())
-        .expect("synthetic owner declaration record")
-        .clone();
-    let owner_record_id = owner_record.id.clone();
-    let owner_design_object = owner_record.design_object.clone();
-    let owner_class_entry = "synthetic-sketch-class".to_string();
-    let owner_record_mut = native
-        .object_graphs
-        .iter_mut()
-        .flat_map(|graph| graph.records.iter_mut())
-        .find(|record| record.id == owner_record_id)
-        .expect("mutable synthetic owner declaration record");
-    if let Some(class) = &mut owner_record_mut.class {
-        class.name = Some("PRTSketch".to_string());
-        class.entry = Some(owner_class_entry.clone());
-    } else {
-        owner_record_mut.class = Some(crate::native::CatiaObjectClass {
-            ordinal: 0,
-            name: Some("PRTSketch".to_string()),
-            entry: Some(owner_class_entry.clone()),
-        });
-    }
-
-    let object = native
-        .design_objects
-        .first_mut()
-        .expect("synthetic design object");
-    object.owner_record = Some(owner_record_id.clone());
-    object.owner_design_object = owner_design_object;
-    object.owner_class = Some(crate::native::CatiaDesignClass {
-        entry: owner_class_entry,
-        name: "PRTSketch".to_string(),
-    });
-    let transfer = crate::test_support::with_service_context(|ctx| {
-        crate::design_feature::transfer_design_features(
-            ctx,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-        )
-    })
-    .unwrap();
-
-    let [sketch] = transfer.sketches().collect::<Vec<_>>()[..] else {
-        panic!("one sketch");
-    };
-    assert_eq!(sketch.feature, transfer.operations[0].id);
-    assert!(sketch.frame.is_none());
-    assert_eq!(
-        transfer.sketch_owner_records,
-        std::collections::HashSet::from([owner_record_id])
-    );
 }
 
 mod feature_identity;
@@ -635,91 +587,71 @@ fn design_object_without_records_transfers_no_feature() {
         design_objects: vec![design_object("synthetic:test:object#one", None)],
         ..CatiaNative::default()
     };
-    let service = crate::test_support::with_service_context(|ctx| {
-        transfer_design_features(ctx, &native, &crate::decode::ModelingGraphScope::Unscoped)
-    })
-    .expect("transfer design features");
+    let service = crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native))
+        .expect("transfer design features");
     assert!(service.operations.is_empty());
 }
 
+/// A definition names a principal plane after `GSMPlane`, or as its class. A
+/// plane name after another class names no plane (`catia.md` §7.3.2).
 #[test]
-fn principal_and_reference_planes_each_transfer_one_feature() {
-    let object = design_object("synthetic:test:object#plane", None);
-    let record = object_record("plane-record", None, None, None, None, None);
-    let mut transfer = DesignFeatureTransfer::default();
-    let principal = super::PrincipalPlaneCandidate {
-        object: &object,
-        declarations: vec![&record],
-        plane: PrincipalPlane::Xy,
-    };
-    crate::test_support::with_service_context(|ctx| {
-        super::transfer_principal_plane(ctx, &mut transfer, &principal)
-    })
-    .expect("transfer principal plane");
-    let reference = super::ReferencePlaneCandidate {
-        object: &object,
-        owner_record: &record,
-    };
-    crate::test_support::with_service_context(|ctx| {
-        super::transfer_reference_plane(ctx, &mut transfer, &reference)
-    })
-    .expect("transfer reference plane");
-    assert_eq!(
+fn a_definition_names_its_principal_plane() {
+    let origins = |class: u8, second: u8| {
+        let native = CatiaNative::decode(&stream_with_catalog(
+            &[(2, vec![0x00, 0x08, class, second], vec![0xfe])],
+            &[
+                "CATCatalogManager",
+                "catalogManager",
+                "catalogLinks",
+                "",
+                "xy-plane",
+                "yz-plane",
+                "zx-plane",
+                "GSMPlane",
+                "Pad",
+            ],
+        ));
+        let transfer =
+            crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native))
+                .expect("transfer design features");
+        assert_eq!(
+            transfer.principal_plane_records.len(),
+            transfer.operations.len()
+        );
         transfer
             .operations
-            .iter()
-            .map(|record| record.operation.clone())
-            .collect::<Vec<_>>(),
-        [
-            Operation::Origin {
-                plane: PrincipalPlane::Xy
-            },
-            Operation::Plane,
-        ]
-    );
-}
-
-#[test]
-fn plane_record_without_declaration_class_is_not_a_principal_plane() {
-    let mut object = design_object("synthetic:test:object#plane", None);
-    object.owner_record = Some("plane-record".to_string());
-    object.fields.push("plane-record".to_string());
-    let record = object_record("plane-record", None, None, None, None, None);
-    let records = HashMap::from([(record.id.as_str(), &record)]);
-    assert!(super::principal_plane_candidate(&object, &records).is_none());
-}
-
-/// A principal-plane declaration on a record whose definition class is no
-/// plane reads no feature; on a `GSMPlane` record it reads one.
-#[test]
-fn a_principal_plane_needs_a_plane_record() {
-    use crate::test_support::test_container::outer_container_catpart;
-    use cadmpeg_ir::codec::Codec;
-
-    let catalog = [
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "xy-plane",
-        "Pad",
-        "GSMPlane",
-    ];
-    let features = |kind: u8, class: u32| {
-        let field = SeparatorField::new(0x14, kind, 2, class, None)
-            .named(4)
-            .with_payload(&[0xfe]);
-        let mut stream = entity_backed_object_graph(&[field.clone(), field], &[2, 3]);
-        stream.extend(catalog_stream(&catalog));
-        let bytes = outer_container_catpart(&stream).0;
-        CatiaCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode")
-            .ir()
-            .design
-            .features
-            .len()
+            .into_iter()
+            .map(|record| record.operation)
+            .collect::<Vec<_>>()
     };
-    assert_eq!(features(0xa5, 5), 0);
-    assert_eq!(features(0xa6, 6), 1);
+    for (tag, plane) in [
+        (0x38, PrincipalPlane::Xy),
+        (0x39, PrincipalPlane::Yz),
+        (0x3a, PrincipalPlane::Zx),
+    ] {
+        assert_eq!(origins(0x3b, tag), [Operation::Origin { plane }]);
+        assert_eq!(origins(tag, 0x3b), [Operation::Origin { plane }]);
+        assert!(origins(0x3c, tag).is_empty());
+    }
+    assert!(origins(0x3b, 0x3b).is_empty());
+}
+
+#[test]
+fn an_unpaired_compact_principal_plane_is_charged() {
+    let mut native = CatiaNative::decode(&stream_with_catalog(
+        &[(2, vec![0x00, 0x08, 0x39, 0x38], vec![0xfe])],
+        &[
+            "CATCatalogManager",
+            "catalogManager",
+            "catalogLinks",
+            "",
+            "xy-plane",
+            "GSMPlane",
+        ],
+    ));
+    native.object_graphs[0].records.clear();
+    let transfer = crate::test_support::with_service_context(|ctx| transfer_native(ctx, &native))
+        .expect("transfer design features");
+    assert!(transfer.operations.is_empty());
+    assert_eq!(transfer.unpaired_compact_count, 1);
 }
