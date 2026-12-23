@@ -2825,6 +2825,13 @@ fn extend_related_design_records(
             sketch_curves: sketch_curve_identities,
         },
     )?;
+    crate::history::datum_faces::bind_datum_face_history(
+        &mut face_operands,
+        &design.design_parameter_scopes,
+        timelines,
+        &prereqs.construction_recipes,
+        &design.asm_histories,
+    )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);

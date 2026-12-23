@@ -65,6 +65,7 @@ mod cache;
 pub(crate) mod chamfer_blends;
 mod compact;
 pub(crate) mod compact_lineage;
+pub(crate) mod datum_faces;
 mod edge_bounded_face;
 mod edge_continuity;
 mod edge_flange;
