@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{evaluate_pcurve, parse_circle_pcurve, B5Record};
+use super::{evaluate_pcurve, parse_circle_pcurve};
+use crate::families::b5::graph::tests::b5_record;
+use crate::families::b5::graph::tests::pcurve_payload;
 
 const CIRCLE_PCURVE_POINT_EPS: f64 = 1.0e-12;
 
@@ -20,13 +22,7 @@ fn circle_pcurve_phase_does_not_rotate_the_native_chart() {
             for value in [2.0, 0.0, std::f64::consts::PI, orientation, phase] {
                 payload.extend_from_slice(&value.to_le_bytes());
             }
-            let record = B5Record {
-                offset: 0,
-                family: 0xb5,
-                class: 0x19,
-                object_id: 0x1235,
-                payload,
-            };
+            let record = b5_record(0x19, 0x1235, payload);
             let pcurve = parse_circle_pcurve(&record).expect("finite quarter-circle pcurve");
             assert_eq!(
                 pcurve.distinct_knots,
@@ -59,21 +55,12 @@ fn circle_pcurve_phase_does_not_rotate_the_native_chart() {
 #[test]
 fn circle_pcurve_rejects_nonfinite_phase() {
     for phase in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let mut payload = vec![0x81, 0x18, 0x34, 0x12];
-        for value in [3.0_f64, -4.0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        payload.extend_from_slice(&[0x05, 0x05]);
-        for value in [2.0, 0.0, std::f64::consts::PI, 1.0, phase] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        let record = B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x19,
-            object_id: 0x1235,
-            payload,
-        };
+        let payload = pcurve_payload(
+            &[0x81, 0x18, 0x34, 0x12],
+            &[3.0_f64, -4.0],
+            &[2.0, 0.0, std::f64::consts::PI, 1.0, phase],
+        );
+        let record = b5_record(0x19, 0x1235, payload);
         assert!(parse_circle_pcurve(&record).is_none(), "phase={phase}");
     }
 }

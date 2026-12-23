@@ -5,7 +5,6 @@ use crate::native::{
     CatiaDesignObject, CatiaObjectEntity, CatiaObjectOwner, CatiaObjectRecord,
     CatiaObjectRecordReference, CatiaObjectRecordReferenceSource,
 };
-use crate::object_graph::{ObjectPayload, PayloadField};
 use crate::test_support::with_service_context;
 use crate::unique_index::UniqueIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -47,30 +46,13 @@ fn entity(payload: &[u8], id: u32) -> CatiaEntityRecord {
 
 fn field(id: u32) -> CatiaObjectRecord {
     CatiaObjectRecord {
-        declared_name: None,
-        field_keys: Vec::new(),
-        id: format!("field-{id}"),
-        parent: "graph".to_string(),
         design_object: Some("containing-group".to_string()),
         entity: Some(CatiaObjectEntity {
             record: format!("entity-{id}"),
             id,
         }),
-        ordinal: 0,
-        byte_offset: 0,
-        byte_len: 0,
-        lead: 0,
-        head: Vec::new(),
-        inline_body: None,
         owner: Some(CatiaObjectOwner::Entity(14)),
-        class: None,
-        storage: None,
-        payload: ObjectPayload {
-            size: 1,
-            fields: vec![PayloadField::Terminator],
-        },
-        repeated_reference_schema_selection: None,
-        references: Vec::new(),
+        ..crate::test_support::test_object_graph::bare_object_record(&format!("field-{id}"))
     }
 }
 

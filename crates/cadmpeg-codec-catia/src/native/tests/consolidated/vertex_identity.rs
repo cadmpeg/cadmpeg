@@ -252,15 +252,7 @@ fn native_namespace_retains_standalone_consolidated_edge_nodes() {
     assert_eq!(native.vertex_identity_ids(node), ["", ""]);
     assert!(native.consolidated_vertex_identities.is_empty());
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store standalone consolidated edge node");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace)
-            .expect("load standalone consolidated edge node"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -308,14 +300,7 @@ fn native_namespace_retains_resolved_consolidated_edge_supports_and_loci() {
             .map(|loci| [loci[0], loci[loci.len() - 1]])
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store resolved CATIA edge run");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load resolved CATIA edge run"),
-        native
-    );
+    let mut namespace = crate::test_support::assert_native_round_trip(&native);
 
     namespace
         .set_arena(
@@ -361,14 +346,7 @@ fn native_namespace_retains_resolved_consolidated_plane_supports() {
         .all(|binding| matches!(binding, Some(CatiaConsolidatedSupportBinding::Plane { .. }))));
     assert_eq!(run.shared_loci.as_ref().map(Vec::len), Some(2));
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store plane-bound CATIA edge run");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load plane-bound CATIA edge run"),
-        native
-    );
+    let mut namespace = crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native.clone();
     let unknown_offset = invalid
@@ -381,11 +359,7 @@ fn native_namespace_retains_resolved_consolidated_plane_supports() {
         Some(CatiaConsolidatedSupportBinding::Plane {
             byte_offset: unknown_offset,
         });
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid unknown plane binding");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 
     namespace
         .set_arena(
@@ -424,14 +398,7 @@ fn native_namespace_retains_resolved_consolidated_torus_supports() {
         .all(|binding| matches!(binding, Some(CatiaConsolidatedSupportBinding::Torus { .. }))));
     assert_eq!(run.shared_loci.as_ref().map(Vec::len), Some(2));
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store torus-bound CATIA edge run");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load torus-bound CATIA edge run"),
-        native
-    );
+    let mut namespace = crate::test_support::assert_native_round_trip(&native);
 
     namespace
         .set_arena(
@@ -457,14 +424,7 @@ fn native_namespace_retains_resolved_consolidated_sphere_supports() {
     )));
     assert_eq!(run.shared_loci.as_ref().map(Vec::len), Some(2));
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store sphere-bound CATIA edge run");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load sphere-bound CATIA edge run"),
-        native
-    );
+    let mut namespace = crate::test_support::assert_native_round_trip(&native);
 
     namespace
         .set_arena(

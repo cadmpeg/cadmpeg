@@ -112,11 +112,6 @@ mod tests {
             *map
         );
         assert!(native.consolidated_domain_relations.is_empty());
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        native.store(&mut namespace).expect("store A-family map");
-        assert_eq!(
-            CatiaNative::load(&namespace).expect("load A-family map"),
-            native
-        );
+        crate::test_support::assert_native_round_trip(&native);
     }
 }

@@ -5,6 +5,24 @@ use crate::test_support::test_a5a8::{a5_pcurve_stream, a5_pcurve_stream_with_jet
 use crate::test_support::test_bytes::{compact_uint_bytes, le_f64};
 use crate::test_support::test_container::{object_main_catpart, standard_catpart_from_streams};
 
+/// A `B2 03` frame of `class` with header token `token`.
+pub(crate) fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![
+        0xb2,
+        0x03,
+        class,
+        u8::try_from(payload.len()).expect("a compact payload"),
+        token,
+    ];
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+/// A `B2 03` frame whose header token advances the allocation address by `increment`.
+pub(crate) fn b2_frame_advancing(class: u8, increment: u8, payload: &[u8]) -> Vec<u8> {
+    b2_frame(class, increment * 4 + 1, payload)
+}
+
 pub(crate) fn b2_pcurve_stream() -> Vec<u8> {
     let narrow = a5_pcurve_stream();
     let payload = &narrow[8..];

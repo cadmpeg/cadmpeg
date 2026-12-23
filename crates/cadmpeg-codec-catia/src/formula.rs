@@ -4168,6 +4168,35 @@ mod parser_tests {
         }
     }
 
+    #[track_caller]
+    fn assert_scalar<'a>(
+        expression: &'a str,
+        bindings: &BTreeMap<&'a str, EvaluatedFormulaValue>,
+        expected: f64,
+        dimension: FormulaDimension,
+        tolerance: f64,
+    ) {
+        let value = evaluated(expression, bindings)
+            .and_then(EvaluatedFormulaValue::scalar)
+            .expect(expression);
+        assert!(value.dimension() == dimension, "{expression}");
+        assert!(
+            (value.value() - expected).abs() <= tolerance,
+            "{expression}: {} != {expected}",
+            value.value()
+        );
+    }
+
+    #[track_caller]
+    fn assert_unevaluable<'a>(
+        expressions: &[&'a str],
+        bindings: &BTreeMap<&'a str, EvaluatedFormulaValue>,
+    ) {
+        for expression in expressions {
+            assert!(evaluated(expression, bindings).is_none(), "{expression}");
+        }
+    }
+
     #[test]
     fn formula_dimensioned_rounding_uses_a_compatible_unit_and_decimal_precision() {
         let bindings = BTreeMap::new();
@@ -4180,27 +4209,26 @@ mod parser_tests {
                 FormulaDimension::ANGLE,
             ),
         ] {
-            let value = evaluated(expression, &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .expect("dimensioned rounded value");
-            assert!(value.dimension() == dimension, "{expression}");
-            assert!(
-                (value.value() - expected).abs() <= f64::EPSILON * expected.abs(),
-                "{expression}: {} != {expected}",
-                value.value()
+            assert_scalar(
+                expression,
+                &bindings,
+                expected,
+                dimension,
+                f64::EPSILON * expected.abs(),
             );
         }
-        for expression in [
-            "round(12.3,\"mm\",1)",
-            "round(12.3mm,\"deg\",1)",
-            "round(12.3mm,\"unknown\",1)",
-            "round(12.3mm,\"mm\",-1)",
-            "round(12.3mm,\"mm\",1.5)",
-            "round(12.3mm,\"mm\",1mm)",
-            "round(12.3mm,\"mm\")",
-        ] {
-            assert!(evaluated(expression, &bindings).is_none(), "{expression}");
-        }
+        assert_unevaluable(
+            &[
+                "round(12.3,\"mm\",1)",
+                "round(12.3mm,\"deg\",1)",
+                "round(12.3mm,\"unknown\",1)",
+                "round(12.3mm,\"mm\",-1)",
+                "round(12.3mm,\"mm\",1.5)",
+                "round(12.3mm,\"mm\",1mm)",
+                "round(12.3mm,\"mm\")",
+            ],
+            &bindings,
+        );
     }
 
     #[test]
@@ -4223,23 +4251,22 @@ mod parser_tests {
                 FormulaDimension::SCALAR,
             ),
         ] {
-            let value = evaluated(expression, &bindings)
-                .and_then(EvaluatedFormulaValue::scalar)
-                .expect("typed interpolation");
-            assert!(value.dimension() == dimension, "{expression}");
-            assert!(
-                (value.value() - expected).abs() <= f64::EPSILON * expected.abs().max(1.0),
-                "{expression}: {} != {expected}",
-                value.value()
+            assert_scalar(
+                expression,
+                &bindings,
+                expected,
+                dimension,
+                f64::EPSILON * expected.abs().max(1.0),
             );
         }
-        for expression in [
-            "LinearInterpolation(10mm,30deg,0.25)",
-            "LinearInterpolation(10mm,30mm,0.25mm)",
-            "CubicInterpolation(10deg,30,0.5)",
-        ] {
-            assert!(evaluated(expression, &bindings).is_none(), "{expression}");
-        }
+        assert_unevaluable(
+            &[
+                "LinearInterpolation(10mm,30deg,0.25)",
+                "LinearInterpolation(10mm,30mm,0.25mm)",
+                "CubicInterpolation(10deg,30,0.5)",
+            ],
+            &bindings,
+        );
     }
 
     #[test]
@@ -4300,9 +4327,7 @@ mod parser_tests {
                 .map(EvaluatedFormulaBoolean::value),
             Some(true)
         );
-        for expression in ["not 1", "not \"false\"", "notable", "not"] {
-            assert!(evaluated(expression, &bindings).is_none(), "{expression}");
-        }
+        assert_unevaluable(&["not 1", "not \"false\"", "notable", "not"], &bindings);
     }
 
     #[test]
@@ -4379,24 +4404,26 @@ mod parser_tests {
     #[test]
     fn formula_ternaries_require_boolean_predicates_and_common_branch_types() {
         let bindings = BTreeMap::new();
-        for expression in [
-            "1 ? 2 ; 3",
-            "false ? false ; 1",
-            "true ? 1 ;",
-            "true ? 1 : 2",
-            "true and (1 / 0 > 2)",
-            "false or (sqrt(-1) > 2)",
-            "true ? 1 / 0 ; 5",
-            "false ? 5 ; exp(10000)",
-            "true ? 5 ; \"text\".Search(\"t\", 1mm)",
-            "true ? \"selected\" ; \"text\".Extract(1mm, 1)",
-            "true ? 5mm ; round(12.3mm,\"deg\",1)",
-        ] {
-            assert!(evaluated(expression, &bindings).is_none(), "{expression}");
-        }
-        for expression in ["true ? 1mm ; 1rad", "false ? 1mm ; 1rad", "true ? 1 ; 1mm"] {
-            assert!(evaluated(expression, &bindings).is_none(), "{expression}");
-        }
+        assert_unevaluable(
+            &[
+                "1 ? 2 ; 3",
+                "false ? false ; 1",
+                "true ? 1 ;",
+                "true ? 1 : 2",
+                "true and (1 / 0 > 2)",
+                "false or (sqrt(-1) > 2)",
+                "true ? 1 / 0 ; 5",
+                "false ? 5 ; exp(10000)",
+                "true ? 5 ; \"text\".Search(\"t\", 1mm)",
+                "true ? \"selected\" ; \"text\".Extract(1mm, 1)",
+                "true ? 5mm ; round(12.3mm,\"deg\",1)",
+            ],
+            &bindings,
+        );
+        assert_unevaluable(
+            &["true ? 1mm ; 1rad", "false ? 1mm ; 1rad", "true ? 1 ; 1mm"],
+            &bindings,
+        );
         for (expression, expected_dimension) in [
             ("true ? 1mm ; 2mm", FormulaDimension::LENGTH),
             ("false ? 1rad ; 2rad", FormulaDimension::ANGLE),
@@ -4525,42 +4552,44 @@ mod parser_tests {
     #[test]
     fn formula_string_operations_reject_untyped_or_incomplete_forms() {
         let bindings = BTreeMap::new();
-        for expression in [
-            "\"unterminated",
-            "\"unsupported\\\\escape\"",
-            "\"control\u{0085}\"",
-            "\"text\" + 1",
-            "ToString(1.5)",
-            "ReplaceSubText(\"text\",\"\",\"x\")",
-            "\"text\".Search(1)",
-            "\"text\".Search(\"t\",-1)",
-            "\"text\".Length(1)",
-            "\"text\".Extract(1)",
-            "\"text\".Extract(-1,1)",
-            "\"text\".Extract(3,2)",
-            "\"not a number\".ToReal()",
-            "ToUpper(1)",
-            "\"text\" - \"\"",
-            "\"text\".Unknown()",
-        ] {
-            assert!(evaluated(expression, &bindings).is_none(), "{expression}");
-        }
+        assert_unevaluable(
+            &[
+                "\"unterminated",
+                "\"unsupported\\\\escape\"",
+                "\"control\u{0085}\"",
+                "\"text\" + 1",
+                "ToString(1.5)",
+                "ReplaceSubText(\"text\",\"\",\"x\")",
+                "\"text\".Search(1)",
+                "\"text\".Search(\"t\",-1)",
+                "\"text\".Length(1)",
+                "\"text\".Extract(1)",
+                "\"text\".Extract(-1,1)",
+                "\"text\".Extract(3,2)",
+                "\"not a number\".ToReal()",
+                "ToUpper(1)",
+                "\"text\" - \"\"",
+                "\"text\".Unknown()",
+            ],
+            &bindings,
+        );
     }
 
     #[test]
     fn formula_logical_operators_reject_mixed_types_and_chained_comparisons() {
         let bindings = BTreeMap::new();
-        for expression in [
-            "1mm > 1rad",
-            "true + 1",
-            "true and 1",
-            "false and 1",
-            "true or 1",
-            "1 < 2 < 3",
-            "true >= false",
-        ] {
-            assert!(evaluated(expression, &bindings).is_none(), "{expression}");
-        }
+        assert_unevaluable(
+            &[
+                "1mm > 1rad",
+                "true + 1",
+                "true and 1",
+                "false and 1",
+                "true or 1",
+                "1 < 2 < 3",
+                "true >= false",
+            ],
+            &bindings,
+        );
     }
 
     #[test]

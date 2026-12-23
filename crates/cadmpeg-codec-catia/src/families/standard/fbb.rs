@@ -2014,7 +2014,8 @@ fn cover_cycle_by_rows(
 
 #[cfg(test)]
 mod endpoint_tests {
-    use super::parse_fbb_endpoints_with_edge_classes;
+    use super::{parse_fbb_endpoints_with_edge_classes, EDGE_DELIMITER};
+    use crate::test_support::test_topology::{push_edge_table, push_vertex_table};
 
     fn synthetic_fbb_triangle() -> Vec<u8> {
         let mut bytes = vec![0x01, 0x41, 0x01, 0xff];
@@ -2024,21 +2025,18 @@ mod endpoint_tests {
         bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0]);
         bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0]);
 
-        bytes.extend_from_slice(&[0x01, 0x01, 0x03]);
-        for handles in [[0, 1], [1, 2], [2, 0]] {
-            bytes.extend_from_slice(&[0x02, 0x02]);
-            bytes.extend_from_slice(&handles);
-        }
-        bytes.extend_from_slice(&[
-            0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x10, 0x24, 0x04,
-            0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x06, 0x03,
-        ]);
-        for point in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-            for coordinate in point {
-                bytes.extend_from_slice(&coordinate.to_le_bytes());
-            }
-        }
+        let rows = [[0u8, 1], [1, 2], [2, 0]];
+        push_edge_table(
+            &mut bytes,
+            1,
+            &rows.map(|row| row.map(u8::to_be_bytes)),
+            EDGE_DELIMITER,
+        );
+        push_edge_table::<1, 2>(&mut bytes, 2, &[], EDGE_DELIMITER);
+        push_vertex_table(
+            &mut bytes,
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        );
         bytes
     }
 
@@ -2078,6 +2076,9 @@ mod endpoint_tests {
 #[cfg(test)]
 mod tests {
     use super::{boundary_cycles, fbb_row, pattern_match_count, CyclePositions, FbbFaceRun};
+    use crate::test_support::test_topology::{
+        edge_delimiter, push_edge_table, push_vertex_table, FBB_ROW,
+    };
 
     #[test]
     fn face_run_admission_checks_byte_bounds() {
@@ -2125,36 +2126,30 @@ mod tests {
             bytes.extend_from_slice(&handle.to_be_bytes());
         }
         // One FBB row.
-        bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+        bytes.extend_from_slice(&FBB_ROW);
         // Two FBB-only edge tables (width-2 delimiter 10 14 04 ff ff 00 00 00).
         for (kind, rows) in [
-            (1u8, vec![[0u16, 1], [1, 2], [2, 0]]),
-            (2u8, vec![[0u16, 3], [3, 4], [4, 0]]),
+            (1u8, [[0u16, 1], [1, 2], [2, 0]]),
+            (2u8, [[0u16, 3], [3, 4], [4, 0]]),
         ] {
-            bytes.extend_from_slice(&[0x01, kind]);
-            bytes.push(u8::try_from(rows.len()).unwrap());
-            for row in rows {
-                bytes.extend_from_slice(&[0x02, 2]);
-                for handle in row {
-                    bytes.extend_from_slice(&handle.to_be_bytes());
-                }
-            }
-            bytes.extend_from_slice(&[0x10, 0x14, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+            push_edge_table(
+                &mut bytes,
+                kind,
+                &rows.map(|row| row.map(u16::to_be_bytes)),
+                edge_delimiter(0x14),
+            );
         }
         // Counted vertex table: 5 coordinates.
-        bytes.extend_from_slice(&[0x01, 0x06, 5]);
-        for xyz in [
-            [0.0f32, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [-1.0, 0.0, 0.0],
-            [0.0, -1.0, 0.0],
-        ] {
-            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-            for v in xyz {
-                bytes.extend_from_slice(&v.to_le_bytes());
-            }
-        }
+        push_vertex_table(
+            &mut bytes,
+            &[
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [-1.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0],
+            ],
+        );
         let draft = crate::test_support::with_service_context(|ctx| {
             crate::families::standard::topology::parse_fbb(ctx, &bytes)
         })

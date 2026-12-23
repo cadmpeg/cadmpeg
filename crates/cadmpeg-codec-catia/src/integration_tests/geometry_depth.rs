@@ -8,7 +8,6 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
-use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::standard_catpart;
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_stream, value_block_stream,
@@ -30,9 +29,7 @@ fn colored_part() -> Vec<u8> {
         "VPGlobal",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 

@@ -11,6 +11,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use crate::formula::record::Value;
+use crate::test_support::decode_catpart;
 use crate::test_support::test_formula::{
     standard_catpart_with_formula_chain, standard_catpart_with_formula_relation,
     standard_catpart_with_typed_formula_inputs,
@@ -303,19 +304,14 @@ fn decode_transfers_a_closed_length_formula_and_its_input() {
 
 #[test]
 fn decode_keeps_a_mismatched_formula_result_unresolved() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                4,
-                false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 35.0)],
-                "LENGTH",
-                Some(34.0),
-                "#1_ /2-2mm",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode formula with mismatched stored result");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        4,
+        false,
+        &[("#1_", "LENGTH", "Width", "#1_ /2", 35.0)],
+        "LENGTH",
+        Some(34.0),
+        "#1_ /2-2mm",
+    ));
 
     let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
@@ -606,19 +602,14 @@ fn decode_transfers_dimensionless_real_formula() {
 
 #[test]
 fn decode_transfers_an_unset_typed_formula_result() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                4,
-                false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
-                "LENGTH",
-                None,
-                "#1_ /2+1mm",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unset formula result");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        4,
+        false,
+        &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
+        "LENGTH",
+        None,
+        "#1_ /2+1mm",
+    ));
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("unset formula parameters")
     };
@@ -853,20 +844,15 @@ fn decode_rejects_nonintegral_integer_formula_input() {
 
 #[test]
 fn decode_deduplicates_repeated_single_input_formula_symbols() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_relation(
-                4,
-                false,
-                "ANGLE",
-                "ANGLE",
-                0.25,
-                0.5,
-                "#1_ /2+#1_ /2",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode repeated formula input");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_relation(
+        4,
+        false,
+        "ANGLE",
+        "ANGLE",
+        0.25,
+        0.5,
+        "#1_ /2+#1_ /2",
+    ));
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("repeated formula input parameters")
     };
@@ -1230,14 +1216,9 @@ fn a_contradicted_literal_output_keeps_its_downstream_formula() {
 
 #[test]
 fn decode_rejects_multiple_formula_definitions_for_one_output() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_chain(
-                FormulaChainCase::DuplicateTerminal,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode duplicate formula output");
+    let decoded = decode_catpart(standard_catpart_with_formula_chain(
+        FormulaChainCase::DuplicateTerminal,
+    ));
 
     let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed formula input")

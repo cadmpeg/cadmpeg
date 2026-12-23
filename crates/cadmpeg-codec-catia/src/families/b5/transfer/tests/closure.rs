@@ -463,11 +463,7 @@ fn edge_parameters_follow_ordered_edge_refs_for_a_closed_vertex() {
 #[test]
 fn incomplete_graph_does_not_publish_a_partial_face_body() {
     let bytes = crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
-    let mut graph = crate::test_support::with_service_context(|ctx| {
-        super::super::super::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("service decode")
-    .expect("complete native identity graph");
+    let mut graph = crate::test_support::test_b5::parsed_graph(&bytes);
     let mut second_face = graph.faces[0].clone();
     second_face.object_id += 1;
     let first_loop = graph.faces[0].loops[0];
@@ -1445,22 +1441,14 @@ fn lifted_support_ends_set_the_endpoint_gate_residual() {
     assert!(!tolerances.contains_key(&1));
 }
 
-#[test]
-fn b5_supports_with_an_overflowing_endpoint_agree_on_their_finite_endpoints() {
-    // The plane's origin is the largest finite x coordinate, so the pcurve
-    // start u = MAX lifts to a point without a finite x and the end u = -MAX
-    // lifts to the origin of the model.
+/// Two equal supports on `surface` whose pcurve runs from the origin to u = MAX
+/// agree.
+#[track_caller]
+fn assert_overflowing_supports_agree(surface: SurfaceGeometry) {
     let surfaces = BTreeMap::from([(
         10,
         SurfacePlan {
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(f64::MAX, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
+            geometry: surface,
             procedure: None,
         },
     )]);
@@ -1478,25 +1466,30 @@ fn b5_supports_with_an_overflowing_endpoint_agree_on_their_finite_endpoints() {
             crate::test_support::test_b5::finite_pair([-1.0, 1.0]),
         ),
     )]);
-    let supports = [
-        (
-            10,
-            20,
-            crate::test_support::test_b5::finite_pair([1.0, -1.0]),
-        ),
-        (
-            10,
-            20,
-            crate::test_support::test_b5::finite_pair([1.0, -1.0]),
-        ),
-    ];
+    let support = (
+        10,
+        20,
+        crate::test_support::test_b5::finite_pair([1.0, -1.0]),
+    );
     assert!(
         crate::test_support::with_service_context(|ctx| b5_supports_agree(
             &SupportLifts::new(ctx, &surfaces, &pcurves),
-            &supports
+            &[support, support]
         ))
         .expect("evaluator allocation succeeds")
     );
+}
+
+#[test]
+fn b5_supports_with_an_overflowing_endpoint_agree_on_their_finite_endpoints() {
+    // The plane's origin is the largest finite x coordinate, so the pcurve
+    // start u = MAX lifts to a point without a finite x and the end u = -MAX
+    // lifts to the origin of the model.
+    assert_overflowing_supports_agree(crate::test_support::test_geometry::xy_plane(Point3::new(
+        f64::MAX,
+        0.0,
+        0.0,
+    )));
 }
 
 #[test]
@@ -1504,62 +1497,23 @@ fn b5_supports_with_an_overflowing_placed_endpoint_agree_on_their_finite_endpoin
     // The placement adds the largest finite x coordinate, so the pcurve start
     // u = MAX lifts to a point without a finite x and the end u = -MAX lifts
     // to the origin of the model.
-    let surfaces = BTreeMap::from([(
-        10,
-        SurfacePlan {
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
-                cadmpeg_ir::geometry::PlacedSurface::try_new(
-                    Box::new(SolvedSurfaceGeometry::Plane(
-                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                            Point3::new(0.0, 0.0, 0.0),
-                            Vector3::new(0.0, 0.0, 1.0),
-                            Vector3::new(1.0, 0.0, 0.0),
-                        )
-                        .expect("valid PlaneSurface fixture"),
-                    )),
-                    cadmpeg_ir::transform::Transform::affine([
-                        [1.0, 0.0, 0.0, f64::MAX],
-                        [0.0, 1.0, 0.0, 0.0],
-                        [0.0, 0.0, 1.0, 0.0],
-                    ])
-                    .expect("affine transform"),
+    assert_overflowing_supports_agree(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+        cadmpeg_ir::geometry::PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
                 )
-                .expect("valid PlacedSurface fixture"),
+                .expect("valid PlaneSurface fixture"),
             )),
-            procedure: None,
-        },
-    )]);
-    let pcurves = BTreeMap::from([(
-        20,
-        (
-            PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    Point2::new(0.0, 0.0),
-                    Point2::new(f64::MAX, 0.0),
-                )
-                .expect("valid LinePcurve fixture"),
-            ),
-            false,
-            crate::test_support::test_b5::finite_pair([-1.0, 1.0]),
-        ),
-    )]);
-    let supports = [
-        (
-            10,
-            20,
-            crate::test_support::test_b5::finite_pair([1.0, -1.0]),
-        ),
-        (
-            10,
-            20,
-            crate::test_support::test_b5::finite_pair([1.0, -1.0]),
-        ),
-    ];
-    assert!(
-        crate::test_support::with_service_context(|ctx| b5_supports_agree(
-            &SupportLifts::new(ctx, &surfaces, &pcurves),
-            &supports
-        ))
-        .expect("evaluator allocation succeeds")
-    );
+            cadmpeg_ir::transform::Transform::affine([
+                [1.0, 0.0, 0.0, f64::MAX],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ])
+            .expect("affine transform"),
+        )
+        .expect("valid PlacedSurface fixture"),
+    )));
 }

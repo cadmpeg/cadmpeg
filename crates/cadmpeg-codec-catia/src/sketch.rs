@@ -354,7 +354,6 @@ mod tests {
         CatiaEntitySchemaValue, CatiaObjectGraph, CatiaObjectOwner, CatiaObjectRecordReference,
         CatiaObjectRecordReferenceSource,
     };
-    use crate::object_graph::{ObjectPayload, PayloadField};
     use crate::test_support::test_object_graph::design_object;
 
     fn object_record(
@@ -365,34 +364,18 @@ mod tests {
         class_name: &str,
     ) -> CatiaObjectRecord {
         CatiaObjectRecord {
-            declared_name: None,
-            field_keys: Vec::new(),
-            id: id.to_string(),
-            parent: "graph".to_string(),
             design_object: design_object.map(str::to_string),
             entity: Some(crate::native::CatiaObjectEntity {
                 record: entity_record.to_string(),
                 id: entity_id,
             }),
-            ordinal: 0,
-            byte_offset: 0,
-            byte_len: 0,
-            lead: 0,
-            head: Vec::new(),
-            inline_body: None,
             owner: Some(CatiaObjectOwner::Entity(entity_id)),
             class: Some(crate::native::CatiaObjectClass {
                 ordinal: 0,
                 name: Some(class_name.to_string()),
                 entry: Some("entry".to_string()),
             }),
-            storage: None,
-            payload: ObjectPayload {
-                size: 1,
-                fields: vec![PayloadField::Terminator],
-            },
-            repeated_reference_schema_selection: None,
-            references: Vec::new(),
+            ..crate::test_support::test_object_graph::bare_object_record(id)
         }
     }
 

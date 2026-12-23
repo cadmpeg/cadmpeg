@@ -1009,11 +1009,7 @@ fn native_validates_evaluated_value_names() {
     let mut invalid = native.clone();
     invalid.legacy_entity_runs[0].integer_values[0].name = None;
     invalid.legacy_entity_runs[0].integer_values[0].name_field = None;
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store noncanonical evaluated value name");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]

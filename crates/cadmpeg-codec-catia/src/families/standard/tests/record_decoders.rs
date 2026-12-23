@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
-use crate::families::standard::fbb::FbbPopulationLayout;
+use crate::families::standard::fbb::{FbbPopulationLayout, EDGE_DELIMITER};
 use crate::families::standard::records::{
     StandardCurveGeometry, StandardCurveSupport, StandardFaceBounds, StandardSurfacePopulation,
     StandardSurfaceRecord, SurfacePrefix,
@@ -15,9 +15,36 @@ use crate::test_support::test_a5a8::{a8_freeform_curve_stream, a8_surface_stream
 use crate::test_support::test_b5::{append_b5_record, b5_closed_triangle_stream};
 use crate::test_support::test_bytes::{le_f32, le_f64};
 use crate::test_support::test_topology::{
-    compact_standard_triangle_topology_stream, fbb_mixed_boundary_topology_stream,
-    fbb_only_quad_topology_stream, standard_quad_topology_stream,
+    compact_standard_triangle_topology_stream, edge_delimiter, fbb_mixed_boundary_topology_stream,
+    fbb_only_quad_topology_stream, push_edge_table, push_vertex_row, push_vertex_table,
+    standard_quad_topology_stream, x_axis_points, FBB_ROW,
 };
+
+/// Standard object evidence of `streams` for the `selected` face tags.
+fn object_evidence(
+    streams: &[Vec<u8>],
+    selected: &[u32],
+) -> crate::families::standard::decode::StandardObjectEvidence {
+    crate::test_support::with_service_context(|ctx| {
+        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
+            ctx,
+            streams,
+            &selected.iter().copied().collect(),
+            &HashSet::new(),
+            None,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("parse the standard object evidence from streams")
+}
+
+/// A 73-byte analytic surface record with `tag`.
+fn analytic_record(tag: [u8; 3]) -> Vec<u8> {
+    let mut record = vec![tag[0], tag[1], tag[2], 0, 0x1a, 0, 0x33, 0x33];
+    record.resize(73, 0);
+    record[72] = 0xff;
+    record
+}
 
 #[test]
 fn standard_torus_major_sign_selects_the_axis_hemisphere() {
@@ -270,10 +297,7 @@ fn compact_standard_topology_recovers_a_triangle_boundary_and_vertices() {
 #[test]
 fn standard_counted_vertex_table_excludes_incidental_markers() {
     let mut bytes = standard_quad_topology_stream();
-    bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-    bytes.extend_from_slice(&le_f32(10.0));
-    bytes.extend_from_slice(&le_f32(20.0));
-    bytes.extend_from_slice(&le_f32(30.0));
+    push_vertex_row(&mut bytes, [10.0, 20.0, 30.0]);
 
     assert_eq!(
         crate::test_support::with_service_context(|ctx| {
@@ -351,7 +375,7 @@ fn fbb_topology_reads_u24_mesh_and_edge_handles() {
     ] {
         bytes.extend_from_slice(&handle.to_be_bytes()[1..]);
     }
-    bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+    bytes.extend_from_slice(&FBB_ROW);
     for (kind, rows) in [
         (
             1,
@@ -372,26 +396,15 @@ fn fbb_topology_reads_u24_mesh_and_edge_handles() {
             ],
         ),
     ] {
-        bytes.extend_from_slice(&[0x01, kind, 4]);
-        for row in rows {
-            bytes.extend_from_slice(&[0x02, 2]);
-            for handle in row {
-                bytes.extend_from_slice(&handle.to_be_bytes()[1..]);
-            }
-        }
-        bytes.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        let rows = rows.map(|row| {
+            row.map(|handle| {
+                let [_, high, middle, low] = handle.to_be_bytes();
+                [high, middle, low]
+            })
+        });
+        push_edge_table(&mut bytes, kind, &rows, edge_delimiter(0x24));
     }
-    bytes.extend_from_slice(&[0x01, 0x06, 4]);
-    for index in 0..4 {
-        bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-        for value in [
-            cadmpeg_core::convert::f32_from_f64(f64::from(index)).expect("fixture index fits f32"),
-            0.0,
-            0.0,
-        ] {
-            bytes.extend_from_slice(&le_f32(value));
-        }
-    }
+    push_vertex_table(&mut bytes, &x_axis_points(4));
 
     let topology = crate::test_support::with_service_context(|ctx| {
         crate::families::standard::topology::parse_fbb(ctx, &bytes)
@@ -548,31 +561,19 @@ fn fbb_topology_reads_u16_mesh_and_edge_handles() {
     for handle in [1u16, 0x1010, 0x1011, 0x1012, 0x1013, 0x1010] {
         bytes.extend_from_slice(&handle.to_be_bytes());
     }
-    bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+    bytes.extend_from_slice(&FBB_ROW);
     for (kind, rows) in [
         (1, [[0x1010u16, 0x1011], [0x1011, 0x1012]]),
         (2, [[0x1012u16, 0x1013], [0x1013, 0x1010]]),
     ] {
-        bytes.extend_from_slice(&[0x01, kind, 2]);
-        for row in rows {
-            bytes.extend_from_slice(&[0x02, 2]);
-            for handle in row {
-                bytes.extend_from_slice(&handle.to_be_bytes());
-            }
-        }
-        bytes.extend_from_slice(&[0x10, 0xa4, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        push_edge_table(
+            &mut bytes,
+            kind,
+            &rows.map(|row| row.map(u16::to_be_bytes)),
+            edge_delimiter(0xa4),
+        );
     }
-    bytes.extend_from_slice(&[0x01, 0x06, 4]);
-    for index in 0..4 {
-        bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-        for value in [
-            cadmpeg_core::convert::f32_from_f64(f64::from(index)).expect("fixture index fits f32"),
-            0.0,
-            0.0,
-        ] {
-            bytes.extend_from_slice(&le_f32(value));
-        }
-    }
+    push_vertex_table(&mut bytes, &x_axis_points(4));
 
     let topology = crate::test_support::with_service_context(|ctx| {
         crate::families::standard::topology::parse_fbb(ctx, &bytes)
@@ -591,29 +592,19 @@ fn fbb_topology_reads_u8_mesh_and_edge_handles() {
         bytes.extend_from_slice(&le_f32(value));
     }
     bytes.extend_from_slice(&[0x10, 0x11, 0x12, 0x10, 0x12, 0x13]);
-    bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+    bytes.extend_from_slice(&FBB_ROW);
     for (kind, rows) in [
         (1, [[0x10u8, 0x11], [0x11, 0x12]]),
         (2, [[0x12u8, 0x13], [0x13, 0x10]]),
     ] {
-        bytes.extend_from_slice(&[0x01, kind, 2]);
-        for row in rows {
-            bytes.extend_from_slice(&[0x02, 2]);
-            bytes.extend_from_slice(&row);
-        }
-        bytes.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        push_edge_table(
+            &mut bytes,
+            kind,
+            &rows.map(|row| row.map(u8::to_be_bytes)),
+            edge_delimiter(0x24),
+        );
     }
-    bytes.extend_from_slice(&[0x01, 0x06, 4]);
-    for index in 0..4 {
-        bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-        for value in [
-            cadmpeg_core::convert::f32_from_f64(f64::from(index)).expect("fixture index fits f32"),
-            0.0,
-            0.0,
-        ] {
-            bytes.extend_from_slice(&le_f32(value));
-        }
-    }
+    push_vertex_table(&mut bytes, &x_axis_points(4));
 
     let topology = crate::test_support::with_service_context(|ctx| {
         crate::families::standard::topology::parse_fbb(ctx, &bytes)
@@ -644,7 +635,7 @@ fn fbb_frame_vectors_concatenate_unique_population_chains() {
     for handle in [0x10u16, 0x11, 0x12] {
         bytes.extend_from_slice(&handle.to_be_bytes());
     }
-    bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+    bytes.extend_from_slice(&FBB_ROW);
     bytes.extend_from_slice(&[0x01, 0x49, 0x01, 0xff, 3, 0, 0, 0]);
     for value in [0.0f32, 0.0, 1.0] {
         bytes.extend_from_slice(&le_f32(value));
@@ -670,21 +661,19 @@ fn fbb_topology_requires_one_u16_delimiter_family() {
     for handle in [1u16, 0x1010, 0x1011, 0x1012, 0x1013, 0x1010] {
         bytes.extend_from_slice(&handle.to_be_bytes());
     }
-    bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+    bytes.extend_from_slice(&FBB_ROW);
     for (kind, family, rows) in [
         (1, 0x94, [[0x1010u16, 0x1011], [0x1011, 0x1012]]),
         (2, 0xa4, [[0x1012u16, 0x1013], [0x1013, 0x1010]]),
     ] {
-        bytes.extend_from_slice(&[0x01, kind, 2]);
-        for row in rows {
-            bytes.extend_from_slice(&[0x02, 2]);
-            for handle in row {
-                bytes.extend_from_slice(&handle.to_be_bytes());
-            }
-        }
-        bytes.extend_from_slice(&[0x10, family, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
+        push_edge_table(
+            &mut bytes,
+            kind,
+            &rows.map(|row| row.map(u16::to_be_bytes)),
+            edge_delimiter(family),
+        );
     }
-    bytes.extend_from_slice(&[0x01, 0x06, 0]);
+    push_vertex_table(&mut bytes, &[]);
 
     assert!(crate::test_support::with_service_context(|ctx| {
         crate::families::standard::topology::parse_fbb(ctx, &bytes)
@@ -704,16 +693,14 @@ fn fbb_edge_tables_reject_widened_byte2_or_nonzero_tail_u16_delimiters() {
             (1u8, [[0x1010u16, 0x1011], [0x1011, 0x1012]]),
             (2u8, [[0x1012u16, 0x1013], [0x1013, 0x1010]]),
         ] {
-            bytes.extend_from_slice(&[0x01, kind, 2]);
-            for row in rows {
-                bytes.extend_from_slice(&[0x02, 2]);
-                for handle in row {
-                    bytes.extend_from_slice(&handle.to_be_bytes());
-                }
-            }
-            bytes.extend_from_slice(&delimiter);
+            push_edge_table(
+                &mut bytes,
+                kind,
+                &rows.map(|row| row.map(u16::to_be_bytes)),
+                delimiter,
+            );
         }
-        bytes.extend_from_slice(&[0x01, 0x06, 0]);
+        push_vertex_table(&mut bytes, &[]);
         assert!(crate::families::standard::fbb::parse_fbb_edge_tables(&bytes, 0).is_none());
     }
 }
@@ -740,30 +727,19 @@ fn standard_topology_matches_edge_interiors_and_collapses_endpoint_ports() {
     for handle in [1u16, 10, 11, 12, 13, 14, 15, 16, 17, 18, 10] {
         bytes.extend_from_slice(&handle.to_be_bytes());
     }
-    bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
-    bytes.extend_from_slice(&[0x01, 0x01, 3]);
-    for row in [
+    bytes.extend_from_slice(&FBB_ROW);
+    let rows = [
         [101u16, 12, 11, 100],
         [101, 14, 15, 102],
         [102, 17, 18, 100],
-    ] {
-        bytes.extend_from_slice(&[0x02, 4]);
-        for handle in row {
-            bytes.extend_from_slice(&handle.to_be_bytes());
-        }
-    }
-    bytes.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
-    bytes.extend_from_slice(&[0x01, 0x06, 3]);
-    for index in 0..3 {
-        bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-        for value in [
-            cadmpeg_core::convert::f32_from_f64(f64::from(index)).expect("fixture index fits f32"),
-            0.0,
-            0.0,
-        ] {
-            bytes.extend_from_slice(&le_f32(value));
-        }
-    }
+    ];
+    push_edge_table(
+        &mut bytes,
+        1,
+        &rows.map(|row| row.map(u16::to_be_bytes)),
+        EDGE_DELIMITER,
+    );
+    push_vertex_table(&mut bytes, &x_axis_points(3));
 
     let topology = crate::test_support::with_service_context(|ctx| {
         crate::families::standard::fbb::parse_standard(ctx, &bytes)
@@ -785,33 +761,22 @@ fn standard_legacy_two_strip_packet_recovers_two_face_boundaries() {
     for handle in [10u16, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24, 25] {
         bytes.extend_from_slice(&handle.to_be_bytes());
     }
-    bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
-    bytes.extend_from_slice(&[0x01, 0x01, 6]);
-    for row in [
+    bytes.extend_from_slice(&FBB_ROW);
+    let rows = [
         [100u16, 11, 101],
         [101, 15, 102],
         [102, 12, 100],
         [200, 21, 201],
         [201, 25, 202],
         [202, 22, 200],
-    ] {
-        bytes.extend_from_slice(&[0x02, 3]);
-        for handle in row {
-            bytes.extend_from_slice(&handle.to_be_bytes());
-        }
-    }
-    bytes.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
-    bytes.extend_from_slice(&[0x01, 0x06, 6]);
-    for index in 0..6 {
-        bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-        for value in [
-            cadmpeg_core::convert::f32_from_f64(f64::from(index)).expect("fixture index fits f32"),
-            0.0,
-            0.0,
-        ] {
-            bytes.extend_from_slice(&le_f32(value));
-        }
-    }
+    ];
+    push_edge_table(
+        &mut bytes,
+        1,
+        &rows.map(|row| row.map(u16::to_be_bytes)),
+        EDGE_DELIMITER,
+    );
+    push_vertex_table(&mut bytes, &x_axis_points(6));
 
     let topology = crate::test_support::with_service_context(|ctx| {
         crate::families::standard::fbb::parse_standard(ctx, &bytes)
@@ -1159,12 +1124,6 @@ fn source_order_pairs_only_source_closed_populations_with_matching_cardinalities
 
 #[test]
 fn standard_surface_roster_rejects_payload_freeform_collisions() {
-    let analytic_record = |tag: [u8; 3]| {
-        let mut record = vec![tag[0], tag[1], tag[2], 0, 0x1a, 0, 0x33, 0x33];
-        record.resize(73, 0);
-        record[72] = 0xff;
-        record
-    };
     let mut bytes = analytic_record([0x78, 0x56, 0]);
     bytes.extend(analytic_record([0x79, 0x56, 0]));
 
@@ -1192,12 +1151,6 @@ fn standard_surface_roster_rejects_payload_freeform_collisions() {
 
 #[test]
 fn standard_surface_roster_rejects_multiple_complete_chains() {
-    let analytic_record = |tag: [u8; 3]| {
-        let mut record = vec![tag[0], tag[1], tag[2], 0, 0x1a, 0, 0x33, 0x33];
-        record.resize(73, 0);
-        record[72] = 0xff;
-        record
-    };
     let mut bytes = analytic_record([0x78, 0x56, 0]);
     bytes.extend(analytic_record([0x79, 0x56, 0]));
     bytes.push(0x60);
@@ -1215,12 +1168,6 @@ fn standard_surface_roster_rejects_zero_faces() {
 
 #[test]
 fn standard_surface_roster_does_not_stop_at_a_record_tag_byte() {
-    let analytic_record = |tag: [u8; 3]| {
-        let mut record = vec![tag[0], tag[1], tag[2], 0, 0x1a, 0, 0x33, 0x33];
-        record.resize(73, 0);
-        record[72] = 0xff;
-        record
-    };
     let mut bytes = analytic_record([0x78, 0x56, 0]);
     bytes.extend(analytic_record([0x60, 0x56, 0]));
     bytes.push(0x60);
@@ -1499,17 +1446,7 @@ fn standard_freeform_tag_resolves_direct_and_face_carriers() {
         &[0x82, 0x18, 100, 0, 0x18, 231, 3, 0x05],
     );
     stream.splice(vertex_start..vertex_start, unresolved_face);
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[stream],
-            &HashSet::from([100, 501]),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[stream], &[100, 501]);
     assert!(matches!(
         evidence.surface_geometries.get(&100),
         Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))
@@ -1525,17 +1462,7 @@ fn standard_freeform_tag_resolves_standalone_a8_carrier() {
     let mut stream = a8_surface_stream();
     stream[7..11].copy_from_slice(&100u32.to_le_bytes());
     append_b5_record(&mut stream, 0x2e, 501, &[0x18, 100, 0]);
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[stream],
-            &HashSet::from([100, 501]),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[stream], &[100, 501]);
     for tag in [100, 501] {
         assert!(matches!(
             evidence.surface_geometries.get(&tag),
@@ -1556,17 +1483,7 @@ fn standard_freeform_tag_rejects_conflicting_standalone_a8_carriers() {
     second[67..75].copy_from_slice(&1.0f64.to_le_bytes());
     first.extend(second);
 
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[first],
-            &HashSet::from([100]),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[first], &[100]);
     assert!(!evidence.surface_geometries.contains_key(&100));
 }
 
@@ -1576,17 +1493,7 @@ fn standard_freeform_tag_collapses_repeated_standalone_a8_carrier() {
     stream[7..11].copy_from_slice(&100u32.to_le_bytes());
     stream.extend(stream.clone());
 
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[stream],
-            &HashSet::from([100]),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[stream], &[100]);
     assert!(matches!(
         evidence.surface_geometries.get(&100),
         Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)))
@@ -1595,17 +1502,7 @@ fn standard_freeform_tag_collapses_repeated_standalone_a8_carrier() {
 
 #[test]
 fn standard_freeform_tag_resolves_standalone_a8_rolling_ball() {
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[a8_freeform_curve_stream()],
-            &HashSet::from([0x1234_5678]),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[a8_freeform_curve_stream()], &[0x1234_5678]);
     assert!(matches!(
         evidence.procedural_surfaces.get(&0x1234_5678),
         Some(
@@ -1628,17 +1525,7 @@ fn standard_object_evidence_keeps_face_owner_from_unresolved_surface() {
         .start;
     stream[face + 10..face + 12].copy_from_slice(&999u16.to_le_bytes());
 
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[stream],
-            &HashSet::new(),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[stream], &[]);
 
     assert_eq!(
         evidence.edge_owner_faces.get(&300),
@@ -1649,17 +1536,7 @@ fn standard_object_evidence_keeps_face_owner_from_unresolved_surface() {
 #[test]
 fn standard_object_evidence_rejects_repeated_topology_namespaces() {
     let stream = b5_closed_triangle_stream();
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[stream.clone(), stream],
-            &HashSet::new(),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[stream.clone(), stream], &[]);
 
     assert!(evidence.edge_owner_faces.is_empty());
     assert!(evidence.surface_geometries.is_empty());
@@ -1675,17 +1552,7 @@ fn standard_object_evidence_does_not_join_topology_across_runs() {
         .start;
     stream.insert(loop_start, 0xff);
 
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[stream],
-            &HashSet::new(),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[stream], &[]);
     assert!(evidence.edge_owner_faces.is_empty());
 }
 
@@ -1708,17 +1575,7 @@ fn standard_face_resolves_a_rolling_ball_result_carrier() {
     append_b5_record(&mut records, 0x5f, 501, &[0x82, 0xe6, 0x18, 231, 3, 0x05]);
     stream.splice(vertex_start..vertex_start, records);
 
-    let evidence = crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::standard_object_evidence_with_selected_faces(
-            ctx,
-            &[stream],
-            &HashSet::from([501]),
-            &HashSet::new(),
-            None,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the standard object evidence from streams");
+    let evidence = object_evidence(&[stream], &[501]);
     assert!(!evidence.surface_geometries.contains_key(&501));
     assert!(matches!(
         evidence.procedural_surfaces.get(&501),

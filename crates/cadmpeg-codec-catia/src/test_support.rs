@@ -18,6 +18,7 @@ pub(crate) mod test_container;
 pub(crate) mod test_e5;
 pub(crate) mod test_feature_tree;
 pub(crate) mod test_formula;
+pub(crate) mod test_geometry;
 pub(crate) mod test_object_graph;
 pub(crate) mod test_parameter_map;
 pub(crate) mod test_parameters;
@@ -25,6 +26,83 @@ pub(crate) mod test_rolling_ball_continuation;
 pub(crate) mod test_sketch_bindings;
 pub(crate) mod test_topology;
 pub(crate) mod test_zero_entity;
+
+/// Decodes a CATPart byte image with the default options.
+#[track_caller]
+pub(crate) fn decode_catpart(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
+    cadmpeg_ir::codec::Codec::decode(
+        &crate::CatiaCodec,
+        &mut std::io::Cursor::new(bytes),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .expect("decode the CATPart")
+}
+
+/// Asserts the variant the scanner routes `bytes` to, then decodes them.
+#[track_caller]
+pub(crate) fn decode_catpart_as(
+    bytes: Vec<u8>,
+    variant: crate::variant::Variant,
+) -> cadmpeg_ir::codec::DecodeResult {
+    let scanned = with_service_context(|ctx| {
+        crate::container::scan_bytes(ctx, bytes.as_slice()).map(|scan| scan.variant)
+    })
+    .expect("scan the container");
+    assert_eq!(scanned, variant);
+    decode_catpart(bytes)
+}
+
+/// Store `native`, assert that loading gives it back, and return the namespace.
+#[track_caller]
+pub(crate) fn assert_native_round_trip(
+    native: &crate::native::CatiaNative,
+) -> cadmpeg_ir::NativeNamespace {
+    let mut namespace = cadmpeg_ir::NativeNamespace::default();
+    native
+        .store(&mut namespace)
+        .expect("store CATIA native records");
+    assert_eq!(
+        &crate::native::CatiaNative::load(&namespace).expect("load CATIA native records"),
+        native
+    );
+    namespace
+}
+
+/// Store `native` and assert that loading refuses the stored namespace.
+#[track_caller]
+pub(crate) fn assert_native_load_refuses(native: &crate::native::CatiaNative) {
+    let mut namespace = cadmpeg_ir::NativeNamespace::default();
+    native
+        .store(&mut namespace)
+        .expect("store CATIA native records for load validation");
+    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+}
+
+/// Asserts that the neutral model validates.
+#[track_caller]
+pub(crate) fn assert_neutral_valid(ir: &cadmpeg_ir::CadIr) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+}
+
+/// Whether a geometry or topology loss blocks the transfer.
+pub(crate) fn blocks_shape_transfer(report: &cadmpeg_ir::report::decode::DecodeReport) -> bool {
+    use cadmpeg_ir::report::loss::LossCategory;
+    report.losses.iter().any(|loss| {
+        loss.severity == cadmpeg_ir::report::Severity::Blocking
+            && matches!(
+                loss.code.category(),
+                LossCategory::Geometry | LossCategory::Topology
+            )
+    })
+}
+
+/// Scan a `.CATPart` image under a service context.
+pub(crate) fn scan_service<'a>(
+    data: impl Into<std::borrow::Cow<'a, [u8]>>,
+) -> crate::container::ContainerScan<'a> {
+    with_service_context(|ctx| crate::container::scan_bytes(ctx, data)).expect("scan the container")
+}
 
 pub(crate) fn with_service_context<T>(
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,

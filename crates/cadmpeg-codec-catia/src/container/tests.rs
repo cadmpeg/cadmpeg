@@ -875,12 +875,9 @@ fn summary_preview_parser_extracts_exact_jpeg_and_dimensions() {
         &bytes[previews[0].range.clone()][previews[0].range.len() - 2..],
         [0xff, 0xd9]
     );
-    let summary = summarize_service(
-        &crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(ctx, outer_body_catpart(&bytes))
-        })
-        .expect("scan the container"),
-    );
+    let summary = summarize_service(&crate::test_support::scan_service(outer_body_catpart(
+        &bytes,
+    )));
     assert!(summary.entries.iter().any(|entry| {
         entry.role == ContainerRole::FinjplSegment && entry.name == "CATSummaryInformation"
     }));
@@ -933,10 +930,7 @@ fn storage_property_parser_enumerates_external_catia_documents() {
     assert_eq!(references[0].target, "Support.CATPart");
     assert_eq!(references[1].target, "Assembly.CATProduct");
 
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, outer_body_catpart(&bytes))
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(outer_body_catpart(&bytes));
     let summary = summarize_service(&scan);
     assert_eq!(
         summary
@@ -1156,9 +1150,7 @@ fn jpeg_candidate_walk_is_linear_on_segments_ending_inside_one_fill_run() {
 #[test]
 fn scan_parses_directory_and_identifies_standard() {
     let f = standard_catpart();
-    let scan =
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(ctx, f))
-            .expect("scan the container");
+    let scan = crate::test_support::scan_service(f);
     assert_eq!(scan.variant, Variant::StandardNested);
     let dir = scan.inner.expect("inner directory");
     assert!(dir.descriptors.iter().any(|d| d.name == "MainDataStream"));
@@ -1182,10 +1174,7 @@ fn scan_parses_outer_directory_with_absolute_extents() {
         crate::container::outer_stream_directory_range(&bytes),
         Some(directory_offset..bytes.len())
     );
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(bytes.clone());
     let outer = scan.outer.as_ref().expect("outer directory");
     assert_eq!(outer.inner, 0);
     assert_eq!(outer.descriptors.len(), 1);
@@ -1259,10 +1248,7 @@ fn e5_stream_selection_prefers_coherent_storage_segment_over_stray_preamble_mark
 
 #[test]
 fn consolidated_record_sources_follow_physical_stream_extents() {
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, standard_catpart())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(standard_catpart());
     let inner = scan.inner.as_ref().expect("inner stream directory");
     let expected = inner
         .descriptors
@@ -1324,10 +1310,7 @@ fn fbb_census_separates_groups_from_face_rows() {
 
     let ranges = crate::container::fbb_run_ranges(&body);
     assert_eq!(ranges, vec![0..16, 24..32]);
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, standard_catpart())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(standard_catpart());
     assert_eq!(scan.census.fbb_runs, 1);
     assert_eq!(scan.census.fbb_face_rows, 2);
 }

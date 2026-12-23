@@ -1,8 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-graph, entity-table, catalog, and value-block CATPart builders.
 
-use crate::test_support::test_bytes::be32;
+use crate::native::CatiaObjectRecord;
+use crate::object_graph::{ObjectPayload, PayloadField};
 use crate::test_support::test_container::{outer_container_catpart, standard_catpart};
+
+/// A record of graph `graph` with no entity, owner or class and one terminator field.
+pub(crate) fn bare_object_record(id: &str) -> CatiaObjectRecord {
+    CatiaObjectRecord {
+        declared_name: None,
+        field_keys: Vec::new(),
+        id: id.to_string(),
+        parent: "graph".to_string(),
+        design_object: None,
+        entity: None,
+        ordinal: 0,
+        byte_offset: 0,
+        byte_len: 0,
+        lead: 0,
+        head: Vec::new(),
+        inline_body: None,
+        owner: None,
+        class: None,
+        storage: None,
+        payload: ObjectPayload {
+            size: 1,
+            fields: vec![PayloadField::Terminator],
+        },
+        repeated_reference_schema_selection: None,
+        references: Vec::new(),
+    }
+}
 
 pub(crate) fn outer_container_object_graph_catpart() -> (Vec<u8>, u64) {
     outer_container_catpart(&object_graph_stream())
@@ -316,9 +344,7 @@ pub(crate) fn value_block_stream(payload: &[u8]) -> Vec<u8> {
 pub(crate) fn standard_catpart_with_object_graph() -> Vec<u8> {
     let graph = entity_backed_object_graph(&owned_separator_fields(), &[1, 2]);
     let mut file = standard_catpart();
-    file.splice(16..16, graph);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, graph);
     file
 }
 
@@ -330,9 +356,7 @@ pub(crate) fn standard_catpart_with_nested_design_objects() -> Vec<u8> {
     ];
     let graph = entity_backed_object_graph(&records, &[1, 2, 3]);
     let mut file = standard_catpart();
-    file.splice(16..16, graph);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, graph);
     file
 }
 
@@ -349,9 +373,7 @@ pub(crate) fn standard_catpart_with_catalog() -> Vec<u8> {
         "GSMPlaneAngle",
     ]);
     let mut file = standard_catpart();
-    file.splice(16..16, catalog);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, catalog);
     file
 }
 
@@ -379,9 +401,7 @@ fn standard_catpart_with_value_block_after(mut stream: Vec<u8>) -> Vec<u8> {
         "VPGlobal",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -404,9 +424,7 @@ pub(crate) fn standard_catpart_with_repeated_reference_schema_selection() -> Vec
         "TargetSchema",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -427,9 +445,7 @@ pub(crate) fn standard_catpart_with_entity_value_schema_selection() -> Vec<u8> {
         "TargetValue",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -451,9 +467,7 @@ pub(crate) fn standard_catpart_with_crossing_entity_value_packet() -> Vec<u8> {
         "TargetValue",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -468,9 +482,7 @@ pub(crate) fn standard_catpart_with_numeric_entity_value_pair() -> Vec<u8> {
         &[field.object_record(&[0xfe])],
     );
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -484,9 +496,7 @@ pub(crate) fn standard_catpart_with_visualization_values_only() -> Vec<u8> {
         "VPGlobal",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -505,9 +515,7 @@ pub(crate) fn standard_catpart_with_design_class(class: &str) -> Vec<u8> {
         class,
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
