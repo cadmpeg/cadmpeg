@@ -546,7 +546,16 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
         9400,
     );
     unbound.component_record_index = 4;
-    let carriers = [outer, inner, unbound];
+    let mut sourced = local_carrier(
+        "f3d:Design/BulkStream.dat:design-component-occurrence#9500",
+        9500,
+    );
+    sourced.component_record_index = 2;
+    sourced.owner_entity = 52;
+    let sourced = sourced
+        .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+        .unwrap();
+    let carriers = [outer, inner, unbound, sourced];
     let sources = crate::design::components::LocalComponentSources {
         hidden_bodies: None,
         scopes: &[],
@@ -571,6 +580,9 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
         (chained(11, &[7, 9222], 20.0), false),
         // The component that occurrence 9400 places is not known.
         (chained(11, &[9300, 9400], 20.0), false),
+        // Occurrence 9500 is a fixed frame with a source reference.
+        (chained(11, &[9500, 9222], 20.0), false),
+        (listed(&[9500]), false),
     ] {
         for (local, superseded) in [(&instance[..], superseded), (&[], false)] {
             let mut reference = with_owned(Vec::new(), vec![pose.clone()]);

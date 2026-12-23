@@ -123,9 +123,16 @@ fn an_identity_owner_carrier_places_external_members_when_body_projection_is_def
 
 #[test]
 fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement() {
-    for case in ["unique", "sourced", "ambiguous", "unreachable", "cycle"] {
+    for case in [
+        "unique",
+        "sourced",
+        "ambiguous",
+        "two sourced",
+        "unreachable",
+        "cycle",
+    ] {
         let (mut carriers, components) = nested_fixture();
-        if case != "ambiguous" {
+        if !["ambiguous", "two sourced"].contains(&case) {
             let other = carriers.pop().unwrap();
             if case == "sourced" {
                 let source = std::num::NonZeroU64::new(90).unwrap();
@@ -137,6 +144,16 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
         }
         if case == "cycle" {
             carriers[0].owner_entity = COMPONENT_ROOT;
+        }
+        if case == "two sourced" {
+            // Without the frame that states no source, none of them is taken.
+            carriers = carriers
+                .into_iter()
+                .map(|carrier| {
+                    let source = std::num::NonZeroU64::new(90).unwrap();
+                    carrier.with_source_record(source).unwrap()
+                })
+                .collect();
         }
         let bodies = BTreeSet::new();
         let sources = super::super::LocalComponentSources {
@@ -156,7 +173,18 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
         )
         .unwrap();
         if ["unique", "sourced"].contains(&case) {
-            assert!(projection.losses.is_empty());
+            if case == "sourced" {
+                let [loss] = projection.losses.as_slice() else {
+                    panic!("one loss: {:?}", projection.losses);
+                };
+                assert_eq!(
+                    loss.code,
+                    crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()
+                );
+                assert!(loss.message.ends_with(&format!(": {}.", carriers[1].id)));
+            } else {
+                assert!(projection.losses.is_empty());
+            }
             assert_eq!(projection.occurrences.len(), 1);
             assert_eq!(
                 projection.occurrences[0].transform.unwrap().rows(),

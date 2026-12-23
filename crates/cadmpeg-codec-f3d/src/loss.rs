@@ -225,6 +225,9 @@ pub(crate) enum F3dLossCode {
     /// A local occurrence takes the instance name of its carrier frame
     /// as its occurrence name; the role of that name is assumed.
     LocalOccurrenceInstanceNameAssumed,
+    /// Several local occurrence frames can take one role. The frame without a
+    /// source reference takes it, and the frames with one are passed over.
+    LocalOccurrenceCarrierAssumed,
     /// The component owner graph contains a cycle.
     LocalOccurrenceOwnerCycle,
     /// Repeated local instance trees exceed the decode limits.
@@ -1777,6 +1780,7 @@ impl F3dLossCode {
             Self::LocalOccurrenceInstanceNameAssumed => {
                 "assembly.local-occurrence-instance-name-assumed"
             }
+            Self::LocalOccurrenceCarrierAssumed => "assembly.local-occurrence-carrier-assumed",
             Self::ComponentBodyOwnerUnresolved => "assembly.component-body-owner-unresolved",
             Self::ComponentBodyOwnerRosterAssumed => "assembly.component-body-owner-roster-assumed",
             Self::LocalOccurrenceOwnerCycle => "assembly.local-occurrence-owner-cycle",
@@ -2907,6 +2911,7 @@ impl F3dLossCode {
             | Self::ComponentBodyOwnerFallback
             | Self::StoredFrameOccurrence
             | Self::LocalOccurrenceInstanceNameAssumed
+            | Self::LocalOccurrenceCarrierAssumed
             | Self::LocalOccurrenceOwnerUnbound
             | Self::LocalOccurrenceOwnerCycle
             | Self::LocalOccurrenceExpansionLimit
@@ -4141,6 +4146,7 @@ impl F3dLossCode {
             | Self::ComponentInsertLegacyFrameAssumed
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
+            | Self::LocalOccurrenceCarrierAssumed
             | Self::LocalOccurrenceTypeUnregistered
             | Self::LocalOccurrenceEnvelopeNative
             | Self::LocalComponentPathNative
@@ -4445,6 +4451,7 @@ mod tests {
                 "assembly.component-body-owner-placement-agreed",
                 "assembly.stored-frame-occurrence",
                 "assembly.local-occurrence-instance-name-assumed",
+                "assembly.local-occurrence-carrier-assumed",
                 "assembly.local-occurrence-owner-cycle",
                 "assembly.local-occurrence-expansion-limit",
                 "feature.occurrence-path-unresolved",

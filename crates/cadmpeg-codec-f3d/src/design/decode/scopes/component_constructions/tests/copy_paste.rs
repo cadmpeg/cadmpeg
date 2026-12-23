@@ -91,27 +91,54 @@ fn copy_paste_matrices_keep_their_source_locations() {
             ),
         ];
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        let operation =
-            { exact_copy_paste_component_operation(&bytes, &records, &scope, &occurrences) }
-                .unwrap()
-                .unwrap();
-        for (sourced, bound) in [(true, true), (false, false)] {
-            let mut other = occurrence(
-                1599,
-                0,
-                "aaaaaaaa-1111-2222-3333-cccccccccccc",
-                DesignComponentOccurrencePlacement::Base,
-            );
-            if sourced {
-                other = other
-                    .with_source_record(NonZeroU64::new(90).unwrap())
-                    .unwrap();
-            }
-            let occurrences = [&[other], &occurrences[..]].concat();
-            let beside =
-                exact_copy_paste_component_operation(&bytes, &records, &scope, &occurrences)
-                    .unwrap();
+        let mut losses = Vec::new();
+        let operation = {
+            exact_copy_paste_component_operation(
+                &bytes,
+                &records,
+                &scope,
+                &occurrences,
+                &mut losses,
+            )
+        }
+        .unwrap()
+        .unwrap();
+        assert!(losses.is_empty());
+        let source_record = NonZeroU64::new(90).unwrap();
+        let other = occurrence(
+            1599,
+            0,
+            "aaaaaaaa-1111-2222-3333-cccccccccccc",
+            DesignComponentOccurrencePlacement::Base,
+        );
+        let sourced = other.clone().with_source_record(source_record).unwrap();
+        let [first, placed] = occurrences.clone();
+        let sourced_first = first.clone().with_source_record(source_record).unwrap();
+        for (candidates, bound, passed) in [
+            (vec![sourced.clone(), first.clone()], true, true),
+            (vec![other, first], false, false),
+            (vec![sourced_first.clone()], true, false),
+            (vec![sourced, sourced_first], false, false),
+        ] {
+            let occurrences = [&candidates[..], &[placed.clone()]].concat();
+            let mut losses = Vec::new();
+            let beside = exact_copy_paste_component_operation(
+                &bytes,
+                &records,
+                &scope,
+                &occurrences,
+                &mut losses,
+            )
+            .unwrap();
             assert_eq!(beside, bound.then(|| operation.clone()));
+            assert_eq!(losses.len(), usize::from(passed));
+            for loss in losses {
+                assert_eq!(
+                    loss.code,
+                    crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()
+                );
+                assert!(loss.message.ends_with(&format!(": {}.", candidates[0].id)));
+            }
         }
         assert_eq!(operation.source_transform, source);
         assert_eq!(operation.copied_transform, copied);

@@ -169,9 +169,13 @@ pub(crate) fn project_occurrences(
                 let occurrence = place_at(occurrence, Some(pose), &mut current_poses)?;
                 projection.placements.push((occurrence.id.clone(), None));
                 projection.occurrences.push(occurrence);
-            } else if let Some(owner_world) =
-                crate::design::components::owners::placement(sources, &source.stream, owner.target)
-            {
+            } else if let Some(owner_world) = crate::design::components::owners::placement(
+                sources,
+                &source.stream,
+                owner.target,
+                source.carrier_record_index,
+                &mut projection.losses,
+            ) {
                 let mut occurrence = occurrence;
                 occurrence.transform = Some(
                     owner_world

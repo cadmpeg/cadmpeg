@@ -16,17 +16,19 @@ use crate::records::scene::ROOT_INSTANCE_NAME;
 
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, OCCURRENCE_OWNER_TYPE_GUID as OWNER_TYPE_GUID,
-    OCCURRENCE_PLACEMENT_TYPE_GUID,
+    OCCURRENCE_PLACEMENT_TYPE_GUID, SOURCE_REFERENCE_BYTES, SOURCE_REFERENCE_SHIFT,
 };
 
 use crate::layout::local_component_occurrence_attributed_prefix as attributed_prefix;
 use crate::layout::local_component_occurrence_attributed_source_matrix as attributed_source;
 use crate::layout::local_component_occurrence_empty_attributes_prefix as empty_prefix;
+use crate::layout::local_component_occurrence_empty_attributes_sourced_prefix as empty_sourced_prefix;
 use crate::layout::local_component_occurrence_identity_tail as identity_tail;
 use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
 use crate::layout::local_component_occurrence_leading_flag_prefix as leading_prefix;
 use crate::layout::local_component_occurrence_matrix_tail as matrix_tail;
 use crate::layout::local_component_occurrence_prefix as prefix;
+use crate::layout::local_component_occurrence_sourced_prefix as sourced_prefix;
 use crate::layout::local_component_occurrence_typed_attributed_prefix as typed_attributed_prefix;
 use crate::layout::local_component_occurrence_typed_compact_prefix as compact_prefix;
 use crate::layout::local_component_occurrence_typed_identity_tail as typed_identity_tail;
@@ -1280,9 +1282,7 @@ impl FixedFrameShape {
 
     /// Bytes a source reference adds in place of the separator byte.
     fn source_bytes(self) -> usize {
-        self.source.map_or(0, |_| {
-            crate::records::feature::assembly_features::SOURCE_REFERENCE_SHIFT
-        })
+        self.source.map_or(0, |_| SOURCE_REFERENCE_SHIFT)
     }
 
     /// The offset of the field at `at` of the GUID-keyed, unnamed frame
@@ -1317,12 +1317,23 @@ impl FixedFrameShape {
             name_units: 0,
             source: None,
         };
-        let separator = shape.offset(prefix::COMPONENT_REFERENCE_REPEAT - 1);
-        shape.source = match frame.get(separator)? {
+        let source_at = if shift == 0 {
+            sourced_prefix::SOURCE_REFERENCE
+        } else {
+            empty_sourced_prefix::SOURCE_REFERENCE
+        } - shape.short_key_bytes();
+        shape.source = match frame.get(source_at)? {
             0 => None,
-            1 if frame.get(separator + MARKED_U64..separator + MARKED_U64 + 2)? == [0; 2] => Some(
-                std::num::NonZeroU64::new(View::u64_le_at(frame, separator + 1)?)?,
-            ),
+            1 if frame
+                .get(source_at + MARKED_U64..source_at + SOURCE_REFERENCE_BYTES)?
+                .iter()
+                .all(|byte| *byte == 0) =>
+            {
+                Some(std::num::NonZeroU64::new(View::u64_le_at(
+                    frame,
+                    source_at + 1,
+                )?)?)
+            }
             _ => return None,
         };
         let (name_at, empty_length) = match frame.get(shape.offset(prefix::IDENTITY_FLAG))? {

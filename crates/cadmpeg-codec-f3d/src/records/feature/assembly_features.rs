@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component insert, derived instance, occurrence and copy-paste component features.
 
+use crate::layout::local_component_occurrence_empty_attributes_prefix as empty_prefix;
+use crate::layout::local_component_occurrence_empty_attributes_sourced_prefix as empty_sourced_prefix;
 use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
 use crate::layout::local_component_occurrence_leading_flag_prefix as leading_prefix;
+use crate::layout::local_component_occurrence_prefix as fixed_prefix;
+use crate::layout::local_component_occurrence_sourced_prefix as sourced_prefix;
 use crate::records::identity::{Located, IDENTITY_MATRIX};
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
@@ -717,12 +721,16 @@ const PLACED_OWNER_OFFSET: u64 = 347;
 const MATRIX_BYTES: u64 = 128;
 /// Bytes that the reference to a source record adds to a fixed frame.
 pub(crate) const SOURCE_REFERENCE_SHIFT: usize =
-    crate::layout::local_component_occurrence_sourced_prefix::LEN
-        - crate::layout::local_component_occurrence_prefix::LEN;
+    sourced_prefix::COMPONENT_REFERENCE_REPEAT - fixed_prefix::COMPONENT_REFERENCE_REPEAT;
+/// Bytes of the reference to a source record.
+pub(crate) const SOURCE_REFERENCE_BYTES: usize =
+    sourced_prefix::COMPONENT_REFERENCE_REPEAT - sourced_prefix::SOURCE_REFERENCE;
 const _: () = assert!(
-    SOURCE_REFERENCE_SHIFT
-        == crate::layout::local_component_occurrence_empty_attributes_sourced_prefix::LEN
-            - crate::layout::local_component_occurrence_empty_attributes_prefix::LEN
+    SOURCE_REFERENCE_SHIFT == sourced_prefix::LEN - fixed_prefix::LEN
+        && SOURCE_REFERENCE_SHIFT == empty_sourced_prefix::LEN - empty_prefix::LEN
+        && SOURCE_REFERENCE_BYTES
+            == empty_sourced_prefix::COMPONENT_REFERENCE_REPEAT
+                - empty_sourced_prefix::SOURCE_REFERENCE
 );
 /// UTF-16 code units of a hyphenated GUID occurrence key.
 const GUID_KEY_UNITS: usize = 36;
@@ -764,20 +772,52 @@ pub(crate) struct DesignComponentOccurrence {
     fixed_source_record_index: Option<NonZeroU64>,
 }
 
+/// The carrier that a reader takes from several candidates.
+pub(crate) struct CarrierChoice<'a> {
+    pub(crate) carrier: &'a DesignComponentOccurrence,
+    /// The fixed frames with a source reference that the choice leaves out.
+    passed_over: Vec<&'a DesignComponentOccurrence>,
+}
+
+impl CarrierChoice<'_> {
+    /// The loss that names the frames left out, for the `role` that the
+    /// carrier takes.
+    pub(crate) fn loss(&self, role: &str) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        if self.passed_over.is_empty() {
+            return None;
+        }
+        let ids = self
+            .passed_over
+            .iter()
+            .map(|carrier| carrier.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(
+            crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                "{role} is assumed to be local occurrence {}; {} fixed local component-occurrence frame(s) with a source reference place the same component and are passed over: {ids}.",
+                self.carrier.id,
+                self.passed_over.len(),
+            )),
+        )
+    }
+}
+
 /// The one carrier of `candidates`. Among several, the one that is no fixed
 /// frame with a source reference.
 pub(crate) fn unique_carrier<'a>(
-    mut candidates: impl Iterator<Item = &'a DesignComponentOccurrence>,
-) -> Option<&'a DesignComponentOccurrence> {
-    let first = candidates.next()?;
-    let Some(second) = candidates.next() else {
-        return Some(first);
+    candidates: impl Iterator<Item = &'a DesignComponentOccurrence>,
+) -> Option<CarrierChoice<'a>> {
+    let (mut sourced, others) =
+        candidates.partition::<Vec<_>, _>(|carrier| carrier.has_fixed_source_record());
+    let carrier = match (others.as_slice(), sourced.len()) {
+        ([carrier], _) => *carrier,
+        ([], 1) => sourced.pop()?,
+        _ => return None,
     };
-    let mut others = [first, second]
-        .into_iter()
-        .chain(candidates)
-        .filter(|carrier| !carrier.has_fixed_source_record());
-    others.next().filter(|_| others.next().is_none())
+    Some(CarrierChoice {
+        carrier,
+        passed_over: sourced,
+    })
 }
 
 pub(crate) const OCCURRENCE_OWNER_TYPE_GUID: &str = "904F885E-D859-4755-A7EF-6EBED8732FAD";

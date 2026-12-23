@@ -64,6 +64,19 @@ pub(crate) fn follow_chain(
     Some((container?, contained))
 }
 
+/// Whether an occurrence of `chain` is a fixed frame with a source reference.
+pub(crate) fn passes_sourced_frame(
+    chain: &[u64],
+    stream: &str,
+    carriers: &BTreeMap<(&str, u64), &DesignComponentOccurrence>,
+) -> bool {
+    chain.iter().any(|&record| {
+        carriers
+            .get(&(stream, record))
+            .is_some_and(|carrier| carrier.has_fixed_source_record())
+    })
+}
+
 /// The component-path carriers whose stored occurrence chain is superseded, by
 /// Design stream and carrier record.
 ///
@@ -71,7 +84,9 @@ pub(crate) fn follow_chain(
 /// (spec §1.4, "Local component paths of any length"). It is superseded when
 /// each of its records is an occurrence carrier, the last one is the target,
 /// and one of them does not sit in the component that the record before it
-/// places. A chain that this function cannot follow is not superseded.
+/// places. A chain that this function cannot follow is not superseded, and
+/// neither is one that reaches the target through a fixed frame with a source
+/// reference.
 pub(crate) fn superseded_paths<'a>(
     paths: &'a [DesignComponentPath],
     occurrences: &[DesignComponentOccurrence],
@@ -91,7 +106,11 @@ pub(crate) fn superseded_paths<'a>(
                 .roots
                 .get(&components.root_component?)?
                 .root_entity;
-            let target = *carriers.get(&(stream, *chain.last()?))?;
+            let (target, containers) = chain.split_last()?;
+            let target = *carriers.get(&(stream, *target))?;
+            if passes_sourced_frame(containers, stream, &carriers) {
+                return None;
+            }
             let (_, contained) = follow_chain(chain, Some(root), (stream, components), &carriers)?;
             let names = |kind, record_index| {
                 path.elements
