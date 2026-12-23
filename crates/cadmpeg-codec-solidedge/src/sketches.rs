@@ -525,16 +525,28 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
     Ok(profile)
 }
 
-/// The curves of profile `id` in stored member order, and whether a curve
-/// member does not read. The error is the reason the profile does not read.
-pub(crate) fn profile_curves(
+pub(crate) fn clockwise_member(cluster: &Cluster<'_>, key: u32) -> bool {
+    cluster
+        .object(key)
+        .and_then(|object| arc_direction(object.bytes))
+        == Some(CLOCKWISE)
+}
+
+pub(crate) fn profile_side_curves(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     id: u32,
-) -> Result<(Vec<PlanarCurve>, bool), String> {
-    let profile = read_profile(cluster, types, id)?;
-    let curves = profile.curves.into_iter().map(|(_, curve)| curve).collect();
-    Ok((curves, profile.unread > 0))
+) -> Result<(Vec<(u32, PlanarCurve)>, bool), String> {
+    let mut profile = read_profile(cluster, types, id)?;
+    for (key, curve) in &mut profile.curves {
+        if let PlanarCurve::Arc { start, end, .. } = curve {
+            let object = cluster.object(*key).ok_or("arc member does not read")?;
+            if arc_direction(object.bytes) == Some(CLOCKWISE) {
+                std::mem::swap(start, end);
+            }
+        }
+    }
+    Ok((profile.curves, profile.unread > 0))
 }
 
 /// The member identifiers of a profile-2d object.

@@ -4373,11 +4373,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.u32()?;
         reader.u32()?;
         let axis = reader.ptr(None)?;
-        if axis.obj_class() != Some("moRevEndSpec_c")
-            && !isclass(reader, reader.p, &["moRevEndSpec_c"])?
-            && !isclass(reader, reader.p, DISPLAY)?
-        {
-            if !super::endspec::revolve_axis_tail(reader)? {
+        if axis.obj_class() != Some("moRevEndSpec_c") && !isclass(reader, reader.p, DISPLAY)? {
+            // The end specification can follow the axis at once.
+            if !isclass(reader, reader.p, &["moRevEndSpec_c"])?
+                && !super::endspec::revolve_axis_tail(reader)?
+            {
                 revolve_axis_tail(reader)?;
             }
             reader.ptr(Some(&["moRevEndSpec_c"]))?;

@@ -650,7 +650,7 @@ pub(crate) fn project(
     );
     let mut sketches = typed.sketches;
     let names = typed.names;
-    let inferred = typed.inferred;
+    let mut inferred = typed.inferred;
     let mut group = group(std::mem::take(&mut sketches.outside));
     if let Some((_, members)) = &mut group {
         suppression.base(&configurations, members);
@@ -895,10 +895,53 @@ pub(crate) fn project(
                 &sketches.records,
                 &sketches.entities,
             ));
+            if !stale {
+                states::between::apply_radius_laws(
+                    &mut timeline.features,
+                    &makers,
+                    &ir.geometry,
+                    &mut between.annotations,
+                )?;
+            }
             losses.extend(states::between::blend_edge_geometry_losses(
                 &timeline.features,
                 &between.blend_unavailable,
             ));
+            let mut unread = typed.unread.clone();
+            let settled = states::booleans::settle(
+                &mut timeline.features,
+                &states::booleans::Settled {
+                    evaluations: states
+                        .evaluations
+                        .iter()
+                        .chain(&between.evaluations)
+                        .collect(),
+                    configuration: configurations.active.as_ref(),
+                    current: (&at, &bodies),
+                },
+                &mut unread,
+                |feature| {
+                    let native = feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str);
+                    histories
+                        .iter()
+                        .flat_map(|history| &history.features)
+                        .find(|record| Some(record.id.as_str()) == native)
+                        .is_some_and(ops::adds_material)
+                },
+            );
+            if !settled.is_empty() {
+                let noted = ops::operand_note(&typed.unread);
+                losses.retain(|loss| Some(loss) != noted.as_ref());
+                losses.extend(ops::operand_note(&unread));
+                inferred.extend(
+                    settled
+                        .into_iter()
+                        .map(|feature| (feature, ops::BOOLEAN_FIELD)),
+                );
+            }
             (states, between)
         } else {
             (
