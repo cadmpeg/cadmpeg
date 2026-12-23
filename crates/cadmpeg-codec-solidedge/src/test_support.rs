@@ -1460,8 +1460,16 @@ pub(crate) enum Dress {
     Edges(&'static [([f64; 3], [f64; 3], f64)]),
     /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
     Vertex([f64; 3]),
+    /// A `CLSID_JMTopologyProxy` that holds one polynomial spline edge, with
+    /// its poles in metres and its knots.
+    Spline {
+        poles: &'static [[f64; 3]],
+        knots: &'static [f64],
+    },
     /// A `CLSID_JMHolePropData`.
     Props(HoleProps),
+    /// The object that the bytes hold, from its 8-byte frame.
+    Proxied(fn() -> Vec<u8>),
 }
 
 /// The body of a synthetic topology proxy up to its geometry record: leading
@@ -1557,6 +1565,12 @@ fn slotted_document(
                     body: bytes,
                 })
             }
+            Dress::Spline { poles, knots } => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: spline_edge_record(0, poles, knots),
+            }),
             Dress::Vertex(point) => {
                 let mut bytes = proxy_geometry_prefix();
                 for value in point {
@@ -1569,6 +1583,12 @@ fn slotted_document(
                     body: bytes,
                 })
             }
+            Dress::Proxied(bytes) => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: bytes().split_off(8),
+            }),
             Dress::Props(props) => {
                 let mut bytes = vec![0_u8; 80 - 8];
                 put_words(&mut bytes, 8, &[props.kind]);
@@ -1611,6 +1631,9 @@ pub(crate) mod sweep;
 
 pub(crate) mod loft;
 
+mod spline_edge;
+pub(crate) use spline_edge::spline_edge_record;
+
 mod container;
 use container::name;
 pub(crate) use container::{
@@ -1643,11 +1666,12 @@ pub(crate) use assembly::{
     assembly_document_with_names, assembly_document_with_relation_classes,
     assembly_document_with_relations, assembly_document_with_structure,
     assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
-    assembly_pattern_document_named, family_document, family_document_with_streams, family_info,
-    link_stream, member_table, member_table_of, member_table_with_replacements, plane_pick_bytes,
-    relation_list_body, structure_entry, structure_items, structure_node, structure_stream,
-    visibility_stream, words_bytes, AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec,
-    RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
+    assembly_pattern_document_named, assembly_with_embedded_document, family_document,
+    family_document_with_streams, family_info, link_stream, member_table, member_table_of,
+    member_table_with_replacements, plane_pick_bytes, relation_list_body, structure_entry,
+    structure_items, structure_node, structure_stream, visibility_stream, words_bytes,
+    AssemblyPatternSpec, BodyCopySpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec,
+    SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;

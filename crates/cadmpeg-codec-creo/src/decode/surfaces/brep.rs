@@ -928,10 +928,17 @@ fn exclude_explicit_unowned_faces(
 ) -> (BTreeSet<u32>, BTreeSet<u32>, BTreeSet<u32>) {
     let face_ids: BTreeSet<_> = eligible_faces.keys().copied().collect();
     let unowned_faces = explicit_unowned_faces(scan, &face_ids);
+    let quilt_faces: BTreeSet<_> = scan
+        .surfaces
+        .quilt_geometry_ids
+        .intersection(&face_ids)
+        .copied()
+        .collect();
+    let excluded_faces: BTreeSet<_> = unowned_faces.union(&quilt_faces).copied().collect();
     let mut unowned_loop_curves = BTreeSet::new();
     let mut body_loop_curves = BTreeSet::new();
     for (face_id, loops) in eligible_faces.iter() {
-        let curve_ids = if unowned_faces.contains(face_id) {
+        let curve_ids = if excluded_faces.contains(face_id) {
             &mut unowned_loop_curves
         } else {
             &mut body_loop_curves
@@ -942,14 +949,19 @@ fn exclude_explicit_unowned_faces(
                 .flat_map(|lp| lp.half_edges().iter().map(|half_edge| half_edge.curve_id)),
         );
     }
-    eligible_faces.retain(|face_id, _| !unowned_faces.contains(face_id));
-    face_regions.retain(|face_id, _| !unowned_faces.contains(face_id));
+    eligible_faces.retain(|face_id, _| !excluded_faces.contains(face_id));
+    face_regions.retain(|face_id, _| !excluded_faces.contains(face_id));
     losses.extend(unowned_faces.iter().map(|face_id| {
         crate::loss::CreoLossCode::TopologyExplicitUnownedSurface.note(format!(
             "source face {face_id} has no body or quilt owner; its topology remains native"
         ))
     }));
-    (unowned_faces, unowned_loop_curves, body_loop_curves)
+    losses.extend(quilt_faces.iter().map(|face_id| {
+        crate::loss::CreoLossCode::TopologyNonBodyComponent.note(format!(
+            "source face {face_id} belongs to a quilt-owned surface component; its topology remains native"
+        ))
+    }));
+    (excluded_faces, unowned_loop_curves, body_loop_curves)
 }
 
 fn curve_belongs_to_material_body(

@@ -66,6 +66,7 @@ mod ruled_surface;
 mod shape_target_ordinal;
 mod split_face;
 mod stored_flags;
+mod subentity_tags;
 mod sweep_body_roles;
 mod thread_link;
 mod timeline;

@@ -467,6 +467,7 @@ pub(crate) fn bind_current_poses(
             carrier_record_index: pose.carrier_record_index,
             frame_bytes: pose.frame_bytes.clone().into(),
             transform,
+            superseded: false,
         });
     }
     ambiguous
@@ -2589,6 +2590,7 @@ mod tests {
                 context_uuid_offset: byte_offset + 12,
                 name: Some("Feet".to_owned()),
                 name_offset: Some(byte_offset + 88),
+                body_context: None,
             }
         };
         let later = space(400, OCCURRENCE);

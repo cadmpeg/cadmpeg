@@ -22,7 +22,7 @@ use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
-use super::{entity_matches_slot, resolve, resolve_with_head_consumed, Inputs};
+use super::{entity_matches_slot, id_names_brep, resolve, resolve_with_head_consumed, Inputs};
 use crate::design_v11::body::tests::{group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::Mark;
 use crate::design_v11::records::Records;
@@ -203,6 +203,19 @@ fn feature(id: &str, native_ref: Option<&str>, operation: FeatureOperation) -> F
     feat.definition.operation = operation;
     feat.native_ref = native_ref.map(|r| Identity::new(r).unwrap());
     feat
+}
+
+#[test]
+fn only_an_id_with_the_stream_of_its_brep_names_that_brep() {
+    for (id, expected) in [
+        ("f3d:brep/b.smbh/brep:entity#1", true),
+        ("f3d:part@brep/b.smbh/brep:entity#1", true),
+        ("f3d:brep/ab.smbh/brep:entity#1", false),
+        ("f3d:brep/a.smbh/brep:entity#1", false),
+        ("f3d:brep:entity#1", false),
+    ] {
+        assert_eq!(id_names_brep(id, "b.smbh"), expected, "{id}");
+    }
 }
 
 #[test]
