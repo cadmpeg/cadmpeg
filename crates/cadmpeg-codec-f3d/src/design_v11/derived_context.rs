@@ -196,8 +196,11 @@ pub(crate) fn source_selection(
 /// What the derive operation names for its scopes.
 #[derive(Default)]
 struct Sources {
-    /// The bodies with the source identity of the root component element.
+    /// The bodies with the source identity of the root component element, and
+    /// those whose document the record does not settle.
     bodies: Vec<u64>,
+    settled: bool,
+    unsettled: bool,
     /// The other elements that the record names.
     held: BTreeSet<&'static str>,
     /// What the record does not name.
@@ -221,16 +224,17 @@ fn sources(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Sources {
                 continue;
             };
             let held = match (source.kind, source.matches_source_identity) {
-                (DesignDerivedSourceKind::Body, Some(true)) => {
-                    if i64::try_from(source.record_index).is_ok() {
-                        sources.bodies.push(source.record_index);
-                        continue;
-                    }
-                    "a source body whose record index exceeds the range of a name"
-                }
                 (DesignDerivedSourceKind::Sketch, _) => "a source sketch",
                 (_, Some(false)) => "a source body with another source identity",
-                (_, None) => "a source body whose document the derive record does not settle",
+                _ if i64::try_from(source.record_index).is_err() => {
+                    "a source body whose record index exceeds the range of a name"
+                }
+                (_, settled) => {
+                    sources.settled |= settled.is_some();
+                    sources.unsettled |= settled.is_none();
+                    sources.bodies.push(source.record_index);
+                    continue;
+                }
             };
             sources.held.insert(held);
         }
@@ -264,16 +268,23 @@ pub(super) fn linked(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Lin
     let definition = definition_id(context);
     let Sources {
         bodies,
+        settled,
+        unsettled,
         held,
         absent,
     } = sources(context, led);
     let mut unread = absent.into_iter().collect::<Vec<_>>();
     let mut unstated = held.into_iter().collect::<Vec<_>>();
+    let read = match (settled, unsettled) {
+        (true, false) => "the bodies with the source identity of its root component",
+        (false, _) => "the bodies whose document the record does not settle",
+        (true, true) => "the bodies with the source identity of its root component and those whose document the record does not settle",
+    };
     let (source, assumed, field) = if let Some(picks) = source_selection(&bodies, &[], &definition)
     {
         (
             LinkSource::Elements(picks),
-            format!("the document `{name}` that the derive record names is read as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)"),
+            format!("the document `{name}` that the derive record names is read as the source of the derive, and {read} as the source bodies (DR-4509)"),
             "value.origin.source",
         )
     } else {
@@ -431,47 +442,40 @@ fn identity(definition: &ProductDefinition) -> Option<(NonBlankString, NonBlankS
     }
 }
 
+/// Whether `definition` is the one that [`define`] adds for a derive record.
+pub(crate) fn is_derive_document(definition: &ProductDefinition) -> bool {
+    definition.id.as_str().contains("derive:document#")
+}
+
 /// Link each derive to the definition that `ir` already has of its source
-/// document, and remove the definition of the derive: the one that `members`
-/// gives, or else one of the document at that version, first one that the
-/// decode read (`cadir-v11.md` §8.1). A loss names a document that several
-/// such definitions state.
-pub(crate) fn unite(
-    ir: &mut CadIr,
-    members: &BTreeMap<ProductDefinitionId, ProductDefinitionId>,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+/// document at that version, first one that the decode read (`cadir-v11.md`
+/// §8.1), and remove the definition of the derive. A loss names a document
+/// that several such definitions state.
+pub(crate) fn unite(ir: &mut CadIr, losses: &mut Vec<LossNote>) -> Result<(), CodecError> {
     let definitions = &mut ir.model.product_definitions;
-    let derives =
-        |definition: &&ProductDefinition| definition.id.as_str().contains("derive:document#");
     // The documents that the decode read go before the others.
     let mut stated = BTreeMap::<_, Vec<_>>::new();
     for read in [true, false] {
-        for definition in definitions
-            .iter()
-            .filter(|row| !derives(row) && matches!(row.storage, Storage::File { .. }) == read)
-        {
+        for definition in definitions.iter().filter(|row| {
+            !is_derive_document(row) && matches!(row.storage, Storage::File { .. }) == read
+        }) {
             if let Some(identity) = identity(definition) {
                 stated.entry(identity).or_default().push(&definition.id);
             }
         }
     }
     let mut united = BTreeMap::new();
-    for definition in definitions.iter().filter(derives) {
-        let held = members.get(&definition.id).or_else(|| {
-            let held = stated.get(&identity(definition)?)?;
-            let (first, others) = held.split_first()?;
+    for definition in definitions.iter().filter(|row| is_derive_document(row)) {
+        let held = identity(definition).and_then(|identity| stated.get(&identity));
+        if let Some((first, others)) = held.and_then(|held| held.split_first()) {
             if !others.is_empty() {
                 losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
                     "{} definitions have the stored version of the derive source `{}`, and the derive links {first} (DR-4509).",
-                    held.len(),
+                    others.len() + 1,
                     definition.source_name.as_deref().unwrap_or_default()
                 )));
             }
-            Some(*first)
-        });
-        if let Some(held) = held {
-            united.insert(definition.id.clone(), held.clone());
+            united.insert(definition.id.clone(), (*first).clone());
         }
     }
     if united.is_empty() {

@@ -52,7 +52,7 @@ use crate::records::decal::DesignDecalImage;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
-    derived_base_groups, derived_base_owner, partly_captured_owners,
+    derived_base_groups, derived_base_owner, derived_base_record, partly_captured_owners,
 };
 use crate::records::feature::derived_context::DesignDerivedContext;
 use crate::records::feature::hole::DesignHoleFaceSelection;
@@ -914,22 +914,25 @@ impl<'a> Read<'a> {
         .then_some(group)
     }
 
-    /// The derive record that owns the derived base scopes which `scope` leads
-    /// as one feature, and these scopes. `None` where the record leaves out one
-    /// of them.
+    /// The derive record that owns the derived base scopes of the feature of
+    /// `scope`, and these scopes. `None` where the record leaves out one of them.
     pub(super) fn derived_context(
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<(&'a DesignDerivedContext, BTreeSet<u32>)> {
-        let group = self.derived_bases(scope)?;
-        let key = (native_stream(&scope.id)?, derived_base_owner(scope)?);
+        let key = (native_stream(&scope.id)?, derived_base_record(scope)?);
         let context = *self.index.derived_contexts.get(&key)?;
         let named = context
             .scopes
             .iter()
             .map(|scope| scope.scope_record_index)
             .collect::<BTreeSet<_>>();
-        let led = group.iter().map(|scope| scope.record_index).collect();
+        let led = self
+            .derived_bases(scope)
+            .unwrap_or(&[scope])
+            .iter()
+            .map(|scope| scope.record_index)
+            .collect();
         named.is_superset(&led).then_some((context, led))
     }
 

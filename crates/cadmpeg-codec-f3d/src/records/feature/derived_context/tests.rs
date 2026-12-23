@@ -66,6 +66,7 @@ fn a_derived_context_off_its_rules_is_refused() {
             cadmpeg_core::json!("11111111-2222-4333-8444-55555555555g"),
         ),
         ("source_version_urn", cadmpeg_core::json!("")),
+        ("source_version_urn", cadmpeg_core::json!(" ")),
         ("scopes", cadmpeg_core::json!([scope(0)])),
         ("scopes", cadmpeg_core::json!([scope(40)])),
         ("scopes", cadmpeg_core::json!([scope(41), scope(41)])),

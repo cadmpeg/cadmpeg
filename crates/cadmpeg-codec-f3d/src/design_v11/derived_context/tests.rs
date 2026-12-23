@@ -220,6 +220,35 @@ fn a_record_that_names_no_body_links_the_document() {
 }
 
 #[test]
+fn the_assumption_of_a_selection_names_the_bodies_without_a_settled_document() {
+    let inside = Some((Body, 855, IN));
+    let unsettled = Some((Body, 856, None));
+    let settled = "the bodies with the source identity of its root component";
+    let open = "whose document the record does not settle";
+    for (scopes, bodies, read) in [
+        (&[&[inside][..]][..], vec![855], settled.to_owned()),
+        (&[&[unsettled][..]], vec![856], format!("the bodies {open}")),
+        (
+            &[&[unsettled, inside][..]],
+            vec![855, 856],
+            format!("{settled} and those {open}"),
+        ),
+        (
+            &[&[inside][..], &[unsettled]],
+            vec![855, 856],
+            format!("{settled} and those {open}"),
+        ),
+    ] {
+        let context = context(40, scopes);
+        let mut found = picked(&link(&context, &all(&context)).0).expect("picks");
+        found.sort_unstable();
+        assert_eq!(found, bodies);
+        let linked = linked(&context, &all(&context));
+        assert_eq!(linked.assumed, format!("the document `Source v17` that the derive record names is read as the source of the derive, and {read} as the source bodies (DR-4509)"));
+    }
+}
+
+#[test]
 fn an_element_that_is_no_body_of_the_source_document_stays_beside_the_selection() {
     let inside = Some((Body, 855, IN));
     for (other, element) in [
@@ -227,13 +256,13 @@ fn an_element_that_is_no_body_of_the_source_document_stays_beside_the_selection(
             (Body, 856, Some(false)),
             "a source body with another source identity",
         ),
-        (
-            (Body, 856, None),
-            "a source body whose document the derive record does not settle",
-        ),
         ((Sketch, 856, IN), "a source sketch"),
         (
             (Body, 1 << 63, IN),
+            "a source body whose record index exceeds the range of a name",
+        ),
+        (
+            (Body, 1 << 63, None),
             "a source body whose record index exceeds the range of a name",
         ),
     ] {
@@ -580,17 +609,14 @@ fn two_records() -> [DesignDerivedContext; 2] {
 }
 
 /// The design of `two_records` beside the definitions `held`, after its
-/// derives take the definitions that it has and those of `members`.
-fn united(
-    held: Vec<ProductDefinition>,
-    members: &BTreeMap<ProductDefinitionId, ProductDefinitionId>,
-) -> (CadIr, Vec<LossNote>) {
+/// derives take the definitions that it has.
+fn united(held: Vec<ProductDefinition>) -> (CadIr, Vec<LossNote>) {
     let contexts = two_records();
     let mut ir = design(&contexts);
     ir.model.product_definitions = held;
     let mut losses = Vec::new();
     define(&service_decode_context(), &mut ir, &contexts, &mut losses).unwrap();
-    unite(&mut ir, members, &mut losses).unwrap();
+    unite(&mut ir, &mut losses).unwrap();
     (ir, losses)
 }
 
@@ -606,7 +632,7 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             own.clone(),
         ),
     ] {
-        let (ir, losses) = united(rows.clone(), &BTreeMap::new());
+        let (ir, losses) = united(rows.clone());
         assert_eq!(losses, []);
         assert_eq!(named(&ir), vec![target.clone(); 3]);
         let mut expected = rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
@@ -629,7 +655,7 @@ fn a_loss_names_the_definitions_that_state_one_source_version() {
         let mut keys = 0..;
         let rows = read.map(|read| held(&keys.next().unwrap().to_string(), Some(VERSION), read));
         let ids = rows.clone().map(|row| row.id);
-        let (ir, losses) = united(rows.to_vec(), &BTreeMap::new());
+        let (ir, losses) = united(rows.to_vec());
         assert_eq!(named(&ir), vec![ids[linked].clone(); 3]);
         assert_eq!(defined(&ir), ids);
         assert_eq!(
@@ -640,17 +666,6 @@ fn a_loss_names_the_definitions_that_state_one_source_version() {
             ))]
         );
     }
-}
-
-#[test]
-fn a_derive_links_the_archive_member_of_its_source() {
-    let member = held("member", None, true);
-    let same_version = held("file", Some(VERSION), true);
-    let members = BTreeMap::from([(definition_id(&two_records()[0]), member.id.clone())]);
-    let (ir, losses) = united(vec![same_version.clone(), member.clone()], &members);
-    assert_eq!(losses, []);
-    assert_eq!(named(&ir), vec![member.id.clone(); 3]);
-    assert_eq!(defined(&ir), [same_version.id, member.id]);
 }
 
 /// The name, the document identity, the version, and the mark of the

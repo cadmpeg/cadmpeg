@@ -851,6 +851,7 @@ fn finalize_result(
         &mut body.losses,
         &mut body.notes,
     )?;
+    derives::unite_records(&mut ir, &mut body.losses)?;
     crate::decode::release_projection_inputs(ctx, token, &mut ir);
     if compact {
         crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);

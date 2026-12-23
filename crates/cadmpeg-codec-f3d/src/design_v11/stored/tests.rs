@@ -283,7 +283,7 @@ fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
         (
             body_of(None),
             true,
-            "does not state a source body whose document the derive record does not settle, the frame",
+            "does not state the frame of the derived bodies, the associativity of the link.",
         ),
     ] {
         let stated = derived_from(Some(&[(SCOPE, body_of)]));
@@ -687,4 +687,66 @@ fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
     assert!(linked(&own).1.source.is_some());
     assert!(!own.lost("the sources of the other scopes of the derive record"));
     assert!(own.lost("the bodies of the other components"));
+}
+
+#[test]
+fn a_derived_base_outside_a_group_links_the_record_that_names_it() {
+    use crate::records::feature::derived_base::DesignDerivedBaseSource;
+    let row = |record: u32, source: u64| {
+        cadmpeg_core::json!({ "scope_record_index": record, "sources": [
+            { "kind": "body", "record_index": source, "matches_source_identity": true }
+        ] })
+    };
+    let located = |value| Located { value, offset: 0 };
+    let scope = |record: u32, body: u32, pair: bool| {
+        let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), record);
+        if pair {
+            // The scope stores no history state.
+            scope.derived_base_source = Some(DesignDerivedBaseSource {
+                parameter_body: located(1),
+                result_body: located(u64::from(body)),
+                owner_record: located(u64::from(OWNER)),
+                source_body: located(2),
+                result_repeat_offset: 0,
+                snapshot: None,
+            });
+        } else {
+            scope.derived_base_owner = Some(DesignDerivedBaseOwner {
+                record_index: Located {
+                    value: OWNER,
+                    offset: 0,
+                },
+                repeat_offset: 0,
+                result_body: Some(Located {
+                    value: body,
+                    offset: 0,
+                }),
+            });
+        }
+        scope
+    };
+    for pair in [false, true] {
+        // The history states of the two scopes do not chain.
+        let mut scopes = [scope(SCOPE, 7, pair), scope(SCOPE + 1, 8, pair)];
+        scopes[0].output_bodies = vec![body("a")];
+        let mut document = bound(Document::new(scopes), &["a", "b"], &[(7, "a"), (8, "b")]);
+        let rows = [row(SCOPE, 855), row(SCOPE + 1, 856)];
+        document.records.design_derived_contexts = vec![derive_record(&rows)];
+        let stated = document.stated();
+        let (bodies, link) = linked(&stated);
+        assert_eq!(bodies, [body("a")]);
+        let [pick] = picks(link.source.as_ref().unwrap()) else {
+            panic!("one pick: {link:#?}");
+        };
+        assert_eq!(
+            pick.native.as_ref().unwrap().value,
+            cadmpeg_ir::design::names::NativeNameValue::Integers(vec![855])
+        );
+        assert!(stated.lost("the sources of the other scopes of the derive record"));
+        // The record does not name the scope.
+        document.records.design_derived_contexts = vec![derive_record(&rows[1..])];
+        assert!(document
+            .stated()
+            .lost("the source and the frame of the derived bodies"));
+    }
 }
