@@ -4522,6 +4522,30 @@ sha256 = "822584ee8db911e68d9c8d886e97feab21c34c4b2730d5c19e1eebc8cfa9c9b5"
 notes = "CC0 Fusion API save. 40 x 30 x 20 mm box shelled 2 mm inside with the top and bottom faces removed and tangent chaining off."
 
 [[file]]
+filename = "f3d/trim_circle_inside.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "c42cf82d5f7e1c5fa81fb2bdf0b915f17579b56ae20f4d63f9efe329bc3ed431"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ; a Trim with a Sketch circle of r5 mm at (20, 0, 10) mm as tool removes the disc inside the circle."
+
+[[file]]
+filename = "f3d/trim_plane_upper.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "42d54c8e2b067e51d26a8c0e4ba5ea5f6f7857b75989760d7f2c207434f6e6b7"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ; a Trim with a construction plane 8 mm above XY as tool removes the part above the plane."
+
+[[file]]
 filename = "f3d/chamfer_two_distances.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

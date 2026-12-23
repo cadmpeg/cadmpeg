@@ -3736,25 +3736,25 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-298. SurfaceTrim cell-table entries outside the removal reading
+### DR-298. SurfaceTrim cell tables with repeated entry values
 
-**Question.** What do the entry values and the trailing value of a `SurfaceTrim` BRep-cell table encode when the entry count equals the trailing value or two entries store the same value?
+**Question.** Which topology does each entry of a `SurfaceTrim` cell table generate when two entries store the same value, and what does the trailing value count?
 
-**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope has two nonempty counted construction-operand groups" gives the table layout and the removal reading for a table whose entry count is less than the trailing value and whose entry values are distinct. In such a table the entry values are `1` through the entry count. The entries of one table reference distinct indexed records. A table whose entry count equals the trailing value can repeat an entry value, for example the values `1, 1` with trailing value `2`, or `1, 2, 3, 3` with trailing value `4`.
+**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope has two nonempty counted construction-operand groups" gives the table layout and the meaning of an entry value. A table can repeat an entry value, for example the values `1, 1` with trailing value `2`, or `1, 2, 3, 3` with trailing value `4`. The values of a table without a repeated value are `1` through the entry count, and its trailing value is the entry count or a greater value.
 
-**Need.** Controlled saves of one trim with a known removed region, where the trimming tool crosses one target face and then two target faces, and the entry values of each save.
+**Need.** Saves of one trim whose tool crosses one target face and then two target faces, with the records and the values of the entries of each save.
 
-**Conflict.** Under the removal reading, a table whose entry count equals the trailing value removes every cell of the partition, but the trim has a result body.
+**Conflict.** None.
 
-**Note.** The decoder keeps the entries of such a table in the native carrier, leaves the neutral `keep` region unresolved, and records `feature.design-operand-omitted`.
+**Note.** The decoder keeps the entries in the native carrier.
 
-### DR-299. SurfaceTrim scope lanes before the ordered reference table
+### DR-299. SurfaceTrim scope lanes between the tool-group reference and the ordered reference table
 
-**Question.** What do the lanes of a `SurfaceTrim` scope between the primary header and the ordered reference table encode?
+**Question.** What do the lanes of a `SurfaceTrim` scope between the reference to the tool group and the ordered reference table encode?
 
-**Known.** Nine zero bytes follow the primary header. Byte 20 is `0` or `1`. When it is `1`, a zero u32 follows it and a u32 count is at offset 25; otherwise the u32 count is at offset 21. The count equals the member count of the target group, and that many marked record references follow it. A marked reference to the tool group follows the run. A lane of 8, 12, or 23 bytes follows; the 23-byte lane holds a zero u32, u32 `1`, a marked record reference, and a zero u32. Then u32 `1`, a marked reference to the target group, and an LP-UTF16 null GUID follow. Three bytes separate the GUID from the reference count.
+**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope starts with the" gives the lanes before the reference to the tool group. A lane of 8, 12, or 23 bytes follows; the 23-byte lane holds a zero u32, u32 `1`, a marked record reference, and a zero u32. Then u32 `1`, a marked reference to the target group, and an LP-UTF16 null GUID follow. Three bytes separate the GUID from the reference count.
 
-**Need.** Controlled saves that change one trim option at a time, with the length of the lane after the tool-group reference and the run records of each save.
+**Need.** Controlled saves that change one trim option at a time, with the length and the bytes of the lane after the tool-group reference of each save.
 
 **Conflict.** None.
 
