@@ -3,6 +3,7 @@
 //! contour flange of the current scope version.
 
 use std::io::Cursor;
+use std::sync::Arc;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
@@ -117,7 +118,7 @@ fn end(ir: &Value, limit: &Value) -> f64 {
 }
 
 /// The design of the corpus file `bytes` and the flange that it states.
-fn stated(bytes: &[u8]) -> (cadmpeg_ir::codec::DecodeResult, Value, Value) {
+fn stated(bytes: &'static [u8]) -> (Arc<cadmpeg_ir::codec::DecodeResult>, Value, Value) {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
