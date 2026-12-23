@@ -22,6 +22,16 @@ fn the_operand_that_every_node_shares_names_the_face_of_the_recipe() {
 }
 
 #[test]
+fn only_a_complete_boundary_binds_the_face_of_the_recipe() {
+    let operand = four_face_bounded_operand();
+    let complete = FaceRecipeIndex::new(&tetrahedron_topology());
+    assert!(complete.binds_face(&operand, 100));
+    assert!(!complete.binds_face(&operand, 101));
+    let changed = FaceRecipeIndex::new(&topology_with_inner_loop());
+    assert!(!changed.binds_face(&operand, 100));
+}
+
+#[test]
 fn nodes_that_share_both_operands_name_no_face() {
     let mut operand = four_face_bounded_operand();
     operand.recipe_nodes.truncate(1);

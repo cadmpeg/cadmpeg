@@ -146,7 +146,13 @@ fn reconciled(
         &named
     };
     let retained = selection_slots(&face).unwrap_or_default();
-    if !retained.is_empty() && retained.iter().all(|slot| targets.contains(slot)) {
+    let stands = !retained.is_empty() && retained.iter().all(|slot| targets.contains(slot));
+    let recipes = (named.len() > 1).then(|| super::face_recipe::FaceRecipeIndex::new(&before));
+    if stands
+        && recipes.as_ref().is_none_or(
+            |recipes| matches!(retained[..], [slot] if recipes.binds_face(operand, slot)),
+        )
+    {
         return Ok(None);
     }
     let admitted = |slot: &i64| named.is_empty() || named.contains(slot);
@@ -171,59 +177,87 @@ fn reconciled(
         .and_then(|planar| planar.sketch())
         .and_then(|id| sketches.iter().find(|sketch| sketch.id == *id))
         .map(|sketch| sketch.frame);
-    let selected = sketch.and_then(|SketchFrame { origin, normal, .. }| {
-        let sweep = normal.get().scale(travel.sign()?).unit()?;
-        let start = match &travel.start {
-            TravelStart::ProfilePlane => Some(origin.get()),
-            TravelStart::Offset(offset) => Some(origin.get().translated(normal.get(), *offset)),
-            TravelStart::Faces { offset, .. } => start_face.and_then(|slot| {
-                let offset = super::extrude_start_offset::along_face(
-                    &before,
-                    slot,
-                    *offset,
-                    sweep,
-                    input.angular_tolerance,
-                );
-                Some(exact_plane(&before, slot)?.origin.translated(sweep, offset))
-            }),
-            TravelStart::Unread => None,
-        };
-        let caps: Vec<_> = changed
-            .iter()
-            .filter_map(|slot| exact_plane(&after, *slot))
-            .collect();
-        let terminal_caps: Vec<_> = caps
-            .iter()
-            .copied()
-            .filter(|cap| {
-                start.is_some_and(|start| {
-                    (cap.normal.dot(sweep).abs() - 1.0).abs() <= input.angular_tolerance
-                        && cap.origin.vector_from(start).dot(sweep).abs() > input.linear_tolerance
+    let (selected, contradicting) = sketch
+        .and_then(|SketchFrame { origin, normal, .. }| {
+            let sweep = normal.get().scale(travel.sign()?).unit()?;
+            let start = match &travel.start {
+                TravelStart::ProfilePlane => Some(origin.get()),
+                TravelStart::Offset(offset) => Some(origin.get().translated(normal.get(), *offset)),
+                TravelStart::Faces { offset, .. } => start_face.and_then(|slot| {
+                    let offset = super::extrude_start_offset::along_face(
+                        &before,
+                        slot,
+                        *offset,
+                        sweep,
+                        input.angular_tolerance,
+                    );
+                    Some(exact_plane(&before, slot)?.origin.translated(sweep, offset))
+                }),
+                TravelStart::Unread => None,
+            };
+            let caps: Vec<_> = changed
+                .iter()
+                .filter_map(|slot| exact_plane(&after, *slot))
+                .collect();
+            let terminal_caps: Vec<_> = caps
+                .iter()
+                .copied()
+                .filter(|cap| {
+                    start.is_some_and(|start| {
+                        (cap.normal.dot(sweep).abs() - 1.0).abs() <= input.angular_tolerance
+                            && cap.origin.vector_from(start).dot(sweep).abs()
+                                > input.linear_tolerance
+                    })
                 })
-            })
-            .collect();
-        let retained_caps = if terminal_caps.is_empty() {
-            caps.as_slice()
-        } else {
-            terminal_caps.as_slice()
-        };
-        let cap_match = |candidates, start, caps: &[&AsmHistoricalPlane]| {
-            select_target(candidates, &before, caps, start, sweep, *offset, tolerances)
-        };
-        start
-            .and_then(|start| cap_match(targets, Some(start), &caps))
-            .or_else(|| cap_match(&retained, None, retained_caps))
-            .or_else(|| cap_match(&preceding, None, retained_caps))
-    });
-    let selected = selected.or_else(|| {
-        let slot = named_target(operand, &before, &named, tolerances)?;
-        losses.push(
-            crate::loss::F3dLossCode::FeatureExtrudeTargetRecipeNameAssumed.note(format!(
-                "Extrude termination {} selects preceding face {slot} by the persistent name that every node of its recipe shares; neither a complete face boundary nor a stored cap confirms the face.", operand.id
-            )),
+                .collect();
+            let retained_caps = if terminal_caps.is_empty() {
+                caps.as_slice()
+            } else {
+                terminal_caps.as_slice()
+            };
+            let cap_match = |candidates, start, caps: &[&AsmHistoricalPlane]| {
+                select_target(candidates, &before, caps, start, sweep, *offset, tolerances)
+            };
+            let ahead =
+                |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));
+            let mut selected = ahead(targets);
+            // A cap in the plane of several faces of one name selects none of them.
+            if named.len() < 2 {
+                selected = selected
+                    .or_else(|| cap_match(&retained, None, retained_caps))
+                    .or_else(|| cap_match(&preceding, None, retained_caps));
+            }
+            let contradicting = match selected {
+                None => ahead(&referenced),
+                Some(_) => None,
+            };
+            Some((selected, contradicting))
+        })
+        .unwrap_or_default();
+    let assumed = |selection: &str| {
+        let caps = contradicting.map_or_else(
+            || "no stored cap confirms it alone".to_owned(),
+            |other| format!("a stored cap agrees with face {other}, which does not carry the name"),
         );
+        crate::loss::F3dLossCode::FeatureExtrudeTargetRecipeNameAssumed.note(format!(
+            "Extrude termination {} selects {selection} by the persistent name that every node of its recipe shares; no complete face boundary confirms the selection, and {caps}.", operand.id
+        ))
+    };
+    let selected = selected.or_else(|| {
+        let slot = match &recipes {
+            Some(recipes) => {
+                let closest = recipes.closest_faces(operand, &named);
+                equal_target(&closest, &retained, &before, tolerances)?
+            }
+            None => named.first().copied()?,
+        };
+        losses.push(assumed(&format!("preceding face {slot}")));
         Some(slot)
     });
+    if selected.is_none() && stands {
+        losses.push(assumed(&format!("preceding faces {retained:?}")));
+        return Ok(None);
+    }
     if let Some(slot) = selected {
         operand.resolved_face_slots = vec![slot];
         operand.resolved_active_face = None;
@@ -245,35 +279,30 @@ fn reconciled(
     }))
 }
 
-/// The face of `named` whose neighbors the recipe of `operand` names best, or
-/// the first of several such faces in one plane.
-fn named_target(
-    operand: &DesignFaceOperand,
+/// The target among the faces `closest`, which the recipe names equally well:
+/// the sole face, else the one that `retained` holds alone, else the first of
+/// faces in one plane.
+fn equal_target(
+    closest: &[i64],
+    retained: &BTreeSet<i64>,
     before: &AsmHistoricalTopology,
-    named: &BTreeSet<i64>,
-    tolerances: (f64, f64),
+    (linear, angular): (f64, f64),
 ) -> Option<i64> {
-    if named.len() < 2 {
-        return named.first().copied();
-    }
-    let closest = super::face_recipe::FaceRecipeIndex::new(before).closest_faces(operand, named);
     let (&first, others) = closest.split_first()?;
     if others.is_empty() {
         return Some(first);
     }
-    let (linear, angular) = tolerances;
+    if let Some(slot) = sole(retained.iter()).filter(|slot| closest.contains(slot)) {
+        return Some(*slot);
+    }
     let plane = exact_plane(before, first)?;
     others
         .iter()
         .all(|slot| {
             exact_plane(before, *slot).is_some_and(|other| {
+                let offset = other.origin.vector_from(plane.origin).dot(plane.normal);
                 (other.normal.dot(plane.normal).abs() - 1.0).abs() <= angular
-                    && other
-                        .origin
-                        .vector_from(plane.origin)
-                        .dot(plane.normal)
-                        .abs()
-                        <= linear
+                    && offset.abs() <= linear
             })
         })
         .then_some(first)

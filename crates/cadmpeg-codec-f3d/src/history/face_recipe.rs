@@ -629,6 +629,16 @@ impl FaceRecipeIndex {
         kept.next().is_none().then_some(face)
     }
 
+    /// Whether the nodes of the recipe of `operand` bind the complete boundary
+    /// of `face` and of no other face.
+    pub(super) fn binds_face(&self, operand: &DesignFaceOperand, face: i64) -> bool {
+        self.resolve(operand) == Some(face)
+            || self.resolve_every_name(operand) == Some(face)
+            || self
+                .resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+                .is_ok_and(|bound| bound == Some(face))
+    }
+
     /// The faces of `faces` that meet, across their boundary edges, the faces
     /// that the most nodes of the counted recipe of `operand` name.
     pub(super) fn closest_faces(

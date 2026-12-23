@@ -418,6 +418,14 @@ fn a_rejected_preceding_target_charges_a_dispute_without_a_sketch() {
 /// lateral planes. Face 3465, the sole preceding candidate, lies in a plane
 /// at 20 that the step changes; a further cap lies at `cap`.
 fn run_named(named: &[(i64, f64)], cap: f64) -> (Target, Vec<i64>, Vec<LossNote>) {
+    run_named_configured(named, cap, |_, _| {})
+}
+
+fn run_named_configured(
+    named: &[(i64, f64)],
+    cap: f64,
+    configure: impl FnOnce(&mut DesignFaceOperand, &mut AsmHistoricalTopology),
+) -> (Target, Vec<i64>, Vec<LossNote>) {
     run_configured(false, 20.0, Some(cap), |extrusion, operand, before| {
         extrusion.travel.start = TravelStart::ProfilePlane;
         extrusion.travel.reversed = Some(true);
@@ -444,7 +452,44 @@ fn run_named(named: &[(i64, f64)], cap: f64) -> (Target, Vec<i64>, Vec<LossNote>
                 .unwrap()
                 .normal = Vector3::new(1.0, 0.0, 0.0);
         }
+        configure(operand, before);
     })
+}
+
+#[test]
+fn a_kept_face_of_several_with_the_shared_name_is_an_assumption() {
+    for (other, cap) in [(-8.0, 30.0), (-8.0, -8.0), (-5.0, 30.0)] {
+        let named = [(99, other), (100, -8.0)];
+        let (face, slots, losses) = run_named_configured(&named, cap, |operand, _| {
+            operand.resolved_active_face = Some(crate::ids::brep_face_id(100));
+        });
+        assert_eq!(face.face, Some((6, 100)));
+        assert_eq!(slots, [100]);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code.local_code(),
+            "feature.extrude-target-recipe-name-assumed"
+        );
+    }
+}
+
+#[test]
+fn the_loss_names_the_face_that_a_stored_cap_prefers() {
+    let (face, slots, losses) = run_named_configured(&[(100, -8.0)], -12.0, |_, before| {
+        let plane = before
+            .surface_planes
+            .iter_mut()
+            .find(|plane| plane.surface == 10101)
+            .unwrap();
+        plane.origin = Point3::new(0.0, 0.0, -12.0);
+        plane.normal = Vector3::new(0.0, 0.0, 1.0);
+    });
+    assert_eq!(face.face, Some((6, 100)));
+    assert_eq!(slots, [100]);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0]
+        .message
+        .contains("a stored cap agrees with face 101"));
 }
 
 #[test]
