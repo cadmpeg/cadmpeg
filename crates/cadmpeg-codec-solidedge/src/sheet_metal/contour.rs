@@ -253,7 +253,7 @@ pub(crate) fn project(
                 rule
             }
         };
-        let side = thickness_side
+        let wall_side = thickness_side
             .filter(|_| typed)
             .zip(
                 end.checked_add(contour_slots::PROFILE)
@@ -334,10 +334,10 @@ pub(crate) fn project(
                         edges: None,
                         width: None,
                         extent: Some(extent),
-                        thickness: (thickness.is_some() || side.is_some()).then_some(
+                        thickness: (thickness.is_some() || wall_side.is_some()).then_some(
                             Thickness::OneSide {
                                 value: thickness,
-                                side,
+                                side: wall_side,
                             },
                         ),
                         bend: BendSpec {
