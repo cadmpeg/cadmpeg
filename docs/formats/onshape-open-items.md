@@ -291,3 +291,15 @@ Known: Rollback body-detail responses store `origin` and `normal` for `PLANE`, a
 Need: Save a part with planar faces, cylinders, and circular edges rotated to align with each world axis, and compare rollback surface/curve records and exported STEP axis placements.
 
 Note: Rollback evaluations synthesize the reference direction as the axis crossed with world `+X` (or `+Y` when `|axis.x| >= 0.9`) and charge `history.evaluation-reference-direction-assumed`.
+
+## ONSHAPE-4440 — Flange alignment face and height datum
+
+Question: Which face of a `sheetMetalFlange` does `flangeAlignment` `OUTER` or `INNER` keep on the selected edge, and from which point does `distance` run?
+
+Known: `sheetMetalFlange` stores `flangeAlignment` as `INNER`, `OUTER`, `MIDDLE`, or `BEND`, and `distance`, `bendAngle`, and a bend radius (`onshape.md`, `Sheet-metal controls`). No stored field names the face or the height datum.
+
+Need: Save one sheet with a right-angle flange, change only `flangeAlignment` between saves, and compare the positions of the inner and outer flange faces with the selected edge. Repeat with an acute and an obtuse `bendAngle` and compare `distance` with the flange end face.
+
+Conflict: The opposite face reading moves the flange by one sheet thickness.
+
+Note: The decoder reads `OUTER` as the outer face on the edge, `INNER` as the inner face on the edge, and `distance` at a right angle from the intersection of the outer faces. Each reading charges `sheet-metal.flange-placement-assumed`. Another angle states no height datum.
