@@ -4,16 +4,6 @@ use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
 use serde_json::Value;
 
-fn bundle(kind: &str, parameters: &Value) -> Vec<u8> {
-    review::edit(&fixture("plate-fillet"), |path, value| {
-        if path.ends_with("/features.json") {
-            let feature = &mut value["features"][2];
-            feature["featureType"] = json!(kind);
-            feature["parameters"] = parameters.clone();
-        }
-    })
-}
-
 fn selected(key: &str) -> Value {
     json!({"parameterId": key, "queries": [
         {"btType": "BTMIndividualQuery-138", "deterministicIds": ["selected"]}
@@ -21,7 +11,7 @@ fn selected(key: &str) -> Value {
 }
 
 fn operation(kind: &str, parameters: &Value) -> Value {
-    let result = review::decode(&bundle(kind, parameters));
+    let result = review::decode(&review::plate_bundle(kind, parameters));
     let operation = review::design_operation(result.ir(), "Corner round");
     review::validate(result);
     operation
@@ -145,7 +135,7 @@ fn unsupported_solid_forms_keep_parameters_and_named_losses() {
         ("deleteBodies", "delete-bodies.form-unsupported"),
         ("thicken", "thicken.form-unsupported"),
     ] {
-        let result = review::decode(&bundle(
+        let result = review::decode(&review::plate_bundle(
             kind,
             &json!([
                 selected("entities"),
@@ -224,7 +214,7 @@ fn expression_dimensions_keep_owned_bindings() {
         ),
     ] {
         let bytes = crate::test_support::projection::with_variables(
-            &bundle(kind, &parameters),
+            &review::plate_bundle(kind, &parameters),
             &[crate::test_support::projection::variable(
                 "gap-variable",
                 "gap",
@@ -258,7 +248,7 @@ fn missing_and_malformed_solid_controls_remain_unresolved() {
                 .unwrap()
                 .push(json!({"parameterId":"makeCopy","value":value}));
         }
-        let result = review::decode(&bundle("transform", &parameters));
+        let result = review::decode(&review::plate_bundle("transform", &parameters));
         assert_eq!(
             review::design_operation(result.ir(), "Corner round")["kind"],
             "unresolved"
@@ -281,7 +271,7 @@ fn missing_and_malformed_solid_controls_remain_unresolved() {
 fn expression_rotation_encodes_reverse_once() {
     for reverse in [false, true] {
         let bytes = crate::test_support::projection::with_variables(
-            &bundle(
+            &review::plate_bundle(
                 "transform",
                 &json!([
                     selected("entities"), {"parameterId":"transformType","value":"ROTATION"},
@@ -485,7 +475,7 @@ fn mirror_plane_frames_follow_plane_equations() {
 #[test]
 fn mirror_plane_without_a_source_reference_is_an_unsupported_form() {
     for query in [json!({}), json!({"queryString": ""})] {
-        let bytes = bundle(
+        let bytes = review::plate_bundle(
             "mirror",
             &json!([
                 selected("entities"), {"parameterId":"patternType","value":"PART"},
@@ -514,7 +504,7 @@ fn mirror_plane_without_a_source_reference_is_an_unsupported_form() {
 
 #[test]
 fn mirror_unknown_plane_keeps_named_refusal() {
-    let bytes = bundle(
+    let bytes = review::plate_bundle(
         "mirror",
         &json!([
             selected("entities"), {"parameterId":"patternType","value":"PART"},

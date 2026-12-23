@@ -5,9 +5,8 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 
 use crate::{
     feature::{
-        motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
-        PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, BOOLEAN_TYPE, FEATURE_TYPE,
-        SURFACE_BODY_TYPE,
+        motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureProperty, PmDcFeatureReferenceFamily,
+        BOOLEAN_TYPE, FEATURE_TYPE,
     },
     pmdc::PmDcReference,
     record_identity::RecordTypeId,
@@ -40,58 +39,25 @@ pub(super) fn definition<'a>(
     {
         return None;
     }
-    let typed = |reference: PmDcReference, type_id| {
-        if !reference.qualified() {
-            return None;
-        }
-        let property = resolve(reference.index())?;
-        (property.identity.type_id == RecordTypeId::from_bytes(type_id)).then_some(property)
-    };
-    let enumeration = |reference: PmDcReference, record_type, expected_type, expected_value| {
-        matches!(
-            typed(reference, record_type).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value,
-                value,
-            }) if *type_value == expected_type && *value == expected_value
-        )
-    };
-    if !enumeration(*mode, super::SPLIT_ENUM_TYPE, 3, 1)
-        || !enumeration(*tool_kind, super::TOOL_ENUM_TYPE, 4, super::TOOL_SKETCH)
-        || !matches!(
-            typed(*control, BOOLEAN_TYPE).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Boolean { name, name_value: 0, value: false })
-                if name.is_empty()
-        )
-        || !matches!(
-            typed(*side_control, super::SPLIT_BOOLEAN_TYPE).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Boolean { name, name_value: 0, .. })
-                if name.is_empty()
-        )
+    let records = super::Operands(&resolve);
+    if records.enumeration(*mode, super::SPLIT_ENUM_TYPE, 3) != Some(1)
+        || records.enumeration(*tool_kind, super::TOOL_ENUM_TYPE, 4) != Some(super::TOOL_SKETCH)
+        || records.unnamed_boolean(*control, BOOLEAN_TYPE) != Some(false)
+        || records
+            .unnamed_boolean(*side_control, super::SPLIT_BOOLEAN_TYPE)
+            .is_none()
     {
         return None;
     }
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::BodySelection,
-        items,
-    } = &typed(*inputs, BODY_SELECTION_TYPE)?.kind
+    let [target] = records.references(
+        *inputs,
+        BODY_SELECTION_TYPE,
+        PmDcFeatureReferenceFamily::BodySelection,
+    )?
     else {
         return None;
     };
-    let [target] = items.references() else {
-        return None;
-    };
-    if items.marker() != 2 {
-        return None;
-    }
-    let target = typed(*target, SURFACE_BODY_TYPE)?;
-    match target.kind {
-        PmDcFeaturePropertyKind::SurfaceBody { body } if body.index() != 0 && !body.qualified() => {
-        }
-        _ => return None,
-    }
-    let name = target.id();
+    let name = records.body(*target)?;
     let (native, curves) = super::sketch_selection(*patches, &resolve, &sketch)?;
     Some(super::super::operation::Operation::TrimAtSketch {
         targets: super::super::maps::BodyOperand::one(name),

@@ -3,6 +3,7 @@
 
 use super::{boolean_operations_with_labels_for_test, operation_labels};
 use crate::om::BooleanOperationKind;
+use cadmpeg_core::bytes::find;
 
 #[test]
 fn om_boolean_operations_decode_counted_target_and_tools() {
@@ -18,10 +19,7 @@ fn om_boolean_operations_decode_counted_target_and_tools() {
     );
     assert_eq!(
         operations[0].target.offset,
-        100 + bytes
-            .windows(3)
-            .position(|window| window == [0x90, 0x19, 0x5e])
-            .unwrap()
+        100 + find(bytes, &[0x90, 0x19, 0x5e]).unwrap()
     );
     assert_eq!(
         operations[0]
@@ -50,12 +48,7 @@ fn om_boolean_operations_decode_counted_target_and_tools() {
             .iter()
             .map(|token| token.offset)
             .collect::<Vec<_>>(),
-        [0x5f, 0x44, 0x43, 0x60].map(|low| {
-            100 + bytes
-                .windows(3)
-                .position(|window| window == [0x90, 0x19, low])
-                .unwrap()
-        })
+        [0x5f, 0x44, 0x43, 0x60].map(|low| { 100 + find(bytes, &[0x90, 0x19, low]).unwrap() })
     );
 
     let mut invalid = bytes.to_vec();

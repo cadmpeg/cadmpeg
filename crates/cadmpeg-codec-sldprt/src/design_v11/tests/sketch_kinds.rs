@@ -26,6 +26,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::outside_history::project_read;
 use super::part_with_history;
+use super::sketch_and_extrude;
 use crate::design_read::nodes::Role;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
@@ -33,17 +34,6 @@ use crate::loss::SldprtLossCode;
 const EPS_VALUE: f64 = 1.0e-9;
 
 const SKETCH: &str = "sldprt:model:sketch#test";
-
-fn reading() -> (CadIr, crate::native::SldprtNative, DesignRead) {
-    let (ir, read) = super::state_zero::read_fixture(10.0);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
-    (ir, native, read)
-}
 
 fn bind_diameter(read: &mut DesignRead, parameter: &str) {
     use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
@@ -124,7 +114,7 @@ fn in_timeline(ir: &CadIr, feature: &FeatureId) -> bool {
 
 #[test]
 fn a_block_definition_is_a_sketch_without_a_plane_that_its_timeline_feature_owns() {
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     let node = read
         .nodes
         .iter_mut()
@@ -166,7 +156,7 @@ fn a_sketch_feature_whose_points_the_decoder_read_in_model_space_owns_the_spatia
     use crate::design_read::spatial_sketches::SpatialSketch;
     use cadmpeg_ir::design::ids::SpatialSketchId;
 
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     let id = SpatialSketchId::mint("synthetic:test:spatial-sketch#model-space").unwrap();
     let node = read
         .nodes
@@ -212,7 +202,7 @@ fn a_sketch_feature_whose_points_the_decoder_read_in_model_space_owns_the_spatia
 #[test]
 fn a_sketch_of_one_configuration_lane_is_the_sketch_of_its_timeline_feature() {
     const LANE: &str = "sldprt:model:sketch#markers:2:8";
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     let id = cadmpeg_ir::design::ids::SketchId::mint(LANE).unwrap();
     read.sketches[0].id = id.clone();
     read.sketches[0].configuration = Some("Other".into());
@@ -261,12 +251,7 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
         &[("moRefPlane_c", "Front", 2), ("moRefPlane_c", "Top", 3), ("moRefPlane_c", "Right", 4), ("moOriginProfileFeature_c", "Origin", 106), ("mo3DProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7)],
     );
     let (mut ir, mut read) = super::state_zero::read_fixture_for(ir);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let node = read
         .nodes
         .iter_mut()
@@ -459,7 +444,7 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
 #[test]
 fn a_reference_dimension_of_a_parameter_the_tree_omits_binds_a_driven_parameter() {
     const REFERENCE: &str = "sldprt:model:parameter#reference";
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     let mut reference = read.parameters[0].clone();
     reference.id = cadmpeg_ir::design::ids::ParameterId::mint(REFERENCE).unwrap();
     reference.name = "RD1".into();
@@ -516,7 +501,7 @@ fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
     const BOUND: &str = "sldprt:model:parameter#reference:1:2";
     const UNBOUND: &str = "sldprt:model:parameter#reference:1:3";
     const ORPHAN: &str = "sldprt:model:parameter#reference:1:4";
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     let template = read.parameters[0].clone();
     let owner = template.owner.as_ref().unwrap().as_str().to_owned();
     let absent = format!("{}#absent", owner.split_once('#').unwrap().0);
@@ -607,7 +592,7 @@ fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
 fn a_relation_on_the_start_of_a_circle_states_the_circle_and_is_charged() {
     const ON: &str = "sldprt:model:sketch-constraint#test:on";
     use crate::design_read::relations::{SketchConstraintDefinitionInput as Kind, SketchLocus};
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     add_constraint(
         &mut read,
         ON,
@@ -642,7 +627,7 @@ fn a_relation_on_the_start_of_a_circle_states_the_circle_and_is_charged() {
 
 #[test]
 fn two_points_at_the_center_of_a_circle_leave_the_center_to_a_minted_point_with_a_loss() {
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     add_center_points(&mut read);
     let losses = project_read(
         &mut ir,
@@ -674,7 +659,7 @@ fn two_points_at_the_center_of_a_circle_leave_the_center_to_a_minted_point_with_
 
 #[test]
 fn a_circle_that_names_its_center_record_gives_the_center_to_that_point() {
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     add_center_points(&mut read);
     read.sketch_entities
         .iter_mut()
@@ -722,7 +707,7 @@ fn a_native_relation_states_each_operand_of_its_record() {
     use crate::design_read::relations::{
         SketchConstraintDefinitionInput as Kind, SketchNativeOperand,
     };
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     let operand = |kind: &str, object_index, native_ref: Option<&str>| SketchNativeOperand {
         native_kind: cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
         object_index,
@@ -801,7 +786,7 @@ fn a_native_relation_states_each_operand_of_its_record() {
 #[test]
 fn a_coincidence_of_two_ends_one_point_holds_is_charged_and_not_restated() {
     const SAME: &str = "sldprt:model:sketch-constraint#test:0";
-    let (mut ir, native, read) = reading();
+    let (mut ir, native, read) = sketch_and_extrude();
     let losses = project_read(
         &mut ir,
         &read,
@@ -831,7 +816,7 @@ fn an_arc_angle_a_coradial_pair_and_a_repeated_diameter_state_their_operands_and
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle};
     let entity = |key: &str| format!("sldprt:model:sketch-entity#test:{key}");
-    let (mut ir, native, mut read) = reading();
+    let (mut ir, native, mut read) = sketch_and_extrude();
     let sketch = cadmpeg_ir::design::ids::SketchId::mint(SKETCH).unwrap();
     for (key, geometry) in [
         (

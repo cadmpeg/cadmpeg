@@ -675,12 +675,12 @@ fn consolidated_edge_blocks_from_records(
         let [first_record, second_record, parameter_record] = window else {
             continue;
         };
-        if records_are_contiguous(window)
-            && first_record.class() == 0x20
+        if first_record.class() == 0x20
             && second_record.class() == 0x20
             && first_record.family() == second_record.family()
             && parameter_record.family() == ConsolidatedFamily::B
             && parameter_record.class() == 0x23
+            && records_are_contiguous(window)
         {
             if let (Some(first), Some(second), Some(parameter)) = (
                 pcurves.get(&first_record.byte_offset()),
@@ -735,8 +735,7 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
         let [pcurve0, pcurve1, parameters, use0, use1, node] = window else {
             continue;
         };
-        if records_are_contiguous(window)
-            && pcurve0.class() == 0x20
+        if pcurve0.class() == 0x20
             && pcurve1.class() == 0x20
             && pcurve0.family() == pcurve1.family()
             && parameters.family() == ConsolidatedFamily::B
@@ -747,6 +746,7 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
             && use1.class() == 0x06
             && node.family() == ConsolidatedFamily::B
             && node.class() == 0x5e
+            && records_are_contiguous(window)
         {
             if let (Some(edge), Some(use_run)) = (
                 edges.remove(&pcurve0.byte_offset()),
@@ -790,9 +790,6 @@ pub(crate) fn consolidated_analytic_circle_edge_runs_from_records(
             let [parameter, circle, definition, use0, use1, node] = window else {
                 return None;
             };
-            if !records_are_contiguous(window) {
-                return None;
-            }
             if parameter.family() != ConsolidatedFamily::B
                 || parameter.class() != 0x18
                 || circle.family() != ConsolidatedFamily::B
@@ -805,6 +802,7 @@ pub(crate) fn consolidated_analytic_circle_edge_runs_from_records(
                 || use1.class() != 0x06
                 || node.family() != ConsolidatedFamily::B
                 || node.class() != 0x5e
+                || !records_are_contiguous(window)
             {
                 return None;
             }
@@ -890,9 +888,6 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
             let [descriptor, definition, use0, use1, node] = window else {
                 return None;
             };
-            if !records_are_contiguous(window) {
-                return None;
-            }
             if descriptor.family() != ConsolidatedFamily::B
                 || descriptor.class() != 0x18
                 || definition.family() != ConsolidatedFamily::B
@@ -903,6 +898,7 @@ pub(crate) fn consolidated_class25_edge_runs_from_records(
                 || use1.class() != 0x06
                 || node.family() != ConsolidatedFamily::B
                 || node.class() != 0x5e
+                || !records_are_contiguous(window)
             {
                 return None;
             }
@@ -950,13 +946,13 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
         let [use0, use1, node_record] = window else {
             continue;
         };
-        if !records_are_contiguous(window)
-            || use0.family() != ConsolidatedFamily::B
+        if use0.family() != ConsolidatedFamily::B
             || use0.class() != 0x06
             || use1.family() != ConsolidatedFamily::B
             || use1.class() != 0x06
             || node_record.family() != ConsolidatedFamily::B
             || node_record.class() != 0x5e
+            || !records_are_contiguous(window)
         {
             continue;
         }
@@ -1037,8 +1033,7 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
         let [node_record, definition_record, use0, use1] = window else {
             continue;
         };
-        if !records_are_contiguous(window)
-            || node_record.family() != ConsolidatedFamily::B
+        if node_record.family() != ConsolidatedFamily::B
             || node_record.class() != 0x5e
             || definition_record.family() != ConsolidatedFamily::B
             || definition_record.class() != 0x24
@@ -1046,6 +1041,7 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
             || use0.class() != 0x06
             || use1.family() != ConsolidatedFamily::B
             || use1.class() != 0x06
+            || !records_are_contiguous(window)
         {
             continue;
         }
@@ -1104,22 +1100,53 @@ pub(crate) fn consolidated_edge_use_runs_from_records(
     Ok(runs)
 }
 
+/// The places of records in their list by the byte offset of the record.
+struct RecordPlaces<'a> {
+    records: &'a [ConsolidatedRecord],
+    by_offset: Vec<usize>,
+}
+
+impl<'a> RecordPlaces<'a> {
+    fn new(records: &'a [ConsolidatedRecord]) -> Self {
+        let mut by_offset = (0..records.len()).collect::<Vec<_>>();
+        if !records.is_sorted_by_key(ConsolidatedRecord::byte_offset) {
+            by_offset.sort_by_key(|&index| records[index].byte_offset());
+        }
+        Self { records, by_offset }
+    }
+
+    /// The places of the records at `offset`, the last first.
+    fn at(&self, offset: usize) -> impl Iterator<Item = usize> + '_ {
+        let end = self
+            .by_offset
+            .partition_point(|&index| self.records[index].byte_offset() <= offset);
+        self.by_offset[..end]
+            .iter()
+            .rev()
+            .copied()
+            .take_while(move |&index| self.records[index].byte_offset() == offset)
+    }
+
+    /// The last place of a record of `source` at `offset`.
+    fn in_source(&self, source: usize, offset: usize) -> Option<usize> {
+        self.at(offset)
+            .find(|&index| self.records[index].source_index() == source)
+    }
+}
+
 /// Resolve compact owner references that land exactly on class-`0x5e` frames.
 pub(crate) fn consolidated_owned_edge_nodes_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<ConsolidatedOwnedEdgeNode> {
-    let mut indices = BTreeMap::new();
-    for (index, record) in records.iter().enumerate() {
-        indices.insert((record.source_index(), record.byte_offset()), index);
-    }
+    let places = RecordPlaces::new(records);
     let mut nodes = BTreeMap::new();
     for node in b2_edge_nodes_from_records(data, records) {
         nodes.insert(node.pos, node);
     }
     let mut owned = Vec::new();
     for relation in b2_adjacent_face_counted_owners_from_records(data, records) {
-        let Some(&owner_index) = indices.get(&(relation.owner.source_index, relation.owner.pos))
+        let Some(owner_index) = places.in_source(relation.owner.source_index, relation.owner.pos)
         else {
             continue;
         };
@@ -1142,15 +1169,14 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
             else {
                 continue;
             };
-            if !records_are_contiguous(&records[owner_index..=target_index])
+            let target = &records[target_index];
+            if target.family() != ConsolidatedFamily::B
+                || target.class() != 0x5e
+                || !records_are_contiguous(&records[owner_index..=target_index])
                 || records[owner_index + 1..=target_index]
                     .iter()
                     .any(|record| counted_owner_allocation_reset(data, record))
             {
-                continue;
-            }
-            let target = &records[target_index];
-            if target.family() != ConsolidatedFamily::B || target.class() != 0x5e {
                 continue;
             }
             let Some(&node) = nodes.get(&target.byte_offset()) else {
@@ -1403,14 +1429,13 @@ fn counted_owner_endpoint_cycles(
 ) -> CountedOwnerEndpointResolution {
     let mut scopes = Vec::with_capacity(records.len());
     let mut scope = 0usize;
-    let mut indices = HashMap::new();
+    let places = RecordPlaces::new(records);
     for (index, record) in records.iter().enumerate() {
         let reset = counted_owner_allocation_reset(data, record);
         if reset || (index > 0 && !records_are_contiguous(&records[index - 1..=index])) {
             scope += 1;
         }
         scopes.push(scope);
-        indices.insert((record.source_index(), record.byte_offset()), index);
     }
     let mut owned_nodes = HashSet::new();
     let mut cycles = Vec::new();
@@ -1419,7 +1444,7 @@ fn counted_owner_endpoint_cycles(
         if owner.references.len() < 5 || owner.references.len() % 2 == 0 {
             continue;
         }
-        let Some(&owner_index) = indices.get(&(owner.source_index, owner.pos)) else {
+        let Some(owner_index) = places.in_source(owner.source_index, owner.pos) else {
             continue;
         };
         let Some(first) = owner_index
@@ -1519,21 +1544,21 @@ fn counted_owner_endpoint_cycles(
 pub(crate) fn consolidated_owner_boundary_cycles_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
+    compact_endpoints: &[ConsolidatedCompactEdgeEndpoints],
 ) -> Vec<ConsolidatedOwnerBoundaryCycle> {
     let mut endpoint_records = HashMap::new();
-    for binding in consolidated_compact_edge_endpoints_from_records(data, records) {
+    for binding in compact_endpoints {
         endpoint_records.insert(binding.node.pos, binding.endpoint_records);
     }
     let mut face_nodes = BTreeMap::new();
     for node in b2_face_nodes_5f_from_records(data, records) {
         face_nodes.insert(node.pos, node);
     }
-    let mut record_indices = BTreeMap::new();
-    let mut record_sources = HashMap::new();
-    for (index, record) in records.iter().enumerate() {
-        record_indices.insert(record.byte_offset(), index);
-        record_sources.insert(record.byte_offset(), record.source_index());
-    }
+    let places = RecordPlaces::new(records);
+    let source_at = |offset| {
+        let index = places.at(offset).next()?;
+        Some(records[index].source_index())
+    };
     let mut targets_by_owner = BTreeMap::<(usize, usize), Vec<_>>::new();
     for target in b2_owner_identity_targets_from_records(data, records) {
         let key = (target.source_index, target.owner_pos);
@@ -1555,14 +1580,14 @@ pub(crate) fn consolidated_owner_boundary_cycles_from_records(
         let cycle = {
             let face_node = (|| {
                 let first_edge_pos = edges.iter().map(|edge| edge.target_pos).min()?;
-                let &first_edge_index = record_indices.get(&first_edge_pos)?;
+                let first_edge_index = places.at(first_edge_pos).next()?;
                 let node_index = first_edge_index.checked_sub(1)?;
                 let node_record = records.get(node_index)?;
                 let face_node = face_nodes.get(&node_record.byte_offset())?;
                 if !matches!(face_node.terminal, [0x27, 0x03 | 0x05]) {
                     return None;
                 }
-                let &owner_index = record_indices.get(&packet.pos)?;
+                let owner_index = places.at(packet.pos).next()?;
                 if owner_index <= first_edge_index
                     || !records_are_contiguous(&records[node_index..=owner_index])
                 {
@@ -1589,10 +1614,11 @@ pub(crate) fn consolidated_owner_boundary_cycles_from_records(
             edges
                 .iter()
                 .all(|edge| {
-                    record_sources.get(&edge.target_pos) == Some(&packet.source_index)
-                        && edge.endpoint_records.iter().all(|endpoint| {
-                            record_sources.get(endpoint) == Some(&packet.source_index)
-                        })
+                    source_at(edge.target_pos) == Some(packet.source_index)
+                        && edge
+                            .endpoint_records
+                            .iter()
+                            .all(|endpoint| source_at(*endpoint) == Some(packet.source_index))
                 })
                 .then_some(ConsolidatedOwnerBoundaryCycle {
                     source_index: packet.source_index,
@@ -2419,12 +2445,7 @@ fn pcurve_endpoints_match(
 pub(in crate::families) fn object_stream_vertices(
     data: &[u8],
 ) -> Result<Vec<FinitePoint3>, CodecError> {
-    let records = crate::wire::records::consolidated_records_in_sources(
-        data,
-        std::iter::once(std::iter::once(crate::wire::records::SourceExtent::whole(
-            data,
-        ))),
-    )?;
+    let records = crate::wire::records::consolidated_records_in_image(data)?;
     Ok(object_stream_vertices_from_records(data, &records))
 }
 

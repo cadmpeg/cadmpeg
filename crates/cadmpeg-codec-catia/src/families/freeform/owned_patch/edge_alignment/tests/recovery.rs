@@ -3,6 +3,18 @@
 use super::*;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 
+/// The plane at height `z` with normal +Z and U along +X.
+fn plane_at(z: f64) -> SolvedSurfaceGeometry {
+    SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, z),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    )
+}
+
 #[test]
 fn seed_alignment_keeps_the_interior_locus_limit() {
     let first = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
@@ -10,14 +22,7 @@ fn seed_alignment_keeps_the_interior_locus_limit() {
         vec![Point2::new(0.0, 0.004), Point2::new(1.0, 0.004)],
         false,
     );
-    let plane = SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
-    );
+    let plane = plane_at(0.0);
     assert!(align_seed(&first, &mut second, &plane).is_none());
 }
 
@@ -25,20 +30,10 @@ fn seed_alignment_keeps_the_interior_locus_limit() {
 fn analytic_reprojection_preserves_the_lift_limit() {
     let first = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
     let second = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], false);
-    let plane = |z| {
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
-        )
-    };
-    let recovered = reproject(&first, &second, &plane(0.0)).expect("analytic reprojection");
+    let recovered = reproject(&first, &second, &plane_at(0.0)).expect("analytic reprojection");
     assert_eq!(recovered.vertices, first.vertices);
     assert!(!recovered.forward);
-    assert!(reproject(&first, &second, &plane(0.002)).is_none());
+    assert!(reproject(&first, &second, &plane_at(0.002)).is_none());
 }
 
 #[test]

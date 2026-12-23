@@ -26,6 +26,20 @@ fn marked(bytes: &mut [u8], offset: usize, record_index: u32) {
     bytes[offset + 5..offset + 11].fill(0);
 }
 
+/// Decodes the placement of `scope` with no construction recipes.
+fn decode_coil_placement(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+) -> Result<Option<crate::records::feature::coil::DesignCoilPlacement>, cadmpeg_core::CodecError> {
+    exact_coil_placement(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+        scope,
+        &[],
+    )
+}
+
 fn compact_coil_placement_fixture(
     matrix: Option<[[f64; 4]; 4]>,
 ) -> (Vec<u8>, DesignParameterScope, usize) {
@@ -85,9 +99,7 @@ fn compact_coil_placement_fixture(
                 304,
                 305,
             ]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     (bytes, scope, transform_start)
@@ -280,9 +292,7 @@ fn compact_coil_spiral_placement_fixture() -> (Vec<u8>, DesignParameterScope, us
                 values.pop();
                 crate::records::identity::ReferenceRun::unlocated(values)
             };
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     if let crate::records::feature::scope::DesignScopePayloadMut::SpirePrimitive(slot)
@@ -358,9 +368,7 @@ fn compact_coil_face_selection_fixture() -> (Vec<u8>, DesignParameterScope, Vec<
                 304,
                 305,
             ]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let recipes = vec![ConstructionRecipe {
@@ -458,15 +466,9 @@ fn compact_coil_placement_accepts_identity_and_matrix_frames() {
 #[test]
 fn modern_coil_placement_accepts_class_450_matrix_frame() {
     let (bytes, scope, transform_start) = modern_coil_matrix_placement_fixture();
-    let placement = exact_coil_placement(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[],
-    )
-    .unwrap()
-    .expect("modern Coil matrix placement");
+    let placement = decode_coil_placement(&bytes, &scope)
+        .unwrap()
+        .expect("modern Coil matrix placement");
     assert_eq!(placement.selection_record_index, 100);
     assert_eq!(placement.selection_class_tag.as_str(), "286");
     assert_eq!(placement.transform_record_index, 200);
@@ -492,69 +494,28 @@ fn modern_coil_placement_accepts_class_450_matrix_frame() {
 fn modern_coil_placement_requires_exact_class_450_matrix_carrier() {
     let (mut bytes, scope, transform_start) = modern_coil_matrix_placement_fixture();
     bytes[transform_start + coil_modern_matrix::CONSTANT_512 + 1] = 0;
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 
     let (mut bytes, scope, transform_start) = modern_coil_matrix_placement_fixture();
     bytes[transform_start + coil_modern_matrix::IDENTITY_LANE + 7] = 0;
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 
     let (mut bytes, scope, transform_start) = modern_coil_matrix_placement_fixture();
     bytes[transform_start + coil_modern_matrix::OWNER_REFERENCE + 1] = 0;
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 }
 
 #[test]
 fn compact_coil_placement_accepts_owner_referenced_identity_frame() {
     let (bytes, scope, transform_start) = compact_coil_owner_identity_fixture();
-    let placement = exact_coil_placement(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[],
-    )
-    .unwrap()
-    .expect("owner-referenced compact Coil placement");
+    let placement = decode_coil_placement(&bytes, &scope)
+        .unwrap()
+        .expect("owner-referenced compact Coil placement");
     assert_eq!(
         *placement.transform(),
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-        .try_into()
-        .unwrap()
+        crate::design::test_support::identity_matrix()
+            .try_into()
+            .unwrap()
     );
     assert_eq!(
         placement.explicit_transform.map(|matrix| matrix.offset),
@@ -569,15 +530,9 @@ fn compact_coil_placement_accepts_owner_referenced_identity_frame() {
 #[test]
 fn legacy_coil_placement_accepts_identity_frame() {
     let (bytes, scope, transform_start) = legacy_coil_placement_identity_fixture();
-    let placement = exact_coil_placement(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[],
-    )
-    .unwrap()
-    .expect("legacy Coil placement");
+    let placement = decode_coil_placement(&bytes, &scope)
+        .unwrap()
+        .expect("legacy Coil placement");
     assert_eq!(placement.selection_record_index, 100);
     assert_eq!(placement.transform_record_index, 200);
     assert_eq!(
@@ -590,14 +545,9 @@ fn legacy_coil_placement_accepts_identity_frame() {
     );
     assert_eq!(
         *placement.transform(),
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-        .try_into()
-        .unwrap()
+        crate::design::test_support::identity_matrix()
+            .try_into()
+            .unwrap()
     );
 }
 
@@ -605,60 +555,24 @@ fn legacy_coil_placement_accepts_identity_frame() {
 fn legacy_coil_placement_requires_exact_identity_carrier() {
     let (mut bytes, scope, transform_start) = legacy_coil_placement_identity_fixture();
     bytes[transform_start + coil_legacy_identity::TAIL_VALUE] = 5;
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 
     let (bytes, mut scope, _) = legacy_coil_placement_identity_fixture();
     scope.class_tag =
         crate::records::references::DesignClassTag::try_from("432".to_owned()).unwrap();
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 
     let (mut bytes, scope, transform_start) = legacy_coil_placement_identity_fixture();
     bytes[transform_start + coil_legacy_identity::SUCCESSOR_RECORD_INDEX] = 203;
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 }
 
 #[test]
 fn compact_coil_spiral_placement_accepts_seven_reference_form() {
     let (bytes, scope, transform_start) = compact_coil_spiral_placement_fixture();
-    let placement = exact_coil_placement(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[],
-    )
-    .unwrap()
-    .expect("seven-reference compact Coil spiral placement");
+    let placement = decode_coil_placement(&bytes, &scope)
+        .unwrap()
+        .expect("seven-reference compact Coil spiral placement");
     assert_eq!(placement.selection_record_index, 100);
     assert_eq!(placement.transform_record_index, 200);
     assert_eq!(
@@ -679,17 +593,7 @@ fn compact_coil_seven_reference_form_requires_spiral_extent() {
                 DesignCoilExtent::RevolutionsHeight,
             ));
     }
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 }
 
 #[test]
@@ -702,45 +606,15 @@ fn compact_coil_placement_rejects_ambiguous_or_reflected_frames() {
     ]));
     let matrix_value_offset = transform_start + 66 + 10 * 8;
     bytes[matrix_value_offset..matrix_value_offset + 8].copy_from_slice(&(-1.0f64).to_le_bytes());
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 
     let (mut bytes, scope, transform_start) = compact_coil_owner_identity_fixture();
     bytes[transform_start + 65] = 0;
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 
     let (mut bytes, scope, transform_start) = compact_coil_owner_identity_fixture();
     bytes[transform_start + 223] ^= 1;
-    assert_eq!(
-        exact_coil_placement(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &[]
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(decode_coil_placement(&bytes, &scope).unwrap(), None);
 }
 
 #[test]
@@ -1146,14 +1020,9 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
     assert_eq!(transform.transform_offset, 77);
     assert_eq!(
         transform.transform,
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]
-        .try_into()
-        .unwrap()
+        crate::design::test_support::identity_matrix()
+            .try_into()
+            .unwrap()
     );
 
     for (operation, expected) in [
@@ -1471,15 +1340,8 @@ fn ten_reference_coil_scope_uses_the_compact_discriminator_lanes() {
         bytes.extend_from_slice(b"261");
         bytes.extend_from_slice(&331u32.to_le_bytes());
         assert_eq!(bytes.len(), frame_length + 11);
-        parse_parameter_scope(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            331,
-            &crate::records::references::DesignClassTag::try_from("399".to_owned()).unwrap(),
-            0,
-        )
-        .unwrap()
-        .expect("ten-reference Coil scope")
+        crate::design::test_support::parse_scope_record(&bytes, 331, "399", 0)
+            .expect("ten-reference Coil scope")
     };
     let scope = |form_constant: u32, operation: u32, second_reference: u32, flagged: bool| {
         let flag_bytes = if flagged { [0, 1] } else { [1, 0] };
@@ -1581,15 +1443,7 @@ fn short_compact_coil_bytes() -> Vec<u8> {
 fn short_compact_coil_retains_discriminators_and_reference_table() {
     let bytes = short_compact_coil_bytes();
     assert_eq!(bytes.len(), 465);
-    let scope = parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        331,
-        &"399".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
-    .unwrap();
+    let scope = crate::design::test_support::parse_scope_record(&bytes, 331, "399", 0).unwrap();
     assert_eq!(scope.frame_length(), 454);
     assert_eq!(scope.reference_count_offset(), 228);
     assert_eq!(

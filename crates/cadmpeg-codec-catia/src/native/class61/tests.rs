@@ -238,7 +238,9 @@ fn rosters_preserve_logical_order_across_reordered_extents() {
         crate::native::CatiaNative::decode_with_record_sources(
             ctx,
             &bytes,
+            &crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &[], None)?,
             &sources,
+            &[],
             &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
@@ -258,12 +260,5 @@ fn rosters_preserve_logical_order_across_reordered_extents() {
     );
     assert!(rows[0].zero_prefix);
     assert!(!rows[1].zero_prefix);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store reordered source");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load logical roster order"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }

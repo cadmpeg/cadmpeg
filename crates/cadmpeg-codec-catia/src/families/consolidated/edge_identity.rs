@@ -2,7 +2,7 @@
 //! Serialized CGM edge and endpoint allocation identities.
 
 use super::allocation::AllocationJournal;
-use crate::wire::bytes::AllocationReferenceEncoding;
+use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::ConsolidatedFamily;
 
 pub(crate) fn source_tag(
@@ -20,20 +20,7 @@ pub(crate) fn endpoint_address(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<u64> {
-    let base = journal.address(origin)?;
-    let address = match encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            base.checked_sub(u64::from(value))?
-        }
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => {
-            base.checked_add(u64::from(value))?.checked_add(1)?
-        }
-        AllocationReferenceEncoding::Selector2 => return None,
-    };
-    let record = journal.resolve_address(origin, address)?;
+    let record = journal.resolve_reference(origin, AllocationReference { value, encoding })?;
     if record.family() != ConsolidatedFamily::B || record.class() != 0x5d {
         return None;
     }

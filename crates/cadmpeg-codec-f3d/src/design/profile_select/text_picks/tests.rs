@@ -2,9 +2,10 @@
 
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use crate::design::test_support::empty_sketch;
 use crate::records::sketch_geometry::SketchText;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::Length;
 
@@ -26,20 +27,7 @@ const TOLERANCE: f64 = 1.0e-6;
 const GROUP_RECORD: u32 = 9;
 
 fn sketch() -> Sketch {
-    Sketch {
-        id: SketchId::mint("synthetic:test:sketch#text-picks").unwrap(),
-        name: None,
-        visible: None,
-        native_ref: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: Vec::new(),
-    }
+    empty_sketch(SketchId::mint("synthetic:test:sketch#text-picks").unwrap())
 }
 
 fn entity(name: &str, definition: SketchGeometry) -> SketchEntity {

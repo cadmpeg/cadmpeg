@@ -2,13 +2,14 @@
 //! Features that keep their native kind.
 
 use super::*;
+use crate::test_support::design;
+use crate::test_support::history::with_history;
 
 /// The loss names each record that keeps a kind with values, children or text
 /// of its own.
 #[test]
 fn a_native_kind_with_values_of_its_own_is_named() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords Name="Part">
             <Feature Name="Odd" Type="CustomOperation" id="11" Mode="custom"/>
             <Feature Name="Bare" Type="Localized" id="12"/>
@@ -16,13 +17,7 @@ fn a_native_kind_with_values_of_its_own_is_named() {
         </Keywords>"#,
         &[],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let id = |name| feature_named(result.ir(), name).id.as_str();
+    let id = |name| design::feature(result.ir(), name).id.as_str();
     let note = noted(
         &result.report().losses,
         SldprtLossCode::FeatureNativeKindRetained,
@@ -35,18 +30,11 @@ fn a_native_kind_with_values_of_its_own_is_named() {
 
 #[test]
 fn a_base_body_is_an_imported_stored_feature() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Imported1" id="11"/></Keywords>"#,
         &[("moBaseBody_c", "Imported1", 11)],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let base = feature_named(result.ir(), "Imported1");
+    let base = design::feature(result.ir(), "Imported1");
     assert!(matches!(
         base.definition.operation,
         FeatureOperation::Stored {
@@ -70,18 +58,11 @@ fn a_base_body_is_an_imported_stored_feature() {
 
 #[test]
 fn an_imported_kind_without_an_archive_class_is_named() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords><Feature Name="Base" Type="Imported" id="11"/></Keywords>"#,
         &[],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let feature = feature_named(result.ir(), "Base");
+    let feature = design::feature(result.ir(), "Base");
     assert!(matches!(
         feature.definition.operation,
         FeatureOperation::Native { .. }
@@ -125,7 +106,7 @@ fn incomplete_native_forms_have_distinct_losses() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let node = feature_named(result.ir(), "Node");
+        let node = design::feature(result.ir(), "Node");
         assert!(matches!(
             node.definition.operation,
             FeatureOperation::Native { .. }
@@ -136,18 +117,11 @@ fn incomplete_native_forms_have_distinct_losses() {
 
 #[test]
 fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Boundary" id="11"/></Keywords>"#,
         &[("moNetBlend_c", "Boundary", 11)],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let feature = feature_named(result.ir(), "Boundary");
+    let feature = design::feature(result.ir(), "Boundary");
     assert!(matches!(
         feature.definition.operation,
         FeatureOperation::Loft(_)
@@ -165,18 +139,11 @@ fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
 
 #[test]
 fn a_classless_node_names_its_unresolved_role() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Node" Type="CustomNode" id="19"/></Keywords>"#,
         &[],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let feature = feature_named(result.ir(), "Node");
+    let feature = design::feature(result.ir(), "Node");
     assert!(matches!(
         feature.definition.operation,
         FeatureOperation::Native { .. }
@@ -227,7 +194,8 @@ fn net_blend_cells_reach_the_loft_native_options() {
         &payload,
     ));
     let ir = decode(&source);
-    let FeatureOperation::Loft(loft) = &feature_named(&ir, "Boundary").definition.operation else {
+    let FeatureOperation::Loft(loft) = &design::feature(&ir, "Boundary").definition.operation
+    else {
         panic!("net blend loft");
     };
     let native_options = &loft.native_options;
@@ -244,18 +212,11 @@ fn net_blend_cells_reach_the_loft_native_options() {
 
 #[test]
 fn a_split_body_keeps_its_class_and_names_unread_operands() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Stock" Type="Localized" id="11"/></Keywords>"#,
         &[("moSplitBody_c", "Stock", 11)],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let feature = feature_named(result.ir(), "Stock");
+    let feature = design::feature(result.ir(), "Stock");
     let FeatureOperation::Native { kind, .. } = &feature.definition.operation else {
         panic!("native split body")
     };
@@ -275,18 +236,11 @@ fn a_split_body_keeps_its_class_and_names_unread_operands() {
 
 #[test]
 fn a_block_instance_loss_names_its_missing_operands() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Instance1" id="11"/></Keywords>"#,
         &[("moSketchBlockInst_c", "Instance1", 11)],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let instance = feature_named(result.ir(), "Instance1");
+    let instance = design::feature(result.ir(), "Instance1");
     let note = noted(
         &result.report().losses,
         SldprtLossCode::DesignNativeValueOmitted,
@@ -325,7 +279,7 @@ fn light_type_tokens_leave_later_history_reachable() {
             .features
             .iter()
             .any(|f| f.name.as_deref() == Some("Light")));
-        let later = feature_named(result.ir(), "Later");
+        let later = design::feature(result.ir(), "Later");
         assert!(matches!(
             later.definition.operation,
             FeatureOperation::Native { .. }
@@ -340,17 +294,7 @@ fn light_type_tokens_leave_later_history_reachable() {
 
 #[test]
 fn empty_tree_folders_are_no_design_features() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
-        br#"<Keywords Name="Part"><Feature Name="Lights and Cameras" Type="Lights and Cameras" id="2"/><Feature Name="Views" Type="Exploded Views" id="158"/><Feature Name="Later" Type="CustomNode" id="192"/></Keywords>"#,
-        &[],
-    );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decoded_history(br#"<Keywords Name="Part"><Feature Name="Lights and Cameras" Type="Lights and Cameras" id="2"/><Feature Name="Views" Type="Exploded Views" id="158"/><Feature Name="Later" Type="CustomNode" id="192"/></Keywords>"#, &[]);
     let names = result
         .ir()
         .design
@@ -365,18 +309,11 @@ fn empty_tree_folders_are_no_design_features() {
 
 #[test]
 fn a_saved_body_is_a_linked_stored_feature() {
-    let source = with_history(
-        sldprt_with_body(&triangle_body()),
+    let result = decoded_history(
         br#"<Keywords Name="Part"><Feature Name="Stock1" id="11"/></Keywords>"#,
         &[("moSavedExtBody_c", "Stock1", 11)],
     );
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(native_envelope_fixture(&source)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let saved = feature_named(result.ir(), "Stock1");
+    let saved = design::feature(result.ir(), "Stock1");
     assert!(matches!(
         saved.definition.operation,
         FeatureOperation::Stored {
@@ -418,7 +355,7 @@ fn a_record_declared_in_the_configuration_stream_takes_its_class() {
         .iter()
         .any(|feature| feature.name.as_deref() == Some("Lamps")));
     assert!(matches!(
-        feature_named(ir, "Turn").definition.operation,
+        design::feature(ir, "Turn").definition.operation,
         FeatureOperation::Revolve(_)
     ));
 }

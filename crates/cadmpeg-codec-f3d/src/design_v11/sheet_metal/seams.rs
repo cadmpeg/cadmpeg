@@ -50,7 +50,7 @@ fn point(stored: &DesignRipPoint, source: &mut Source<'_>) -> Construction<kinds
         value: offset.map(ScalarDimension::Length),
         ..body::input(selection, Some((Subject::Whole, relation)))
     };
-    body::construction(vec![input], FinitePoint3::new(Point3::new(x, y, z)))
+    Construction::new(vec![input], FinitePoint3::new(Point3::new(x, y, z)))
 }
 
 /// A rip. A cut between two points runs straight between them, and its gap is

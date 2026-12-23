@@ -84,6 +84,8 @@ pub(crate) struct Walk {
     pub(crate) threads: Vec<reader::WalkedThread>,
     /// Where each thin wall spec starts, and its wall type.
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The chamfers read.
+    pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<reader::WalkedStart>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
@@ -452,6 +454,7 @@ fn read<'b>(
         contexts: r.contexts.iter().map(|context| context.at).collect(),
         threads: r.threads,
         thin_walls: r.thin_walls,
+        chamfers: r.chamfers,
         starts: r.starts,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,

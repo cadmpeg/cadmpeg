@@ -93,20 +93,10 @@ pub(crate) fn decode(
 }
 
 pub(crate) fn deflated_archive(root: &str, members: &[(&str, &[u8])]) -> Vec<u8> {
-    use std::io::Write;
-    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Deflated);
-    for (name, bytes) in members {
-        archive.start_file(*name, options).unwrap();
-        archive.write_all(bytes).unwrap();
-    }
-    archive.start_file("Manifest.json", options).unwrap();
-    archive
-        .write_all(format!(r#"{{"root":"{root}"}}"#).as_bytes())
-        .unwrap();
-    archive
-        .start_file("DesignDescription.json", options)
-        .unwrap();
-    archive.write_all(b"{}").unwrap();
-    archive.finish().unwrap().into_inner()
+    crate::test_support::zip_fixture::root_manifest_archive(
+        zip::CompressionMethod::Deflated,
+        root,
+        members,
+        b"{}",
+    )
 }

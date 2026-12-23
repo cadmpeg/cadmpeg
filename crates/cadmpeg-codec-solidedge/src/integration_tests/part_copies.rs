@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{test_support, SolidEdgeCodec};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use std::io::Cursor;
+use crate::test_support;
 
 #[test]
 fn part_copy_linked_stored_and_wrong_class() {
@@ -20,9 +18,7 @@ fn part_copy_linked_stored_and_wrong_class() {
             suppressed: false,
             older_classes: false,
         }]);
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = test_support::decode(bytes);
         let feature = &result.ir().design.features[0];
         if valid_source {
             let FeatureOperation::Stored {
@@ -116,9 +112,7 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
             })
             .collect::<Vec<_>>();
         let bytes = test_support::feature_document_streams(&features, last, &[], &streams);
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = test_support::decode(bytes);
         let ir = result.ir();
         let stated = ir
             .design
@@ -165,9 +159,7 @@ fn part_copy_document_reads_under_both_class_names_and_needs_a_whole_link() {
                 &[],
                 &[("JSite4000/\u{1}Ole", stream)],
             );
-            let result = SolidEdgeCodec
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .unwrap();
+            let result = test_support::decode(bytes);
             let FeatureOperation::Stored {
                 origin: StoredOrigin::Linked(link),
                 ..
@@ -216,9 +208,7 @@ fn part_copy_result_body_reads_the_design_role_of_an_older_entry() {
                 ),
             ],
         );
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = test_support::decode(bytes);
         let ir = result.ir();
         let FeatureOperation::Stored { bodies, .. } = &ir.design.features[0].definition.operation
         else {

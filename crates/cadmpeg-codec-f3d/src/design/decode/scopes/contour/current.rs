@@ -6,6 +6,7 @@ use super::{
     SETTINGS_GUID,
 };
 use crate::design::decode::scopes::parameter_scope::ParameterScopeSources;
+use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_contour_v7_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
@@ -33,13 +34,6 @@ const CLOSING_ZERO_BYTES: usize = 3;
 /// contour flange.
 const EDGE_CONTROLS_LEN: usize = 10;
 const DIRECTION_LEN: usize = 24;
-
-fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
-}
 
 fn word(view: &mut View<'_>, expected: u32) -> Option<()> {
     (view.u32_le()? == expected).then_some(())

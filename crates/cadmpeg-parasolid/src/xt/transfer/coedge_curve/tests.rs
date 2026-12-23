@@ -2,6 +2,7 @@
 //! Unit tests for the coedge-local curve transfer.
 
 use super::{attach_coedge_curves, stream_coedge_curves, CoedgeCurveFact, StreamCoedgeCurves};
+use crate::test_support::transmit::transmit_header;
 use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles};
 use crate::xt::issue::XtLoss;
@@ -17,19 +18,6 @@ const JT_PROFILES: XtProfiles<'static> = XtProfiles::new(
     &ParasolidIdentityProfile::new("jt"),
     &ParasolidAnnotationProfile,
 );
-
-fn transmit_header() -> Vec<u8> {
-    let description = b": TRANSMIT FILE (partition)";
-    let schema = b"SCH_999_999_13006";
-    let mut stream = b"PS".to_vec();
-    stream.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    stream.extend_from_slice(description);
-    stream.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    stream.extend_from_slice(schema);
-    stream.extend_from_slice(&250_u16.to_be_bytes());
-    stream.extend_from_slice(&0_u32.to_be_bytes());
-    stream
-}
 
 fn tx_pointer(out: &mut Vec<u8>, value: u16) {
     out.extend_from_slice(&value.to_be_bytes());

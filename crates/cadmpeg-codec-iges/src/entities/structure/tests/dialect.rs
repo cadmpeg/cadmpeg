@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::{DirectoryEntry, SourceStatus};
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support::{decode, directory_target, GLOBAL_V4_0};
 
 use crate::global::GlobalTable;
 use crate::test_support::test_owned::{
     owned_test_file_with_global_and_directory_fields, OwnedTestEntity,
 };
-use crate::IgesCodec;
 
 use super::super::{
     flow_associativity_directory_valid, flow_connection_target_valid,
@@ -19,26 +16,12 @@ use super::super::{
 #[test]
 fn v4_flow_associativity_requires_entity_use_flag_three() {
     let entry = |form, use_flag, structure| DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence: 1,
-        entity_type: 402,
         parameter_start: 0,
         structure,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
         status: SourceStatus::from_codes([0, 0, use_flag, 0]),
-        line_weight: Some(0),
-        color: Some(0),
         parameter_line_count: 0,
         form,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
+        ..directory_target(1, 402)
     };
 
     assert!(flow_associativity_directory_valid(
@@ -73,26 +56,21 @@ fn v4_flow_associativity_requires_entity_use_flag_three() {
 fn decode_v4_flow_uses_the_table_use_flag_and_ignores_structure() {
     const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let decode = |status: &'static str| {
-        IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global_and_directory_fields(
-                    &[OwnedTestEntity {
-                        entity_type: 402,
-                        form: 18,
-                        label: "FLOW".into(),
-                        status,
-                        parameters: "402,2,0,0,0,0,0,0,0,0;".into(),
-                    }],
-                    GLOBAL_V4,
-                    &[],
-                    &[],
-                    &[],
-                    &[],
-                    &[(1, 99)],
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap()
+        decode(owned_test_file_with_global_and_directory_fields(
+            &[OwnedTestEntity::new(
+                402,
+                18,
+                "FLOW",
+                status,
+                "402,2,0,0,0,0,0,0,0,0;",
+            )],
+            GLOBAL_V4,
+            &[],
+            &[],
+            &[],
+            &[],
+            &[(1, 99)],
+        ))
     };
     let valid = decode("00000300");
     assert!(!valid.report().losses.iter().any(|loss| {
@@ -109,26 +87,12 @@ fn decode_v4_flow_uses_the_table_use_flag_and_ignores_structure() {
 #[test]
 fn v4_type402_structure_is_ignored_for_each_predefined_associativity_path() {
     let entry = |form, structure| DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence: 1,
-        entity_type: 402,
         parameter_start: 0,
         structure,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
         status: SourceStatus::from_codes([0, 0, 2, 0]),
-        line_weight: Some(0),
-        color: Some(0),
         parameter_line_count: 0,
         form,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
+        ..directory_target(1, 402)
     };
 
     for form in [2, 5, 6, 8, 9, 10, 11, 12, 13, 16] {
@@ -207,27 +171,21 @@ fn v4_flow_uses_only_the_v4_target_classes() {
 
 #[test]
 fn decode_v4_type402_form2_ignores_nonzero_structure() {
-    const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_directory_fields(
-                &[OwnedTestEntity {
-                    entity_type: 402,
-                    form: 2,
-                    label: "EXTLOGIC".into(),
-                    status: "00000200",
-                    parameters: "402,1,4HNAME,1;".into(),
-                }],
-                GLOBAL_V4,
-                &[],
-                &[],
-                &[],
-                &[],
-                &[(1, 99)],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global_and_directory_fields(
+        &[OwnedTestEntity::new(
+            402,
+            2,
+            "EXTLOGIC",
+            "00000200",
+            "402,1,4HNAME,1;",
+        )],
+        GLOBAL_V4_0,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[(1, 99)],
+    ));
 
     assert!(result.report().losses.iter().all(|loss| {
         loss.code != crate::loss::IgesLossCode::EntityNotProjected.kind()

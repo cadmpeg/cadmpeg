@@ -20,8 +20,8 @@ use crate::ids::{PointId, VertexId};
 use crate::index::ModelIndex;
 use crate::math::Point3;
 use crate::report::check::{Check, Finding};
-use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::schema::EntitySchema;
+use crate::test_support::renamed_topology;
 use crate::units::FinitePoint3;
 use crate::validate::design::fixture::{design_findings, document, family_findings, id};
 use crate::validate::design::records::{DesignRecords, PositionKey};
@@ -474,18 +474,6 @@ fn a_batch_read_again_on_its_walk_thread_reports_each_finding_once() {
     assert_eq!(parallel, serial);
 }
 
-/// `topology` with `test:model:` in each identity replaced by `test:<scope>:`.
-fn rescoped(topology: Topology, scope: &str) -> Topology {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
-    let mut map =
-        IdentityMap::new(|id: &str| Ok(id.replacen("test:model:", &format!("test:{scope}:"), 1)));
-    let rescoped = topology.rewrite_identities(&ctx, &mut map).unwrap();
-    map.finish().unwrap();
-    ctx.finish_session().unwrap();
-    rescoped
-}
-
 /// Two states, each adding a copy of a carrier chain that holds a curve
 /// whose evaluation runs out of a work slice of 64 steps. The second state
 /// adds its copy beside the first: its region holds the second copy only,
@@ -497,7 +485,7 @@ fn two_capped_chains() -> CadIr {
     ir.design.evaluations[0].content = Some(StateContent {
         base: StateBase::Empty,
         delta: StateDelta {
-            records: rescoped(chain.geometry.clone(), "first"),
+            records: renamed_topology(chain.geometry.clone(), "test:model:", "test:first:"),
             ..StateDelta::default()
         },
     });
@@ -506,7 +494,7 @@ fn two_capped_chains() -> CadIr {
     second.content = Some(StateContent {
         base: StateBase::Evaluation(first),
         delta: StateDelta {
-            records: rescoped(chain.geometry, "second"),
+            records: renamed_topology(chain.geometry, "test:model:", "test:second:"),
             ..StateDelta::default()
         },
     });

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{property, Properties};
 use crate::annotation::{dimension_type, enumeration_entry, enumeration_property, DimensionType};
 use crate::brep::{
-    parse_reference_payload, Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry,
+    parse_shape_payload, Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry,
 };
 use crate::facts::attribute;
 use crate::loss::FreecadLossCode;
@@ -223,7 +223,7 @@ fn exact_reference(
         let Some(view) = entries.get(name) else {
             return Ok(None);
         };
-        payloads.push(parse_reference_payload(name, *view)?);
+        payloads.push(parse_shape_payload(name, view.window())?);
     }
     let mut curves = Vec::new();
     for payload in &payloads {

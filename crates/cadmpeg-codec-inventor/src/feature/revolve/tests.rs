@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::test_support::origin_plane_sketch;
 
 #[test]
 fn native_revolve_losses_identify_the_unresolved_form() {
@@ -108,41 +109,33 @@ fn dimension_annotation_data_precedes_the_parameter_tail() {
 
 mod axis_side {
     use super::*;
-    use crate::sketch::read::{frame_value, CurveUse, ReadCurve, SketchAxes};
+    use crate::sketch::read::CurveUse;
+    use crate::sketch::read::ReadCurve;
+    use crate::test_support::read_entity;
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::units::FinitePoint2;
 
     fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
-        let axes = SketchAxes::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0),
-        )
-        .expect("plane");
         ReadSketch {
-            id: SketchId::mint("inventor:test:sketch#1").expect("sketch"),
-            owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:test:feature#sketch")
-                .expect("feature"),
-            name: None,
-            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
-            axes,
             profiles,
-            native_ref: None,
+            ..origin_plane_sketch(
+                SketchId::mint("inventor:test:sketch#1").expect("sketch"),
+                "inventor:test:feature#sketch",
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+            )
         }
     }
 
     fn entity(index: usize, geometry: PlanarCurve) -> ReadEntity {
-        ReadEntity {
-            id: SketchEntityId::mint(format!("inventor:test:entity#{index}")).expect("entity"),
-            sketch: SketchId::mint("inventor:test:sketch#1").expect("sketch"),
-            curve: ReadCurve::geometric(geometry),
-            construction: false,
-            native_ref: None,
-            endpoint_refs: Vec::new(),
-        }
+        read_entity(
+            format!("inventor:test:entity#{index}"),
+            SketchId::mint("inventor:test:sketch#1").expect("sketch"),
+            ReadCurve::geometric(geometry),
+        )
     }
 
     fn point(u: f64, v: f64) -> FinitePoint2 {

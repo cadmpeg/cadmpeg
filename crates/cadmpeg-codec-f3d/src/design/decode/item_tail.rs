@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The feature item tail that ends the record of a timeline item
+//! (f3d.md §3.1, "Feature item tail"), read from the end of the record.
+
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::u64_from_index;
+
+use crate::bytes::{take_reference, Reference};
+use crate::metastream::{primary_record_frames, MetaStream};
+use crate::records::body_ownership::roster::OWNER_GUID;
+use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
+use crate::records::feature::scope::DesignScopeTailFlags;
+
+const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
+const COMPANION_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
+const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
+const LOCAL_REFERENCE_LEN: usize = 11;
+/// The preceding history state, the evaluation epoch and the duration.
+const ONE_EPOCH: usize = 4 + 4 + 8;
+/// `ONE_EPOCH` and the second evaluation epoch.
+const TWO_EPOCHS: usize = ONE_EPOCH + 4;
+
+/// The part of a tail between its tracked-results and companion references.
+#[derive(Clone, Copy)]
+struct ResultsForm {
+    /// The length of the slot after the results: a null byte, a reference to
+    /// an owner record, or omitted.
+    slot: usize,
+    preceding_to_companion: usize,
+}
+
+const RESULTS_FORMS: [ResultsForm; 4] = [
+    ResultsForm {
+        slot: 1,
+        preceding_to_companion: TWO_EPOCHS,
+    },
+    ResultsForm {
+        slot: LOCAL_REFERENCE_LEN,
+        preceding_to_companion: TWO_EPOCHS,
+    },
+    ResultsForm {
+        slot: 0,
+        preceding_to_companion: TWO_EPOCHS,
+    },
+    ResultsForm {
+        slot: 0,
+        preceding_to_companion: ONE_EPOCH,
+    },
+];
+
+/// The item records of one Design stream.
+pub(super) struct ItemTails<'a> {
+    bytes: &'a [u8],
+    types: &'a HashMap<u64, Vec<&'a str>>,
+    /// The start and the member end of each primary record.
+    frames: HashMap<u64, (usize, usize)>,
+}
+
+impl<'a> ItemTails<'a> {
+    /// The items of the stream `bytes` that `meta` indexes. An index whose
+    /// records have no extents gives no item a state.
+    pub(super) fn new(
+        meta: &MetaStream,
+        bytes: &'a [u8],
+        types: &'a HashMap<u64, Vec<&'a str>>,
+    ) -> Self {
+        Self {
+            bytes,
+            types,
+            frames: primary_record_frames(meta, bytes.len())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|frame| (frame.entity_id, (frame.start, frame.member_end)))
+                .collect(),
+        }
+    }
+
+    /// The stored state of each item of `timeline` whose record ends with an
+    /// item tail, in item order.
+    pub(super) fn of(&self, timeline: &DesignFeatureTimeline) -> Vec<DesignTimelineItemTail> {
+        timeline
+            .frame()
+            .items()
+            .iter()
+            .filter_map(|item| {
+                Some(DesignTimelineItemTail {
+                    record_index: item.value,
+                    flags: self.flags(item.value)?,
+                })
+            })
+            .collect()
+    }
+
+    /// The state of the only tail form that fits the end of the record. A
+    /// record that fits two forms states nothing.
+    fn flags(&self, item: u64) -> Option<DesignScopeTailFlags> {
+        let (start, end) = *self.frames.get(&item)?;
+        let mut state = None;
+        for slot in [1, LOCAL_REFERENCE_LEN] {
+            let Some(lanes) = self.lanes(item, end, slot) else {
+                continue;
+            };
+            let Some(companion) = self.companion(lanes) else {
+                continue;
+            };
+            for form in RESULTS_FORMS {
+                let Some(fitting) = self.state(start, lanes, companion, form) else {
+                    continue;
+                };
+                if state.replace(fitting).is_some() {
+                    return None;
+                }
+            }
+        }
+        state
+    }
+
+    /// The offset of the no-result flag in a record of `item` that ends at
+    /// `end` with a last slot of `slot` bytes: null, or a reference to the item.
+    fn lanes(&self, item: u64, end: usize, slot: usize) -> Option<usize> {
+        let timestamps = end.checked_sub(1 + slot + LOCAL_REFERENCE_LEN)?;
+        self.names(timestamps, TIMESTAMPS_TYPE_GUID)?;
+        let mut at = timestamps + LOCAL_REFERENCE_LEN;
+        let own = match take_reference(self.bytes, &mut at)? {
+            Reference::Null => true,
+            reference => reference.into_local()?.0 == item,
+        };
+        (own && at + 1 == end && self.bytes.get(at) == Some(&0)).then_some(())?;
+        timestamps.checked_sub(2)
+    }
+
+    /// The offset of the companion reference before the flags at `lanes`. The
+    /// 78-byte tail stores a one between the two.
+    fn companion(&self, lanes: usize) -> Option<usize> {
+        [1, 0].into_iter().find_map(|one| {
+            let companion = lanes.checked_sub(one + LOCAL_REFERENCE_LEN)?;
+            (one == 0 || self.bytes.get(lanes - 1) == Some(&1)).then_some(())?;
+            self.names(companion, COMPANION_TYPE_GUID)?;
+            Some(companion)
+        })
+    }
+
+    /// The state of a tail of `form` with its companion reference at
+    /// `companion` and its no-result flag at `lanes`.
+    fn state(
+        &self,
+        start: usize,
+        lanes: usize,
+        companion: usize,
+        form: ResultsForm,
+    ) -> Option<DesignScopeTailFlags> {
+        let preceding = companion.checked_sub(form.preceding_to_companion)?;
+        let slot = preceding.checked_sub(form.slot)?;
+        match form.slot {
+            0 => {}
+            1 => (self.bytes.get(slot) == Some(&0)).then_some(())?,
+            _ => self.names(slot, OWNER_GUID)?,
+        }
+        let results = slot.checked_sub(LOCAL_REFERENCE_LEN)?;
+        self.names(results, RESULTS_TYPE_GUID)?;
+        let state = results.checked_sub(3).filter(|state| *state > start)?;
+        let stored: [u8; 3] = self.bytes.get(state..state + 3)?.try_into().ok()?;
+        let bit = |at: usize| match self.bytes.get(at)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+        let no_result = bit(lanes)?;
+        if !no_result && stored != [0; 3] {
+            return None;
+        }
+        Some(DesignScopeTailFlags {
+            suppression: [stored[0] != 0, stored[1] != 0],
+            unevaluated: stored[2] != 0,
+            wide_state: stored
+                .iter()
+                .any(|byte| *byte > 1)
+                .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
+            state_offset: u64_from_index(state),
+            no_result,
+            rolled_back: bit(lanes + 1)?,
+            no_result_offset: u64_from_index(lanes),
+            envelope_offset: None,
+        })
+    }
+
+    /// Whether an eleven-byte local reference at `at` names a record of type
+    /// `type_guid`.
+    fn names(&self, mut at: usize, type_guid: &str) -> Option<()> {
+        let end = at.checked_add(LOCAL_REFERENCE_LEN)?;
+        let target = take_reference(self.bytes, &mut at)?.into_local()?.0;
+        (at == end
+            && self
+                .types
+                .get(&target)?
+                .iter()
+                .any(|registered| registered.eq_ignore_ascii_case(type_guid)))
+        .then_some(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

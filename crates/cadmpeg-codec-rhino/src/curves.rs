@@ -15,7 +15,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
-use crate::objects::parse_class_wrapper;
+use crate::objects::next_class_wrapper;
 use crate::settings::{bbox, interval, plane, MillimeterScale, Point3 as NativePoint3};
 use crate::wire::{vector, Uuid};
 
@@ -195,6 +195,15 @@ pub(crate) enum GeometryError {
 impl GeometryError {
     pub(crate) fn malformed(offset: usize, message: impl Into<String>) -> Self {
         Self::Malformed(FramingError::structural(offset, message))
+    }
+
+    /// Keeps a resource limit that an allocation for `what` met, and calls any
+    /// other refusal of it malformed.
+    pub(crate) fn allocation_refused(offset: usize, what: &str, error: &CodecError) -> Self {
+        match error {
+            CodecError::ResourceLimit(limit) => Self::Codec(CodecError::ResourceLimit(*limit)),
+            _ => Self::malformed(offset, format!("{what} allocation refused: {error}")),
+        }
     }
 
     /// Refuses a derived or already-decoded value that has no byte position.
@@ -589,48 +598,57 @@ pub(crate) fn decode_embedded_curve(
             "curve recursion limit exceeded",
         ));
     }
-    let start = reader.position();
-    let wrapper = crate::chunks::chunk_at(data, start, reader.end(), archive, false)?;
-    let mut wrapper_warnings = Diagnostics::new();
-    let class = parse_class_wrapper(
+    read_child_curve(
         data,
-        start..wrapper.next_offset(),
+        reader,
         archive,
-        &mut wrapper_warnings,
-    )?;
-    reader.skip(wrapper.next_offset() - start)?;
-    if !matches!(
-        class.class_uuid,
-        LINE | ARC
-            | POLYLINE
-            | POLYCURVE
-            | POLYCURVE_LEGACY
-            | NURBS_CURVE
-            | NURBS_CURVE_TL
-            | NURBS_CURVE_LEGACY
-    ) {
+        "embedded surface child",
+        |class| {
+            matches!(
+                class,
+                LINE | ARC
+                    | POLYLINE
+                    | POLYCURVE
+                    | POLYCURVE_LEGACY
+                    | NURBS_CURVE
+                    | NURBS_CURVE_TL
+                    | NURBS_CURVE_LEGACY
+            )
+        },
+        |class, range| decode_inner(ctx, data, class, range, scale, archive, depth),
+    )
+    .map(|(_, curve)| curve)
+}
+
+/// Reads the class wrapper at the reader position as a curve of a supported
+/// class. A refusal calls it `label`. Returns the offset of the wrapper with the
+/// curve.
+fn read_child_curve(
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    label: &str,
+    supported: impl FnOnce(Uuid) -> bool,
+    decode_child: impl FnOnce(Uuid, Range<usize>) -> Result<DecodedGeometry, GeometryError>,
+) -> Result<(usize, DecodedCurve), GeometryError> {
+    let start = reader.position();
+    let mut wrapper_warnings = Diagnostics::new();
+    let class = next_class_wrapper(data, reader, archive, &mut wrapper_warnings)?;
+    if !supported(class.class_uuid) {
         return Err(GeometryError::malformed(
             start,
-            "embedded surface child is not a supported curve",
+            format!("{label} is not a supported curve"),
         ));
     }
-    let decoded = decode_inner(
-        ctx,
-        data,
-        class.class_uuid,
-        class.class_data_range,
-        scale,
-        archive,
-        depth,
-    )?;
+    let decoded = decode_child(class.class_uuid, class.class_data_range)?;
     let DecodedGeometry::Curve { mut curve } = decoded else {
         return Err(GeometryError::malformed(
             start,
-            "embedded surface child is not a curve",
+            format!("{label} is not a curve"),
         ));
     };
     curve.warnings_mut().prepend(wrapper_warnings);
-    Ok(curve)
+    Ok((start, curve))
 }
 
 /// Reads one bounded polymorphic plane-space curve and applies length scaling.
@@ -648,39 +666,15 @@ pub(crate) fn decode_embedded_curve_2d(
             "plane-space curve recursion limit exceeded",
         ));
     }
-    let start = reader.position();
-    let wrapper = crate::chunks::chunk_at(data, start, reader.end(), archive, false)?;
-    let mut wrapper_warnings = Diagnostics::new();
-    let class = parse_class_wrapper(
+    let (start, mut curve) = read_child_curve(
         data,
-        start..wrapper.next_offset(),
+        reader,
         archive,
-        &mut wrapper_warnings,
+        "embedded plane-space object",
+        |class| curve_class(class) && !matches!(class, CURVE_PROXY | CURVE_ON_SURFACE),
+        |class, range| decode_inner_2d(ctx, data, class, range, archive, depth),
     )?;
-    reader.skip(wrapper.next_offset() - start)?;
-    if !curve_class(class.class_uuid) || matches!(class.class_uuid, CURVE_PROXY | CURVE_ON_SURFACE)
-    {
-        return Err(GeometryError::malformed(
-            start,
-            "embedded plane-space object is not a supported curve",
-        ));
-    }
-    let decoded = decode_inner_2d(
-        ctx,
-        data,
-        class.class_uuid,
-        class.class_data_range,
-        archive,
-        depth,
-    )?;
-    let DecodedGeometry::Curve { mut curve } = decoded else {
-        return Err(GeometryError::malformed(
-            start,
-            "embedded plane-space object is not a curve",
-        ));
-    };
     scale_decoded_curve(ctx, &mut curve, scale, start)?;
-    curve.warnings_mut().prepend(wrapper_warnings);
     Ok(curve)
 }
 
@@ -1674,60 +1668,62 @@ fn read_polycurve_2d(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedCurve, GeometryError> {
-    let version = reader.u8()?;
-    if version >> 4 != 1 {
-        return Err(GeometryError::unsupported(
-            reader.position() - 1,
-            "unsupported C2 polycurve payload version",
-        ));
-    }
-    let segment_count = crate::wire::element_count(reader, 1)?;
-    if segment_count == 0 {
-        return Err(GeometryError::malformed(
-            reader.position(),
-            "C2 polycurve has no segments",
-        ));
-    }
-    reader.i32()?;
-    reader.i32()?;
-    reader.skip(48)?;
-    let (parameters, end_parameter) =
-        read_polycurve_parameters(reader, segment_count, "C2 polycurve")?;
-    let mut children = Vec::new();
-    for parameter in parameters {
-        let start = reader.position();
-        let wrapper = crate::chunks::chunk_at(data, start, reader.end(), archive, false)?;
-        let mut wrapper_warnings = Diagnostics::new();
-        let class = parse_class_wrapper(
-            data,
-            start..wrapper.next_offset(),
-            archive,
-            &mut wrapper_warnings,
-        )?;
-        reader.skip(wrapper.next_offset() - start)?;
-        let child = decode_inner_2d(
-            ctx,
-            data,
-            class.class_uuid,
-            class.class_data_range,
-            archive,
-            depth + 1,
-        )?;
-        let DecodedGeometry::Curve { mut curve } = child else {
-            return Err(GeometryError::malformed(
-                start,
-                "C2 polycurve child is not a curve",
-            ));
-        };
-        curve.warnings_mut().prepend(wrapper_warnings);
-        children.push((parameter, curve));
-    }
+    let (children, end_parameter) =
+        read_polycurve_segments(data, reader, archive, "C2 polycurve", |_, class, range| {
+            decode_inner_2d(ctx, data, class, range, archive, depth + 1)
+        })?;
     Ok(DecodedCurve::Compound {
         children,
         end_parameter,
         scale: MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     })
+}
+
+/// The segment curves of a polycurve with their start parameters, and the end
+/// parameter. A refusal calls the polycurve `label`; `decode_child` also takes
+/// the offset of the segment wrapper.
+fn read_polycurve_segments(
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    label: &str,
+    mut decode_child: impl FnMut(usize, Uuid, Range<usize>) -> Result<DecodedGeometry, GeometryError>,
+) -> Result<(Vec<(FiniteReal, DecodedCurve)>, FiniteReal), GeometryError> {
+    let version = reader.u8()?;
+    if version >> 4 != 1 {
+        return Err(GeometryError::unsupported(
+            reader.position() - 1,
+            format!("unsupported {label} payload version"),
+        ));
+    }
+    let segment_count = crate::wire::element_count(reader, 1)?;
+    if segment_count == 0 {
+        return Err(GeometryError::malformed(
+            reader.position(),
+            format!("{label} has no segments"),
+        ));
+    }
+    reader.i32()?;
+    reader.i32()?;
+    reader.skip(48)?;
+    let (parameters, end_parameter) = read_polycurve_parameters(reader, segment_count, label)?;
+    let mut children = Vec::new();
+    for parameter in parameters {
+        let start = reader.position();
+        let mut wrapper_warnings = Diagnostics::new();
+        let class = next_class_wrapper(data, reader, archive, &mut wrapper_warnings)?;
+        let child = decode_child(start, class.class_uuid, class.class_data_range)?;
+        let DecodedGeometry::Curve { mut curve } = child else {
+            return Err(GeometryError::malformed(
+                start,
+                format!("{label} child is not a curve"),
+            ));
+        };
+        curve.warnings_mut().prepend(wrapper_warnings);
+        children.push((parameter, curve));
+    }
+    Ok((children, end_parameter))
 }
 
 /// Consumes one legacy Brep C2 polycurve payload and returns its byte range.
@@ -2089,61 +2085,16 @@ fn read_polycurve(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedCurve, GeometryError> {
-    let version = reader.u8()?;
-    if version >> 4 != 1 {
-        return Err(GeometryError::unsupported(
-            reader.position() - 1,
-            "unsupported polycurve payload version",
-        ));
-    }
-    let segment_count = crate::wire::element_count(reader, 1)?;
-    if segment_count == 0 {
-        return Err(GeometryError::malformed(
-            reader.position(),
-            "polycurve has no segments",
-        ));
-    }
-    reader.i32()?;
-    reader.i32()?;
-    reader.skip(48)?;
-    let (parameters, end_parameter) =
-        read_polycurve_parameters(reader, segment_count, "polycurve")?;
-    let mut children = Vec::new();
-    for parameter in parameters {
-        let start = reader.position();
-        let wrapper = crate::chunks::chunk_at(data, start, reader.end(), archive, false)?;
-        let mut wrapper_warnings = Diagnostics::new();
-        let class = parse_class_wrapper(
-            data,
-            start..wrapper.next_offset(),
-            archive,
-            &mut wrapper_warnings,
-        )?;
-        reader.skip(wrapper.next_offset() - start)?;
-        if !supported_class(class.class_uuid) || matches!(class.class_uuid, POINT | POINT_CLOUD) {
-            return Err(GeometryError::malformed(
-                start,
-                "polycurve child is not a curve",
-            ));
-        }
-        let child = decode_inner(
-            ctx,
-            data,
-            class.class_uuid,
-            class.class_data_range,
-            scale,
-            archive,
-            depth + 1,
-        )?;
-        let DecodedGeometry::Curve { mut curve } = child else {
-            return Err(GeometryError::malformed(
-                start,
-                "polycurve child is not a curve",
-            ));
-        };
-        curve.warnings_mut().prepend(wrapper_warnings);
-        children.push((parameter, curve));
-    }
+    let (children, end_parameter) =
+        read_polycurve_segments(data, reader, archive, "polycurve", |start, class, range| {
+            if !supported_class(class) || matches!(class, POINT | POINT_CLOUD) {
+                return Err(GeometryError::malformed(
+                    start,
+                    "polycurve child is not a curve",
+                ));
+            }
+            decode_inner(ctx, data, class, range, scale, archive, depth + 1)
+        })?;
     Ok(DecodedCurve::Compound {
         children,
         end_parameter,
@@ -2490,11 +2441,11 @@ mod tests {
     const EPS_EXACT_ARC: f64 = 1.0e-12;
 
     fn with_test_context<R>(f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> R) -> R {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-            .expect("build the decode context");
-        f(&ctx)
+        cadmpeg_core::decode::test_support::with_decode_context(
+            &[0],
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            f,
+        )
     }
 
     fn rational_line_for_limits() -> NurbsCurve {
@@ -3206,6 +3157,23 @@ mod tests {
         assert_eq!(curve.control_points()[0], Point3::new(2.0, 0.0, 0.0));
     }
 
+    /// Scales a solved leaf curve by two in plane space.
+    #[track_caller]
+    fn doubled(geometry: SolvedCurveGeometry, expectation: &str) -> CurveGeometry {
+        let mut decoded = DecodedCurve::leaf(CurveGeometry::Solved(geometry), Diagnostics::new());
+        scale_decoded_curve(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &mut decoded,
+            crate::test_support::millimeter_scale(2.0),
+            17,
+        )
+        .expect(expectation);
+        let DecodedCurve::Leaf { geometry, .. } = decoded else {
+            panic!("a leaf stays a leaf");
+        };
+        geometry
+    }
+
     #[test]
     fn plane_space_circle_scaling_keeps_admitted_center_and_frame() {
         let center = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite center");
@@ -3214,21 +3182,8 @@ mod tests {
             OrthonormalFrame3::IDENTITY,
             PositiveLength::new(2.0).expect("positive radius"),
         );
-        let mut decoded = DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-            Diagnostics::new(),
-        );
-        scale_decoded_curve(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut decoded,
-            crate::test_support::millimeter_scale(2.0),
-            17,
-        )
-        .expect("scaled circle");
-        let DecodedCurve::Leaf {
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-            ..
-        } = decoded
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+            doubled(SolvedCurveGeometry::Circle(circle), "scaled circle")
         else {
             panic!("circle remains solved");
         };
@@ -3241,21 +3196,8 @@ mod tests {
     fn plane_space_line_scaling_keeps_admitted_origin_and_direction() {
         let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite origin");
         let line = LineCurve::new(origin, UnitVector3::Z_AXIS);
-        let mut decoded = DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-            Diagnostics::new(),
-        );
-        scale_decoded_curve(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut decoded,
-            crate::test_support::millimeter_scale(2.0),
-            17,
-        )
-        .expect("scaled line");
-        let DecodedCurve::Leaf {
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-            ..
-        } = decoded
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) =
+            doubled(SolvedCurveGeometry::Line(line), "scaled line")
         else {
             panic!("line remains solved");
         };
@@ -3267,22 +3209,10 @@ mod tests {
     fn plane_space_degenerate_scaling_keeps_admitted_point() {
         let point = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite point");
         let curve = DegenerateCurve::new(point);
-        let mut decoded = DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(curve)),
-            Diagnostics::new(),
-        );
-        scale_decoded_curve(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut decoded,
-            crate::test_support::millimeter_scale(2.0),
-            17,
-        )
-        .expect("scaled degenerate curve");
-        let DecodedCurve::Leaf {
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(curve)),
-            ..
-        } = decoded
-        else {
+        let CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(curve)) = doubled(
+            SolvedCurveGeometry::Degenerate(curve),
+            "scaled degenerate curve",
+        ) else {
             panic!("degenerate curve remains solved");
         };
         assert_eq!(curve.point().get(), Point3::new(2.0, 4.0, 6.0));

@@ -128,15 +128,14 @@ impl ResourceLimit {
         additional: u64,
         operation: &'static str,
     ) -> Self {
-        Self {
-            scope: LimitScope::for_dimension(dimension),
+        Self::new(
             dimension,
-            reason: ResourceFailure::BudgetExceeded,
+            ResourceFailure::BudgetExceeded,
             limit,
             used,
             additional,
             operation,
-        }
+        )
     }
 
     /// Overrides the scope of a refusal.
@@ -154,14 +153,13 @@ impl ResourceLimit {
         additional: u64,
         operation: &'static str,
     ) -> Self {
-        Self {
-            scope: LimitScope::for_dimension(dimension),
+        Self::new(
             dimension,
-            reason: ResourceFailure::AllocationFailed,
+            ResourceFailure::AllocationFailed,
             limit,
-            used: 0,
+            0,
             additional,
             operation,
-        }
+        )
     }
 }
