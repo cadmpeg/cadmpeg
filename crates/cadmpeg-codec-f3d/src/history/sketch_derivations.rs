@@ -9,7 +9,6 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
@@ -39,10 +38,10 @@ use crate::design::decode::operands::recipe_structure::{
     edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
 use crate::design::sketch_project::{placement_frame, planar_curve};
+use crate::design::unique;
 use crate::history_records::states::unique_history_state;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use crate::ids::native_stream;
-use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::dimensions::{reference_lanes, DesignRecipeReference};
@@ -52,9 +51,9 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignVertexRecipeDraft};
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::sketch_geometry::{
-    SketchCurveIdentity, SketchDerivation, SketchDerivationEntityKind,
-    SketchDerivationResolvedSource, SketchDerivationSketchEntityKind, SketchDerivationSketchSource,
-    SketchPoint,
+    SketchCurveGeometry, SketchCurveIdentity, SketchDerivation, SketchDerivationAssumedSource,
+    SketchDerivationEntityKind, SketchDerivationResolvedSource, SketchDerivationSketchEntityKind,
+    SketchDerivationSketchSource, SketchPoint,
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -62,7 +61,7 @@ use crate::records::topology::face::DesignFaceOperand;
 
 mod solved_results;
 
-use solved_results::{EdgeTraces, SolvedResults};
+use solved_results::{EdgeTraces, ResultPick, SolvedResults};
 
 /// The recipe selection record type inside a sketch derivation source group.
 const RECIPE_SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
@@ -129,15 +128,18 @@ const PROJECTION_KINDS: [u32; 2] = [1, 3];
 /// - a `5A1BF548` direct persistent selection member whose `EntityTracking`
 ///   carrier uniquely names a point or curve of a strictly preceding sketch.
 ///
+/// A recipe member that names no single entity in any history gives an assumed
+/// source where the solved results select one entity that it admits.
+///
 /// Derivations whose owning sketch is unordered, has no preceding
-/// history-bearing feature (for B-rep sources), uses an unsupported selection
-/// record type, or resolves ambiguously stay untouched.
+/// history-bearing feature (for B-rep sources), or uses an unsupported selection
+/// record type stay untouched.
 pub(crate) fn resolve_sketch_derivation_sources(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     derivations: &mut [SketchDerivation],
     inputs: &SourceResolutionInputs<'_>,
-) -> Result<Vec<LossNote>, CodecError> {
+) -> Result<(), CodecError> {
     enum JobKind<'r> {
         Body {
             creator_bound: Option<&'r str>,
@@ -163,7 +165,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         kind: JobKind<'r>,
         results: Option<SolvedResults>,
     }
-    type EvalOutcome = Result<Option<SourceHit>, CodecError>;
+    type EvalOutcome = Result<Option<Finding<SourceHit>>, CodecError>;
     fn eval_job<'a>(
         local_ctx: &DecodeContext<'_>,
         (history_index, history): (usize, &AsmHistory),
@@ -173,27 +175,19 @@ pub(crate) fn resolve_sketch_derivation_sources(
         recipes: &[ConstructionRecipe],
         caches: &mut SketchDerivationCaches<'a>,
     ) -> EvalOutcome {
-        let hit = |(entity_kind, slot, basis)| SourceHit {
+        let hit = |(entity_kind, slot)| SourceHit {
             history_index,
             entity_kind,
             state_id,
             slot,
-            basis,
         };
         match &job.kind {
             JobKind::Body {
                 creator_bound,
                 creator_state,
             } => Ok(
-                resolve_body_slot_in_state(*creator_bound, *creator_state, history, topology).map(
-                    |slot| {
-                        hit((
-                            SketchDerivationEntityKind::Body,
-                            slot,
-                            SourceBasis::Selection,
-                        ))
-                    },
-                ),
+                resolve_body_slot_in_state(*creator_bound, *creator_state, history, topology)
+                    .map(|slot| Finding::Stated(hit((SketchDerivationEntityKind::Body, slot)))),
             ),
             JobKind::Recipe {
                 bytes,
@@ -223,13 +217,13 @@ pub(crate) fn resolve_sketch_derivation_sources(
                     topology,
                     caches,
                 )
-                .map(|found| found.map(hit))
+                .map(|found| found.map(|found| found.map(hit)))
             }
         }
     }
 
     if derivations.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let headers_by_key: HashMap<(&str, u32), &DesignRecordHeader> = inputs
         .headers
@@ -324,6 +318,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         derivation.resolved_sketch_source = None;
         derivation.sibling_candidates.clear();
         derivation.sibling_occurrence_records.clear();
+        derivation.assumed_source = None;
         let Some(derivation_stream) = native_stream(&derivation.id) else {
             continue;
         };
@@ -558,7 +553,8 @@ pub(crate) fn resolve_sketch_derivation_sources(
         else {
             continue;
         };
-        let compact_occurrence_records = if siblings.len() >= 2 {
+        let results = results.of(stream, derivation)?;
+        let compact_occurrence_records = if siblings.len() >= 2 || results.is_some() {
             compact_aux_occurrence_records(
                 AuxLocatorContext {
                     scan,
@@ -574,6 +570,11 @@ pub(crate) fn resolve_sketch_derivation_sources(
         } else {
             None
         };
+        let placed = compact_occurrence_records
+            .as_ref()
+            .is_some_and(|occurrences| {
+                occurrences.is_empty() == group.frame.auxiliary_records.is_empty()
+            });
         jobs.push(PreparedJob {
             derivation_index,
             member_index,
@@ -590,12 +591,12 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 member_end: member_limit,
                 first_kind: first_recipe.kind,
             },
-            results: results.of(stream, derivation)?,
+            results: results.filter(|_| placed),
         });
     }
 
     if jobs.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
 
     let primary_requests: Vec<(usize, usize, usize)> = jobs
@@ -652,7 +653,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 first_primary_error.is_none_or(|err_idx| *job_idx < err_idx)
                     && match &primary_outcomes[*job_idx] {
                         None | Some(Ok(None)) => true,
-                        Some(Ok(Some(hit))) => hit.basis == SourceBasis::SolvedResults,
+                        Some(Ok(Some(finding))) => !matches!(finding, Finding::Stated(_)),
                         Some(Err(_)) => false,
                     }
                     && !job.siblings.is_empty()
@@ -703,88 +704,104 @@ pub(crate) fn resolve_sketch_derivation_sources(
         }
     }
 
-    let mut assumed_sources = Vec::new();
     for (job_idx, (job, primary_outcome)) in jobs.iter().zip(primary_outcomes).enumerate() {
-        let mut hits = Vec::new();
-        hits.extend(primary_outcome.transpose()?.flatten());
+        let mut findings = Vec::new();
+        findings.extend(primary_outcome.transpose()?.flatten());
         if let Some(mut candidates) = sibling_outcomes.remove(&job_idx) {
             candidates.sort_unstable_by_key(|(sib_rank, _)| *sib_rank);
             for (_, outcome) in candidates {
-                hits.extend(outcome?);
+                findings.extend(outcome?);
             }
         }
-        let (single, many) = choose_source(hits);
-        if let Some(SourceHit {
-            history_index,
-            entity_kind,
-            state_id: resolved_state_id,
-            slot,
-            basis,
-        }) = single
-        {
-            if basis == SourceBasis::SolvedResults {
-                assumed_sources.push(job.derivation_index);
+        let source = |hit: SourceHit| SketchDerivationResolvedSource {
+            member_record_index: job.member_index,
+            state_id: hit.state_id,
+            brep_source: historical_brep_source(&inputs.histories[hit.history_index].id)
+                .map(str::to_owned),
+            entity_kind: hit.entity_kind,
+            slot: hit.slot,
+        };
+        let derivation = &mut derivations[job.derivation_index];
+        match choose_source(findings) {
+            SourceChoice::Stated(hit) => derivation.resolved_source = Some(source(hit)),
+            SourceChoice::Candidates(hits) => {
+                if let Some(occurrence_records) = job.compact_occurrence_records.clone() {
+                    derivation.sibling_candidates = hits.into_iter().map(source).collect();
+                    derivation.sibling_occurrence_records = occurrence_records;
+                }
             }
-            derivations[job.derivation_index].resolved_source =
-                Some(SketchDerivationResolvedSource {
-                    member_record_index: job.member_index,
-                    state_id: resolved_state_id,
-                    brep_source: historical_brep_source(&inputs.histories[history_index].id)
-                        .map(str::to_owned),
-                    entity_kind,
-                    slot,
+            SourceChoice::Assumed(hit) => {
+                derivation.assumed_source = Some(SketchDerivationAssumedSource {
+                    source: source(hit),
+                    occurrence_records: job.compact_occurrence_records.clone().unwrap_or_default(),
                 });
-        } else if !many.is_empty() {
-            if let Some(occurrence_records) = job.compact_occurrence_records.clone() {
-                derivations[job.derivation_index].sibling_candidates = many
-                    .into_iter()
-                    .map(|hit| SketchDerivationResolvedSource {
-                        member_record_index: job.member_index,
-                        state_id: hit.state_id,
-                        brep_source: historical_brep_source(
-                            &inputs.histories[hit.history_index].id,
-                        )
-                        .map(str::to_owned),
-                        entity_kind: hit.entity_kind,
-                        slot: hit.slot,
-                    })
-                    .collect();
-                derivations[job.derivation_index].sibling_occurrence_records = occurrence_records;
             }
+            SourceChoice::Native => {}
         }
     }
-    Ok(assumed_source_losses(derivations, &assumed_sources))
+    Ok(())
 }
 
-/// How a source slot is found.
+/// What one model state gives for a source selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SourceBasis {
+enum Finding<T> {
     /// The selection record names one entity.
-    Selection,
-    /// The selection record names several entities or none, and one of them
-    /// projects to the solved results.
-    SolvedResults,
+    Stated(T),
+    /// The selection record names no single entity, and one entity that it
+    /// admits projects to the solved results.
+    Assumed(T),
+    /// The selection record names no single entity, and the solved results do
+    /// not settle one.
+    Open,
 }
 
-#[derive(Debug, Clone, Copy)]
+impl<T> Finding<T> {
+    fn map<U>(self, change: impl FnOnce(T) -> U) -> Finding<U> {
+        match self {
+            Self::Stated(item) => Finding::Stated(change(item)),
+            Self::Assumed(item) => Finding::Assumed(change(item)),
+            Self::Open => Finding::Open,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SourceHit {
     history_index: usize,
     entity_kind: SketchDerivationEntityKind,
     state_id: i64,
     slot: i64,
-    basis: SourceBasis,
 }
 
-/// The one source of `hits`, or the several entities that the selection record
-/// names. A hit from the solved results counts only where the selection record
-/// names no entity in any history.
-fn choose_source(hits: Vec<SourceHit>) -> (Option<SourceHit>, Vec<SourceHit>) {
-    let (stated, assumed): (Vec<_>, Vec<_>) = hits
-        .into_iter()
-        .partition(|hit| hit.basis == SourceBasis::Selection);
+/// The source of a derivation over the model states of all histories.
+#[derive(Debug, PartialEq, Eq)]
+enum SourceChoice {
+    Stated(SourceHit),
+    /// The entities that the selection record names in several histories.
+    Candidates(Vec<SourceHit>),
+    Assumed(SourceHit),
+    Native,
+}
+
+/// The source that `findings` give. A source from the solved results counts
+/// only where the selection record names no entity in any history and the
+/// solved results settle the same question in each history.
+fn choose_source(findings: Vec<Finding<SourceHit>>) -> SourceChoice {
+    let open = findings.contains(&Finding::Open);
+    let mut stated = Vec::new();
+    let mut assumed = Vec::new();
+    for finding in findings {
+        match finding {
+            Finding::Stated(hit) => stated.push(hit),
+            Finding::Assumed(hit) => assumed.push(hit),
+            Finding::Open => {}
+        }
+    }
     match (stated.as_slice(), assumed.as_slice()) {
-        ([only], _) | ([], [only]) => (Some(*only), Vec::new()),
-        _ => (None, stated),
+        ([only], _) => SourceChoice::Stated(*only),
+        ([], [only]) if !open => SourceChoice::Assumed(*only),
+        ([], _) => SourceChoice::Native,
+        _ => SourceChoice::Candidates(stated),
     }
 }
 
@@ -792,41 +809,36 @@ fn choose_source(hits: Vec<SourceHit>) -> (Option<SourceHit>, Vec<SourceHit>) {
 struct ResultRecords<'a> {
     placements: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     foot_origin: &'a BTreeSet<String>,
-    points: HashSet<(&'a str, u32)>,
-    curves: HashMap<(&'a str, u32), &'a SketchCurveIdentity>,
+    /// The owner of each point record.
+    points: HashMap<(&'a str, u32), Option<Option<u32>>>,
+    curves: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
 }
 
 impl<'a> ResultRecords<'a> {
     fn new(inputs: &SourceResolutionInputs<'a>) -> Self {
-        let mut placements = HashMap::new();
-        for placement in inputs.placements {
-            if let (Some(stream), Some(scope)) =
-                (native_stream(&placement.id), placement.scope_record_index)
-            {
-                placements
-                    .entry((stream, scope))
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(placement));
-            }
-        }
         Self {
-            placements,
+            placements: unique(inputs.placements.iter().filter_map(|placement| {
+                Some((
+                    (native_stream(&placement.id)?, placement.scope_record_index?),
+                    placement,
+                ))
+            })),
             foot_origin: inputs.foot_origin,
-            points: inputs
-                .sketch_points
-                .iter()
-                .filter_map(|point| Some((native_stream(&point.id)?, point.record_index)))
-                .collect(),
-            curves: inputs
-                .sketch_curves
-                .iter()
-                .filter_map(|curve| Some(((native_stream(&curve.id)?, curve.record_index), curve)))
-                .collect(),
+            points: unique(inputs.sketch_points.iter().filter_map(|point| {
+                Some((
+                    (native_stream(&point.id)?, point.record_index),
+                    point.owner_reference,
+                ))
+            })),
+            curves: unique(inputs.sketch_curves.iter().filter_map(|curve| {
+                Some(((native_stream(&curve.id)?, curve.record_index), curve))
+            })),
         }
     }
 
     /// The solved results of a projection onto the sketch plane. `None` for
-    /// another operation, and where a result is not a point or a planar curve.
+    /// another operation, and where a result is not a point, a line, an arc or
+    /// a circle of the sketch.
     fn of(
         &self,
         stream: &str,
@@ -847,12 +859,32 @@ impl<'a> ResultRecords<'a> {
         else {
             return Ok(None);
         };
+        let Ok(sketch) = u32::try_from(placement.entity_id.suffix()) else {
+            return Ok(None);
+        };
         let mut curves = Vec::new();
         for record_index in derivation.results.iter().flatten() {
-            if self.points.contains(&(stream, *record_index)) {
+            if let Some(owner) = self.points.get(&(stream, *record_index)) {
+                if owner.flatten() != Some(sketch) {
+                    return Ok(None);
+                }
                 continue;
             }
-            let Some(curve) = self.curves.get(&(stream, *record_index)) else {
+            let Some(curve) = self
+                .curves
+                .get(&(stream, *record_index))
+                .copied()
+                .flatten()
+                .filter(|curve| {
+                    curve.owner_reference == Some(sketch)
+                        && matches!(
+                            curve.geometry,
+                            Some(
+                                SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. }
+                            )
+                        )
+                })
+            else {
                 return Ok(None);
             };
             let Some(geometry) = planar_curve(curve)? else {
@@ -862,33 +894,6 @@ impl<'a> ResultRecords<'a> {
         }
         Ok(SolvedResults::new(&frame, &curves))
     }
-}
-
-/// The most notes that name a projection whose source is assumed; one further
-/// note counts the rest.
-const ASSUMED_SOURCE_NOTES: usize = 16;
-
-/// The losses of the derivations `assumed`, whose source comes from their
-/// solved results.
-fn assumed_source_losses(derivations: &[SketchDerivation], assumed: &[usize]) -> Vec<LossNote> {
-    let code = F3dLossCode::DesignSketchDerivationSourceAssumed;
-    let mut losses = assumed
-        .iter()
-        .take(ASSUMED_SOURCE_NOTES)
-        .map(|index| {
-            code.note(format!(
-                "The selection record of sketch derivation {} does not name one model entity; the entity that it admits and that projects to the solved results is stated as its source.",
-                derivations[*index].id
-            ))
-        })
-        .collect::<Vec<_>>();
-    let rest = assumed.len().saturating_sub(ASSUMED_SOURCE_NOTES);
-    if rest != 0 {
-        losses.push(code.note(format!(
-            "{rest} further sketch derivation(s) state as their source the model entity that projects to their solved results."
-        )));
-    }
-    losses
 }
 
 /// Resolve a whole-body selection's creating scope state to one live body slot
@@ -1650,7 +1655,7 @@ fn resolve_recipe_member<'a>(
     results: Option<&SolvedResults>,
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
-) -> Result<Option<(SketchDerivationEntityKind, i64, SourceBasis)>, CodecError> {
+) -> Result<Option<Finding<(SketchDerivationEntityKind, i64)>>, CodecError> {
     let RecipeMember {
         bytes,
         offsets,
@@ -1686,26 +1691,17 @@ fn resolve_recipe_member<'a>(
             };
             let slot = resolve_face_source(&mut operand, recipe_record_index, topology, caches)?;
             if let Some(slot) = slot {
-                return Ok(Some((
+                return Ok(Some(Finding::Stated((
                     SketchDerivationEntityKind::Face,
                     slot,
-                    SourceBasis::Selection,
-                )));
+                ))));
             }
-            let Some(results) = results else {
-                return Ok(None);
-            };
-            Ok(
-                face_from_results(results, &operand.recipe_references, topology, caches).map(
-                    |slot| {
-                        (
-                            SketchDerivationEntityKind::Face,
-                            slot,
-                            SourceBasis::SolvedResults,
-                        )
-                    },
-                ),
-            )
+            Ok(results.and_then(|results| {
+                picked(
+                    face_from_results(results, &operand.recipe_references, topology, caches),
+                    SketchDerivationEntityKind::Face,
+                )
+            }))
         }
         ConstructionRecipeKind::Edge => {
             let Some(mut parsed) = parse_recipe_operand(
@@ -1729,26 +1725,17 @@ fn resolve_recipe_member<'a>(
                 caches,
             )?;
             if let Some(slot) = slot {
-                return Ok(Some((
+                return Ok(Some(Finding::Stated((
                     SketchDerivationEntityKind::Edge,
                     slot,
-                    SourceBasis::Selection,
-                )));
+                ))));
             }
-            let Some(results) = results else {
-                return Ok(None);
-            };
-            Ok(
-                edge_from_results(results, &parsed.recipe_references, topology, caches).map(
-                    |slot| {
-                        (
-                            SketchDerivationEntityKind::Edge,
-                            slot,
-                            SourceBasis::SolvedResults,
-                        )
-                    },
-                ),
-            )
+            Ok(results.and_then(|results| {
+                picked(
+                    edge_from_results(results, &parsed.recipe_references, topology, caches),
+                    SketchDerivationEntityKind::Edge,
+                )
+            }))
         }
         ConstructionRecipeKind::Vertex => {
             let recipe = parse_vertex_recipe(bytes, offsets, stream, member_header, recipes)
@@ -1788,28 +1775,53 @@ fn resolve_recipe_member<'a>(
                 return Ok(None);
             };
             let slot = resolve_vertex_source(&mut recipe, topology, caches)?;
-            Ok(slot.map(|slot| {
-                (
-                    SketchDerivationEntityKind::Vertex,
-                    slot,
-                    SourceBasis::Selection,
-                )
-            }))
+            Ok(slot.map(|slot| Finding::Stated((SketchDerivationEntityKind::Vertex, slot))))
         }
         ConstructionRecipeKind::Body => Ok(None),
     }
 }
 
+/// What the solved results give in one model state.
+fn picked(
+    pick: ResultPick,
+    kind: SketchDerivationEntityKind,
+) -> Option<Finding<(SketchDerivationEntityKind, i64)>> {
+    match pick {
+        ResultPick::NoMatch => None,
+        ResultPick::One(slot) => Some(Finding::Assumed((kind, slot))),
+        ResultPick::Open => Some(Finding::Open),
+    }
+}
+
+/// The most comparisons of solved results with the entities of one model
+/// state.
+const MAX_RESULT_COMPARISONS: usize = 1 << 24;
+
 /// Per-pass caches indexed by immutable entering history topology snapshot.
-#[derive(Default)]
 pub(crate) struct SketchDerivationCaches<'a> {
     recipe_topologies: RecipeTopologyCache<'a>,
     face_recipes: SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
     topology_queries: TopologyQueryCache<'a>,
     edge_traces: SnapshotCache<'a, AsmHistoricalTopology, EdgeTraces>,
+    result_comparisons: WorkBudget,
     live_faces: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_edges: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_vertices: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
+}
+
+impl Default for SketchDerivationCaches<'_> {
+    fn default() -> Self {
+        Self {
+            recipe_topologies: RecipeTopologyCache::default(),
+            face_recipes: SnapshotCache::default(),
+            topology_queries: TopologyQueryCache::default(),
+            edge_traces: SnapshotCache::default(),
+            result_comparisons: WorkBudget::new(MAX_RESULT_COMPARISONS),
+            live_faces: None,
+            live_edges: None,
+            live_vertices: None,
+        }
+    }
 }
 
 /// The face that `references` admit and whose boundary gives `results`.
@@ -1818,7 +1830,7 @@ fn face_from_results<'a>(
     references: &[DesignRecipeReference],
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
-) -> Option<i64> {
+) -> ResultPick {
     let faces = named_slots(
         references,
         |reference| {
@@ -1835,7 +1847,13 @@ fn face_from_results<'a>(
         .topology_queries
         .vertices
         .get(topology, VertexBoundaryIndex::new);
-    results.face(&faces, &topology.faces, &boundaries.boundaries, traces)
+    results.face(
+        &faces,
+        &topology.faces,
+        &boundaries.boundaries,
+        traces,
+        &caches.result_comparisons,
+    )
 }
 
 /// The edge that `references` admit and that gives `results`.
@@ -1844,7 +1862,7 @@ fn edge_from_results<'a>(
     references: &[DesignRecipeReference],
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
-) -> Option<i64> {
+) -> ResultPick {
     let faces = named_slots(
         references,
         |reference| {
@@ -1872,7 +1890,13 @@ fn edge_from_results<'a>(
         .topology_queries
         .vertices
         .get(topology, VertexBoundaryIndex::new);
-    results.edge(&faces, &edges, &boundaries.boundaries, traces)
+    results.edge(
+        &faces,
+        &edges,
+        &boundaries.boundaries,
+        traces,
+        &caches.result_comparisons,
+    )
 }
 
 /// The live slots among the candidates of each of `references`.
@@ -2250,7 +2274,9 @@ mod tests {
         let sample = |edge, x, y, z| AsmHistoricalEdgeSample {
             edge,
             interior: Point3::new(x, y, z),
-            tangent: None,
+            tangent: Point3::new(x, y, z)
+                .vector_from(Point3::new(0.0, 0.0, 0.0))
+                .unit_nonzero(),
             bounds: None,
             carrier: None,
         };
@@ -2315,13 +2341,21 @@ mod tests {
         };
 
         let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
-        assert_eq!(pick(&mut faces, ALONG_X), Some(100));
-        assert_eq!(pick(&mut faces, ALONG_Y), Some(101));
+        assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
+        assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::One(101));
 
         // The third reference names edges 100 and 102.
         faces.push(recipe_ref("6", 700, 30));
-        assert_eq!(pick(&mut faces, ALONG_X), Some(100));
-        assert_eq!(pick(&mut faces, ALONG_Y), None);
+        assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
+        assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
+
+        // A face that is not live is not compared.
+        topology.faces.retain(|face| *face != 20);
+        let mut caches = SketchDerivationCaches::default();
+        assert_eq!(
+            edge_from_results(&ground_results(&[ALONG_X]), &faces, &topology, &mut caches),
+            ResultPick::NoMatch
+        );
     }
 
     #[test]
@@ -2340,17 +2374,16 @@ mod tests {
         let results = ground_results(&[ALONG_X, ALONG_Y]);
         assert_eq!(
             face_from_results(&results, &references, &topology, &mut caches),
-            Some(10)
+            ResultPick::One(10)
         );
     }
 
-    fn hit(slot: i64, basis: SourceBasis) -> SourceHit {
+    fn hit(slot: i64) -> SourceHit {
         SourceHit {
             history_index: 0,
             entity_kind: SketchDerivationEntityKind::Face,
             state_id: 1,
             slot,
-            basis,
         }
     }
 
@@ -2377,7 +2410,7 @@ mod tests {
         SketchCurveIdentity {
             id: format!("{STREAM}:curve#{record_index}"),
             record_index,
-            owner_reference: Some(20),
+            owner_reference: Some(42),
             geometry_group: None,
             class_tag: "375".to_owned().try_into().unwrap(),
             byte_offset: 0,
@@ -2416,14 +2449,28 @@ mod tests {
             resolved_sketch_source: None,
             sibling_candidates: Vec::new(),
             sibling_occurrence_records: Vec::new(),
+            assumed_source: None,
         }
     }
 
     /// Whether a derivation gives solved results to compare. Record 30 is a
-    /// line on the sketch plane, record 31 a line off it, and record 40 a
-    /// point.
+    /// line on the sketch plane, record 31 a line off it, record 32 a line of
+    /// another sketch, record 33 two lines, record 40 a point, and record 41 a
+    /// point of another sketch.
     fn gives_results(derivation: &SketchDerivation, placements: &[DesignSketchPlacement]) -> bool {
-        let curves = [sketch_line(30, 0.0), sketch_line(31, 4.0)];
+        let curves = [
+            sketch_line(30, 0.0),
+            sketch_line(31, 4.0),
+            SketchCurveIdentity {
+                owner_reference: Some(43),
+                ..sketch_line(32, 0.0)
+            },
+            sketch_line(33, 0.0),
+            SketchCurveIdentity {
+                id: format!("{STREAM}:curve#second-33"),
+                ..sketch_line(33, 0.0)
+            },
+        ];
         let foot_origin = BTreeSet::new();
         let scope_histories = HashMap::new();
         let mut records = ResultRecords::new(&SourceResolutionInputs {
@@ -2438,7 +2485,8 @@ mod tests {
             placements,
             foot_origin: &foot_origin,
         });
-        records.points.insert((STREAM, 40));
+        records.points.insert((STREAM, 40), Some(Some(42)));
+        records.points.insert((STREAM, 41), Some(Some(43)));
         records.of(STREAM, derivation).unwrap().is_some()
     }
 
@@ -2472,6 +2520,9 @@ mod tests {
         assert!(!gives(&[Some(30), Some(31)]));
         assert!(!gives(&[Some(30), Some(99)]));
         assert!(!gives(&[Some(40)]));
+        assert!(!gives(&[Some(32)]));
+        assert!(!gives(&[Some(33)]));
+        assert!(!gives(&[Some(30), Some(41)]));
     }
 
     #[test]
@@ -2486,52 +2537,40 @@ mod tests {
     }
 
     #[test]
-    fn assumed_sources_past_the_limit_share_one_note() {
-        let derivations = (0..ASSUMED_SOURCE_NOTES + 3)
-            .map(|_| sketch_derivation(true, 1, &[Some(30)]))
-            .collect::<Vec<_>>();
-        let all = (0..derivations.len()).collect::<Vec<_>>();
-        assert!(assumed_source_losses(&derivations, &[]).is_empty());
-        assert_eq!(assumed_source_losses(&derivations, &all[..2]).len(), 2);
-        let losses = assumed_source_losses(&derivations, &all);
-        assert_eq!(losses.len(), ASSUMED_SOURCE_NOTES + 1);
-        assert!(losses.last().unwrap().message.starts_with("3 further"));
-    }
-
-    #[test]
     fn a_stated_source_comes_before_a_source_from_the_solved_results() {
-        let (single, many) = choose_source(vec![
-            hit(10, SourceBasis::SolvedResults),
-            hit(20, SourceBasis::Selection),
-        ]);
-        assert_eq!(single.map(|hit| hit.slot), Some(20));
-        assert!(many.is_empty());
+        for other in [Finding::Assumed(hit(10)), Finding::Open] {
+            assert_eq!(
+                choose_source(vec![other, Finding::Stated(hit(20))]),
+                SourceChoice::Stated(hit(20))
+            );
+        }
     }
 
     #[test]
     fn several_stated_sources_stay_candidates_beside_an_assumed_source() {
-        let (single, many) = choose_source(vec![
-            hit(10, SourceBasis::SolvedResults),
-            hit(20, SourceBasis::Selection),
-            hit(30, SourceBasis::Selection),
-        ]);
-        assert!(single.is_none());
         assert_eq!(
-            many.iter().map(|hit| hit.slot).collect::<Vec<_>>(),
-            [20, 30]
+            choose_source(vec![
+                Finding::Assumed(hit(10)),
+                Finding::Stated(hit(20)),
+                Finding::Stated(hit(30)),
+            ]),
+            SourceChoice::Candidates(vec![hit(20), hit(30)])
         );
     }
 
     #[test]
-    fn assumed_sources_of_two_histories_give_no_source() {
-        let (single, many) = choose_source(vec![
-            hit(10, SourceBasis::SolvedResults),
-            hit(20, SourceBasis::SolvedResults),
-        ]);
-        assert!(single.is_none());
-        assert!(many.is_empty());
-        let (single, _) = choose_source(vec![hit(10, SourceBasis::SolvedResults)]);
-        assert_eq!(single.map(|hit| hit.slot), Some(10));
+    fn solved_results_that_settle_no_history_alone_give_no_source() {
+        assert_eq!(
+            choose_source(vec![Finding::Assumed(hit(10))]),
+            SourceChoice::Assumed(hit(10))
+        );
+        for other in [Finding::Assumed(hit(20)), Finding::Open] {
+            assert_eq!(
+                choose_source(vec![Finding::Assumed(hit(10)), other]),
+                SourceChoice::Native
+            );
+        }
+        assert_eq!(choose_source(Vec::new()), SourceChoice::Native);
     }
 
     #[test]

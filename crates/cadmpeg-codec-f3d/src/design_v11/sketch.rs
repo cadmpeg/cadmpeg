@@ -528,6 +528,12 @@ impl Incidence {
                             })
                             .or_else(|| {
                                 derivation
+                                    .assumed_source
+                                    .as_ref()
+                                    .map(|assumed| assumed.source.member_record_index)
+                            })
+                            .or_else(|| {
+                                derivation
                                     .resolved_sketch_source
                                     .as_ref()
                                     .map(|resolved| resolved.member_record_index)
