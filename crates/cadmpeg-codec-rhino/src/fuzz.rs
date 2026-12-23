@@ -38,16 +38,24 @@ fn uuid(mut canonical: [u8; uuid_wire::LEN]) -> Uuid {
     Uuid::from_wire(canonical)
 }
 
-/// Exercises header, table, record, and EOF framing.
-pub fn container(data: &[u8]) {
+/// Runs `probe` with a service-profile context over `data`, if the context
+/// admits the input.
+fn with_service_context(data: &[u8], probe: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>)) {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     if let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         data,
         &arena,
         &cadmpeg_core::decode::DecodePolicy::service(),
     ) {
-        let _probe = crate::container::scan(&ctx, data);
+        probe(&ctx);
     }
+}
+
+/// Exercises header, table, record, and EOF framing.
+pub fn container(data: &[u8]) {
+    with_service_context(data, |ctx| {
+        let _probe = crate::container::scan(ctx, data);
+    });
 }
 
 /// Exercises chunk framing at sequential and arbitrary bounded offsets.
@@ -126,21 +134,16 @@ pub fn nurbs(data: &[u8]) {
             0x22, 0xf0,
         ]),
     };
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    if let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        data,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    ) {
+    with_service_context(data, |ctx| {
         let _probe = crate::curves::decode(
-            &ctx,
+            ctx,
             data,
             class,
             2..data.len(),
             crate::settings::MillimeterScale::IDENTITY,
             selected_archive(data[1]),
         );
-    }
+    });
 }
 
 /// Exercises compressed-buffer inflation and checksum handling.
@@ -153,21 +156,16 @@ pub fn brep(data: &[u8]) {
     if data.len() < 2 {
         return;
     }
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    if let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        data,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    ) {
+    with_service_context(data, |ctx| {
         let _probe = crate::brep::parse(
-            &ctx,
+            ctx,
             data,
             1..data.len(),
             selected_archive(data[0]),
             None,
             &[],
         );
-    }
+    });
 }
 
 /// Exercises `SubD` framing, archive ID maps, and directed rings.
@@ -208,16 +206,24 @@ fn with_expand(data: &[u8], f: impl FnOnce(crate::mesh::MeshExpand<'_>)) {
     f(crate::mesh::MeshExpand::new(&ctx, root));
 }
 
-/// Exercises NURBS cage knot and control-net expansion.
-pub fn cage(data: &[u8]) {
+/// Runs `probe` over the payload that follows the archive selector byte.
+fn probe_expanded_payload(
+    data: &[u8],
+    probe: impl FnOnce(crate::mesh::MeshExpand<'_>, std::ops::Range<usize>, ArchiveVersion),
+) {
     if data.len() < 2 {
         return;
     }
     let archive = selected_archive(data[0]);
-    with_expand(data, |expand| {
+    with_expand(data, |expand| probe(expand, 1..data.len(), archive));
+}
+
+/// Exercises NURBS cage knot and control-net expansion.
+pub fn cage(data: &[u8]) {
+    probe_expanded_payload(data, |expand, range, archive| {
         let _probe = crate::cage::decode(
             expand,
-            1..data.len(),
+            range,
             crate::settings::MillimeterScale::IDENTITY,
             archive,
         );
@@ -226,14 +232,10 @@ pub fn cage(data: &[u8]) {
 
 /// Exercises hatch boundary-loop decoding.
 pub fn hatch(data: &[u8]) {
-    if data.len() < 2 {
-        return;
-    }
-    let archive = selected_archive(data[0]);
-    with_expand(data, |expand| {
+    probe_expanded_payload(data, |expand, range, archive| {
         let _probe = crate::hatch::decode(
             expand,
-            1..data.len(),
+            range,
             crate::settings::MillimeterScale::IDENTITY,
             archive,
         );
@@ -242,11 +244,7 @@ pub fn hatch(data: &[u8]) {
 
 /// Exercises polyedge parameter and segment decoding.
 pub fn polyedge(data: &[u8]) {
-    if data.len() < 2 {
-        return;
-    }
-    let archive = selected_archive(data[0]);
-    with_expand(data, |expand| {
-        let _probe = crate::polyedge::decode(expand, 1..data.len(), archive);
+    probe_expanded_payload(data, |expand, range, archive| {
+        let _probe = crate::polyedge::decode(expand, range, archive);
     });
 }

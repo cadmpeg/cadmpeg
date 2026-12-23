@@ -135,29 +135,10 @@ pub(super) fn references(expression: &Expression) -> Vec<&ParameterRef> {
 
 /// The parameter references of a neutral tree, walked without recursion.
 pub(super) fn node_references<R>(root: &Node<R>) -> Vec<&R> {
-    let mut found = Vec::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Reference(reference) => found.push(reference),
-            Node::Unary { .. }
-            | Node::Binary { .. }
-            | Node::Sum { .. }
-            | Node::Product { .. }
-            | Node::All(_)
-            | Node::Any(_)
-            | Node::Call { .. }
-            | Node::If { .. } => pending.extend(node.operands()),
-            Node::Number { .. }
-            | Node::Constant(_)
-            | Node::Boolean(_)
-            | Node::Text(_)
-            | Node::Measure(_)
-            | Node::LawParameter
-            | Node::Bend(_) => {}
-        }
-    }
-    found
+    root.picked(|node| match node {
+        Node::Reference(reference) => Some(reference),
+        _ => None,
+    })
 }
 
 /// The Boolean value of a neutral expression in the chain, walked without

@@ -974,6 +974,30 @@ sha256 = "07690dbbec0bb8bd77b31937795eaa5cacc89b7f1feab7ca6a8980a1ad573576"
 notes = "CC0 Fusion API save. Extrude of two separate selected regions in one profile-region selection."
 
 [[file]]
+filename = "f3d/region_loop_added_later.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "ca103fdf986a644ebc27b57b32d949cf880cf766c4f8ba7699077ebaa22adbaf"
+notes = "CC0 Fusion API save. Extrude of a rectangle without a circle by 5 mm; then a larger circle around the first one is added to the Sketch. Fusion lists both regions between the rectangle and the first circle as the profiles of the Extrude."
+
+[[file]]
+filename = "f3d/region_three_of_four_cells.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "09a0b04ff6cac3f022f3fa5e3227fa9f78fc2656f373d13824e007866d1edd93"
+notes = "CC0 Fusion API save. Extrude of three cells of a two-by-two grid by 5 mm. The region group lists its outline and then each picked cell."
+
+[[file]]
 filename = "f3d/strip_cut.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1864,6 +1888,30 @@ sha256 = "7eda6f659038da501d90d085b5150990b1ce50642b8f68fc41125fde9d6d6eea"
 notes = "CC0 Fusion API save. Timeline marker directly after a new-component occurrence item."
 
 [[file]]
+filename = "f3d/timeline_position_rolled_back.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "978e34143a5f5e99fa0ee45c594606ecdf7fe4f799684c27f4aa45a89a1ea8aa"
+notes = "CC0 Fusion API save. Components A and B hold one box each; B is moved by 60 mm along X and the position is captured. The Position item is the last of seven and stands after the timeline marker."
+
+[[file]]
+filename = "f3d/timeline_position_suppressed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "25de4d3d0bacd372cfea9faca21548255030c9caaaeb7a38abcb9bcdb744b51e"
+notes = "CC0 Fusion API save. Components A and B hold one box each; B is moved by 60 mm along X and the position is captured. The Position item is suppressed, and the marker is at the end."
+
+[[file]]
 filename = "f3d/timeline_group_suppressed.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1958,6 +2006,18 @@ acquisition_date = "2026-11-25"
 license = "CC0-1.0"
 sha256 = "dcbef79e41e9772921c8b42e32c73af1c04f670667c127984ba2cfb29d3830c2"
 notes = "CC0 Fusion API save. A 40 x 20 x 3 mm plate Extrude from z 0 to z 3, then a 2 mm one-sided New Body Extrude along +Z of a 10 x 10 mm profile on the root XY plane beside the plate, started From Object on the plate top face (outward normal +Z) with offset -5 mm. The tool spans z -2 to z 0."
+
+[[file]]
+filename = "f3d/extrude_to_cylinder_face.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "6c1ffb777b21c9a55266105ac33706334fad73a2211273e56745a566d01c4eed"
+notes = "CC0 Fusion API save. A 6 x 10 mm rectangle at z = 20 mm extruded down as a new body to the side face of a cylinder of radius 10 mm about the line x = 20, z = 0. The cylinder-face end of the new body carries two generic-tag attributes with equal groups."
 
 [[file]]
 filename = "sldprt/Pair1/plane_front_blind.SLDPRT"
@@ -3838,6 +3898,54 @@ sha256 = "10d39491dcca4c4f06ab05b09a4baf34ad01fda9258e1927e22ef11255fa849e"
 notes = "CC0 Fusion API save. As occurrence_creation_placements.f3d with component R1 renamed to renamed_part; the browser names its occurrence renamed_part:1."
 
 [[file]]
+filename = "f3d/occurrence_ground_default.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "7046e6dd65b85f922375361fac6bd262b8ef8f1dc5b6d3e153737a560b450b50"
+notes = "CC0 Fusion API save. Component A (box 40 x 30 x 10 mm, A:1 at identity) and component B (10 mm cube, B:1 at x = 50 mm). A:1 is grounded to its parent and B:1 is not, as Fusion creates them."
+
+[[file]]
+filename = "f3d/occurrence_ground_first_off.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "92f8eb14fdf4550e25dc9a5fa522e49019b522577344d7d3deb709e700cc0877"
+notes = "CC0 Fusion API save. As occurrence_ground_default.f3d with isGroundToParent of A:1 turned off."
+
+[[file]]
+filename = "f3d/occurrence_ground_second_on.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "42b158ffb7b4adfca0d57164ee324f276cfe393fb54be3986e57e96b551a2555"
+notes = "CC0 Fusion API save. As occurrence_ground_default.f3d with isGroundToParent of B:1 turned on."
+
+[[file]]
+filename = "f3d/occurrence_ground_pinned.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "cc09f30f0fcdb789433efe6deb54ca0f9f3bf6a7064a2fc9d1874a524cef62b8"
+notes = "CC0 Fusion API save. As occurrence_ground_default.f3d with isGrounded of A:1 turned on, which adds the timeline item Pin1."
+
+[[file]]
 filename = "f3d/join_absorbs_new_body_base.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -4075,7 +4183,7 @@ authoring_app_version = "unknown"
 acquisition_date = "2026-11-28"
 license = "CC0-1.0"
 sha256 = "db694f0f4489d8494e91ffd38701c775031868b964e7114596d744ef7c615f27"
-notes = "CC0 Hybrid Design. Ten box components (Component2..Component11 under Component1); Component4 is the 50 mm base. Nine joints in timeline order: Rigid, Revolute (about z), Slider (along z), Cylindrical (z), Pin-Slot (rotate z, slide x), Planar (normal z, slide x), Ball, Revolute with limits -30..60 degrees and rest 15 degrees, Slider with limits -5..20 mm and rest 8 mm. No joint has a motion record with freedom entries; each joint record stores one freedom lane per degree of freedom."
+notes = "CC0 Hybrid Design. Ten box components (Component2..Component11 under Component1); Component4 is the 50 mm base. Nine joints in timeline order: Rigid, Revolute (about z), Slider (along z), Cylindrical (z), Pin-Slot (rotate z, slide x), Planar (normal z, slide x), Ball, Revolute with limits -30..60 degrees and rest 15 degrees, Slider with limits -5..20 mm and rest 8 mm. No joint has a motion record with freedom entries; each joint record stores one freedom lane per degree of freedom. Fusion reads Component1:1 and Component2:1 as grounded to their parent and the other occurrences as not grounded."
 
 [[file]]
 filename = "f3d/thin_extrude_open_far_end_side1.f3d"
@@ -4244,6 +4352,18 @@ acquisition_date = "2026-11-30"
 license = "CC0-1.0"
 sha256 = "4a09c082cad06bbd4cb886989bdcccd1af835d57e9ce9953d8b99c3f0f12c141"
 notes = "CC0 Fusion save, created by me with AI assistance. A linked sub-assembly of three 20 mm cube components a, b and c is inserted twice into the root: at the origin with b hidden from the root's browser inside it, and at x 100 mm with nothing hidden. A linked single-part design is inserted twice, at y -60 mm and at (50, -60) mm, and the second insertion is hidden whole."
+
+[[file]]
+filename = "f3d/hole_participants_edited.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "fb5674daa29f9c229f8b5aef90bac68bc6a154c84feee1b390df6b055db1cd64"
+notes = "CC0 Fusion API save. Three box bodies and a simple Hole made with participant bodies P1 and P2, then edited to P1, P2 and P3; the hole does not reach P3, and Fusion lists 3 bodies."
 
 [[file]]
 filename = "f3d/occurrence_carriers_gating_attributes.f3z"

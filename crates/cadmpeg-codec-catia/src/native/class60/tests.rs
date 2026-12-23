@@ -45,7 +45,9 @@ fn counted_lists_preserve_logical_order_across_reordered_extents() {
         crate::native::CatiaNative::decode_with_record_sources(
             ctx,
             &bytes,
+            &crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &[], None)?,
             &sources,
+            &[],
             &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
@@ -70,14 +72,7 @@ fn counted_lists_preserve_logical_order_across_reordered_extents() {
     let mut changed = native.consolidated_class60_records.clone();
     changed[1].source_offset = 0;
     assert!(validate(&changed).is_err());
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store logical source order");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load logical source order"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]

@@ -5,18 +5,8 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::references::DesignClassTag;
+use crate::test_support::lp_utf16;
 use cadmpeg_core::serde_erase::json;
-
-pub(super) fn push_lp_utf16(bytes: &mut Vec<u8>, value: &str) {
-    bytes.extend_from_slice(
-        &u32::try_from(value.encode_utf16().count())
-            .unwrap()
-            .to_le_bytes(),
-    );
-    for unit in value.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-}
 
 pub(super) fn push_marked(bytes: &mut Vec<u8>, target: u32) {
     bytes.push(1);
@@ -55,12 +45,12 @@ pub(super) fn push_wide_operand_path(
     bytes.truncate(bytes.len() - 4);
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
-    push_lp_utf16(bytes, guid);
-    push_lp_utf16(bytes, "22222222-2222-2222-2222-222222222222");
-    push_lp_utf16(bytes, "33333333-3333-3333-3333-333333333333");
+    lp_utf16(bytes, guid);
+    lp_utf16(bytes, "22222222-2222-2222-2222-222222222222");
+    lp_utf16(bytes, "33333333-3333-3333-3333-333333333333");
     bytes.extend_from_slice(&2_u64.to_le_bytes());
-    push_lp_utf16(bytes, "44444444-4444-4444-4444-444444444444");
-    push_lp_utf16(bytes, "55555555-5555-5555-5555-555555555555");
+    lp_utf16(bytes, "44444444-4444-4444-4444-444444444444");
+    lp_utf16(bytes, "55555555-5555-5555-5555-555555555555");
     bytes.extend_from_slice(&2_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 8]);
     let wrapper = bytes.len();

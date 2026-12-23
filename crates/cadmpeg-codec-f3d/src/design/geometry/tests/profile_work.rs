@@ -115,21 +115,29 @@ fn spline_triangle_sketch(
     (sketch, entities)
 }
 
+fn region_at(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    point: Point3,
+    work: &ProfileGeometryWork,
+) -> Result<Option<SketchProfileRegion>, cadmpeg_core::CodecError> {
+    crate::test_support::with_decode_context(|ctx| {
+        super::region_containing_points(
+            sketch,
+            entities,
+            &[point],
+            EPS_DENSIFICATION_REGION,
+            work,
+            ctx,
+        )
+    })
+}
+
 #[test]
 fn region_containing_points_resolves_a_certified_loop_within_max_subdivisions() {
     let (sketch, entities) = spline_triangle_sketch(None, false);
     let work = super::local_profile_work();
-    let region = crate::test_support::with_decode_context(|decode_ctx| {
-        super::region_containing_points(
-            &sketch,
-            &entities,
-            &[Point3::new(3.0, 1.0, 0.0)],
-            EPS_DENSIFICATION_REGION,
-            &work,
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let region = region_at(&sketch, &entities, Point3::new(3.0, 1.0, 0.0), &work).unwrap();
     assert_eq!(
         region,
         Some(SketchProfileRegion::loops(0, Vec::new()).unwrap())
@@ -142,17 +150,7 @@ fn region_containing_points_resolves_a_certified_loop_within_max_subdivisions() 
 fn region_containing_points_resolves_a_circle_inside_a_certified_loop() {
     let (sketch, entities) = spline_triangle_sketch(None, true);
     let work = super::local_profile_work();
-    let region = crate::test_support::with_decode_context(|decode_ctx| {
-        super::region_containing_points(
-            &sketch,
-            &entities,
-            &[Point3::new(1.0, 0.5, 0.0)],
-            EPS_DENSIFICATION_REGION,
-            &work,
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let region = region_at(&sketch, &entities, Point3::new(1.0, 0.5, 0.0), &work).unwrap();
     assert_eq!(
         region,
         Some(SketchProfileRegion::loops(0, vec![1]).unwrap())
@@ -168,17 +166,7 @@ fn region_containing_points_resolves_a_circle_inside_a_certified_loop() {
 fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions() {
     let (sketch, entities) = spline_triangle_sketch(Some(vec![1.0, 1.0e-9, 1.0]), true);
     let work = super::local_profile_work();
-    let region = crate::test_support::with_decode_context(|decode_ctx| {
-        super::region_containing_points(
-            &sketch,
-            &entities,
-            &[Point3::new(1.0, 0.5, 0.0)],
-            EPS_DENSIFICATION_REGION,
-            &work,
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let region = region_at(&sketch, &entities, Point3::new(1.0, 0.5, 0.0), &work).unwrap();
     assert_eq!(region, None);
     work.finish_selection();
     assert_one_densification_loss(&work);
@@ -375,66 +363,95 @@ fn square_selections(
     (regions, work.arrangement.remaining(), losses)
 }
 
-#[test]
-fn selections_after_the_arrangement_cap_is_exhausted_state_what_their_own_builds_state() {
-    let (_, left, _) = square_selections(MAX_ARRANGEMENT_WALK_WORK, false);
+/// Three lookups that share one build answer at every limit, charge the
+/// build once, and state what three builds state when the limit holds none.
+fn assert_shared_lookups_charge_one_build(
+    shared: impl Fn(usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>),
+    own: impl Fn(usize) -> (Vec<Option<SketchProfileRegion>>, usize, Vec<String>),
+) {
+    let (regions, left, losses) = own(MAX_ARRANGEMENT_WALK_WORK);
+    assert!(regions.iter().all(Option::is_some));
     let one_build = (MAX_ARRANGEMENT_WALK_WORK - left) / 3;
     assert!(one_build > 0);
-    for limit in [
-        MAX_ARRANGEMENT_WALK_WORK,
-        2 * one_build - 1,
-        one_build - 1,
-        0,
-    ] {
+    for limit in [MAX_ARRANGEMENT_WALK_WORK, 2 * one_build - 1, one_build] {
         assert_eq!(
-            square_selections(limit, true),
-            square_selections(limit, false),
+            shared(limit),
+            (regions.clone(), limit - one_build, losses.clone()),
             "arrangement work limit {limit}"
         );
+    }
+    for limit in [one_build - 1, 0] {
+        assert_eq!(shared(limit), own(limit), "arrangement work limit {limit}");
     }
 }
 
 #[test]
-fn arrangements_shared_across_reuse_scopes_charge_each_lookup_as_its_own_build() {
-    let (_, left, _) = square_lookups(MAX_ARRANGEMENT_WALK_WORK, false);
-    let three_builds = MAX_ARRANGEMENT_WALK_WORK - left;
-    let one_build = three_builds / 3;
-    for limit in [
-        MAX_ARRANGEMENT_WALK_WORK,
-        three_builds,
-        2 * one_build - 1,
-        one_build,
-        one_build - 1,
-        0,
-    ] {
-        assert_eq!(
-            square_scoped_lookups(limit),
-            square_lookups(limit, false),
-            "arrangement work limit {limit}"
-        );
-    }
+fn selections_that_share_an_arrangement_charge_one_build() {
+    assert_shared_lookups_charge_one_build(
+        |limit| square_selections(limit, true),
+        |limit| square_selections(limit, false),
+    );
 }
 
 #[test]
-fn a_shared_arrangement_answers_and_charges_each_lookup_as_its_own_build() {
-    let (regions, left, _) = square_lookups(MAX_ARRANGEMENT_WALK_WORK, false);
-    assert!(regions.iter().all(Option::is_some));
-    let three_builds = MAX_ARRANGEMENT_WALK_WORK - left;
-    assert!(three_builds > 0);
-    let one_build = three_builds / 3;
-    for limit in [
-        MAX_ARRANGEMENT_WALK_WORK,
-        three_builds,
-        2 * one_build - 1,
-        one_build,
-        one_build - 1,
-        0,
-    ] {
-        assert_eq!(
-            square_lookups(limit, true),
-            square_lookups(limit, false),
-            "arrangement work limit {limit}"
-        );
+fn reuse_scopes_that_share_an_arrangement_charge_one_build() {
+    assert_shared_lookups_charge_one_build(square_scoped_lookups, |limit| {
+        square_lookups(limit, false)
+    });
+}
+
+#[test]
+fn lookups_of_one_reuse_scope_charge_one_build() {
+    assert_shared_lookups_charge_one_build(
+        |limit| square_lookups(limit, true),
+        |limit| square_lookups(limit, false),
+    );
+}
+
+#[test]
+fn forked_selections_that_share_an_arrangement_charge_as_selections_in_order() {
+    let (sketch, entities) = square_sketch();
+    let regions = |work: &ProfileGeometryWork| {
+        crate::test_support::with_decode_context(|ctx| {
+            super::super::atomic_sketch_regions(
+                &sketch,
+                &entities,
+                EPS_SHARED_ARRANGEMENT,
+                work,
+                ctx,
+            )
+            .unwrap()
+            .map(|regions| regions.len())
+        })
+    };
+    let limited = |limit: usize, earlier: bool, forked: bool| {
+        let work = ProfileGeometryWork::with_arrangement_work(limit);
+        work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+            let first = earlier.then(|| regions(&work));
+            let rest = if forked {
+                let forks = work.forks(2).expect("no flag is set");
+                let locals = [forks.local(), forks.local()];
+                let found = [regions(&locals[1]), regions(&locals[0])];
+                for local in &locals {
+                    work.merge(&local.completed(&forks).expect("the cap holds both"));
+                }
+                found
+            } else {
+                [regions(&work), regions(&work)]
+            };
+            (first, rest, work.arrangement.consumed())
+        })
+    };
+    let (_, [Some(count), _], one_build) = limited(MAX_ARRANGEMENT_WALK_WORK, false, false) else {
+        panic!("the square bounds a region");
+    };
+    assert!(count > 0 && one_build > 0);
+    for earlier in [false, true] {
+        for limit in [MAX_ARRANGEMENT_WALK_WORK, 3 * one_build] {
+            let in_order = limited(limit, earlier, false);
+            assert_eq!(in_order.2, one_build);
+            assert_eq!(limited(limit, earlier, true), in_order);
+        }
     }
 }
 

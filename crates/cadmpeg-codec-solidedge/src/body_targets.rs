@@ -8,6 +8,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::DesignBody;
+use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::features::{feature_id, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 
@@ -128,6 +129,12 @@ fn effect(entry: &Listed) -> BodyEffect {
     }
     match &entry.kind {
         Kind::Folder(_) => BodyEffect::None,
+        // A construction surface or curve is not a design body.
+        Kind::Construction(Some(name))
+            if matches!(name.as_str(), EXTRUDE_FUNCTION | INTERSECTION_FUNCTION) =>
+        {
+            BodyEffect::None
+        }
         Kind::Other(class)
             if matches!(class.as_str(), "CLSID_JProfile" | "ReferencePlaneObject") =>
         {
@@ -196,5 +203,33 @@ mod tests {
         let mut cut_first = listed;
         cut_first.swap(0, 2);
         assert_eq!(super::proofs(&cut_first), [false; 4]);
+    }
+
+    #[test]
+    fn construction_surfaces_and_curves_add_no_design_body() {
+        let entry = |object, kind| crate::features::Listed {
+            object,
+            kind,
+            suppressed: Some(false),
+        };
+        let construction = |object, name: &str| {
+            entry(
+                object,
+                crate::features::Kind::Construction(Some(name.to_owned())),
+            )
+        };
+        let function = |object, name: &str| {
+            entry(
+                object,
+                crate::features::Kind::Function(Some(name.to_owned())),
+            )
+        };
+        let listed = [
+            construction(1, "JMExtrudedSurfaceAssocFunc"),
+            construction(2, "JMIntersectionCurveAssocFunc"),
+            function(3, "JMProtrusionFunction"),
+            function(4, "JMCutoutFunction"),
+        ];
+        assert_eq!(super::proofs(&listed), [false, false, false, true]);
     }
 }

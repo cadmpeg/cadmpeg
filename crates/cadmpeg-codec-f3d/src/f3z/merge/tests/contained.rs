@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! External occurrences placed by their contained occurrences' component paths.
 
+use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
+use crate::test_support::translation;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
@@ -12,17 +14,19 @@ use crate::records::feature::assembly_features::{
 use crate::records::xref::{XrefContainedPose, XrefOwnedPose, XrefPlacementSource, XrefReference};
 use crate::test_support::{local_reference, typed_cross_document_reference};
 
+mod owner_chain;
+
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
-fn translation(x: f64, y: f64, z: f64) -> [[f64; 4]; 4] {
-    [
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, y],
-        [0.0, 0.0, 1.0, z],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
+/// The path elements that name record 8506 and then each of `owners`, numbered
+/// from zero.
+fn owner_elements(owners: &[u64]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    std::iter::once(8506)
+        .chain(owners.iter().copied())
+        .zip(0..)
+        .map(|(target, discriminator)| element(local_reference(target), discriminator))
 }
 
 /// A component-path carrier: the referenced design's root component and its
@@ -35,77 +39,38 @@ fn carrier(
     owners: &[u64],
     transform: [[f64; 4]; 4],
 ) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&u32::try_from(3 + owners.len()).unwrap().to_le_bytes());
-    bytes.extend(typed_cross_document_reference(250, first_type, ROLE));
-    bytes.extend_from_slice(&20_u32.to_le_bytes());
-    bytes.extend(typed_cross_document_reference(
-        contained,
-        PLACEMENT,
-        second_role,
-    ));
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
-    for (discriminator, target) in std::iter::once(8506)
-        .chain(owners.iter().copied())
-        .enumerate()
-    {
-        bytes.extend(local_reference(target));
-        bytes.extend_from_slice(&u32::try_from(discriminator).unwrap().to_le_bytes());
-    }
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(8506));
-    bytes.push(2);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    let mut elements = vec![
+        element(typed_cross_document_reference(250, first_type, ROLE), 20),
+        element(
+            typed_cross_document_reference(contained, PLACEMENT, second_role),
+            4,
+        ),
+    ];
+    elements.extend(owner_elements(owners));
+    carrier_record(
+        b"257",
+        entity_id,
+        &elements,
+        Some(transform),
+        &single_closing_reference(8506, true),
+    )
 }
 
 /// A component-path carrier of the external occurrence itself: the referenced
 /// design's root component, this document's placement 8506, then `owners`.
 fn owned_carrier(entity_id: u64, owners: &[u64], transform: [[f64; 4]; 4]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&u32::try_from(2 + owners.len()).unwrap().to_le_bytes());
-    bytes.extend(typed_cross_document_reference(250, ROOT_COMPONENT, ROLE));
-    bytes.extend_from_slice(&20_u32.to_le_bytes());
-    for (discriminator, target) in std::iter::once(8506)
-        .chain(owners.iter().copied())
-        .enumerate()
-    {
-        bytes.extend(local_reference(target));
-        bytes.extend_from_slice(&u32::try_from(discriminator).unwrap().to_le_bytes());
-    }
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(8506));
-    bytes.push(2);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    let mut elements = vec![element(
+        typed_cross_document_reference(250, ROOT_COMPONENT, ROLE),
+        20,
+    )];
+    elements.extend(owner_elements(owners));
+    carrier_record(
+        b"257",
+        entity_id,
+        &elements,
+        Some(transform),
+        &single_closing_reference(8506, true),
+    )
 }
 
 fn owned(entity_id: u64, owners: &[u64], world: [[f64; 4]; 4]) -> XrefOwnedPose {
@@ -117,6 +82,7 @@ fn owned(entity_id: u64, owners: &[u64], world: [[f64; 4]; 4]) -> XrefOwnedPose 
         frame_bytes: bytes.into(),
         owner_record_indices: pose.owner_record_indices,
         transform: pose.transform.map(|rows| rows.try_into().unwrap()),
+        superseded: false,
     }
 }
 
@@ -489,7 +455,7 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
         ),
         (8506, &[9222][..], ROLE)
     );
-    // Its own carrier lists an owner; a two-element carrier is #486's form.
+    // A two-element carrier whose chain names the placement alone has no owner.
     assert!(crate::xref::owned_component_path_pose(
         &owned_carrier(11, &[], translation(20.0, 4.0, 0.0)),
         magic
@@ -930,6 +896,17 @@ fn conflicting_contained_carriers_keep_the_child_and_place_the_insertion() {
     );
 }
 
+/// Adds a copy of occurrence `source` as `id`, with its own definition and the
+/// parent of `source`.
+fn repeat_occurrence(ir: &mut cadmpeg_ir::CadIr, parents: &mut Parents, source: usize, id: &str) {
+    let mut repeated = ir.model.occurrences[source].clone();
+    repeated.id = OccurrenceId::mint(id).unwrap();
+    repeated.prototype =
+        cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{}/definition", repeated.id)).unwrap();
+    parents.push((repeated.id.as_str().to_owned(), parents[source].1.clone()));
+    ir.model.occurrences.push(repeated);
+}
+
 #[test]
 fn repeated_contained_design_records_keep_an_ambiguous_target_native() {
     let (ir, losses, _) = placed_reference_edit(
@@ -939,15 +916,12 @@ fn repeated_contained_design_records_keep_an_ambiguous_target_native() {
         ),
         10.0,
         |ir, parents| {
-            let mut repeated = ir.model.occurrences[5].clone();
-            repeated.id =
-                OccurrenceId::mint("f3d:role/occurrence-0@model:occurrence#repeated-child")
-                    .unwrap();
-            repeated.prototype =
-                cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{}/definition", repeated.id))
-                    .unwrap();
-            parents.push((repeated.id.as_str().to_owned(), parents[5].1.clone()));
-            ir.model.occurrences.push(repeated);
+            repeat_occurrence(
+                ir,
+                parents,
+                5,
+                "f3d:role/occurrence-0@model:occurrence#repeated-child",
+            );
         },
     );
     assert!((ir.model.occurrences[5].transform.unwrap().rows()[0][3] - 30.0).abs() < 1e-9);
@@ -970,13 +944,7 @@ fn repeated_insertions_require_a_unique_owner_qualified_component_path() {
         ),
         10.0,
         |ir, parents| {
-            let mut repeated = ir.model.occurrences[3].clone();
-            repeated.id = OccurrenceId::mint("f3d:model:occurrence#repeated-insertion").unwrap();
-            repeated.prototype =
-                cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{}/definition", repeated.id))
-                    .unwrap();
-            parents.push((repeated.id.as_str().to_owned(), parents[3].1.clone()));
-            ir.model.occurrences.push(repeated);
+            repeat_occurrence(ir, parents, 3, "f3d:model:occurrence#repeated-insertion");
         },
     );
     assert!((ir.model.occurrences[3].transform.unwrap().rows()[0][3] - 10.0).abs() < 1e-9);
@@ -1311,6 +1279,7 @@ fn component_path_chain_keeps_a_child_local_pose_when_its_source_frame_agrees() 
         carrier_record_index: current.carrier_record_index,
         frame_bytes: current_bytes.into(),
         transform: current.transform.map(|rows| rows.try_into().unwrap()),
+        superseded: false,
     });
     let (ir, losses, _) = placed_reference_edit(reference, 100.0, |ir, parents| {
         parents[3].1 = parents[0].1.clone();

@@ -28,8 +28,9 @@ use super::body_selection::WrapperLink;
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcKernelEntityLink};
 use crate::native::ActiveCarrierRecord;
 
-/// Local work cap of one state-index read, in live records inspected. The
-/// work is the state count times the live record count.
+/// Local work cap of one state-index read: the live records of the head state,
+/// the changes that lead to each older state, and the body keys that the index
+/// holds for each state.
 // resource-cap: MAX_STATE_SCAN_WORK = 4
 pub(crate) const MAX_STATE_SCAN_WORK: usize = 1 << 24;
 
@@ -385,8 +386,8 @@ fn release<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) -> bool {
     false
 }
 
-/// Read the state index of a prepared chain with a work cap of `limit` live
-/// records inspected.
+/// Read the state index of a prepared chain with a work cap of `limit`, as
+/// [`MAX_STATE_SCAN_WORK`] counts it.
 pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Reading {
     let Chain {
         views,
@@ -422,7 +423,8 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
         if bounded {
             return;
         }
-        if !work.charge_by(work_units(versions.len())) {
+        let records = previous.map_or(versions.len(), |previous| views[previous].changes.len());
+        if !work.charge_by(work_units(records)) {
             bounded = true;
             return;
         }
@@ -461,6 +463,10 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
                     }
                 }
             }
+        }
+        if !work.charge_by(live.bodies.values().sum()) {
+            bounded = true;
+            return;
         }
         previous = Some(ordinal);
         scanned.push(IndexedState {

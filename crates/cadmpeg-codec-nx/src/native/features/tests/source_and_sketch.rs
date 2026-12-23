@@ -8,6 +8,9 @@ use crate::native::features::construction_records::feature_block_constructions;
 use crate::native::features::construction_records::feature_extrude_construction_profiles;
 use crate::native::features::feature_datum_csys_block_uses;
 use crate::native::features::feature_datum_plane_csys_identity_uses;
+use crate::test_support::assert_valid_ir;
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
 
 fn extrude_constructions_for_test(
     references: &[crate::native::features::FeatureExtrudeProfileReference],
@@ -44,8 +47,6 @@ use crate::test_support::test_om::segment_om_record_area_with_input_store_payloa
 use crate::test_support::test_om::size_framed_om_section_with_repeated_operations;
 use crate::test_support::test_prt::prt_with_named_payloads;
 
-use std::io::Cursor;
-
 fn sketch_datum_dependencies_for_test(
     labels: &[FeatureOperationLabel],
     named_points: &[crate::native::features::OffsetStoreNamedPoint],
@@ -66,11 +67,8 @@ fn sketch_datum_dependencies_for_test(
 }
 use std::sync::Arc;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use crate::container::{DirEntry, Region};
 use crate::om::{EntityRecord, IndexedSection, IndexedStore};
-use crate::NxCodec;
 
 use crate::native::features::operation_record::FeatureOperationRecord;
 
@@ -362,21 +360,10 @@ fn decode_orders_and_deduplicates_linked_feature_history_sections() {
         "/Root/UG_PART/UG_PART",
         multi_section_feature_history_payload(),
     )]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("required invariant");
-    let namespace = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant");
-    let links = namespace
-        .arena_as::<crate::native::segments::SegmentOmLink>("segment_om_links")
-        .expect("required invariant");
+    let result = decode_prt(file);
+    let links = nx_arena::<crate::native::segments::SegmentOmLink>(result.ir(), "segment_om_links");
     assert_eq!(links.len(), 4);
-    let labels = namespace
-        .arena_as::<FeatureOperationLabel>("feature_operation_labels")
-        .expect("required invariant");
+    let labels = nx_arena::<FeatureOperationLabel>(result.ir(), "feature_operation_labels");
     assert_eq!(
         labels
             .iter()
@@ -407,9 +394,7 @@ fn decode_orders_and_deduplicates_linked_feature_history_sections() {
             .0
             .map(|token| token.map_or_else(|| vec![0xff], |token| token.raw().to_vec()))
     );
-    let records = namespace
-        .arena_as::<FeatureOperationRecord>("feature_operation_records")
-        .expect("required invariant");
+    let records = nx_arena::<FeatureOperationRecord>(result.ir(), "feature_operation_records");
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].operation_label, labels[0].id);
     assert_eq!(records[1].operation_label, labels[1].id);
@@ -434,16 +419,8 @@ fn decoded_feature_ids_preserve_source_order_and_ordinals_reverse_history() {
     }
     payload.extend_from_slice(&section);
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("required invariant");
-    let labels = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<FeatureOperationLabel>("feature_operation_labels")
-        .expect("required invariant");
+    let result = decode_prt(file);
+    let labels = nx_arena::<FeatureOperationLabel>(result.ir(), "feature_operation_labels");
 
     assert_eq!(
         labels.iter().map(|label| label.ordinal).collect::<Vec<_>>(),
@@ -481,16 +458,8 @@ fn decoded_feature_ids_preserve_source_order_and_ordinals_reverse_history() {
 fn decode_retains_role_scoped_om_record_area_header() {
     let file =
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_om_record_area_payload())]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("required invariant");
-    let areas = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<crate::native::om::OmRecordArea>("om_record_areas")
-        .expect("required invariant");
+    let result = decode_prt(file);
+    let areas = nx_arena::<crate::native::om::OmRecordArea>(result.ir(), "om_record_areas");
     assert_eq!(areas.len(), 1);
     assert_eq!(
         areas[0].schema_role,
@@ -500,13 +469,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
     assert_eq!(areas[0].product_version.as_str(), "NX 2027.3102");
     assert!(areas[0].byte_len > 12);
     assert_eq!(areas[0].sha256.as_str().len(), 64);
-    let labels = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<FeatureOperationLabel>("feature_operation_labels")
-        .expect("required invariant");
+    let labels = nx_arena::<FeatureOperationLabel>(result.ir(), "feature_operation_labels");
     assert_eq!(labels.len(), 1);
     assert_eq!(labels[0].ordinal, 0);
     assert_eq!(labels[0].value, "UNITE");
@@ -515,24 +478,12 @@ fn decode_retains_role_scoped_om_record_area_header() {
         [Some(1), Some(576), Some(6099), None]
     );
     assert_eq!(labels[0].section_link, areas[0].section_link);
-    let records = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<FeatureOperationRecord>("feature_operation_records")
-        .expect("required invariant");
+    let records = nx_arena::<FeatureOperationRecord>(result.ir(), "feature_operation_records");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].operation_label, labels[0].id);
     assert!(records[0].span.byte_len() > 40);
     assert_eq!(records[0].sha256.as_str().len(), 64);
-    let booleans = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<FeatureBooleanOperation>("feature_boolean_operations")
-        .expect("required invariant");
+    let booleans = nx_arena::<FeatureBooleanOperation>(result.ir(), "feature_boolean_operations");
     assert_eq!(booleans.len(), 1);
     assert_eq!(booleans[0].kind, FeatureBooleanKind::Unite);
     assert_eq!(booleans[0].target.token.value(), 6466);
@@ -544,23 +495,12 @@ fn decode_retains_role_scoped_om_record_area_header() {
             .collect::<Vec<_>>(),
         [6476, 127]
     );
-    let body_references = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<FeatureBodyReference>("feature_body_references")
-        .expect("required invariant");
+    let body_references = nx_arena::<FeatureBodyReference>(result.ir(), "feature_body_references");
     assert_eq!(body_references.len(), 1);
     assert_eq!(body_references[0].operation_label, labels[0].id);
     assert_eq!(body_references[0].body.value(), 6466);
-    let body_reference_occurrences = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<FeatureBodyReference>("feature_body_reference_occurrences")
-        .expect("required invariant");
+    let body_reference_occurrences =
+        nx_arena::<FeatureBodyReference>(result.ir(), "feature_body_reference_occurrences");
     assert_eq!(body_reference_occurrences.len(), 1);
     assert_eq!(body_reference_occurrences[0].operation_label, labels[0].id);
     assert_eq!(body_reference_occurrences[0].ordinal, Some(0));
@@ -592,9 +532,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
         combine.tools.native.as_deref(),
         Some(["nx:om-object-indices#6476,127".to_owned()].as_slice())
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -603,16 +541,8 @@ fn decode_resolves_feature_header_input_to_unique_data_block() {
         "/Root/UG_PART/UG_PART",
         segment_om_record_area_with_input_store_payload(),
     )]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("required invariant");
-    let inputs = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<FeatureInputBlock>("feature_input_blocks")
-        .expect("required invariant");
+    let result = decode_prt(file);
+    let inputs = nx_arena::<FeatureInputBlock>(result.ir(), "feature_input_blocks");
     assert_eq!(inputs.len(), 1);
     assert_eq!(inputs[0].input_slot.number(), 0);
     assert_eq!(inputs[0].object.value(), 1);
@@ -625,13 +555,8 @@ fn decode_resolves_feature_header_input_to_unique_data_block() {
             .map(cadmpeg_ir::ids::Identity::as_str),
         Some(inputs[0].operation_label.as_str())
     );
-    let references = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<crate::native::om::DataBlockReference>("data_block_references")
-        .expect("required invariant");
+    let references =
+        nx_arena::<crate::native::om::DataBlockReference>(result.ir(), "data_block_references");
     assert_eq!(references.len(), 1);
     assert!(references[0].data_block.ends_with(":block#2"));
     assert_ne!(references[0].data_block, inputs[0].data_block);
@@ -642,7 +567,6 @@ fn decode_resolves_feature_header_input_to_unique_data_block() {
 #[test]
 fn sketch_point_blocks_establish_ordered_datum_csys_dependencies() {
     use crate::native::features::FeatureDatumCsysConstruction;
-    use crate::native::features::FeatureOperationLabel;
     use crate::native::features::FeaturePayloadScalar;
     use crate::native::features::FeatureSketchDatumCsysBlockRelation;
     use crate::native::features::FeatureSketchPointUse;

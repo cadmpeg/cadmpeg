@@ -1,24 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::test_support::{placed_sketch, synthetic_feature_timelines};
+use crate::design::test_support::{
+    component_naming_space, placed_sketch, synthetic_feature_timelines,
+};
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_core::serde_erase::json;
 
 mod inputs;
-
-fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
-    DesignComponentNamingSpace {
-        id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
-        byte_offset: 0,
-        component_record_index: record,
-        context_uuid: uuid.to_owned().try_into().unwrap(),
-        context_uuid_offset: 0,
-        name: None,
-        name_offset: None,
-    }
-}
 
 fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
     let id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}");
@@ -48,8 +38,8 @@ impl Document {
             .collect::<Vec<_>>();
         let native = F3dNative {
             design_component_naming_spaces: vec![
-                space(10, "11111111-1111-1111-1111-111111111111"),
-                space(30, "22222222-2222-2222-2222-222222222222"),
+                component_naming_space(10, "11111111-1111-1111-1111-111111111111"),
+                component_naming_space(30, "22222222-2222-2222-2222-222222222222"),
             ],
             design_feature_timelines: synthetic_feature_timelines(&scopes),
             design_parameter_scopes: scopes,
@@ -231,7 +221,7 @@ fn a_naming_space_without_one_definition_is_reported() {
     assert_eq!(losses[0].code, F3dLossCode::ScopeOwnerUnresolved.kind());
     assert!(losses[0].message.contains("missing-definition"));
     assert!(document.feature(&owned, 20).owner.is_none());
-    let second = space(30, "33333333-3333-3333-3333-333333333333");
+    let second = component_naming_space(30, "33333333-3333-3333-3333-333333333333");
     document.definitions.push(definition(&second));
     document.native.design_component_naming_spaces.push(second);
     let (owned, losses) = document.read();
@@ -328,6 +318,87 @@ fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
         losses[0].code,
         F3dLossCode::ScopeOutputOwnerUnresolved.kind()
     );
+    assert!(!losses[0].message.contains("assumed"));
+}
+
+/// A membership that a roster joins to component definition 40.
+fn roster_owner() -> crate::records::body_ownership::BodyOwnership {
+    use crate::records::body_ownership::{roster::OwnerRoster, BodyOwnership};
+    let reference = |target: u8| {
+        cadmpeg_ir::native::bytes::NativeBytes::new([1, target, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    };
+    BodyOwnership {
+        container_record_index: 60,
+        byte_offset: 0,
+        byte_end: 26,
+        body_count: 1,
+        body_ordinal: 0,
+        references: crate::records::body_ownership::BodyOwnershipReferences::LocalSingle {
+            body: reference(200),
+            owner: reference(70),
+        },
+        roster: Some(OwnerRoster {
+            record_index: 80,
+            owner: reference(70),
+            component: reference(40),
+        }),
+    }
+}
+
+/// A design body binding of `body`, which [`roster_owner`] owns.
+fn assumed_binding(body: &BodyId) -> crate::records::bodies::DesignBodyBinding {
+    json::from_value(cadmpeg_core::json!({
+        "id": "f3d:Design/BulkStream.dat:design-body-binding#1000",
+        "stream": "Design/BulkStream.dat",
+        "pair_count": 1, "pair_ordinal": 0,
+        "asm_body_key": 11, "asm_body_key_offset": 1000,
+        "entity_suffix": 200, "entity_suffix_offset": 1008,
+        "blob_name": "BREP.", "blob_name_offset": 1032,
+        "body": body,
+        "component_owner": roster_owner(),
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_feature_belongs_to_the_one_definition_that_holds_its_assumed_output() {
+    let mut document = Document::extrusions();
+    let assumed: BodyId = "f3d:brep/assumed.smbh/brep:entity#1".try_into().unwrap();
+    document.definitions[1].bodies = vec![assumed.clone()];
+    document
+        .native
+        .design_body_bindings
+        .push(assumed_binding(&assumed));
+    document.scope(20).output_bodies = vec![assumed.clone()];
+    assert_eq!(document.owner(20), Some(1));
+    let (rows, losses) = document.read();
+    assert_eq!(document.feature(&rows, 20).outputs, [assumed]);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn assumed_output_membership_retains_every_output_and_releases_the_owner() {
+    let mut document = Document::extrusions();
+    let owned: BodyId = "f3d:brep/owned.smbh/brep:entity#1".try_into().unwrap();
+    let assumed: BodyId = "f3d:brep/assumed.smbh/brep:entity#1".try_into().unwrap();
+    document.definitions[0].bodies = vec![owned.clone()];
+    document.definitions[1].bodies = vec![assumed.clone()];
+    document
+        .native
+        .design_body_bindings
+        .push(assumed_binding(&assumed));
+    let outputs = vec![owned, assumed];
+    document.scope(20).output_bodies.clone_from(&outputs);
+    let (rows, losses) = document.read();
+    let row = document.feature(&rows, 20);
+    assert_eq!(row.outputs, outputs);
+    assert!(row.owner.is_none());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::ScopeOutputOwnerUnresolved.kind()
+    );
+    assert!(losses[0].message.contains("unadmitted or assumed"));
 }
 
 /// A design body binding at `offset` of `body`, which no component owns.
@@ -373,10 +444,7 @@ fn tabulate(document: &mut Document, table: Vec<u32>) {
         .scope(20)
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(table);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
 }

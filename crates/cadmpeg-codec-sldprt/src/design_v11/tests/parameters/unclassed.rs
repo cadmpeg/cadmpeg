@@ -8,6 +8,7 @@ use super::*;
 use crate::design_read::parameters::ParameterValue as Stored;
 use crate::records::ArchiveParameterClass;
 use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
+use crate::test_support::design;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -87,7 +88,7 @@ fn dimension_of(
         records,
         (Some(UnitSymbol::Mm), Some(2)),
     );
-    let owner = ParameterOwner::Feature(feature_named(&ir, name).id.clone());
+    let owner = ParameterOwner::Feature(design::feature(&ir, name).id.clone());
     let parameter = parameters
         .into_iter()
         .find(|parameter| parameter.owner.as_ref() == Some(&owner))

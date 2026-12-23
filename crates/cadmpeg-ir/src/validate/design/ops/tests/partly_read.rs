@@ -83,7 +83,7 @@ fn a_run_states_the_member_of_its_spacing_that_was_read() {
 #[test]
 fn a_datum_can_state_its_kind_with_an_unread_construction() {
     use crate::design::construction::{ConstructionInput, InputReference};
-    let mut plane = empty_construction();
+    let mut plane = unsolved_construction();
     plane.inputs.push(ConstructionInput {
         role: None,
         reference: Some(InputReference::Picks(unread())),

@@ -857,11 +857,22 @@ fn ordered_derive<I: Sync, T: Send>(
     inputs: &[I],
     evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
 ) -> Result<Vec<T>, CodecError> {
-    if inputs.is_empty() {
-        return Ok(Vec::new());
-    }
+    ordered_on_workers(ctx, solves, MAX_DERIVED_PCURVE_WORKERS, inputs, evaluate)
+}
+
+/// The results of `evaluate` over `inputs` in input order, on at most
+/// `max_workers` threads. Commits the longest accepted prefix of the forked
+/// evaluations, then repeats the first refused one and its suffix in serial
+/// order.
+fn ordered_on_workers<I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
+    max_workers: usize,
+    inputs: &[I],
+    evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
+) -> Result<Vec<T>, CodecError> {
     let workers = cadmpeg_core::parallelism()
-        .min(MAX_DERIVED_PCURVE_WORKERS)
+        .min(max_workers)
         .min(inputs.len());
     let mut results = Vec::new();
     if workers > 1 {

@@ -6,20 +6,26 @@
 //! Stored lengths are metres; the design states millimetres.
 
 use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
+    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
+    Selection, Witness,
 };
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
+};
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::extents::MM_PER_M;
-use crate::layout::{bend_arc, spline_face, topology_proxy};
+use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
 use crate::psm::Object;
 
+/// The class of a topology proxy.
+pub(crate) const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 /// Bytes of one `f64`.
 const REAL: usize = 8;
 /// The last ten bytes of the geometry class identifier of a topology proxy
@@ -29,6 +35,9 @@ const GEOMETRY_TAIL: [u8; 10] = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b,
 const PLANE_CLASS: [u8; 6] = [0x76, 0xe3, 0xfe, 0x7c, 0x16, 0x3a];
 const CYLINDER_CLASS: [u8; 6] = [0xbe, 0xda, 0xbe, 0x91, 0x16, 0x3a];
 const OTHER_FACE_CLASS: [u8; 6] = [0xa0, 0x09, 0x1d, 0x96, 0x16, 0x3a];
+/// The first six bytes of the geometry class identifier of a spline edge
+/// (§7.6).
+const SPLINE_EDGE_CLASS: [u8; 6] = [0x2e, 0x54, 0xc8, 0x71, 0x16, 0x3a];
 const FACE_CLASSES: [[u8; 6]; 3] = [PLANE_CLASS, CYLINDER_CLASS, OTHER_FACE_CLASS];
 /// The entity kind of a proxy that picks a whole body (§7.6).
 const ENTITY_BODY: u8 = 15;
@@ -208,6 +217,10 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
         });
     }
     let kind = *bytes.get(at)?;
+    if kind == spline_edge::KIND_VALUE {
+        geometry_class(bytes, at, SPLINE_EDGE_CLASS)?;
+        return spline_edge_witness(bytes, at);
+    }
     if kind != 15 && kind != 16 {
         return None;
     }
@@ -336,6 +349,52 @@ fn spline_surface(bytes: &[u8], at: usize) -> Option<NurbsSurface> {
     NurbsSurface::new(u, v, poles, false).ok()
 }
 
+/// The witness of the spline edge record whose kind byte is at `at`. The edge
+/// covers the knot range of its curve, so the first and the last pole of a
+/// clamped curve are its end points. A closed edge states no end point.
+fn spline_edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
+    let count = usize::try_from(View::u32_le_at(
+        bytes,
+        at.checked_add(spline_edge::POLE_COUNT)?,
+    )?)
+    .ok()?;
+    let first = at.checked_add(spline_edge::LEN)?;
+    let (coordinates, flag_at) = reals(bytes, first, count.checked_mul(3)?)?;
+    if View::u32_le_at(bytes, flag_at)? != 0 {
+        return None;
+    }
+    let knot_count_at = flag_at.checked_add(WORD)?;
+    let knot_count = usize::try_from(View::u32_le_at(bytes, knot_count_at)?).ok()?;
+    let order = knot_count.checked_sub(count).filter(|order| *order > 1)?;
+    let (knots, _) = reals(bytes, knot_count_at.checked_add(WORD)?, knot_count)?;
+    let poles = coordinates
+        .chunks_exact(3)
+        .map(|pole| {
+            point(Vector3::new(
+                pole[0] * MM_PER_M,
+                pole[1] * MM_PER_M,
+                pole[2] * MM_PER_M,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let (start, end) = (*poles.first()?, *poles.last()?);
+    let repeated = |run: &[f64]| run.iter().all(|knot| Some(knot) == run.first());
+    let clamped = repeated(knots.get(..order)?) && repeated(knots.get(count..)?);
+    let degree = u32::try_from(order.checked_sub(1)?).ok()?;
+    let curve = NurbsCurve::new(
+        degree,
+        knots,
+        NurbsPoles3::Polynomial { points: poles },
+        false,
+    )
+    .ok()?;
+    Some(Witness {
+        curves: vec![InlineCurve::Nurbs(curve)],
+        endpoints: (clamped && start != end).then_some([start, end]),
+        ..empty_witness()
+    })
+}
+
 /// The surface of the face record whose kind byte is at `at`.
 fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
     let kind = *bytes.get(at)?;
@@ -440,6 +499,51 @@ pub(crate) fn sheet_edges<O: MemberOrder>(
 /// The reason that a flange or hem states for [`sheet_edges`] with an unread
 /// record.
 pub(crate) const UNREAD_EDGE_RECORD: &str = "a record of the edge object does not read";
+
+/// The offset after the one occurrence of `name` in `bytes` that follows its
+/// own `u32` byte count. `name` includes its zero byte. `None` where the bytes
+/// hold no counted occurrence or more than one.
+pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
+    let mut ends = bytes
+        .windows(name.len())
+        .enumerate()
+        .filter_map(|(at, value)| {
+            (value == name
+                && at
+                    .checked_sub(4)
+                    .and_then(|start| View::u32_le_at(bytes, start))
+                    .and_then(|count| usize::try_from(count).ok())
+                    == Some(name.len()))
+            .then_some(at.checked_add(name.len())?)
+        });
+    let end = ends.next()?;
+    ends.next().is_none().then_some(end)
+}
+
+/// The edges of a curve that feature `owner` made, as a sweep path, and
+/// whether each record reads. A proxy without a readable record is an error.
+pub(crate) fn curve_path(
+    proxy: &Object<'_>,
+    owner: &FeatureId,
+) -> Result<(OrderedSelection, bool), String> {
+    let (mut picks, mut unread) = edge_picks(proxy);
+    if picks.is_empty() {
+        return Err("the path curve does not store a readable edge".to_owned());
+    }
+    let complete = unread.is_empty();
+    picks.append(&mut unread);
+    for pick in &mut picks {
+        pick.target = PickTarget::Native {
+            within: Some(NativeOwner::Feature(owner.clone())),
+        };
+    }
+    let (selection, stated) = selection(picks, complete);
+    if matches!(selection.picks, Picks::Named(_)) {
+        Ok((selection, stated))
+    } else {
+        Err("the path curve selection is invalid".to_owned())
+    }
+}
 
 /// The distinct edges of the records that read, and one named pick for each
 /// other record.

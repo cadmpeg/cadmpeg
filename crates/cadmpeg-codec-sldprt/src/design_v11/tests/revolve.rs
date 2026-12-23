@@ -2,6 +2,7 @@
 //! Revolves: the profile sketch, the axis picked as a line of that sketch, the
 //! angle, and the boolean.
 
+use crate::test_support::design;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::{AxisValue, InputReference, InputRole, Relation, Subject};
@@ -21,7 +22,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use super::{
-    assert_no_design_findings, feature_named, noted, objects, part_with_history, timeline_feature,
+    assert_no_design_findings, noted, objects, part_with_history, timeline_feature,
     typed_timeline_with_read,
 };
 use crate::design_v11::parameters::Entries;
@@ -211,12 +212,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
         classes.push(("moProfileFeature_c", "Sketch1", 8));
     }
     let ir = part_with_history(keywords.as_bytes(), &classes);
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
@@ -362,7 +358,7 @@ impl Part {
     }
 
     fn feature(&self, name: &str) -> &str {
-        feature_named(&self.ir, name).id.as_str()
+        design::feature(&self.ir, name).id.as_str()
     }
 }
 
@@ -1130,13 +1126,8 @@ fn a_partial_turn_whose_record_stores_its_sense_is_typed_with_a_warning() {
     }
 }
 
-#[test]
-fn a_sensed_two_sided_turn_binds_both_angles() {
-    let mut part = part(
-        r#"<Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension>"#,
-        &with_centreline(),
-        vec![sensed(about_y(), TurnSense::Stored)],
-    );
+/// Adds the `EndCondition` property `condition` to the record `Revolve1`.
+fn state_end_condition(part: &mut Part, condition: &str) {
     let record = part
         .native
         .feature_histories
@@ -1146,8 +1137,18 @@ fn a_sensed_two_sided_turn_binds_both_angles() {
         .unwrap();
     record.properties.insert(
         cadmpeg_core::nonblank_literal!("EndCondition"),
-        "TwoSided".into(),
+        condition.into(),
     );
+}
+
+#[test]
+fn a_sensed_two_sided_turn_binds_both_angles() {
+    let mut part = part(
+        r#"<Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    state_end_condition(&mut part, "TwoSided");
     let (revolve, unread) = part.revolve("Revolve1");
     assert!(matches!(revolve.span, Some(Span::Between { start, end })
         if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
@@ -1162,17 +1163,7 @@ fn a_symmetric_turn_is_not_stated_one_sided() {
         &with_centreline(),
         vec![sensed(about_y(), TurnSense::Stored)],
     );
-    let record = part
-        .native
-        .feature_histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
-        .find(|record| record.name == "Revolve1")
-        .unwrap();
-    record.properties.insert(
-        cadmpeg_core::nonblank_literal!("EndCondition"),
-        "Symmetric".into(),
-    );
+    state_end_condition(&mut part, "Symmetric");
     let (revolve, unread) = part.revolve("Revolve1");
     assert!(revolve.span.is_none());
     assert!(unread

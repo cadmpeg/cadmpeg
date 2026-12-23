@@ -2,9 +2,7 @@
 //! Sampled procedural carrier tests.
 
 use std::f64::consts::TAU;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, model_surface_point_by_id};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
@@ -26,9 +24,11 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::cylinder_on_spline::attach_cylinder_on_spline_edge;
+use crate::test_support::exchange::decode_source;
+use crate::test_support::exchange::written_with_losses;
+use crate::{StepCodec, StepSchema};
 use cadmpeg_ir::codec::write::approximation::Approximator;
 
 const BOTTOM_RADIUS: f64 = 10.0;
@@ -191,22 +191,10 @@ fn ruled(top_v: f64) -> CadIr {
     ir
 }
 
-fn written(ir: &CadIr) -> (String, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let mut bytes = Vec::new();
-    let report = write_step(
-        ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    (String::from_utf8(bytes).unwrap(), report.losses)
-}
-
 #[test]
 fn ruled_surface_is_written_as_a_trimmed_sampled_bspline_face() {
     let ir = ruled(1.0);
-    let (text, losses) = written(&ir);
+    let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(text.contains("B_SPLINE_SURFACE_WITH_KNOTS"));
     assert!(text.contains("ADVANCED_FACE"));
     assert!(text.contains("PCURVE"));
@@ -225,12 +213,7 @@ fn ruled_surface_is_written_as_a_trimmed_sampled_bspline_face() {
         loss.code == StepLossCode::ProceduralReducedToCarrier.kind()
             || loss.code == StepLossCode::ProceduralDefinitionNotWritten.kind()
     }));
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(text.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_source(text.into_bytes());
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
 }
@@ -291,7 +274,7 @@ fn surface_with_a_trim_off_its_edge_keeps_the_omission_report() {
     let mut approximator = Approximator::new(&ir, crate::test_support::write_context());
     assert!(approximator.surface(surface_id.as_str()).is_none());
     assert!(approximator.surface(surface_id.as_str()).is_none());
-    let (text, losses) = written(&ir);
+    let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(!text.contains("ADVANCED_FACE"));
     assert!(losses
         .iter()
@@ -311,138 +294,21 @@ fn surface_with_a_trim_off_its_edge_keeps_the_omission_report() {
 /// bicubic spline surface `z = 0.3 x y`. The curve's coarse degree-one chart samples the
 /// intersection. The linear tolerance is `1e-5`.
 fn cylinder_on_spline_edge() -> CadIr {
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
-    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::nurbs::{
-        NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
-    };
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    use cadmpeg_ir::geometry::{ProceduralCurve, SolvedSurfaceGeometry, Surface};
-    use cadmpeg_ir::ids::{ProceduralCurveId, SurfaceId};
-
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).unwrap();
-    let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];
-    let spline = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            grid.iter()
-                .map(|&x| {
-                    grid.iter()
-                        .map(|&y| Point3::new(x, y, 0.3 * x * y))
-                        .collect()
-                })
-                .collect(),
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let cylinder = CylinderSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-    )
-    .unwrap();
-    let mut add = |name: &str, geometry: SolvedSurfaceGeometry| {
-        let id = SurfaceId::mint(name).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        id
-    };
-    let cylinder = add(
-        "test:model:surface#fit-cylinder",
-        SolvedSurfaceGeometry::Cylinder(cylinder),
-    );
-    let spline = add(
-        "test:model:surface#fit-spline",
-        SolvedSurfaceGeometry::Nurbs(spline),
-    );
-    let segments = 8_u32;
-    let on_both = |i: u32| {
-        let t = 0.3 + 1.6 * f64::from(i) / f64::from(segments);
-        Point3::new(t.cos(), t.sin(), 0.15 * (2.0 * t).sin())
-    };
-    let mut knots = vec![0.0];
-    knots.extend((0..=segments).map(f64::from));
-    knots.push(f64::from(segments));
-    let chart =
-        NurbsCurve::from_lanes(1, knots, (0..=segments).map(on_both).collect(), None, false)
-            .unwrap();
-    let curve = CurveId::mint("test:model:curve#fit-intersection").unwrap();
-    let construction = ProceduralCurveId::mint("test:model:procedural-curve#fit").unwrap();
-    let side = |surface| IntcurveSupportSide {
-        surface: Some(surface),
-        pcurve: None,
-    };
-    let context = IntcurveSupportContext::try_new(
-        [side(cylinder), side(spline)],
-        [0.0, f64::from(segments)],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction.clone(),
-        ProceduralCurveDefinition::Intersection {
-            context,
-            asm: None,
-            cache: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction,
-            cache: Some(SolvedCurveGeometry::Nurbs(chart)),
-        },
-        parameter_range: None,
-        source_object: None,
-    });
-    let edge = &mut ir.geometry.edges[0];
-    edge.set_curve(Some(curve)).unwrap();
-    edge.set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new([0.0, f64::from(segments)]).unwrap(),
-    ));
-    let ends: Vec<_> = edge.vertices().cloned().collect();
-    for (vertex, point) in ends.iter().zip([on_both(0), on_both(segments)]) {
-        let point_id = ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|candidate| candidate.id == *vertex)
-            .unwrap()
-            .point
-            .clone();
-        ir.geometry
-            .points
-            .iter_mut()
-            .find(|candidate| candidate.id == point_id)
-            .unwrap()
-            .set_position(FinitePoint3::new(point).unwrap());
-    }
+    attach_cylinder_on_spline_edge(&mut ir, "fit");
     ir
 }
 
 #[test]
 fn a_cylinder_spline_intersection_edge_is_written_within_the_document_tolerance() {
     let ir = cylinder_on_spline_edge();
-    let (text, losses) = written(&ir);
+    let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(text.contains("B_SPLINE_CURVE_WITH_KNOTS"));
     // Every fit reaches the strict limit, so no curve is reported as sampled at a looser one.
     assert!(!losses
         .iter()
         .any(|loss| loss.message.contains("lie on free-form surfaces")));
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(text.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_source(text.into_bytes());
     let decoded = decoded.ir();
     let mut checked = 0;
     for curve in &decoded.geometry.curves {
@@ -527,7 +393,7 @@ fn an_encode_refuses_under_the_callers_depth_limit() {
 #[test]
 fn intersection_support_surfaces_are_construction_only_carriers() {
     let ir = cylinder_on_spline_edge();
-    let (_, losses) = written(&ir);
+    let (_, losses) = written_with_losses(&ir, StepSchema::Ap214);
     let construction: Vec<_> = losses
         .iter()
         .filter(|loss| {
@@ -589,7 +455,7 @@ fn uncached_exact_offset_and_replica_edges_keep_their_endpoints() {
         ir.geometry.curves[position].parameter_range = None;
         ir.geometry.curves.push(basis);
         ir.geometry.procedural_curves.push(construction);
-        let (text, losses) = written(&ir);
+        let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
         assert!(text.contains(if offset {
             "OFFSET_CURVE_3D"
         } else {
@@ -598,12 +464,7 @@ fn uncached_exact_offset_and_replica_edges_keep_their_endpoints() {
         assert!(!losses
             .iter()
             .any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()));
-        let decoded = StepCodec::default()
-            .decode(
-                &mut Cursor::new(text.into_bytes()),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let decoded = decode_source(text.into_bytes());
         let decoded = decoded.ir();
         assert_eq!(decoded.geometry.edges.len(), ir.geometry.edges.len());
         for edge in &decoded.geometry.edges {

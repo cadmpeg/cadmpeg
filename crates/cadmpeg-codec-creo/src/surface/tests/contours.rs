@@ -3,13 +3,9 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::contour_records;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::container;
 use crate::test_support::build_prt;
-use crate::CreoCodec;
 
 fn contour_payload() -> Vec<u8> {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
@@ -119,11 +115,7 @@ fn container_and_native_arena_retain_contour_entries() {
         scan.surfaces.rows[0].offset
     );
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let contours = &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_contours"];
     assert_eq!(contours.len(), 2);
     assert_eq!(contours[0].fields().unwrap()["surface_id"], 7);

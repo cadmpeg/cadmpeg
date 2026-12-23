@@ -3,37 +3,30 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::super::borrowed_wires::{serialize_references, ReferenceView};
 use super::FeatureSwp104LeadingBranch;
-use serde::ser::{SerializeMap, SerializeSeq};
+use serde::ser::SerializeMap;
 use serde::Serialize;
-
-#[derive(Serialize)]
-struct ReferenceView<'a> {
-    ordinal: u32,
-    #[serde(flatten)]
-    token: &'a crate::om::reference_index::PayloadIndexToken,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data_block: Option<&'a str>,
-    source_offset: u64,
-}
 
 struct MembersView<'a>(&'a FeatureSwp104LeadingBranch);
 
 impl Serialize for MembersView<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let branch = self.0;
-        let mut sequence = serializer.serialize_seq(Some(branch.members.len()))?;
         let mut at = branch.source_offset + branch.members_offset();
-        for (ordinal, reference) in branch.members.as_slice().iter().enumerate() {
-            sequence.serialize_element(&ReferenceView {
-                ordinal: u32::try_from(ordinal).map_err(serde::ser::Error::custom)?,
-                token: &reference.token,
-                data_block: reference.data_block.as_deref(),
-                source_offset: at,
-            })?;
-            at += cadmpeg_core::decode::u64_from_index(reference.token.raw().len());
-        }
-        sequence.end()
+        serialize_references(
+            serializer,
+            branch.members.len(),
+            branch.members.as_slice().iter().map(|reference| {
+                let source_offset = at;
+                at += cadmpeg_core::decode::u64_from_index(reference.token.raw().len());
+                (
+                    &reference.token,
+                    reference.data_block.as_deref(),
+                    source_offset,
+                )
+            }),
+        )
     }
 }
 
