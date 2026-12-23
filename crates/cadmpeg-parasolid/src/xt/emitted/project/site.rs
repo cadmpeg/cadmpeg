@@ -557,7 +557,7 @@ pub fn refine_intersection_charts(
                 *nurbs = solved.curve.clone();
                 out.push((curve.id.clone(), tolerance));
             }
-            _ => {}
+            CurveGeometry::Solved(_) => {}
         }
     }
     for procedural in &mut brep.procedural_curves {
