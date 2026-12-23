@@ -53,7 +53,7 @@ pub(super) fn report(
             if unstated_threads == 0 {
                 String::new()
             } else {
-                format!(" {unstated_threads} of them is a Thread whose suppression state or result the feature of its Hole does not state.")
+                format!(" {unstated_threads} Thread scope(s) of them have a suppression state or a result that the feature of the Hole does not state.")
             }
         )));
     }
