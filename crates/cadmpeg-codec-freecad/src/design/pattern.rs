@@ -362,10 +362,16 @@ fn read_layout(
         })));
     }
     let count = required!(if kind.ends_with("Scaled") {
-        super::integer_selector(ctx, properties, "Occurrences", 2)?
+        super::unsigned_selector(ctx, properties, "Occurrences", &["App::PropertyInteger"], 2)?
     } else {
         let absent_default = if kind.ends_with("PolarPattern") { 3 } else { 2 };
-        super::integer_constraint_selector(ctx, properties, "Occurrences", absent_default, true)?
+        super::unsigned_selector(
+            ctx,
+            properties,
+            "Occurrences",
+            &["App::PropertyIntegerConstraint", "App::PropertyInteger"],
+            absent_default,
+        )?
     });
     let count = required!(admitted_count(count));
     let mode = required!(super::enumeration_selector(ctx, properties, "Mode", 0)?);
@@ -379,12 +385,12 @@ fn read_layout(
         let first = required!(read_linear(
             ctx, properties, "", count, mode, links, sources
         )?);
-        let count2 = required!(super::integer_constraint_selector(
+        let count2 = required!(super::unsigned_selector(
             ctx,
             properties,
             "Occurrences2",
-            1,
-            false
+            &["App::PropertyIntegerConstraint"],
+            1
         )?);
         let count2 = required!(admitted_count(count2));
         if count2 == 1 {

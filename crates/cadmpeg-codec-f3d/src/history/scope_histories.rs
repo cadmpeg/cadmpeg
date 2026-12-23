@@ -81,6 +81,10 @@ pub(crate) fn bind_scope_histories(
             insert_scope_history_binding(&mut resolved, &scope.id, &candidates[0].id);
             continue;
         }
+        if let Some(history) = super::scope_identities::history(scope, candidates.iter().copied()) {
+            insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
+            continue;
+        }
         let occurrence = crate::ids::member_key(&scope.id);
         let group = bindings.get(&occurrence).map_or(&[][..], Vec::as_slice);
         if let Some(history_id) = stored_result_history(scope, group, candidates)

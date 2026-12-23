@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text member records of a sketch.
 
-use std::collections::HashSet;
-
 use super::closed_square_inventory;
+use super::projection;
+use super::{assert_family_and_one_other_loss, generated_member_losses};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
-use crate::sketch::curve::member_loss_counts;
 use crate::sketch::text::{is_text_member_type, TextMember};
-use crate::sketch::{project, SketchProjection as Projected};
 use crate::sketch::{SketchInventory, SKETCH_TYPE};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
 /// Record type of a sketch text.
 const TEXT: [u8; 16] = [
     0x01, 0x3c, 0xbb, 0x1f, 0xd2, 0x11, 0x4d, 0x68, 0xa0, 0x00, 0x9e, 0x9a, 0x3c, 0x3a, 0xa0, 0x76,
@@ -46,13 +42,6 @@ pub(super) fn list_member(inventory: &mut SketchInventory, ordinal: u32) {
         cadmpeg_ir::identity_key!("segment"),
         2,
     );
-}
-
-fn projection(inventory: &SketchInventory) -> Projected {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
 }
 
 fn text_member(ordinal: u32) -> TextMember {
@@ -104,30 +93,6 @@ fn only_the_three_text_member_types_are_text_members() {
 
 #[test]
 fn text_members_report_a_pinned_loss_and_other_members_keep_theirs() {
-    let unresolved = HashSet::from([("generated", 0), ("generated", 1), ("generated", 2)]);
-    let losses = member_loss_counts(
-        &unresolved,
-        &HashSet::new(),
-        [TEXT, TEXT, CURVE_MEMBER]
-            .into_iter()
-            .enumerate()
-            .map(|(ordinal, id)| {
-                (
-                    "generated",
-                    u32::try_from(ordinal).expect("synthetic ordinal"),
-                    id,
-                )
-            }),
-    );
-    let text = losses
-        .iter()
-        .find(|loss| loss.code.local_code() == "sketch.text-member-native")
-        .expect("text loss");
-    assert!(text.message.contains("Retained 2"));
-    assert!(text.message.contains("stores no curve"));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "sketch.member-native"
-            && loss.message.contains("Retained 1")));
-    assert_eq!(losses.len(), 2);
+    let losses = generated_member_losses(3, 0, &[TEXT, TEXT, CURVE_MEMBER]);
+    assert_family_and_one_other_loss(&losses, "sketch.text-member-native", "Retained 2");
 }

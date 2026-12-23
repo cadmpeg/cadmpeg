@@ -2102,17 +2102,9 @@ fn primary_side_reference_ordinals(operand: &DesignEdgeOperand) -> Option<Vec<us
         return None;
     }
     let side = structure.sides.first()?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        let ordinal = usize::try_from(value).ok()?.checked_sub(1)?;
-        if !ordinals.contains(&ordinal) {
-            ordinals.push(ordinal);
-        }
-    }
+    let mut ordinals = side.reference_ordinals().collect::<Option<Vec<_>>>()?;
     ordinals.sort_unstable_by(Ord::cmp);
+    ordinals.dedup();
     Some(ordinals)
 }
 

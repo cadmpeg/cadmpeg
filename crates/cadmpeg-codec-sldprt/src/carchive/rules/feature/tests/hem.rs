@@ -1,7 +1,7 @@
 use super::name_and_id;
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::hem;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -71,12 +71,10 @@ fn hem_bytes(count: u16, fields: &[u8]) -> (Vec<u8>, usize) {
 /// Reads the hem at the start of `bytes` for a file of `version`: the result, the position and the map counter after
 /// it.
 fn read(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize, u32) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, known(), FIRST_INDEX, Some(version));
-    let result = hem(&mut reader);
-    (result.map(|_| ()), reader.p, reader.counter)
+    read_with_classes(bytes, known(), FIRST_INDEX, Some(version), |reader| {
+        let result = hem(reader);
+        (result.map(|_| ()), reader.p, reader.counter)
+    })
 }
 
 #[test]

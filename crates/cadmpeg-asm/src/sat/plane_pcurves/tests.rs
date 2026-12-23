@@ -5,13 +5,11 @@ use crate::sab::{Record, Token};
 use std::collections::BTreeSet;
 
 fn record(index: i64, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index: usize::try_from(index).expect("test value fits"),
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
+    crate::test_support::sab::record(
+        usize::try_from(index).expect("test value fits"),
+        name,
+        tokens,
+    )
 }
 
 fn refs(fields: &[i64]) -> Vec<Token> {

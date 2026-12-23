@@ -335,10 +335,8 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
         [Some(15), Some(16), Some(15), Some(24)],
     ]);
     angular_dimension.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-        declared_count: 2,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![
+        offset: 89,
+        ..crate::test_support::order_table(vec![
             crate::feature::definitions::FeatureOrderRow {
                 external_id: 12,
                 internal_id: 4,
@@ -351,8 +349,7 @@ fn section_solver_relation_incidence_and_angular_dimensions_require_complete_joi
                 bitmask: 1,
                 offset: 91,
             },
-        ],
-        offset: 89,
+        ])
     });
     assert_eq!(
         crate::decode::with_service_context(|ctx| section_dimension_constraints(

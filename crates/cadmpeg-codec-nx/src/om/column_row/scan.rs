@@ -5,204 +5,147 @@ use super::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::{color::PaletteIndex, discriminators};
 
-/// Decode complete self-framed index rows from contiguous column storage.
-pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {
-    use super::{INDEX_MIDDLE as MIDDLE, INDEX_PREFIX as PREFIX, INDEX_SUFFIX as SUFFIX};
+/// Collect the rows that `frame` accepts where `prefix` occurs. `frame` returns
+/// the row, if it is admissible, and the end of its source frame.
+fn framed_rows<T, const N: usize>(
+    bytes: &[u8],
+    prefix: [u8; N],
+    frame: impl Fn(usize) -> Option<(Option<T>, usize)>,
+) -> Vec<T> {
     let mut rows = Vec::new();
     let mut start = 0;
-    while start + PREFIX.len() <= bytes.len() {
-        if bytes.get(start..start + PREFIX.len()) != Some(&PREFIX) {
-            start += 1;
-            continue;
-        }
-        let first_index_offset = start + PREFIX.len();
-        let Some(first_token) = LocatedCompactIndex::read(bytes, first_index_offset) else {
-            start += 1;
-            continue;
-        };
-        let marker = first_token.offset + first_token.atom.raw().len();
-        if bytes.get(marker..marker + 2) != Some(&MIDDLE[..2]) {
-            start += 1;
-            continue;
-        }
-        let Some(flag) = bytes
-            .get(marker + 2)
-            .copied()
-            .and_then(|value| discriminators::LinkedIndexFlag::try_from(value).ok())
-        else {
+    while start + N <= bytes.len() {
+        let framed = (bytes.get(start..start + N) == Some(&prefix))
+            .then(|| frame(start))
+            .flatten();
+        let Some((row, end)) = framed else {
             start += 1;
             continue;
         };
-        let mut at = marker + 3;
-        let Some(index_tokens) = LocatedCompactIndex::read_array(bytes, &mut at) else {
-            start += 1;
-            continue;
-        };
-        let Some(end) = at.checked_add(SUFFIX.len()) else {
-            start += 1;
-            continue;
-        };
-        if bytes.get(at..end) != Some(&SUFFIX) {
-            start += 1;
-            continue;
-        }
-        if let Some(row) = IndexRow::<(), usize>::new(
-            first_token.atom,
-            flag,
-            index_tokens.map(|token| token.atom.into()),
-            start,
-        ) {
-            rows.push(row);
-        }
+        rows.extend(row);
         start = end;
     }
     rows
 }
 
+/// Decode complete self-framed index rows from contiguous column storage.
+pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {
+    use super::{INDEX_MIDDLE as MIDDLE, INDEX_PREFIX as PREFIX, INDEX_SUFFIX as SUFFIX};
+    framed_rows(bytes, PREFIX, |start| {
+        let first_index_offset = start + PREFIX.len();
+        let first_token = LocatedCompactIndex::read(bytes, first_index_offset)?;
+        let marker = first_token.offset + first_token.atom.raw().len();
+        if bytes.get(marker..marker + 2) != Some(&MIDDLE[..2]) {
+            return None;
+        }
+        let flag = bytes
+            .get(marker + 2)
+            .copied()
+            .and_then(|value| discriminators::LinkedIndexFlag::try_from(value).ok())?;
+        let mut at = marker + 3;
+        let index_tokens = LocatedCompactIndex::read_array(bytes, &mut at)?;
+        let end = at.checked_add(SUFFIX.len())?;
+        if bytes.get(at..end) != Some(&SUFFIX) {
+            return None;
+        }
+        Some((
+            IndexRow::<(), usize>::new(
+                first_token.atom,
+                flag,
+                index_tokens.map(|token| token.atom.into()),
+                start,
+            ),
+            end,
+        ))
+    })
+}
+
 /// Decode complete linked index rows from contiguous column storage.
 pub(crate) fn linked_rows(bytes: &[u8]) -> Vec<LinkedRow> {
     use super::{ROW_SUFFIX as SUFFIX, TARGET_MIDDLE as MIDDLE};
-    let mut rows = Vec::new();
-    let mut start = 0;
-    while start + 2 <= bytes.len() {
-        if bytes.get(start..start + 2) != Some(&super::LINKED_PREFIX) {
-            start += 1;
-            continue;
-        }
+    framed_rows(bytes, super::LINKED_PREFIX, |start| {
         let first_offset = start + 2;
-        let Some(first_token) = LocatedCompactIndex::read(bytes, first_offset) else {
-            start += 1;
-            continue;
-        };
+        let first_token = LocatedCompactIndex::read(bytes, first_offset)?;
         let marker = first_token.offset + first_token.atom.raw().len();
         if bytes.get(marker..marker + 2) != Some(&super::LINKED_MIDDLE) {
-            start += 1;
-            continue;
+            return None;
         }
-        let Some(discriminator) = bytes
+        let discriminator = bytes
             .get(marker + 2)
             .copied()
-            .and_then(|value| discriminators::LinkedIndexDiscriminator::try_from(value).ok())
-        else {
-            start += 1;
-            continue;
-        };
+            .and_then(|value| discriminators::LinkedIndexDiscriminator::try_from(value).ok())?;
         let target_offset = marker + 3;
-        let Some(target_token) = LocatedCompactIndex::read(bytes, target_offset) else {
-            start += 1;
-            continue;
-        };
+        let target_token = LocatedCompactIndex::read(bytes, target_offset)?;
         let mut at = target_token.offset + target_token.atom.raw().len();
         if bytes.get(at..at + MIDDLE.len()) != Some(&MIDDLE) {
-            start += 1;
-            continue;
+            return None;
         }
         at += MIDDLE.len();
-        let Some(index_tokens) = LocatedCompactIndex::read_array(bytes, &mut at) else {
-            start += 1;
-            continue;
-        };
+        let index_tokens = LocatedCompactIndex::read_array(bytes, &mut at)?;
         if bytes.get(at..at + 2) != Some(&[0x00, 0x47]) {
-            start += 1;
-            continue;
+            return None;
         }
-        let Some(flag) = bytes
+        let flag = bytes
             .get(at + 2)
             .copied()
-            .and_then(|value| discriminators::LinkedIndexFlag::try_from(value).ok())
-        else {
-            start += 1;
-            continue;
-        };
-        let Some(mode) = bytes
+            .and_then(|value| discriminators::LinkedIndexFlag::try_from(value).ok())?;
+        let mode = bytes
             .get(at + 3)
             .copied()
-            .and_then(|value| discriminators::IndexRowMode::try_from(value).ok())
-        else {
-            start += 1;
-            continue;
-        };
-        let Some(end) = at.checked_add(4 + SUFFIX.len()) else {
-            start += 1;
-            continue;
-        };
+            .and_then(|value| discriminators::IndexRowMode::try_from(value).ok())?;
+        let end = at.checked_add(4 + SUFFIX.len())?;
         if bytes.get(at + 4..end) != Some(&SUFFIX) {
-            start += 1;
-            continue;
+            return None;
         }
-        if let Some(row) = LinkedRow::<(), usize>::new(
-            first_token.atom,
-            discriminator,
-            target_token.atom.into(),
-            index_tokens.map(|token| token.atom.into()),
-            flag,
-            mode,
-            start,
-        ) {
-            rows.push(row);
-        }
-        start = end;
-    }
-    rows
+        Some((
+            LinkedRow::<(), usize>::new(
+                first_token.atom,
+                discriminator,
+                target_token.atom.into(),
+                index_tokens.map(|token| token.atom.into()),
+                flag,
+                mode,
+                start,
+            ),
+            end,
+        ))
+    })
 }
 
 /// Decode complete target-index rows from contiguous column storage.
 pub(crate) fn target_rows(bytes: &[u8]) -> Vec<TargetRow> {
     use super::TARGET_PREFIX as PREFIX;
     use super::{ROW_SUFFIX as SUFFIX, TARGET_MIDDLE as MIDDLE};
-    let mut rows = Vec::new();
-    let mut start = 0;
-    while start + PREFIX.len() <= bytes.len() {
-        if bytes.get(start..start + PREFIX.len()) != Some(&PREFIX) {
-            start += 1;
-            continue;
-        }
+    framed_rows(bytes, PREFIX, |start| {
         let target_offset = start + PREFIX.len();
-        let Some(target_token) = LocatedCompactIndex::read(bytes, target_offset) else {
-            start += 1;
-            continue;
-        };
+        let target_token = LocatedCompactIndex::read(bytes, target_offset)?;
         let mut at = target_token.offset + target_token.atom.raw().len();
         if bytes.get(at..at + MIDDLE.len()) != Some(&MIDDLE) {
-            start += 1;
-            continue;
+            return None;
         }
         at += MIDDLE.len();
-        let Some(index_tokens) = LocatedCompactIndex::read_array(bytes, &mut at) else {
-            start += 1;
-            continue;
-        };
+        let index_tokens = LocatedCompactIndex::read_array(bytes, &mut at)?;
         if bytes.get(at..at + 3) != Some(&[0x00, 0x47, 0x03]) {
-            start += 1;
-            continue;
+            return None;
         }
-        let Some(mode) = bytes
+        let mode = bytes
             .get(at + 3)
             .copied()
-            .and_then(|value| discriminators::IndexRowMode::try_from(value).ok())
-        else {
-            start += 1;
-            continue;
-        };
-        let Some(end) = at.checked_add(4 + SUFFIX.len()) else {
-            start += 1;
-            continue;
-        };
+            .and_then(|value| discriminators::IndexRowMode::try_from(value).ok())?;
+        let end = at.checked_add(4 + SUFFIX.len())?;
         if bytes.get(at + 4..end) != Some(&SUFFIX) {
-            start += 1;
-            continue;
+            return None;
         }
-        if let Some(row) = TargetRow::<(), usize>::new(
-            target_token.atom.into(),
-            index_tokens.map(|token| token.atom.into()),
-            mode,
-            start,
-        ) {
-            rows.push(row);
-        }
-        start = end;
-    }
-    rows
+        Some((
+            TargetRow::<(), usize>::new(
+                target_token.atom.into(),
+                index_tokens.map(|token| token.atom.into()),
+                mode,
+                start,
+            ),
+            end,
+        ))
+    })
 }
 
 pub(crate) fn preceding_color(bytes: &[u8], row_offset: usize) -> Option<PaletteIndex> {
@@ -262,6 +205,7 @@ mod linked_row_color_index_tests {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_bytes::with_byte;
 
     #[test]
     fn om_offset_store_index_rows_require_complete_exact_frames() {
@@ -303,12 +247,8 @@ mod tests {
             [vec![0x80, 0x18], vec![0x20], vec![0x80, 0x4d], vec![0x41]]
         );
 
-        let mut null = first.to_vec();
-        null[3] = 0xff;
-        assert!(crate::om::column_row::scan::index_rows(&null).is_empty());
-        let mut other_flag = first.to_vec();
-        other_flag[6] = 0x04;
-        assert!(crate::om::column_row::scan::index_rows(&other_flag).is_empty());
+        assert!(crate::om::column_row::scan::index_rows(&with_byte(first, 3, 0xff)).is_empty());
+        assert!(crate::om::column_row::scan::index_rows(&with_byte(first, 6, 0x04)).is_empty());
         let mut overlong = first.to_vec();
         overlong.insert(12, 0x01);
         assert!(crate::om::column_row::scan::index_rows(&overlong).is_empty());
@@ -350,22 +290,14 @@ mod tests {
         assert_eq!(u8::from(rows[0].flag()), 3);
         assert_eq!(u8::from(rows[0].mode()), 4);
 
-        let mut null = row.to_vec();
-        null[7] = 0xff;
-        assert!(crate::om::column_row::scan::linked_rows(&null).is_empty());
-        let mut discriminator = row.to_vec();
-        discriminator[6] = 0x15;
-        assert!(crate::om::column_row::scan::linked_rows(&discriminator).is_empty());
-        let mut flag = row.to_vec();
-        flag[17] = 0x04;
-        assert!(crate::om::column_row::scan::linked_rows(&flag).is_empty());
+        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 7, 0xff)).is_empty());
+        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 6, 0x15)).is_empty());
+        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 17, 0x04)).is_empty());
         let mut mode = row.to_vec();
         mode[18] = 0x06;
         assert!(crate::om::column_row::scan::linked_rows(&mode).is_empty());
-        let mut mode_seven = row.to_vec();
-        mode_seven[18] = 0x07;
         assert_eq!(
-            u8::from(crate::om::column_row::scan::linked_rows(&mode_seven)[0].mode()),
+            u8::from(crate::om::column_row::scan::linked_rows(&with_byte(row, 18, 0x07))[0].mode()),
             7
         );
         assert!(crate::om::column_row::scan::linked_rows(&row[..row.len() - 1]).is_empty());
@@ -397,19 +329,11 @@ mod tests {
         );
         assert_eq!(u8::from(rows[0].mode()), 7);
 
-        let mut null = row.to_vec();
-        null[5] = 0xff;
-        assert!(crate::om::column_row::scan::target_rows(&null).is_empty());
-        let mut discriminator = row.to_vec();
-        discriminator[4] = 0x17;
-        assert!(crate::om::column_row::scan::target_rows(&discriminator).is_empty());
-        let mut suffix = row.to_vec();
-        suffix[16] = 0x03;
-        assert!(crate::om::column_row::scan::target_rows(&suffix).is_empty());
-        let mut mode_four = row.to_vec();
-        mode_four[16] = 0x04;
+        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 5, 0xff)).is_empty());
+        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 4, 0x17)).is_empty());
+        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 16, 0x03)).is_empty());
         assert_eq!(
-            u8::from(crate::om::column_row::scan::target_rows(&mode_four)[0].mode()),
+            u8::from(crate::om::column_row::scan::target_rows(&with_byte(row, 16, 0x04))[0].mode()),
             4
         );
         assert!(crate::om::column_row::scan::target_rows(&row[..row.len() - 1]).is_empty());

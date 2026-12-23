@@ -1631,65 +1631,6 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
             needs_serial: false,
         }
     }
-
-    fn emit_shell(&mut self, shell_id: &str, closed: bool, reversed: bool) -> Option<(Ref, bool)> {
-        let shell = self.tables.shells.get(shell_id).copied()?;
-        let face_ids: Vec<&'a str> = self
-            .tables
-            .children
-            .stated_shell_faces(&shell.id)
-            .iter()
-            .map(|f| f.id.as_str())
-            .filter(|face| !self.tables.is_zero_area_face(face))
-            .collect();
-        let mut face_refs = Vec::with_capacity(face_ids.len());
-        let prior_losses = self.local_topology_relation_losses.len();
-        for &fid in &face_ids {
-            let emitted = face_emit::emit_face_with(self, fid, reversed);
-            if self.needs_serial {
-                return None;
-            }
-            if let Some(r) = emitted {
-                face_refs.push(r);
-            } else if !self
-                .tables
-                .faces
-                .get(fid)
-                .is_some_and(|face| face.loops.is_partial())
-            {
-                let code = match self.tables.faces.get(fid).map(|face| &face.loops) {
-                    Some(cadmpeg_ir::topology::FaceLoops::Classified { .. }) => {
-                        StepLossCode::ShellOmittedOuterFace
-                    }
-                    _ => StepLossCode::ShellOmittedUnclassifiedFace,
-                };
-                self.topology_relation_loss(
-                    format!("shell:{shell_id}:face:{fid}"),
-                    code,
-                    format!(
-                        "shell {shell_id} omitted face {fid} because the face has no writable topology"
-                    ),
-                );
-            }
-        }
-        if face_refs.is_empty() {
-            return None;
-        }
-        let closed = closed
-            && face_refs.len() == face_ids.len()
-            && self.local_topology_relation_losses.len() == prior_losses
-            && self.tables.shell_is_closed(shell);
-        Some((
-            self.chunk.emitter.emit_entity(
-                if closed { "CLOSED_SHELL" } else { "OPEN_SHELL" },
-                |out| {
-                    out.push_str("'',");
-                    crate::writer::push_refs(out, &face_refs);
-                },
-            ),
-            closed,
-        ))
-    }
 }
 
 impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
@@ -2028,6 +1969,14 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         self.chunk.surface_error.get_or_insert(error);
     }
 
+    fn topology_relation_loss_count(&self) -> usize {
+        self.local_topology_relation_losses.len()
+    }
+
+    fn needs_serial(&self) -> bool {
+        self.needs_serial
+    }
+
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
         if self.local_topology_relation_losses.insert(identity.clone()) {
             self.chunk.losses.push(ChunkLoss::TopologyRelation {
@@ -2086,7 +2035,7 @@ fn emit_brep_region_chunk<'a>(
     let Some((outer_id, void_ids)) = region_shells.split_first() else {
         return ChunkOutcome::NeedsSerial;
     };
-    runner.chunk.outer = runner.emit_shell(outer_id.as_str(), closed, false);
+    runner.chunk.outer = face_emit::emit_shell_with(&mut runner, outer_id.as_str(), closed, false);
     if runner.needs_serial {
         return ChunkOutcome::NeedsSerial;
     }
@@ -2101,7 +2050,7 @@ fn emit_brep_region_chunk<'a>(
     let void_reversed = closed;
     runner.chunk.voids.reserve(void_ids.len());
     for sid in void_ids {
-        let void = runner.emit_shell(sid.as_str(), closed, void_reversed);
+        let void = face_emit::emit_shell_with(&mut runner, sid.as_str(), closed, void_reversed);
         if runner.needs_serial {
             return ChunkOutcome::NeedsSerial;
         }

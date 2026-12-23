@@ -124,8 +124,17 @@ fn circle() -> Value {
 }
 
 fn sweep_fixture<T: Serialize + for<'de> Deserialize<'de>>(schema: &Value) -> SchemaSweepReport {
+    sweep_as::<T>(schema, &circle())
+}
+
+/// The sweep of `schema` over the one `document`, which is also the empty
+/// document, read and written back as a `T`.
+fn sweep_as<T: Serialize + for<'de> Deserialize<'de>>(
+    schema: &Value,
+    document: &Value,
+) -> SchemaSweepReport {
     let read = |text: &str| json::to_value(serde_json::from_str::<T>(text)?);
-    sweep(schema, &[circle()], &circle(), &read)
+    sweep(schema, std::slice::from_ref(document), document, &read)
 }
 
 #[test]
@@ -221,8 +230,7 @@ fn a_repeated_later_key_is_reported() {
     }
     let schema = json!({"type": "object", "properties": {"a": {"type": "integer"}, "z": {"type": "integer"}}, "required": ["a", "z"], "additionalProperties": false});
     let document = json!({"a": 1, "z": 2});
-    let read = |text: &str| json::to_value(serde_json::from_str::<Root>(text)?);
-    let report = sweep(&schema, std::slice::from_ref(&document), &document, &read);
+    let report = sweep_as::<Root>(&schema, &document);
     assert!(
         report
             .accepting
@@ -332,13 +340,7 @@ fn value_schema() -> Value {
 }
 
 fn sweep_values<T: Serialize + for<'de> Deserialize<'de>>(document: &Value) -> SchemaSweepReport {
-    let read = |text: &str| json::to_value(serde_json::from_str::<T>(text)?);
-    sweep(
-        &value_schema(),
-        std::slice::from_ref(document),
-        document,
-        &read,
-    )
+    sweep_as::<T>(&value_schema(), document)
 }
 
 #[test]
@@ -399,8 +401,7 @@ fn each_field_using_the_same_set_schema_is_probed() {
     }
     let schema = json!({"type": "object", "properties": {"a": {"$ref": "#/$defs/Set"}, "z": {"$ref": "#/$defs/Set"}}, "required": ["a", "z"], "additionalProperties": false, "$defs": {"Set": {"type": "array", "items": {"type": "integer"}, "uniqueItems": true}}});
     let document = json!({"a": [1, 2], "z": [1, 2]});
-    let read = |text: &str| json::to_value(serde_json::from_str::<Root>(text)?);
-    let report = sweep(&schema, std::slice::from_ref(&document), &document, &read);
+    let report = sweep_as::<Root>(&schema, &document);
     assert!(
         report
             .accepting
@@ -432,8 +433,7 @@ fn an_object_map_that_replaces_a_repeated_key_is_reported() {
         "required": ["map"], "additionalProperties": false,
     });
     let document = json!({"map": {"key": 1}});
-    let read = |text: &str| json::to_value(serde_json::from_str::<LaxObjectMap>(text)?);
-    let report = sweep(&schema, std::slice::from_ref(&document), &document, &read);
+    let report = sweep_as::<LaxObjectMap>(&schema, &document);
     assert!(
         report
             .accepting
@@ -456,8 +456,7 @@ fn an_empty_map_is_populated_before_probing() {
         "required": ["map"], "additionalProperties": false,
     });
     let document = json!({"map": {}});
-    let read = |text: &str| json::to_value(serde_json::from_str::<StrictObjectMap>(text)?);
-    let report = sweep(&schema, std::slice::from_ref(&document), &document, &read);
+    let report = sweep_as::<StrictObjectMap>(&schema, &document);
     assert!(report.unprobed.is_empty(), "{:?}", report.unprobed);
 }
 
@@ -532,8 +531,7 @@ fn an_array_with_no_second_member_is_reported_unprobed() {
         "required": ["set"],
     });
     let document = json!({"set": ["only"]});
-    let read = |text: &str| json::to_value(serde_json::from_str::<Value>(text)?);
-    let report = sweep(&schema, std::slice::from_ref(&document), &document, &read);
+    let report = sweep_as::<Value>(&schema, &document);
     assert_eq!(
         report.unprobed,
         ["#/properties/set at /set: no document holds two of its members"]

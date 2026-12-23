@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::curves::curve_record_head;
 use crate::design::sketches::SketchGeometry;
 use crate::design::test_support::project_sketch_design;
+use crate::test_support::typed_local_reference;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
@@ -12,8 +14,10 @@ use crate::records::entity_header::DESIGN_MODULE_SKETCH;
 use crate::records::sketch_geometry::SketchCurveGeometry;
 use crate::records::sketch_geometry::SketchPoint;
 use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::test_support::indexed_header;
 use crate::test_support::lp_ascii;
 use crate::test_support::push_marked_reference;
+use crate::test_support::write_indexed_header;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -90,29 +94,36 @@ fn frame(sketch: &crate::design::sketches::Sketch) -> (Point3, Vector3, Vector3)
     )
 }
 
+/// A placement record of `length` bytes that stores `transform` at its offset,
+/// followed by the paired header.
+fn placement_record(
+    (class_tag, paired_tag): ([u8; 3], [u8; 3]),
+    record_index: u32,
+    length: usize,
+    transform: Option<(usize, [[f64; 4]; 4])>,
+) -> Vec<u8> {
+    let mut bytes = vec![0; length];
+    write_indexed_header(&mut bytes, class_tag, record_index);
+    if let Some((transform_offset, transform)) = transform {
+        for (ordinal, value) in transform.into_iter().flatten().enumerate() {
+            let at = transform_offset + ordinal * 8;
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    indexed_header(&mut bytes, paired_tag, record_index);
+    bytes
+}
+
 #[test]
 fn sketch_placement_decodes_compact_identity_and_explicit_affine_frame() {
-    fn placement_frame(
-        record_index: u32,
-        length: usize,
-        transform_offset: usize,
-        transform: Option<[[f64; 4]; 4]>,
-    ) -> Vec<u8> {
-        let mut bytes = vec![0; length];
-        bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-        bytes[4..7].copy_from_slice(b"356");
-        bytes[7..11].copy_from_slice(&record_index.to_le_bytes());
-        if let Some(transform) = transform {
-            for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-                let at = transform_offset + ordinal * 8;
-                bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-            }
-        }
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"259");
-        bytes.extend_from_slice(&record_index.to_le_bytes());
-        bytes
-    }
+    let placement_frame = |record_index, length, transform_offset, transform: Option<_>| {
+        placement_record(
+            (*b"356", *b"259"),
+            record_index,
+            length,
+            transform.map(|transform| (transform_offset, transform)),
+        )
+    };
 
     let compact = candidates(&placement_frame(185, 201, 55, None), 177, "0_172", 185);
     assert_eq!(compact.len(), 1);
@@ -156,29 +167,13 @@ fn sketch_placement_decodes_compact_identity_and_explicit_affine_frame() {
 
 #[test]
 fn entity_genesis_placement_decodes_compact_and_explicit_frames() {
-    fn genesis_frame(
-        record_index: u32,
-        length: usize,
-        form_byte: u8,
-        transform: Option<[[f64; 4]; 4]>,
-    ) -> Vec<u8> {
-        let mut bytes = vec![0; length];
-        bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-        bytes[4..7].copy_from_slice(b"293");
-        bytes[7..11].copy_from_slice(&record_index.to_le_bytes());
+    let genesis_frame = |record_index, length, form_byte, transform: Option<_>| {
+        let transform = transform.map(|transform| (66, transform));
+        let mut bytes = placement_record((*b"293", *b"261"), record_index, length, transform);
         bytes[55] = 1;
         bytes[65] = form_byte;
-        if let Some(transform) = transform {
-            for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-                let at = 66 + ordinal * 8;
-                bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-            }
-        }
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"261");
-        bytes.extend_from_slice(&record_index.to_le_bytes());
         bytes
-    }
+    };
 
     let compact = candidates(&genesis_frame(214, 213, 1, None), 206, "0_201", 214);
     assert_eq!(compact.len(), 1);
@@ -772,24 +767,39 @@ fn modern_sketch_nurbs_accepts_spare_array_capacity_and_rejects_short_or_oversiz
     assert!(tested_decode_sketch_nurbs(&oversized, 17).is_none());
 }
 
-pub(super) fn legacy_sketch_nurbs_payload() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "256");
-    bytes.extend_from_slice(&1200u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.push(1);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 700u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+/// The head of a reference-run NURBS record 1200: its curve record head and the
+/// paired header of class `paired_tag`.
+fn nurbs_record_head(class_tag: &str, paired_tag: &str) -> Vec<u8> {
+    let mut bytes = curve_record_head(class_tag, 1200, 700);
     assert_eq!(bytes.len(), 133);
     bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
+    lp_ascii(&mut bytes, paired_tag);
     bytes.extend_from_slice(&1200u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 8]);
+    bytes
+}
+
+/// The degree-2 body of a reference-run NURBS record: degree, knot tolerance,
+/// then the knot, weight, and pole arrays, each with capacity 8.
+fn push_nurbs_arrays(bytes: &mut Vec<u8>) {
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
+    for (values, count) in [
+        (&[0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0][..], 6u32),
+        (&[1.0, 1.0, 1.0], 3),
+        (&[0.0, 0.0, 0.0, 0.5, 0.75, 0.0, 1.0, 0.0, 0.0], 3),
+    ] {
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+}
+
+pub(super) fn legacy_sketch_nurbs_payload() -> Vec<u8> {
+    let mut bytes = nurbs_record_head("256", "257");
     bytes.push(1);
     bytes.extend_from_slice(&1201u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 10]);
@@ -800,50 +810,14 @@ pub(super) fn legacy_sketch_nurbs_payload() -> Vec<u8> {
     push_marked_reference(&mut bytes, 1203);
     push_marked_reference(&mut bytes, 1204);
     bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
-    for (values, capacity) in [
-        (vec![0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0], 8u32),
-        (vec![1.0f64, 1.0, 1.0], 8),
-        (vec![0.0f64, 0.0, 0.0, 0.5, 0.75, 0.0, 1.0, 0.0, 0.0], 8),
-    ] {
-        let count = u32::try_from(if values.len() == 9 {
-            values.len() / 3
-        } else {
-            values.len()
-        })
-        .expect("test count");
-        bytes.extend_from_slice(&count.to_le_bytes());
-        bytes.extend_from_slice(&capacity.to_le_bytes());
-        bytes.extend_from_slice(&8u32.to_le_bytes());
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-
+    push_nurbs_arrays(&mut bytes);
     bytes
 }
 
 /// A reference-run NURBS record whose four local references are typed.
 pub(super) fn typed_reference_run_sketch_nurbs_payload() -> Vec<u8> {
     const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
-    let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "431");
-    bytes.extend_from_slice(&1200u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.push(1);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 700u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    assert_eq!(bytes.len(), 133);
-    bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"432");
-    bytes.extend_from_slice(&1200u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
+    let mut bytes = nurbs_record_head("431", "432");
     push_typed_member_reference(&mut bytes, 1201, POINT);
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&0.000_01f64.to_le_bytes());
@@ -853,20 +827,7 @@ pub(super) fn typed_reference_run_sketch_nurbs_payload() -> Vec<u8> {
         push_typed_member_reference(&mut bytes, target, POINT);
     }
     bytes.extend_from_slice(&[1, 0]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
-    for (values, count) in [
-        (vec![0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0], 6u32),
-        (vec![1.0f64, 1.0, 1.0], 3),
-        (vec![0.0f64, 0.0, 0.0, 0.5, 0.75, 0.0, 1.0, 0.0, 0.0], 3),
-    ] {
-        bytes.extend_from_slice(&count.to_le_bytes());
-        bytes.extend_from_slice(&8u32.to_le_bytes());
-        bytes.extend_from_slice(&8u32.to_le_bytes());
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
+    push_nurbs_arrays(&mut bytes);
     bytes
 }
 
@@ -915,23 +876,7 @@ fn typed_reference_run_sketch_nurbs_decodes_its_counted_arrays() {
 #[test]
 fn typed_two_reference_run_sketch_nurbs_decodes_and_rejects_bad_tail() {
     const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
-    let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "431");
-    bytes.extend_from_slice(&1200u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.push(1);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 700u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    assert_eq!(bytes.len(), 133);
-    bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"432");
-    bytes.extend_from_slice(&1200u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
+    let mut bytes = nurbs_record_head("431", "432");
     push_typed_member_reference(&mut bytes, 1201, POINT);
     bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&0.000_01f64.to_le_bytes());
@@ -941,20 +886,7 @@ fn typed_two_reference_run_sketch_nurbs_decodes_and_rejects_bad_tail() {
     let tail_at = bytes.len();
     bytes.extend_from_slice(&[0; 2]);
     bytes.extend_from_slice(&[1, 0]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
-    for (values, count) in [
-        (vec![0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0], 6u32),
-        (vec![1.0f64, 1.0, 1.0], 3),
-        (vec![0.0f64, 0.0, 0.0, 0.5, 0.75, 0.0, 1.0, 0.0, 0.0], 3),
-    ] {
-        bytes.extend_from_slice(&count.to_le_bytes());
-        bytes.extend_from_slice(&8u32.to_le_bytes());
-        bytes.extend_from_slice(&8u32.to_le_bytes());
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
+    push_nurbs_arrays(&mut bytes);
     let (geometry, end) = tested_decode_legacy_sketch_nurbs(&bytes, 0)
         .transpose()
         .expect("valid source scaling")
@@ -1191,11 +1123,7 @@ fn sketch_member_run_counts_base_point_and_stops_at_count() {
 }
 
 pub(super) fn push_typed_member_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36u32.to_le_bytes());
-    bytes.extend_from_slice(guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
+    typed_local_reference(bytes, u64::from(target), guid);
 }
 
 /// A typed member-run record for sketch container 100 with `name`.
@@ -1354,11 +1282,11 @@ fn sketch_member_run_backfills_relation_free_owners() {
 }
 
 fn typed_sketch_reference(bytes: &mut Vec<u8>, target: u32) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36u32.to_le_bytes());
-    bytes.extend_from_slice(b"11111111-2222-3333-4444-555555555555");
-    bytes.extend_from_slice(&[0, 0]);
+    typed_local_reference(
+        bytes,
+        u64::from(target),
+        "11111111-2222-3333-4444-555555555555",
+    );
 }
 
 #[test]

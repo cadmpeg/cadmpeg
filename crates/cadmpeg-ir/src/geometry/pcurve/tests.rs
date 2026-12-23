@@ -146,6 +146,25 @@ fn in_place_pcurve_pole_scale_refuses_atomically() {
     assert_eq!(nurbs, original);
 }
 
+/// Asserts that a map which refuses the second of the two poles leaves
+/// `curve` as it was.
+#[track_caller]
+fn assert_second_pole_refusal_changes_nothing(curve: &mut PcurveNurbs) {
+    use crate::units::FinitePoint2;
+
+    let original = curve.clone();
+    let refusal = curve.try_map_control_points(|index, point| {
+        if index == 1 {
+            Err("last pole")
+        } else {
+            FinitePoint2::new(Point2::new(point.get().u + 5.0, point.get().v))
+                .ok_or("non-finite point")
+        }
+    });
+    assert_eq!(refusal, Err("last pole"));
+    assert_eq!(*curve, original);
+}
+
 #[test]
 fn polynomial_pcurve_map_updates_all_poles_and_refuses_last_atomically() {
     use crate::units::FinitePoint2;
@@ -158,17 +177,7 @@ fn polynomial_pcurve_map_updates_all_poles_and_refuses_last_atomically() {
         false,
     )
     .unwrap();
-    let original = curve.clone();
-    let refusal = curve.try_map_control_points(|index, point| {
-        if index == 1 {
-            Err("last pole")
-        } else {
-            FinitePoint2::new(Point2::new(point.get().u + 5.0, point.get().v))
-                .ok_or("non-finite point")
-        }
-    });
-    assert_eq!(refusal, Err("last pole"));
-    assert_eq!(curve, original);
+    assert_second_pole_refusal_changes_nothing(&mut curve);
     curve
         .try_map_control_points(|index, point| {
             FinitePoint2::new(Point2::new(
@@ -190,18 +199,8 @@ fn rational_pcurve_map_updates_all_poles_keeps_weights_and_refuses_last_atomical
     use crate::units::FinitePoint2;
 
     let mut curve = pcurve();
-    let original = curve.clone();
     let weights = curve.weights();
-    let refusal = curve.try_map_control_points(|index, point| {
-        if index == 1 {
-            Err("last pole")
-        } else {
-            FinitePoint2::new(Point2::new(point.get().u + 5.0, point.get().v))
-                .ok_or("non-finite point")
-        }
-    });
-    assert_eq!(refusal, Err("last pole"));
-    assert_eq!(curve, original);
+    assert_second_pole_refusal_changes_nothing(&mut curve);
     curve
         .try_map_control_points(|index, point| {
             FinitePoint2::new(Point2::new(

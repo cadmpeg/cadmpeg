@@ -4,7 +4,10 @@ mod metadata_recovery;
 
 use cadmpeg_test_support::wire;
 
-use crate::test_support::test_archive::{archive, archive_entries};
+use crate::test_support::native_arena;
+use crate::test_support::test_archive::{
+    archive, assert_malformed_document, decode_document, decode_entries,
+};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
 use crate::FcstdCodec;
@@ -324,15 +327,7 @@ pub(crate) fn legacy_schema_dispatch_rejects_wrong_envelopes_and_unmatched_objec
         r#"<Document SchemaVersion="2"><Features Count="1"><Feature type="App::Feature" name="A"/></Features><FeatureData Count="1"><Feature name="B"/></FeatureData></Document>"#,
     ];
     for document in cases {
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default()
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(document);
     }
 }
 
@@ -356,16 +351,14 @@ fn recovers_objects_dynamic_properties_links_and_side_entries() {
 </Properties></Object>
 <Object name="Sketch"><Properties Count="0"></Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Payload.bin", b"payload"),
         (
             "Shape.brp",
             b"\nCASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 4\n1 10 20 30 1 0 0\n7 0 0 2 3 2 0 0 0 5 0 0 10 0 0 0 3 1 3\n8 0 5 1 0 0 0 1 0 0\n9 2 0 0 1 1 0 0 0 1 0 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 5\n1 0 0 0 0 0 1 1 0 0 0 1 0\n9 0 0 0 0 1 1 2 2 2 2 0 0 0 0 1 0 1 0 0 1 1 0 0 2 1 2 0 2 1 2\n6 0 0 2 1 0 0 0 1 0 0\n7 0 0 0 0 0 1 1 0 0 0 1 0 0\n10 0 1 2 3 11 4 1 0 0 0 0 0 1 1 0 0 0 1 0\nTriangulations 1\n3 1 0 0.01 0 0 0 1 0 0 0 1 0 1 2 3\nTShapes 0\n*",
         ),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    ])
         .expect("decode graph");
     let namespace = result
         .ir()
@@ -673,15 +666,7 @@ fn rejects_ambiguous_persistence_carriers() {
     ];
 
     for document in cases {
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default()
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(document);
     }
 }
 
@@ -763,19 +748,8 @@ fn native_validation_rejects_duplicate_extension_identity() {
 #[test]
 fn unknown_property_runtime_names_do_not_select_a_family_by_substring() {
     let document = r#"<Document SchemaVersion="4"><Objects Count="1"><Object type="App::Feature" name="A"/></Objects><ObjectData Count="1"><Object name="A"><Properties Count="1"><Property name="Custom" type="Vendor::PropertyLinkAndPropertyString"><Link value="A"/></Property></Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("unknown property runtime type is retained");
-    let property = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .expect("namespace")
-        .arena_as::<crate::native::PropertyRecord>("properties")
-        .expect("properties")
+    let result = decode_document(document).expect("unknown property runtime type is retained");
+    let property = native_arena::<crate::native::PropertyRecord>(result.ir(), "properties")
         .into_iter()
         .find(|property| property.name == "Custom")
         .expect("custom property");

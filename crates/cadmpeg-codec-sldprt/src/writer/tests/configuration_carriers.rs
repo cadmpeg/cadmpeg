@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::native::configuration_read;
+use crate::test_support::write_with_dimension;
+use crate::test_support::write_with_moved_point;
 use cadmpeg_ir::units::FinitePoint3;
 
 use cadmpeg_test_support::EditableDecodeResult;
@@ -16,22 +19,22 @@ use crate::test_support::appearance::sldprt_with_body_and_material;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
+use crate::test_support::decode_bytes;
 use crate::test_support::history::sldprt_with_body_and_history;
 use crate::test_support::history::sldprt_with_body_and_resolved_features;
+use crate::test_support::history::sldprt_with_keywords;
 use crate::test_support::ir::translate_model_x;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::native::update_sldprt_native;
 use crate::test_support::parasolid::closed_cylinder_body;
-use crate::test_support::parasolid::entity51;
-use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::owned_triangle_with_kind;
 use crate::test_support::parasolid::parasolid_with_body;
+use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::sphere_patch_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::SldprtCodec;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -78,37 +81,10 @@ fn two_configuration_part() -> Vec<u8> {
     source
 }
 
-/// Reconstruct the writer's configuration reading from the native records and design.
-fn configuration_read(
-    ir: &cadmpeg_ir::CadIr,
-) -> Vec<crate::design_read::configurations::Configuration> {
-    let native = crate::test_support::native::sldprt_native(ir);
-    let mut configurations =
-        crate::design_read::configurations::read(&native.feature_histories).unwrap();
-    let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();
-    let current = configurations
-        .iter_mut()
-        .find(|configuration| &configuration.id == active)
-        .unwrap();
-    current.active = true;
-    current.bodies = Some(
-        ir.geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap(),
-    );
-    configurations
-}
-
 #[test]
 fn geometry_edit_replaces_each_generated_configuration_partition() {
     let source = two_configuration_part();
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     let mut decoded = EditableDecodeResult::from(decoded);
     let point = decoded.ir().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
@@ -140,9 +116,7 @@ fn geometry_edit_replaces_each_generated_configuration_partition() {
     }
     let selected = container::select_active_parasolid_site(&scan).expect("unique active solid");
     assert_eq!(selected.name(), "Contents/Config-1-Partition");
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = decode_bytes(output);
     let scope = &regenerated.ir().design.scopes[0];
     assert!(scope
         .active_configuration
@@ -179,25 +153,15 @@ fn retained_utf16_document_envelope_uses_the_shared_recognizer_and_patcher() {
 
 #[test]
 fn semantic_writer_round_trips_active_configuration() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Configuration Name="Default"/><Configuration Name="Manufacturing &amp; QA"/></Keywords>"#,
-    ));
+    let mut source = sldprt_with_keywords(br#"<Keywords><Configuration Name="Default"/><Configuration Name="Manufacturing &amp; QA"/></Keywords>"#);
     source.extend(make_block(
         0x43,
         "Contents/SolidWorks",
         br#"<?xml version="1.0"?><swSolidWorks swVersion="34000"><swModel swName="Part" swConfigurationName="Default"/></swSolidWorks>"#,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
+    ));
     let mut decoded = EditableDecodeResult::from(decoded);
     let configurations = &decoded.ir().design.configurations;
     assert_eq!(
@@ -227,12 +191,7 @@ fn semantic_writer_round_trips_active_configuration() {
 
 #[test]
 fn the_first_configuration_is_assumed_active_where_none_is() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(two_configuration_part()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(two_configuration_part());
     let mut configurations = configuration_read(decoded.ir());
     configurations[1].active = false;
     let assumed = crate::writer::reduce::active_configuration(&mut configurations).unwrap();
@@ -243,12 +202,7 @@ fn the_first_configuration_is_assumed_active_where_none_is() {
 
 #[test]
 fn a_repeated_or_absent_configuration_source_index_is_assigned() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(two_configuration_part()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(two_configuration_part());
     let mut configurations = configuration_read(decoded.ir());
     configurations[1].source_index = Some(0);
     let expected = format!("{} source index 0 repeats", configurations[1].id.as_str());
@@ -270,12 +224,7 @@ fn a_repeated_or_absent_configuration_source_index_is_assigned() {
 
 #[test]
 fn empty_and_repeated_configuration_names_are_replaced() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(two_configuration_part()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(two_configuration_part());
     let assigned = |name: &str| {
         let mut configurations = configuration_read(decoded.ir());
         configurations[0].name = Some(name.to_owned());
@@ -334,9 +283,7 @@ fn encoder_bakes_rigid_body_transform() {
     )
     .and_then(|plan| plan.write_to(&mut encoded))
     .unwrap();
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(encoded);
 
     assert!(decoded.ir().geometry.points.iter().any(|point| {
         (point.position().get().x - expected_point.x).abs() < EPS_COORD
@@ -366,22 +313,9 @@ fn semantic_writer_regenerates_modified_planar_brep() {
         .decode(&mut cur, &DecodeOptions::default())
         .unwrap();
     let mut result = EditableDecodeResult::from(result);
-    let moved = result.ir_mut().geometry.points[0].position().get();
-    result.ir_mut().geometry.points[0].set_position(
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x + 1.0,
-            moved.y,
-            moved.z,
-        ))
-        .expect("a finite position is a point"),
-    );
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        result.ir(),
-        result.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
+    let encoded = write_with_moved_point(&mut result, |point| {
+        cadmpeg_ir::math::Point3::new(point.x + 1.0, point.y, point.z)
+    });
     let mut regenerated = Cursor::new(encoded);
     let decoded = SldprtCodec
         .decode(&mut regenerated, &DecodeOptions::default())
@@ -399,26 +333,11 @@ fn semantic_writer_preserves_outer_header() {
     let mut source = sldprt_with_body(&triangle_body());
     source[..4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
     source[4..8].copy_from_slice(&7u32.to_be_bytes());
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     let mut decoded = EditableDecodeResult::from(decoded);
-    let moved = decoded.ir_mut().geometry.points[0].position().get();
-    decoded.ir_mut().geometry.points[0].set_position(
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x,
-            moved.y,
-            moved.z + 1.0,
-        ))
-        .expect("a finite position is a point"),
-    );
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
+    let encoded = write_with_moved_point(&mut decoded, |point| {
+        cadmpeg_ir::math::Point3::new(point.x, point.y, point.z + 1.0)
+    });
 
     assert_eq!(
         u32::from_le_bytes(encoded[..4].try_into().unwrap()),
@@ -445,9 +364,7 @@ fn semantic_writer_regenerates_modified_analytic_breps() {
             &mut encoded,
         )
         .unwrap();
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_bytes(encoded);
 
         assert_eq!(
             decoded.ir().geometry.faces.len(),
@@ -479,12 +396,7 @@ fn semantic_writer_regenerates_modified_analytic_breps() {
 #[test]
 fn semantic_writer_preserves_sheet_body_classification() {
     let body = triangle_sheet(&[owned_triangle_with_kind(0, 701, 0.0, 3)]).stream_body();
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body(&body));
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
@@ -506,9 +418,7 @@ fn semantic_writer_preserves_sheet_body_classification() {
         &mut encoded,
     )
     .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = decode_bytes(encoded);
 
     assert_eq!(regenerated.ir().geometry.bodies.len(), 1);
     assert_eq!(
@@ -520,7 +430,7 @@ fn semantic_writer_preserves_sheet_body_classification() {
 
 #[test]
 fn semantic_writer_omits_a_body_whose_face_names_a_missing_surface() {
-    let mut ir = crate::test_support::ir::source_less_cube();
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
     ir.geometry.faces[0].surface =
         cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#missing").expect("identity grammar");
     let report = SldprtCodec
@@ -538,12 +448,7 @@ fn semantic_writer_omits_a_body_whose_face_names_a_missing_surface() {
 
 #[test]
 pub(crate) fn semantic_writer_omits_subds_and_names_them() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body(&triangle_body()));
     let mut decoded = EditableDecodeResult::from(decoded);
     let cage = cadmpeg_test_support::cages::push_cage_body(&mut decoded.ir_mut(), "sldprt");
 
@@ -559,15 +464,13 @@ pub(crate) fn semantic_writer_omits_subds_and_names_them() {
         loss.code.local_code() == "writer.subd-omitted" && loss.message.contains(cage.subd.as_str())
     }));
     cadmpeg_test_support::cages::assert_cage_body_dropped(&report, &cage, "bodies", 1);
-    let written = SldprtCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let written = decode_bytes(bytes);
     assert_eq!(written.ir().geometry.bodies.len(), 1);
 }
 
 #[test]
 fn semantic_writer_omits_bodies_on_cones_compact_records_cannot_hold() {
-    let cube = crate::test_support::ir::source_less_cube();
+    let cube = cadmpeg_test_support::solids::source_less_cube();
     let origin = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
     let axis = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
     let reference = cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0);
@@ -634,29 +537,12 @@ fn semantic_writer_omits_bodies_on_cones_compact_records_cannot_hold() {
 
 #[test]
 fn semantic_writer_converts_millimetres_to_native_metres() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body(&triangle_body()));
     let mut decoded = EditableDecodeResult::from(decoded);
-    let moved = decoded.ir_mut().geometry.points[0].position().get();
-    decoded.ir_mut().geometry.points[0].set_position(
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(50.8, moved.y, moved.z))
-            .expect("a finite position is a point"),
-    );
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let encoded = write_with_moved_point(&mut decoded, |point| {
+        cadmpeg_ir::math::Point3::new(50.8, point.y, point.z)
+    });
+    let regenerated = decode_bytes(encoded);
 
     assert!(regenerated
         .ir()
@@ -670,35 +556,12 @@ fn semantic_writer_converts_millimetres_to_native_metres() {
 fn semantic_writer_preserves_multiple_body_ownership() {
     let body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 0.0)]);
     let body = body_nodes.stream_body();
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body(&body));
     let mut decoded = EditableDecodeResult::from(decoded);
-    let moved = decoded.ir_mut().geometry.points[0].position().get();
-    decoded.ir_mut().geometry.points[0].set_position(
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x,
-            moved.y,
-            moved.z + 1.0,
-        ))
-        .expect("a finite position is a point"),
-    );
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = EditableDecodeResult::from(
-        SldprtCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let encoded = write_with_moved_point(&mut decoded, |point| {
+        cadmpeg_ir::math::Point3::new(point.x, point.y, point.z + 1.0)
+    });
+    let regenerated = EditableDecodeResult::from(decode_bytes(encoded));
 
     assert_eq!(regenerated.ir().geometry.bodies.len(), 2);
     assert_eq!(regenerated.ir().geometry.regions.len(), 2);
@@ -736,12 +599,7 @@ fn semantic_writer_regenerates_modified_nurbs_carriers() {
     };
 
     let body = crate::test_support::parasolid::nurbs_triangle_body();
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body(&body));
     let mut decoded = EditableDecodeResult::from(decoded);
     let (expected_curve, expected_surface) = {
         let mut ir_edit = decoded.ir_mut();
@@ -798,9 +656,7 @@ fn semantic_writer_regenerates_modified_nurbs_carriers() {
         &mut encoded,
     )
     .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = decode_bytes(encoded);
 
     assert!(regenerated.ir().geometry.curves.iter().any(
         |curve| matches!(&curve.geometry, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(value)) if value == &expected_curve)
@@ -812,16 +668,11 @@ fn semantic_writer_regenerates_modified_nurbs_carriers() {
 
 #[test]
 fn semantic_writer_preserves_unbound_material_definition() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_material(
-                &triangle_body(),
-                "Steel",
-                [32, 64, 128],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body_and_material(
+        &triangle_body(),
+        "Steel",
+        [32, 64, 128],
+    ));
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
@@ -843,9 +694,7 @@ fn semantic_writer_preserves_unbound_material_definition() {
         &mut encoded,
     )
     .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = decode_bytes(encoded);
 
     assert!(regenerated.ir().geometry.bodies[0].name.is_none());
     assert!(regenerated.ir().geometry.bodies[0].color.is_none());
@@ -864,16 +713,11 @@ fn semantic_writer_preserves_unbound_material_definition() {
 
 #[test]
 fn semantic_writer_keeps_retained_materials_when_a_name_outgrows_its_field() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_material(
-                &triangle_body(),
-                "Steel",
-                [32, 64, 128],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body_and_material(
+        &triangle_body(),
+        "Steel",
+        [32, 64, 128],
+    ));
     let mut decoded = EditableDecodeResult::from(decoded);
     decoded.ir_mut().model.appearances[0].name = Some("M".repeat(256));
     decoded.ir_mut().geometry.bodies[0].name = Some("M".repeat(256));
@@ -902,42 +746,15 @@ fn semantic_writer_preserves_face_appearance() {
     let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut body_nodes);
 
-    body_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[10, 0, 0, 0, 0, 900],
-    ));
-    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut body_nodes, 700, 10, 900, [0.25, 0.5, 0.75]);
 
     let body = body_nodes.stream_body();
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body(&body));
     let mut decoded = EditableDecodeResult::from(decoded);
-    let moved = decoded.ir_mut().geometry.points[0].position().get();
-    decoded.ir_mut().geometry.points[0].set_position(
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x,
-            moved.y,
-            moved.z + 1.0,
-        ))
-        .expect("a finite position is a point"),
-    );
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let encoded = write_with_moved_point(&mut decoded, |point| {
+        cadmpeg_ir::math::Point3::new(point.x, point.y, point.z + 1.0)
+    });
+    let regenerated = decode_bytes(encoded);
     let binding = regenerated
         .ir()
         .model
@@ -958,15 +775,10 @@ fn semantic_writer_preserves_face_appearance() {
 
 #[test]
 fn semantic_writer_derives_resolved_feature_section_names() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_resolved_features(
-                &triangle_body(),
-                &[0],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_body_and_resolved_features(
+        &triangle_body(),
+        &[0],
+    ));
     let mut decoded = EditableDecodeResult::from(decoded);
     decoded.source_fidelity_mut().annotations = cadmpeg_ir::Annotations::default();
     update_sldprt_native(&mut decoded.ir_mut(), |native| {
@@ -1007,20 +819,10 @@ fn semantic_writer_derives_resolved_feature_section_names() {
 
 #[test]
 fn semantic_writer_preserves_idless_feature_tree_nodes() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Root" Type="Folder" id="1"><Folder Name="Group"><Sketch Name="Profile" Type="Sketch" id="2"/></Folder></Feature></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Feature Name="Root" Type="Folder" id="1"><Folder Name="Group"><Sketch Name="Profile" Type="Sketch" id="2"/></Folder></Feature></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
     let native = &sldprt_native(decoded.ir()).feature_histories[0].features;
     assert_eq!(
@@ -1068,22 +870,11 @@ fn semantic_writer_preserves_idless_feature_tree_nodes() {
 
 #[test]
 fn semantic_writer_applies_design_parameter_edits() {
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &sldprt_with_body_and_history(&triangle_body()),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &sldprt_with_body_and_history(&triangle_body()),
+    ));
     let mut decoded = EditableDecodeResult::from(decoded);
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "Depth",
-        20.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    let regenerated = write_with_dimension(&mut decoded, "Depth", 20.0);
     assert_eq!(
         sldprt_native(regenerated.ir()).feature_histories[0].features[0].parameters["Depth"],
         "20mm"
@@ -1101,32 +892,16 @@ fn semantic_writer_applies_design_parameter_edits() {
 
 #[test]
 fn semantic_writer_preserves_dimension_attributes() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth" Driven="true" EquationId="D1@Boss">12mm</Dimension></Extrusion></Keywords>"#,
+    let source = sldprt_with_keywords(br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth" Driven="true" EquationId="D1@Boss">12mm</Dimension></Extrusion></Keywords>"#);
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
     ));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
     let native = sldprt_native(decoded.ir());
     let properties = &native.feature_histories[0].features[0].dimension_properties["Depth"];
     assert_eq!(properties["Driven"], "true");
     assert_eq!(properties["EquationId"], "D1@Boss");
-    crate::test_support::set_dimension(
-        &mut decoded.ir_mut(),
-        "Depth",
-        20.0,
-        cadmpeg_ir::design::units::UnitSymbol::Mm,
-    );
-    let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    let regenerated = write_with_dimension(&mut decoded, "Depth", 20.0);
     let feature = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
     assert_eq!(feature.parameters["Depth"], "20mm");
     assert_eq!(feature.dimension_properties["Depth"]["Driven"], "true");

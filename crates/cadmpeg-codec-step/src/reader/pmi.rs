@@ -1067,7 +1067,7 @@ fn admit_dimension(
                 (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
                 (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
             ] {
-                native_options.insert(name, measure_option(limit));
+                native_options.insert(name, NativeOption::measured(limit));
             }
         }
     }
@@ -1105,20 +1105,6 @@ fn state_theoretical(annotation: &mut PmiAnnotation, text: &str, stated: bool) {
             .modifiers
             .extend(pmi_words::native(text).map(DimensionModifier::Native)),
         None => dimension.tolerance = Some(Tolerance::Basic),
-    }
-}
-
-fn measure_option(value: PmiValue) -> NativeOption {
-    match value.quantity {
-        PmiQuantity::Length => NativeOption::Length(Dimension::Literal(
-            cadmpeg_ir::scalar::Length::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
-            cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Ratio | PmiQuantity::Area => {
-            NativeOption::Real(Dimension::Literal(value.value))
-        }
     }
 }
 
@@ -1497,18 +1483,14 @@ fn datum_references_for_compartment(
 
 fn datum_base(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "GENERAL_DATUM_REFERENCE")
+        .partial("GENERAL_DATUM_REFERENCE")
         .and_then(|partial| partial.parameters.first())
         .or_else(|| record.parameter(4))
 }
 
 fn datum_modifiers(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "GENERAL_DATUM_REFERENCE")
+        .partial("GENERAL_DATUM_REFERENCE")
         .and_then(|partial| partial.parameters.get(1))
         .or_else(|| record.parameter(5))
 }
@@ -1681,9 +1663,7 @@ fn is_datum_referenced_tolerance_name(name: &str) -> bool {
 
 fn datum_target_identification_parameter(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "DATUM_TARGET")
+        .partial("DATUM_TARGET")
         .and_then(|partial| partial.parameters.last())
         .or_else(|| record.parameter(4))
 }

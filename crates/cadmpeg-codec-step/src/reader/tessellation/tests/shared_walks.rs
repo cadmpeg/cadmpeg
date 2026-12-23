@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tessellation association follows each shared item once per placement.
 
+use cadmpeg_test_support::losses::charged_kind;
 use std::fmt::Write as _;
 
 use cadmpeg_core::decode::DecodePolicy;
@@ -38,11 +39,7 @@ fn repositioned_levels(levels: u32) -> String {
 }
 
 fn placement_losses(losses: &[LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == StepLossCode::TessellationPlacementAmbiguous.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    charged_kind(losses, &StepLossCode::TessellationPlacementAmbiguous.kind())
 }
 
 #[test]

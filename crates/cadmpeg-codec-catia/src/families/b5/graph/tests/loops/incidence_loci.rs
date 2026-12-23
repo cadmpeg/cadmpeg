@@ -9,6 +9,7 @@ use super::{
     B5Record, B5SphereGreatCirclePcurve, B5Surface, B5VertexIncidenceControl,
     B5VertexIncidenceLink, BTreeMap, HashMap,
 };
+use crate::families::b5::graph::tests::b5_record;
 
 #[test]
 fn canonical_point_uses_the_on_carrier_tolerance() {
@@ -211,13 +212,7 @@ fn sphere_great_circle_pcurve_binds_native_incidence_coordinates() {
     incidence_payload.extend_from_slice(&parameter.to_le_bytes());
     incidence_payload.push(0x01);
     let mut records = [
-        B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x05,
-            object_id: 20,
-            payload: vec![0x82, 0x9e, 0x9f],
-        },
+        b5_record(0x05, 20, vec![0x82, 0x9e, 0x9f]),
         B5Record {
             offset: 1,
             family: 0xb5,

@@ -9,9 +9,7 @@ fn block_payload_input(
     let mut store = vec![b"A".as_slice(); 20];
     store[0] = first_block;
     let part = crate::test_support::test_om::composed_feature_history_payload(&[], &store);
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("block payload container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let construction = crate::native::features::FeatureBlockConstruction {
         id: "block-construction#0".into(),
         operation_label: "operation".into(),

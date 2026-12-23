@@ -2,6 +2,7 @@
 //! Body entries of the `PartsLiteData` stream and the display state they
 //! state (`docs/formats/solidedge.md` §12.2).
 
+use cadmpeg_core::bytes::find_from;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -118,11 +119,7 @@ enum Form {
 /// The start and layout of the first entry marker at or after `from`.
 fn next_entry(bytes: &[u8], mut from: usize) -> Option<(usize, Form)> {
     loop {
-        let at = bytes
-            .get(from..)?
-            .windows(entry::MAGIC_VALUE.len())
-            .position(|window| window == entry::MAGIC_VALUE)?;
-        let start = from.checked_add(at)?;
+        let start = find_from(bytes, &entry::MAGIC_VALUE, from)?;
         match View::u32_le_at(bytes, start.checked_add(entry::MAGIC_VALUE.len())?) {
             Some(entry::MARKER_WORD_VALUE) => return Some((start, Form::Current)),
             Some(older::MARKER_WORD_VALUE) => return Some((start, Form::Older)),
