@@ -37,7 +37,7 @@ pub(crate) fn project_sketch_design(
     cadmpeg_core::CodecError,
 > {
     use crate::design::sketch_project::{close_profiles, project_planar_sketches};
-    let (mut sketches, entities) = project_planar_sketches(inputs)?;
+    let (mut sketches, entities) = project_planar_sketches(inputs, linear_tolerance)?;
     close_profiles(ctx, &mut sketches, &entities, linear_tolerance)?;
     Ok((sketches, entities))
 }

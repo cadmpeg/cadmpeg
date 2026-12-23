@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::records::feature::combine::DesignCombineBodyNode;
+
+fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
+    let creator = tail_bodies::with_states(
+        scope_at(DesignFeatureKind::Extrude, tail_bodies::CREATOR),
+        1,
+        0,
+    );
+    let consumer = scope_at(DesignFeatureKind::Extrude, SCOPE);
+    let creator_id = crate::record_ids::neutral_feature_id(&creator);
+    let consumer_id = crate::record_ids::neutral_feature_id(&consumer);
+    let operation = json::from_value(cadmpeg_core::json!({
+        "kind":"extrude", "value":{
+            "profile":{"at":{"kind":"input"},"picks":{"kind":"unread"}},
+            "direction":{"kind":"profile_normal"},
+            "origin":{"kind":"profile_plane"},
+            "span":{"kind":"between","start":{"kind":"at_origin"},
+                "end":{"kind":"amount","value":{"kind":"literal","value":1.0}}},
+            "output":{"body":{"kind":"solid"},"boolean":{
+                "kind":"apply","op":{"kind":"cut"},"targets":{
+                    "kind":"selected","at":{"kind":"input"},"picks":{"kind":"named","value":[{
+                        "target":{"kind":"native","value":{}},
+                        "native":{"codec":"f3d","value":{"kind":"integers","value":[101]}}
+                    }]}
+                }
+            }},"native_options":{},"source_settings":{}
+        }
+    }))
+    .unwrap();
+    let target = "f3d:brep/a.smbh/brep:entity#600";
+    let mut topology = Topology::default();
+    for slot in [600, 9] {
+        let mut body = cadmpeg_ir::examples::unit_cube()
+            .unwrap()
+            .geometry
+            .bodies
+            .remove(0);
+        body.id = BodyId::mint(format!("f3d:brep/a.smbh/brep:entity#{slot}")).unwrap();
+        topology.bodies.push(body);
+    }
+    let features = vec![
+        feature(
+            creator_id.as_str(),
+            Some(&creator.id),
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        ),
+        feature(consumer_id.as_str(), Some(&consumer.id), operation),
+    ];
+    let (mut ir, definition) = base_ir(features, Some((&consumer_id, topology)));
+    let mut records = Records {
+        design_parameter_scopes: vec![creator, consumer],
+        design_body_bindings: vec![tail_bodies::pair(0, 7, Some(target), false)],
+        histories: vec![tail_bodies::history(&[9], &[6, 9])],
+        ..Records::default()
+    };
+    let tails = [TailBodyNodes {
+        tail_id: format!("{STREAM}:design-body-reference-tail#40"),
+        tail_record_index: 101,
+        nodes: vec![DesignCombineBodyNode {
+            record_index: 30,
+            body_entity_suffix: 7,
+            creating_scope_record_index: tail_bodies::CREATOR,
+        }],
+    }];
+    if ambiguous {
+        let mut other = records.histories[0].clone();
+        other.id = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2".into();
+        records.histories.push(other);
+    }
+    let mut scope_histories = HashMap::new();
+    if bound {
+        scope_histories.insert(
+            records.design_parameter_scopes[0].id.clone(),
+            tail_bodies::HISTORY.into(),
+        );
+    }
+    let mut losses = Vec::new();
+    resolve(
+        &mut ir,
+        &records,
+        &definition,
+        &Inputs {
+            scope_histories: &scope_histories,
+            body_tails: &tails,
+            bound_move_faces: &BTreeSet::new(),
+        },
+        &mut Vec::new(),
+        &mut losses,
+    )
+    .unwrap();
+    (ir, losses, creator_id)
+}
+
+fn target(ir: &CadIr) -> &cadmpeg_ir::design::selection::Picked {
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[1].definition.operation else {
+        panic!("extrude")
+    };
+    let Some(cadmpeg_ir::design::options::Boolean::Apply {
+        targets: Some(cadmpeg_ir::design::options::Targets::Selected(selection)),
+        ..
+    }) = &extrude.output.boolean
+    else {
+        panic!("body targets")
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("named target")
+    };
+    &picks.as_slice()[0]
+}
+
+#[test]
+fn an_uncached_body_target_names_its_single_body_creator() {
+    let (ir, losses, creator_id) = fixture(false, false);
+    let pick = target(&ir);
+    assert_eq!(
+        pick.target,
+        cadmpeg_ir::design::selection::PickTarget::Entity(
+            cadmpeg_ir::design::names::TopoName::Generated {
+                kind: cadmpeg_ir::design::names::NameKind::Body,
+                feature: creator_id,
+                role: None,
+                generator: None,
+                index: None,
+            }
+        )
+    );
+    assert!(pick.resolved.is_none());
+    assert!(pick.native.is_some());
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
+    assert!(unstored::pick_errors(&ir).is_empty());
+}
+
+#[test]
+fn shared_numeric_states_without_a_bound_history_keep_the_target_native() {
+    let (ir, losses, _) = fixture(true, false);
+    let pick = target(&ir);
+    assert_eq!(
+        pick.target,
+        cadmpeg_ir::design::selection::PickTarget::Native { within: None }
+    );
+    assert!(pick.resolved.is_none());
+    assert!(pick.native.is_some());
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
+    assert!(unstored::pick_errors(&ir).is_empty());
+}
+
+#[test]
+fn a_bound_creator_history_disambiguates_shared_numeric_states() {
+    let (ir, _, creator) = fixture(true, true);
+    assert!(matches!(&target(&ir).target,
+        cadmpeg_ir::design::selection::PickTarget::Entity(cadmpeg_ir::design::names::TopoName::Generated { feature, .. }) if *feature == creator));
+    assert!(target(&ir).resolved.is_none());
+    assert!(unstored::pick_errors(&ir).is_empty());
+}
