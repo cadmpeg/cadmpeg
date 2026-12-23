@@ -1276,6 +1276,10 @@ mod tests {
         lp_utf16(&mut text, "A text that has thirty-six code unit");
         let plain = &zeros[..10];
         let (same, other) = (tail([0, 1, 1], 42), tail([0, 1, 1], 49));
+        let mut before_unindexed_record = same.clone();
+        lp_ascii(&mut before_unindexed_record, "258");
+        lp_utf16(&mut before_unindexed_record, GUID);
+        before_unindexed_record.extend_from_slice(&other);
         assert_eq!(
             guids(node, current, plain, &tail([1, 1, 1], 49)),
             (None, None)
@@ -1289,8 +1293,9 @@ mod tests {
             let read = guids(node, version, lead, &other);
             assert_eq!(read, (None, None), "{version} {lead:?}");
         }
+        let unmarked = guids(node, current, plain, &tail([0, 0, 1], 49));
+        assert_eq!(unmarked, (Some(42), None));
         for unread in [
-            tail([0, 0, 1], 49),
             tail([2, 1, 1], 42),
             tail([2, 1, 0], 42),
             tail([0, 2, 1], 42),
@@ -1309,6 +1314,7 @@ mod tests {
             (node, plain, tail([0, 1, 0], 49)),
             (node, plain, tail([0, 1, 1], 0)),
             (node, plain, same.clone()),
+            (node, plain, before_unindexed_record),
             (node, &zeros[..14], same),
         ] {
             assert_eq!(
