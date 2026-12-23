@@ -2080,6 +2080,8 @@ mod tests {
         section_equation_function_sixteen_angle_difference_constraints,
     };
     use crate::decode::section::relation::SectionRelationKind;
+    use crate::test_support::blank_definition;
+    use crate::test_support::variable_row;
     use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use std::collections::BTreeSet;
@@ -2312,14 +2314,6 @@ mod tests {
             offset: 40,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(5),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 1,
                 has_elided_prototype: false,
@@ -2329,14 +2323,7 @@ mod tests {
                     .collect(),
                 offset: 38,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(5, None)
         };
         let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
         let rows =
@@ -2365,14 +2352,6 @@ mod tests {
     #[test]
     fn segment_radius_constraints_emit_without_emitted_entities() {
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 1,
                 has_elided_prototype: false,
@@ -2395,14 +2374,7 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         };
         let sketch = SketchId::mint("creo:model:sketch#1").expect("valid sketch identity");
         ({
@@ -2428,60 +2400,24 @@ mod tests {
 
     #[test]
     fn direct_angle_difference_transfers_solver_scalar_operands() {
-        let row = |variable_type, key, value: Option<f64>| {
-            crate::feature::definitions::FeatureVariableRow {
-                variable_type: crate::feature::definitions::VariableType::from(variable_type),
-                key,
-                value: value.map_or(
-                    crate::feature::definitions::ScalarLane::Undefined,
-                    crate::feature::definitions::ScalarLane::Value,
-                ),
-                value_body: Vec::new(),
-                guess: value.map_or(
-                    crate::feature::definitions::ScalarLane::Undefined,
-                    crate::feature::definitions::ScalarLane::Value,
-                ),
-                guess_body: Vec::new(),
-
-                known: Some(0),
-                homogeneity: Some(1),
-                uvar_id: None,
-
-                offset: 0,
-            }
-        };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(40),
-                owner_feature_id: None,
-            },
             body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                     \xe0\x01id\0\x00\xf1\xf7\x80\x9f\xe2\
                     \x01\x10\xf8\x04\x00\x01\x02\x03\xf6\xe2"
                 .to_vec(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(crate::feature::definitions::FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 4,
                 entity_ref: None,
                 rows: vec![
-                    row(4, 10, Some(2.5)),
-                    row(4, 11, Some(1.0)),
-                    row(0, 20, Some(1.5)),
-                    row(5, 0, Some(0.0)),
+                    variable_row(4, 10, Some(2.5)),
+                    variable_row(4, 11, Some(1.0)),
+                    variable_row(0, 20, Some(1.5)),
+                    variable_row(5, 0, Some(0.0)),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(40, None)
         };
         let sketch =
             SketchId::mint("creo:model:sketch#angle-difference").expect("valid test fixture");
@@ -2504,59 +2440,23 @@ mod tests {
 
     #[test]
     fn direct_scalar_equality_transfers_solver_scalar_operands() {
-        let row = |variable_type, key, value: Option<f64>| {
-            crate::feature::definitions::FeatureVariableRow {
-                variable_type: crate::feature::definitions::VariableType::from(variable_type),
-                key,
-                value: value.map_or(
-                    crate::feature::definitions::ScalarLane::Undefined,
-                    crate::feature::definitions::ScalarLane::Value,
-                ),
-                value_body: Vec::new(),
-                guess: value.map_or(
-                    crate::feature::definitions::ScalarLane::Undefined,
-                    crate::feature::definitions::ScalarLane::Value,
-                ),
-                guess_body: Vec::new(),
-
-                known: Some(0),
-                homogeneity: Some(1),
-                uvar_id: None,
-
-                offset: 0,
-            }
-        };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(40),
-                owner_feature_id: None,
-            },
             body: b"eqtn_arr\0\xf2\xf8\x02\xf7\x80\x9f\xfb\xe2\
                     \xe0\x01id\0\0\xf1\xf7\x80\x9f\xe2\
                     \x01\x05\xf8\x03\x00\x01\x02\xf6\xe2"
                 .to_vec(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
             variables: Some(crate::feature::definitions::FeatureVariableTable {
                 rows_end: 0,
                 declared_count: 3,
                 entity_ref: None,
                 rows: vec![
-                    row(6, 10, Some(2.5)),
-                    row(6, 11, Some(2.5)),
-                    row(5, 20, Some(0.0)),
+                    variable_row(6, 10, Some(2.5)),
+                    variable_row(6, 11, Some(2.5)),
+                    variable_row(5, 20, Some(0.0)),
                 ],
                 offset: 0,
             }),
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(40, None)
         };
         let sketch =
             SketchId::mint("creo:model:sketch#scalar-equality").expect("valid test fixture");
@@ -2597,20 +2497,6 @@ mod tests {
             offset: 11,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
                 declared_count: 3,
@@ -2620,8 +2506,7 @@ mod tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         };
         let sketch = SketchId::mint("synthetic:test:id#synthetic:test:dimension-relation")
             .expect("valid test fixture");
@@ -2694,20 +2579,6 @@ mod tests {
             offset: 11,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
                 declared_count: 3,
@@ -2717,8 +2588,7 @@ mod tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         };
         let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
         let admitted = crate::decode::with_service_context(|ctx| {
@@ -2739,6 +2609,7 @@ mod tests {
 
 #[cfg(test)]
 mod binding_tests {
+    use crate::test_support::blank_definition;
     use cadmpeg_ir::design::ids::SketchId;
     #[test]
     fn dimension_constraints_preserve_original_row_after_skipped_candidates() {
@@ -2754,20 +2625,6 @@ mod binding_tests {
             offset: 11,
         };
         let mut definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
                 declared_count: 5,
@@ -2777,8 +2634,7 @@ mod binding_tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         };
         let table = definition.relations.as_mut().expect("relations");
         let mut skipped = table.rows[0].clone();

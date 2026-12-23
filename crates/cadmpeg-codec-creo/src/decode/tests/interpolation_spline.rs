@@ -36,6 +36,7 @@ use crate::decode::sweep::profiles::{
 use crate::decode::uniqueness::unique_feature_profile_definition;
 use crate::feature::schema::SchemaClass;
 use crate::lane_refusal::LaneRefusals;
+use crate::test_support::table_entry;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
@@ -618,23 +619,14 @@ fn class_942_sheet_extrusion_uses_linear_cap_extent_evaluation() {
         )
         .expect("valid section frame"),
     );
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     scan.features.entity_tables.push(
         crate::feature::entity::FeatureEntityTable::new(
             942,
             29,
             vec![
-                entry(31, 204, None),
-                entry(32, 203, None),
-                entry(33, 200, Some(11)),
+                table_entry(31, 204, None),
+                table_entry(32, 203, None),
+                table_entry(33, 200, Some(11)),
             ],
             &std::collections::BTreeSet::new(),
             0,
@@ -1107,19 +1099,10 @@ fn feature_profile_definition_uses_unique_transform_or_unique_owner() {
 
 #[test]
 fn named_linear_sweep_reuses_materialized_cap_extent() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let entries = vec![
-        entry(31, 204, None),
-        entry(32, 203, None),
-        entry(33, 200, Some(11)),
+        table_entry(31, 204, None),
+        table_entry(32, 203, None),
+        table_entry(33, 200, Some(11)),
     ];
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(

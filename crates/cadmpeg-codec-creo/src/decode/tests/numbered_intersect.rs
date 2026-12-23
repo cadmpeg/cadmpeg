@@ -3,6 +3,8 @@
 
 use crate::decode::operation::{Edges, ExtrudeExtent, RevolutionAxis};
 use crate::decode::sketch::axis::SectionAxis;
+use crate::decode::tests::service_feature_plane_equations;
+use crate::test_support::surface_row;
 use crate::vecmath::normalize;
 use cadmpeg_ir::scalar::NonZeroLength;
 
@@ -45,21 +47,6 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, BTreeSet};
-
-fn service_feature_plane_equations(
-    scan: &crate::container::ContainerScan<'_>,
-    ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-    feature_id: u32,
-) -> Option<Vec<([f64; 3], [f64; 3])>> {
-    crate::decode::sweep::planes::feature_plane_equations(scan, ir, source_carriers, feature_id)
-        .map(|planes| {
-            planes
-                .into_iter()
-                .map(|plane| (plane.origin, plane.normal))
-                .collect::<Vec<_>>()
-        })
-}
 
 fn feature_edge_selection_with_service(
     scan: &crate::container::ContainerScan<'_>,
@@ -246,14 +233,13 @@ fn signed_distance_without_a_spanning_line_requires_equal_endpoint_coordinate() 
 
 #[test]
 fn linear_plane_extent_requires_complete_generated_plane_evidence() {
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 917,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            917,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let plane = |id, z| crate::surface::OutlinePlane {
         surface_id: id,
@@ -294,14 +280,13 @@ fn linear_plane_extent_requires_complete_generated_plane_evidence() {
 
 #[test]
 fn hole_outline_placement_requires_complete_feature_plane_evidence() {
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 911,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            911,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let plane = |id, z| crate::surface::OutlinePlane {
         surface_id: id,
@@ -334,14 +319,13 @@ fn hole_outline_placement_requires_complete_feature_plane_evidence() {
 
 #[test]
 fn hole_outline_placement_preserves_stored_plane_order() {
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 911,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            911,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let plane = |id, z| crate::surface::OutlinePlane {
         surface_id: id,
@@ -849,15 +833,7 @@ fn surface_merge_quilts_resolve_through_unique_generated_surface_outputs() {
         )
         .with_surface_ids([])
     };
-    let row = |id, feature_id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, feature_id| surface_row(id, crate::surface::SurfaceKind::Plane, feature_id, 0);
     let replay =
         |feature_id, quilt_ids, offset| crate::feature::rows::FeatureSurfaceMergeAffectedIds {
             feature_id,
@@ -1121,29 +1097,23 @@ fn conflicting_empty_and_nonempty_edge_selections_remain_unresolved() {
     );
 }
 
+/// Feature 50's curve 59 between surfaces 61 and 62.
+fn generator_intersection_row() -> crate::curve::CurveTopologyRow {
+    crate::curve::CurveTopologyRow {
+        type_byte: 8,
+        directions: [1, 0xf6],
+        offset: 100,
+        ..crate::test_support::curve_topology_row(59, 50, [61, 62])
+    }
+}
+
 #[test]
 fn geometry_generator_features_join_surface_and_curve_evidence() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 61,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 50,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 200,
-    });
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            id: 59,
-            type_byte: 8,
-            feature_id: 50,
-            directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(61), std::num::NonZeroU32::new(62)],
-            next_edges: [59, 59],
-            offset: 100,
-        });
+    scan.surfaces
+        .rows
+        .push(surface_row(61, crate::surface::SurfaceKind::Plane, 50, 200));
+    scan.curves.topology_rows.push(generator_intersection_row());
 
     assert_eq!(
         geometry_generator_features(&scan),
@@ -1167,26 +1137,10 @@ fn model_feature_ids_include_row_backed_generated_producers() {
         body_offset: 1,
         offset: 0,
     });
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 61,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 50,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 200,
-    });
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            id: 59,
-            type_byte: 8,
-            feature_id: 50,
-            directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(61), std::num::NonZeroU32::new(62)],
-            next_edges: [59, 59],
-            offset: 100,
-        });
+    scan.surfaces
+        .rows
+        .push(surface_row(61, crate::surface::SurfaceKind::Plane, 50, 200));
+    scan.curves.topology_rows.push(generator_intersection_row());
 
     let available_features = model_feature_ids(&scan).expect("compute the model feature IDs");
     assert_eq!(

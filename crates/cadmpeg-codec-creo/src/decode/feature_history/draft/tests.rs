@@ -6,6 +6,7 @@ use super::{
 };
 use crate::decode::operation::{Operand, Operation, PlaneFrame, Thicken};
 use crate::feature::schema::SchemaClass;
+use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
@@ -450,20 +451,13 @@ fn section_datum_refuses_unresolved_placement() {
 #[test]
 fn cap_direction_retains_only_agreeing_bounded_extent() {
     use crate::decode::operation::ExtrudeExtent;
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::feature::entity::FeatureEntityTable;
     use crate::surface::{
         BoundaryType, InlineSurfaceCarrier, InlineType26MinorRadius, PlaneEnvelope,
         PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceBodyBoundary, SurfaceKind,
         SurfaceParameterCarrier, SurfaceParameterRecord, SurfaceRow,
     };
     use cadmpeg_ir::scalar::NonZeroLength;
-    let entry = |entity_id, class_id, source| FeatureEntityTableEntry {
-        entity_id,
-        payload: entry_payload(class_id, source, None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
     let row = |id, kind| SurfaceRow {
         id,
         kind,
@@ -525,11 +519,11 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(34, 200, Some(5)),
-            entry(35, 200, Some(6)),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(34, 200, Some(5)),
+            table_entry(35, 200, Some(6)),
         ],
         &std::collections::BTreeSet::new(),
         0,
@@ -626,11 +620,11 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(34, 200, Some(5)),
-            entry(35, 200, None),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(34, 200, Some(5)),
+            table_entry(35, 200, None),
         ],
         &std::collections::BTreeSet::new(),
         0,
@@ -644,10 +638,10 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(35, 200, None),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(35, 200, None),
         ],
         &std::collections::BTreeSet::new(),
         0,

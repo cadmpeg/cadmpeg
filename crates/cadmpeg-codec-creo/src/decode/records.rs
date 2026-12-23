@@ -926,6 +926,7 @@ pub(super) fn feature_entity_table_records(
 mod feature_entity_table_record_tests {
     use super::feature_entity_table_records;
     use crate::feature::entity::{dummy_table_entry, FeatureEntityTable};
+
     use std::collections::BTreeSet;
 
     fn scan_with_table() -> crate::container::ContainerScan<'static> {
@@ -3756,27 +3757,16 @@ pub(super) fn sketch_records<'a>(
 mod sketch_projection_tests {
     use super::sketch_records;
     use crate::feature::definitions::{
-        DefinitionIdentity, FeatureDefinition, FeatureSection3d, FeatureSectionOrientation,
+        FeatureDefinition, FeatureSection3d, FeatureSectionOrientation,
         FeatureSectionReferencePlane, FeatureVariableRow, FeatureVariableTable, ReferencePlanes,
         ScalarLane, VariableType,
     };
+    use crate::test_support::blank_definition;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
 
     fn definition() -> FeatureDefinition {
         FeatureDefinition {
-            identity: DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(7),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
             section_3d: Some(FeatureSection3d {
                 sketch_plane_entity_id: Some(2),
                 sketch_plane_flip: None,
@@ -3786,10 +3776,8 @@ mod sketch_projection_tests {
                 dimension_ids: vec![4],
                 offset: 2,
             }),
-            dimensions: None,
-            relations: None,
-            saved_section: None,
             offset: 1,
+            ..blank_definition(7, None)
         }
     }
 
@@ -3986,9 +3974,10 @@ pub(super) fn feature_definition_records<'a>(
 mod feature_definition_projection_tests {
     use super::feature_definition_records;
     use crate::feature::definitions::{
-        DecodedField, DefinitionIdentity, FeatureDefinition, FeatureOutline, FeatureParameterFrame,
+        DecodedField, FeatureDefinition, FeatureOutline, FeatureParameterFrame,
         FeatureParameterFrameKind, FeatureParameterFrameOwner, OutlinePhase,
     };
+    use crate::test_support::blank_definition;
     use cadmpeg_core::serde_erase::json;
 
     fn scan() -> crate::container::ContainerScan<'static> {
@@ -4002,10 +3991,6 @@ mod feature_definition_projection_tests {
             body: vec![0xf9],
         };
         scan.features.definitions.push(FeatureDefinition {
-            identity: DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(7),
-                owner_feature_id: Some(3),
-            },
             body: vec![0xe3],
             parameter_frames: vec![FeatureParameterFrame {
                 kind: FeatureParameterFrameKind::Transform,
@@ -4019,16 +4004,8 @@ mod feature_definition_projection_tests {
                 local_scalars,
                 offset: 5,
             }],
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
             offset: 3,
+            ..blank_definition(7, Some(3))
         });
         scan
     }

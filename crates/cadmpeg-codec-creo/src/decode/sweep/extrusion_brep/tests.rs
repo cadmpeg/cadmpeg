@@ -6,7 +6,9 @@ use super::{
 };
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{Section, SectionGeometry};
-use crate::decode::tests::surface_row;
+use crate::test_support::blank_definition;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
@@ -64,48 +66,12 @@ fn admitted_extrusion_fixture() -> (crate::container::ContainerScan<'static>, Ca
             7,
             29,
             vec![
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 31,
-                    payload: crate::feature::entity::entry_payload(204, None, None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 32,
-                    payload: crate::feature::entity::entry_payload(203, None, None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 33,
-                    payload: crate::feature::entity::entry_payload(200, Some(11), None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 34,
-                    payload: crate::feature::entity::entry_payload(200, Some(12), None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 35,
-                    payload: crate::feature::entity::entry_payload(200, Some(13), None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-                crate::feature::entity::FeatureEntityTableEntry {
-                    entity_id: 36,
-                    payload: crate::feature::entity::entry_payload(200, Some(14), None, None),
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
+                table_entry(31, 204, None),
+                table_entry(32, 203, None),
+                table_entry(33, 200, Some(11)),
+                table_entry(34, 200, Some(12)),
+                table_entry(35, 200, Some(13)),
+                table_entry(36, 200, Some(14)),
             ],
             &std::collections::BTreeSet::new(),
             0,
@@ -305,18 +271,6 @@ fn ring_copy_preserves_coedge_identity_order() {
 
 fn definition() -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(7),
-            owner_feature_id: Some(7),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
         section_3d: Some(crate::feature::definitions::FeatureSection3d {
             sketch_plane_entity_id: None,
             sketch_plane_flip: None,
@@ -326,10 +280,7 @@ fn definition() -> crate::feature::definitions::FeatureDefinition {
             dimension_ids: Vec::new(),
             offset: 0,
         }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
+        ..blank_definition(7, Some(7))
     }
 }
 
@@ -337,13 +288,7 @@ fn generated_side_table() -> crate::feature::entity::FeatureEntityTable {
     crate::feature::entity::FeatureEntityTable::new(
         7,
         29,
-        vec![crate::feature::entity::FeatureEntityTableEntry {
-            entity_id: 31,
-            payload: crate::feature::entity::entry_payload(200, Some(11), None, None),
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        }],
+        vec![table_entry(31, 200, Some(11))],
         &std::collections::BTreeSet::new(),
         0,
     )
@@ -365,7 +310,7 @@ fn generated_side_coverage_rejects_duplicate_surface_rows() {
         scan.features.entity_tables.push(generated_side_table());
         scan.surfaces
             .rows
-            .push(surface_row(31, 7, crate::surface::SurfaceKind::Plane));
+            .push(surface_row(31, crate::surface::SurfaceKind::Plane, 7, 0));
         let section = section_of_one_side();
 
         assert!(sketch_profiles_cover_generated_extrusion_sides(
@@ -402,21 +347,8 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
         let definition = definition();
         let mut scan = crate::test_support::empty_container_scan();
         let mut table = generated_side_table();
-        let cap = |entity_id, class_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, None, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-        let materialized = crate::feature::entity::FeatureEntityTableEntry {
-            entity_id: 32,
-            payload: crate::feature::entity::entry_payload(200, Some(13), None, None),
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
+        let cap = |entity_id, class_id| table_entry(entity_id, class_id, None);
+        let materialized = table_entry(32, 200, Some(13));
         table.entries = vec![
             cap(29, 204),
             cap(30, 203),
@@ -427,13 +359,13 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
         scan.features.entity_tables.push(table);
         scan.surfaces
             .rows
-            .extend([surface_row(29, 7, crate::surface::SurfaceKind::Plane)]);
+            .extend([surface_row(29, crate::surface::SurfaceKind::Plane, 7, 0)]);
         scan.surfaces
             .rows
-            .extend([surface_row(30, 7, crate::surface::SurfaceKind::Plane)]);
+            .extend([surface_row(30, crate::surface::SurfaceKind::Plane, 7, 0)]);
         scan.surfaces
             .rows
-            .extend([surface_row(32, 7, crate::surface::SurfaceKind::Plane)]);
+            .extend([surface_row(32, crate::surface::SurfaceKind::Plane, 7, 0)]);
         let mut section = section_of_one_side();
         section.profiles[0].push(forward(
             &SketchEntityId::mint("creo:featdefs:sketch_entity#7:13".to_string())

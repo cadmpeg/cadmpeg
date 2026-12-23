@@ -1166,6 +1166,7 @@ mod tests {
     use crate::decode::sketch_transfer::profiles::{
         unique_section_incidence_curve_family, SectionEntityIncidenceFamily,
     };
+    use crate::test_support::blank_definition;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ids::SketchId;
     use std::collections::BTreeMap;
@@ -1184,14 +1185,6 @@ mod tests {
     #[test]
     fn standalone_point_rows_supply_point_loci() {
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 1,
                 has_elided_prototype: false,
@@ -1206,14 +1199,7 @@ mod tests {
                 .collect(),
                 offset: 10,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         };
 
         assert_eq!(
@@ -1232,14 +1218,6 @@ mod tests {
     #[test]
     fn endpoint_carriers_supply_ordered_point_loci() {
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 3,
                 has_elided_prototype: false,
@@ -1280,14 +1258,7 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         };
         let sketch =
             SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture");
@@ -1363,14 +1334,6 @@ mod tests {
     #[test]
     fn circular_segment_centers_supply_center_loci() {
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 1,
                 has_elided_prototype: false,
@@ -1392,14 +1355,7 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         };
         let sketch =
             SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture");
@@ -1436,14 +1392,6 @@ mod tests {
             offset: usize::try_from(id).expect("fixture index fits usize"),
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 3,
                 has_elided_prototype: false,
@@ -1454,11 +1402,6 @@ mod tests {
                     .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
                 declared_count: 0,
@@ -1533,8 +1476,7 @@ mod tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         };
         let sketch =
             SketchId::mint("creo:model:sketch#917".to_string()).expect("valid test fixture");
@@ -1661,14 +1603,6 @@ mod tests {
             offset: 99,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 2,
                 has_elided_prototype: false,
@@ -1695,11 +1629,6 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
                 declared_count: 0,
@@ -1733,8 +1662,7 @@ mod tests {
                 triples: None,
                 offset: 0,
             }),
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         };
         let item = crate::feature::definitions::FeatureSkampItem {
             entity_id: 99,
@@ -1767,14 +1695,6 @@ mod tests {
             offset: usize::try_from(external_id).expect("fixture index fits usize"),
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 3,
                 has_elided_prototype: false,
@@ -1785,14 +1705,7 @@ mod tests {
                     .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         };
         assert!(!definition
             .segments
@@ -1853,14 +1766,6 @@ mod tests {
         let item =
             |entity_id, sense| crate::feature::definitions::FeatureSkampItem { entity_id, sense };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 4,
                 has_elided_prototype: false,
@@ -1890,14 +1795,7 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(917, None)
         };
         assert!(!definition
             .segments
@@ -2009,14 +1907,6 @@ mod tests {
     #[test]
     fn saved_line_fallback_rejects_special_segment_identity_collision() {
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
                 declared_count: 2,
                 has_elided_prototype: false,
@@ -2041,8 +1931,6 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            trim_entities: None,
-            trim_vertices: None,
             order_table: Some(crate::feature::definitions::FeatureOrderTable {
                 declared_count: 1,
                 has_prototype: false,
@@ -2055,9 +1943,6 @@ mod tests {
                 }],
                 offset: 0,
             }),
-            section_3d: None,
-            dimensions: None,
-            relations: None,
             saved_section: Some(crate::feature::definitions::FeatureSavedSection {
                 entities: vec![crate::feature::definitions::FeatureSavedEntity::Line(
                     crate::feature::definitions::FeatureSavedLine {
@@ -2074,7 +1959,7 @@ mod tests {
                 )],
                 offset: 40,
             }),
-            offset: 0,
+            ..blank_definition(917, None)
         };
         let special_item = crate::feature::definitions::FeatureSkampItem {
             entity_id: 10,

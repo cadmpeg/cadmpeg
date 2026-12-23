@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::curve_topology_row;
+use crate::test_support::dimension_table;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
+use crate::test_support::z_outline_plane;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::{
@@ -34,45 +39,18 @@ fn single_boundary_circle(
 fn boundary_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.surfaces.rows.extend([
-        crate::surface::SurfaceRow {
-            id: 1,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 0,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 1,
-        },
-        crate::surface::SurfaceRow {
-            id: 2,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 42,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 2,
-        },
+        surface_row(1, crate::surface::SurfaceKind::Plane, 0, 1),
+        surface_row(2, crate::surface::SurfaceKind::Cylinder, 42, 2),
     ]);
     scan.curves
         .topology_rows
         .push(crate::curve::CurveTopologyRow {
-            id: 11,
-            type_byte: 0,
-            feature_id: 42,
-            directions: [1, 1],
-            faces: [std::num::NonZeroU32::new(2), std::num::NonZeroU32::new(1)],
-            next_edges: [11, 11],
             offset: 11,
+            ..curve_topology_row(11, 42, [2, 1])
         });
     scan.planes
         .positional_frames
-        .push(crate::surface::OutlinePlane {
-            surface_id: 1,
-            origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            offset: 1,
-        });
+        .push(z_outline_plane(1, 0.0, 1));
     scan
 }
 
@@ -118,6 +96,23 @@ fn model_surface_geometry_lookup_rejects_duplicate_native_ids() {
     assert!(super::unique_model_surface_geometries(&ir).is_none());
 }
 
+/// Feature 42's radius 1 boundary circle on cylinder 2.
+#[track_caller]
+fn boundary_circle_of_cylinder_two(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+) -> Option<(u32, Point3, [f64; 3])> {
+    single_boundary_circle(
+        scan,
+        ir,
+        &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        42,
+        &[2],
+        1.0,
+    )
+    .expect("boundary circle admitted")
+}
+
 #[test]
 fn boundary_circle_uses_native_plane_carrier_when_model_plane_is_absent() {
     let scan = boundary_scan();
@@ -125,15 +120,7 @@ fn boundary_circle_uses_native_plane_carrier_when_model_plane_is_absent() {
     ir.geometry.curves.push(boundary_circle());
 
     assert_eq!(
-        single_boundary_circle(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            42,
-            &[2],
-            1.0
-        )
-        .expect("boundary circle admitted"),
+        boundary_circle_of_cylinder_two(&scan, &ir),
         Some((1, Point3::new(0.0, 0.0, 0.0), [0.0, 0.0, 1.0]))
     );
 }
@@ -147,15 +134,7 @@ fn boundary_circle_uses_model_plane_carrier_when_native_plane_is_absent() {
     ir.geometry.surfaces.push(model_plane([0.0, 0.0, 0.0]));
 
     assert_eq!(
-        single_boundary_circle(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            42,
-            &[2],
-            1.0
-        )
-        .expect("boundary circle admitted"),
+        boundary_circle_of_cylinder_two(&scan, &ir),
         Some((1, Point3::new(0.0, 0.0, 0.0), [0.0, 0.0, 1.0]))
     );
 }
@@ -167,18 +146,7 @@ fn boundary_circle_rejects_conflicting_model_plane_carrier() {
     ir.geometry.curves.push(boundary_circle());
     ir.geometry.surfaces.push(model_plane([0.0, 0.0, 0.5]));
 
-    assert_eq!(
-        single_boundary_circle(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            42,
-            &[2],
-            1.0
-        )
-        .expect("boundary circle admitted"),
-        None
-    );
+    assert_eq!(boundary_circle_of_cylinder_two(&scan, &ir), None);
 }
 
 #[test]
@@ -189,18 +157,7 @@ fn boundary_circle_rejects_duplicate_model_curves() {
         .curves
         .extend([boundary_circle(), boundary_circle()]);
 
-    assert_eq!(
-        single_boundary_circle(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            42,
-            &[2],
-            1.0
-        )
-        .expect("boundary circle admitted"),
-        None
-    );
+    assert_eq!(boundary_circle_of_cylinder_two(&scan, &ir), None);
 }
 
 #[test]
@@ -211,48 +168,17 @@ fn boundary_circle_rejects_duplicate_surface_rows() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     ir.geometry.curves.push(boundary_circle());
 
-    assert_eq!(
-        single_boundary_circle(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            42,
-            &[2],
-            1.0
-        )
-        .expect("boundary circle admitted"),
-        None
-    );
+    assert_eq!(boundary_circle_of_cylinder_two(&scan, &ir), None);
 }
 
 #[test]
 fn radius_anchored_counterbore_accepts_signed_depth() {
-    let table = crate::feature::definitions::FeatureDimensionTable {
-        declared_count: 4,
-        entity_ref: Some(88),
-        rows: [
-            (2, 0.098, 0),
-            (2, 0.463_628_944_932_919_5, 1),
-            (1, -0.15, 2),
-            (2, 0.3125, 3),
-        ]
-        .into_iter()
-        .map(
-            |(dimension_type, value, external_id)| crate::feature::definitions::FeatureDimension {
-                dimension_type,
-                value: crate::feature::definitions::DimensionValue::Resolved(value),
-                value_body: Vec::new(),
-                direction_byte: 0,
-                auxiliary_value: Some(0.0),
-                auxiliary_body: Vec::new(),
-                external_id,
-                references: None,
-                offset: 0,
-            },
-        )
-        .collect(),
-        offset: 0,
-    };
+    let table = dimension_table(&[
+        (2, 0.098, 0),
+        (2, 0.463_628_944_932_919_5, 1),
+        (1, -0.15, 2),
+        (2, 0.3125, 3),
+    ]);
 
     assert_eq!(
         super::counterbore_dimension_values(std::iter::once(&table), &[0.3125]),
@@ -262,27 +188,7 @@ fn radius_anchored_counterbore_accepts_signed_depth() {
 
 #[test]
 fn overflowing_corner_spans_do_not_match_counterbore_dimensions() {
-    let table = crate::feature::definitions::FeatureDimensionTable {
-        declared_count: 4,
-        entity_ref: Some(88),
-        rows: [(0, 1, 8.0), (1, 2, 20.0), (2, 2, 60.0), (3, 2, -295.661)]
-            .into_iter()
-            .map(|(external_id, dimension_type, value)| {
-                crate::feature::definitions::FeatureDimension {
-                    dimension_type,
-                    value: crate::feature::definitions::DimensionValue::Resolved(value),
-                    value_body: Vec::new(),
-                    direction_byte: 0,
-                    auxiliary_value: Some(0.0),
-                    auxiliary_body: Vec::new(),
-                    external_id,
-                    references: None,
-                    offset: 0,
-                }
-            })
-            .collect(),
-        offset: 0,
-    };
+    let table = dimension_table(&[(1, 8.0, 0), (2, 20.0, 1), (2, 60.0, 2), (2, -295.661, 3)]);
     let corners = [[-f64::MAX, -f64::MAX, 0.0], [f64::MAX, f64::MAX, 0.0]];
     let spans = super::paired_corner_envelope_axis_spans(corners, corners)
         .expect("finite counterbore corner coordinates");
@@ -396,15 +302,12 @@ fn counterbore_source_corner_envelopes_pair_type24_terminals() {
         assert_eq!(record.surface_id, id);
         assert!(record.type24_terminal_corner_envelope().is_some());
         scan.surfaces.parameters.push(record);
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        scan.surfaces.rows.push(surface_row(
             id,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 40,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
+            crate::surface::SurfaceKind::Cylinder,
+            40,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
     }
     let sources = [vec![10, 11]];
     assert_eq!(
@@ -436,15 +339,12 @@ fn counterbore_patch_rows_cover_each_source_row() {
         .with_surface_ids([1, 2, 3, 4]),
     );
     for id in 1..=4 {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        scan.surfaces.rows.push(surface_row(
             id,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 40,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
+            crate::surface::SurfaceKind::Cylinder,
+            40,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
     }
     scan.features
         .definitions
@@ -462,27 +362,12 @@ fn counterbore_patch_rows_cover_each_source_row() {
             trim_vertices: None,
             order_table: None,
             section_3d: None,
-            dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
-                declared_count: 4,
-                entity_ref: Some(88),
-                rows: [(2, 20.0, 0), (2, 1.0, 1), (1, 8.0, 2), (2, 60.0, 3)]
-                    .into_iter()
-                    .map(|(dimension_type, value, external_id)| {
-                        crate::feature::definitions::FeatureDimension {
-                            dimension_type,
-                            value: crate::feature::definitions::DimensionValue::Resolved(value),
-                            value_body: Vec::new(),
-                            direction_byte: 0,
-                            auxiliary_value: Some(0.0),
-                            auxiliary_body: Vec::new(),
-                            external_id,
-                            references: None,
-                            offset: 0,
-                        }
-                    })
-                    .collect(),
-                offset: 0,
-            }),
+            dimensions: Some(dimension_table(&[
+                (2, 20.0, 0),
+                (2, 1.0, 1),
+                (1, 8.0, 2),
+                (2, 60.0, 3),
+            ])),
             relations: None,
             saved_section: None,
             offset: 0,
@@ -588,35 +473,18 @@ fn corner_envelopes_reject_incomplete_or_inconsistent_source_joins() {
 
 fn second_boundary_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = boundary_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 3,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 0,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 3,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(3, crate::surface::SurfaceKind::Plane, 0, 3));
     scan.curves
         .topology_rows
         .push(crate::curve::CurveTopologyRow {
-            id: 12,
-            type_byte: 0,
-            feature_id: 42,
-            directions: [1, 1],
-            faces: [std::num::NonZeroU32::new(3), std::num::NonZeroU32::new(2)],
-            next_edges: [12, 12],
             offset: 12,
+            ..curve_topology_row(12, 42, [3, 2])
         });
     scan.planes
         .positional_frames
-        .push(crate::surface::OutlinePlane {
-            surface_id: 3,
-            origin: [0.0, 0.0, 2.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            offset: 3,
-        });
+        .push(z_outline_plane(3, 2.0, 3));
     scan
 }
 
@@ -732,47 +600,11 @@ fn circle_curve(id: u32, center: [f64; 3], radius: f64) -> cadmpeg_ir::geometry:
 }
 
 fn plane_row(id: u32) -> crate::surface::SurfaceRow {
-    crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 0,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }
+    surface_row(id, crate::surface::SurfaceKind::Plane, 0, 0)
 }
 
 fn cylinder_row(id: u32) -> crate::surface::SurfaceRow {
-    let mut row = plane_row(id);
-    row.kind = crate::surface::SurfaceKind::Cylinder;
-    row.feature_id = 42;
-    row
-}
-
-fn plane_frame(id: u32, height: f64) -> crate::surface::OutlinePlane {
-    crate::surface::OutlinePlane {
-        surface_id: id,
-        origin: [0.0, 0.0, height],
-        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        offset: 0,
-    }
-}
-
-fn edge_row(id: u32, cylinder: u32, plane: u32) -> crate::curve::CurveTopologyRow {
-    crate::curve::CurveTopologyRow {
-        id,
-        type_byte: 0,
-        feature_id: 42,
-        directions: [1, 1],
-        faces: [
-            std::num::NonZeroU32::new(cylinder),
-            std::num::NonZeroU32::new(plane),
-        ],
-        next_edges: [id, id],
-        offset: 0,
-    }
+    surface_row(id, crate::surface::SurfaceKind::Cylinder, 42, 0)
 }
 
 fn circles_of(
@@ -789,7 +621,9 @@ fn circles_of(
 #[test]
 fn two_edges_on_one_plane_with_different_centers_give_no_circles() {
     let mut scan = boundary_scan();
-    scan.curves.topology_rows.push(edge_row(13, 2, 1));
+    scan.curves
+        .topology_rows
+        .push(curve_topology_row(13, 42, [2, 1]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     ir.geometry
         .curves
@@ -800,7 +634,9 @@ fn two_edges_on_one_plane_with_different_centers_give_no_circles() {
 #[test]
 fn two_edges_on_one_plane_with_one_center_give_one_circle() {
     let mut scan = boundary_scan();
-    scan.curves.topology_rows.push(edge_row(13, 2, 1));
+    scan.curves
+        .topology_rows
+        .push(curve_topology_row(13, 42, [2, 1]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     ir.geometry
         .curves
@@ -819,7 +655,9 @@ fn two_patch_scan(
 ) {
     let mut scan = second_boundary_scan();
     scan.surfaces.rows.extend([cylinder_row(4), plane_row(5)]);
-    scan.planes.positional_frames.push(plane_frame(5, 4.0));
+    scan.planes
+        .positional_frames
+        .push(z_outline_plane(5, 4.0, 0));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     ir.geometry
         .curves
@@ -830,7 +668,9 @@ fn two_patch_scan(
             3 => 2.0,
             _ => 4.0,
         };
-        scan.curves.topology_rows.push(edge_row(id, 4, *plane));
+        scan.curves
+            .topology_rows
+            .push(curve_topology_row(id, 42, [4, *plane]));
         ir.geometry
             .curves
             .push(circle_curve(id, [0.0, 0.0, height], 1.0));
@@ -876,9 +716,9 @@ fn two_circle_counterbore() -> (
         cylinder_row(8),
     ]);
     scan.planes.positional_frames.extend([
-        plane_frame(1, 10.0),
-        plane_frame(3, 7.0),
-        plane_frame(5, 0.0),
+        z_outline_plane(1, 10.0, 0),
+        z_outline_plane(3, 7.0, 0),
+        z_outline_plane(5, 0.0, 0),
     ]);
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut edge = 20;
@@ -891,7 +731,7 @@ fn two_circle_counterbore() -> (
         for (plane, height) in [(3, 7.0), (end, end_height)] {
             scan.curves
                 .topology_rows
-                .push(edge_row(edge, cylinder, plane));
+                .push(curve_topology_row(edge, 42, [cylinder, plane]));
             ir.geometry
                 .curves
                 .push(circle_curve(edge, [0.0, 0.0, height], radius));
@@ -915,15 +755,7 @@ fn two_circle_counterbore() -> (
     }
     let entries = [(2, 100), (4, 100), (6, 101), (8, 101)]
         .into_iter()
-        .map(
-            |(entity_id, source)| crate::feature::entity::FeatureEntityTableEntry {
-                payload: crate::feature::entity::entry_payload(200, Some(source), None, None),
-                entity_id,
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            },
-        )
+        .map(|(entity_id, source)| table_entry(entity_id, 200, Some(source)))
         .collect();
     scan.features.entity_tables.push(
         crate::feature::entity::FeatureEntityTable::new(

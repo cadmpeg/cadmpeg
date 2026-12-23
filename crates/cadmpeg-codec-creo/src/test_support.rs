@@ -7,8 +7,42 @@
 pub(crate) mod general_tolerance;
 pub(crate) mod test_design;
 
+use crate::container::ContainerScan;
+use crate::curve::CurveTopologyRow;
+use crate::feature::definitions::{
+    DefinitionIdentity, DimensionValue, FeatureDefinition, FeatureDimension, FeatureDimensionTable,
+    FeatureRelation, FeatureRelationTable, FeatureSegment, FeatureSegmentKind, FeatureSegmentTable,
+    FeatureTrimEntity, FeatureTrimEntityTable, FeatureVariableRow, ScalarLane, TrimEntityKind,
+    VariableType,
+};
+use crate::feature::dimensions::RoundDimensionRadius;
+use crate::feature::entity::{
+    dummy_table_entry, entry_payload, FeatureEntityTable, FeatureEntityTableEntry,
+};
+use crate::feature::rows::{FeatureRow, FeatureRowBody};
+use crate::feature::schema::SchemaClass;
+use crate::feature::segment_rows::SegmentRow;
+use crate::legacy_feature::LegacyRoundFeature;
+use crate::surface::{
+    BoundaryType, InlineSurfaceCarrier, InlineType26MinorRadius, OutlinePlane, PlaneEnvelope,
+    PlaneEnvelopeRecord, SurfaceBodyBoundary, SurfaceKind, SurfaceParameterCarrier,
+    SurfaceParameterRecord, SurfaceRow,
+};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
+use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
 /// Assemble a minimal PSB file: the `#UGC:2` header, a TOC, then the given
 /// `(header_name, payload)` sections joined by the `#\n` terminator rule.
@@ -106,6 +140,602 @@ pub(crate) fn visibgeom_payload(srf: u8, crv: u8) -> Vec<u8> {
     p.extend_from_slice(b"crv_array\0");
     p.extend_from_slice(&[0xf3, 0xf8, crv]); // [f3] f8 <count>
     p
+}
+
+/// A decoder transfer pass with its source-carrier sidecar `C`.
+type Transfer<C, T> = fn(
+    &DecodeContext<'_>,
+    &ContainerScan<'_>,
+    &mut CadIr,
+    &mut AnnotationBuilder,
+    &mut C,
+) -> Result<T, CodecError>;
+
+/// Runs one transfer pass under a service context with fresh sidecars.
+pub(crate) fn run_transfer<C: Default, T>(
+    transfer: Transfer<C, T>,
+    scan: &ContainerScan<'_>,
+    ir: &mut CadIr,
+) -> Result<T, CodecError> {
+    crate::decode::with_service_context(|ctx| {
+        transfer(
+            ctx,
+            scan,
+            ir,
+            &mut AnnotationBuilder::new(),
+            &mut C::default(),
+        )
+    })
+}
+
+/// A forward surface row that ends the chain, with the plain boundary code.
+pub(crate) fn surface_row(
+    id: u32,
+    kind: SurfaceKind,
+    feature_id: u32,
+    offset: usize,
+) -> SurfaceRow {
+    SurfaceRow {
+        id,
+        kind,
+        feature_id,
+        reversed: false,
+        boundary_type: BoundaryType::Code00,
+        next_surface: 0,
+        offset,
+    }
+}
+
+/// A feature row with a zeroed body at stream offset 0.
+pub(crate) fn feature_row(feature_id: u32, root_schema_class: Option<SchemaClass>) -> FeatureRow {
+    FeatureRow {
+        feature_id,
+        root_schema_class,
+        stream_offset: 0,
+        body: vec![0; 2].try_into().expect("row body"),
+        body_offset: 0,
+        offset: 0,
+    }
+}
+
+/// A scan with one feature of `class` and its surface 7 of `kind`.
+pub(crate) fn one_surface_feature_scan(
+    feature_id: u32,
+    class: SchemaClass,
+    kind: SurfaceKind,
+) -> ContainerScan<'static> {
+    let mut scan = empty_container_scan();
+    scan.features
+        .rows
+        .push(feature_row(feature_id, Some(class)));
+    scan.surfaces.rows.push(surface_row(7, kind, feature_id, 7));
+    scan
+}
+
+/// Round feature 913 with a constant legacy radius of 2 and its surface 7.
+pub(crate) fn legacy_round_scan(kind: SurfaceKind) -> ContainerScan<'static> {
+    let mut scan = one_surface_feature_scan(913, SchemaClass::Round, kind);
+    scan.features.legacy_rounds.push(LegacyRoundFeature {
+        feature_id: 913,
+        radius: RoundDimensionRadius::Constant(PositiveReal::new(2.0).expect("positive radius")),
+        edge_ids: None,
+        offset: 0,
+    });
+    scan
+}
+
+/// A curve topology row of type 0 that continues onto itself on both sides.
+pub(crate) fn curve_topology_row(id: u32, feature_id: u32, faces: [u32; 2]) -> CurveTopologyRow {
+    CurveTopologyRow {
+        id,
+        type_byte: 0,
+        feature_id,
+        directions: [1, 1],
+        faces: faces.map(NonZeroU32::new),
+        next_edges: [id, id],
+        offset: 0,
+    }
+}
+
+/// An outline plane at `height` with its normal on Z and its U axis on X.
+pub(crate) fn z_outline_plane(surface_id: u32, height: f64, offset: usize) -> OutlinePlane {
+    OutlinePlane {
+        surface_id,
+        origin: [0.0, 0.0, height],
+        normal: UnitVector3::Z_AXIS,
+        u_axis: UnitVector3::X_AXIS,
+        offset,
+    }
+}
+
+/// A parsed feature definition that holds no tables.
+pub(crate) fn blank_definition(schema_id: u32, owner_feature_id: Option<u32>) -> FeatureDefinition {
+    FeatureDefinition {
+        identity: DefinitionIdentity::Parsed {
+            schema_id: NonZeroU32::new(schema_id),
+            owner_feature_id,
+        },
+        body: Vec::new(),
+        parameter_frames: Vec::new(),
+        outlines: Vec::new(),
+        variables: None,
+        segments: None,
+        trim_entities: None,
+        trim_vertices: None,
+        order_table: None,
+        section_3d: None,
+        dimensions: None,
+        relations: None,
+        saved_section: None,
+        offset: 0,
+    }
+}
+
+/// A solver variable row whose value and guess agree.
+/// Feature 7 of `class` whose row body names `family` before `form`, with one
+/// decoded dimension for each `(owner, type, value)`.
+pub(crate) fn dimensioned_feature_scan(
+    family: u8,
+    class: SchemaClass,
+    form: &[u8],
+    dimensions: &[(u8, u8, &[u8])],
+) -> ContainerScan<'static> {
+    let mut scan = empty_container_scan();
+    let mut body = vec![0xeb, 0x04, 0xe3, 0xf6, 0x83, family, 0xe1];
+    body.extend_from_slice(form);
+    scan.features.rows.push(FeatureRow {
+        feature_id: 7,
+        root_schema_class: Some(class),
+        stream_offset: 0,
+        body: FeatureRowBody::try_from(body).expect("row header"),
+        body_offset: 0,
+        offset: 0,
+    });
+    for &(owner, kind, value) in dimensions {
+        let mut row = b"\xe3\xe0\x00dtl_named_item\0\xe2\xe0\x00dtl_item\0\xe2\xe0\x0aname\0\xf1\xe1\xe0\x01type\0\xf1\x08\xe0\x01dim_type\0".to_vec();
+        row.push(kind);
+        row.extend_from_slice(b"\xe0\x01feat_id\0");
+        row.push(owner);
+        row.extend_from_slice(
+            b"\xe0\x01attr_arr\0\xf8\x00\xe0\x00dim_dat_ptr\0\xe3\xe0\x02value\0",
+        );
+        row.extend_from_slice(value);
+        row.extend_from_slice(b"\xe0\x02bck_value\0");
+        row.extend_from_slice(value);
+        let (bytes, _) = dim_array(b"", &[DimSlot::Prototype(&row)]);
+        let decoded = crate::feature::dimensions::dimensions(&bytes);
+        assert_eq!(decoded.len(), 1);
+        scan.features.dimensions.extend(decoded);
+    }
+    scan
+}
+
+/// An ordinary segment with no orientation, center or radius references.
+pub(crate) fn feature_segment(
+    kind: FeatureSegmentKind,
+    external_id: u32,
+    offset: usize,
+) -> FeatureSegment {
+    FeatureSegment {
+        kind,
+        directions: [None; 3],
+        center_id: None,
+        arc_orientation: None,
+        vertical_horizontal: None,
+        radius_ref: None,
+        radius2_ref: None,
+        external_id,
+        body: Vec::new(),
+        offset,
+    }
+}
+
+/// Definition 40 whose section holds one line on the v axis, order entry 7.
+pub(crate) fn axis_line_section_definition() -> FeatureDefinition {
+    FeatureDefinition {
+        variables: Some(crate::feature::definitions::test_support::with_points(
+            crate::feature::definitions::FeatureVariableTable {
+                rows_end: 0,
+                declared_count: 0,
+                entity_ref: None,
+                rows: Vec::new(),
+                offset: 0,
+            },
+            vec![
+                crate::feature::definitions::FeatureSectionPoint {
+                    point_id: 1,
+                    u: Some(0.0),
+                    v: Some(-1.0),
+                },
+                crate::feature::definitions::FeatureSectionPoint {
+                    point_id: 2,
+                    u: Some(0.0),
+                    v: Some(1.0),
+                },
+            ],
+        )),
+        segments: Some(crate::feature::definitions::FeatureSegmentTable {
+            declared_count: 1,
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: std::iter::once(SegmentRow::Ordinary(feature_segment(
+                FeatureSegmentKind::Line([1, 2]),
+                99,
+                0,
+            )))
+            .collect(),
+            offset: 0,
+        }),
+        order_table: Some(crate::feature::definitions::FeatureOrderTable {
+            declared_count: 1,
+            has_prototype: false,
+            entity_ref: None,
+            rows: vec![crate::feature::definitions::FeatureOrderRow {
+                external_id: 7,
+                internal_id: 1,
+                bitmask: 0,
+                offset: 0,
+            }],
+            offset: 0,
+        }),
+        section_3d: Some(crate::feature::definitions::FeatureSection3d {
+            sketch_plane_entity_id: None,
+            sketch_plane_flip: None,
+            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
+            reference_plane_datum_geometry_id: None,
+            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
+            dimension_ids: Vec::new(),
+            offset: 0,
+        }),
+        ..blank_definition(40, Some(40))
+    }
+}
+
+/// The placement, revolve operation and extent of feature 40.
+pub(crate) fn push_revolve_of_section_40(scan: &mut ContainerScan<'_>) {
+    scan.features.section_transforms.push(
+        crate::placement::FeatureSectionTransform::new(
+            40,
+            Some(40),
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("section frame"),
+    );
+    scan.features
+        .operations
+        .push(crate::feature::operations::FeatureOperation {
+            feature_id: 40,
+            kind: crate::feature::operations::OperationKind::Revolve,
+            name: crate::feature::operations::OperationName::Derived,
+            recipe: crate::feature::operations::RecipeResolution::Resolved(
+                crate::feature::operations::FeatureRecipe::ProtrudeRevolve,
+            ),
+            display_state_conflict: false,
+            depdb: None,
+            offset: 0,
+        });
+    scan.features
+        .revolution_extents
+        .push(crate::feature::rows::FeatureRevolutionExtent {
+            feature_id: 40,
+            offset: 0,
+        });
+}
+
+/// `definition` with a second row, at offset 2, for `segment`.
+pub(crate) fn with_duplicate_segment(
+    mut definition: FeatureDefinition,
+    segment: FeatureSegment,
+) -> FeatureDefinition {
+    definition
+        .segments
+        .as_mut()
+        .expect("segments")
+        .rows
+        .insert(SegmentRow::Ordinary(FeatureSegment {
+            offset: 2,
+            ..segment
+        }));
+    definition
+}
+
+/// Definition `schema_id` whose segment table holds `segment` and whose one trim
+/// line names it between `vertices`.
+pub(crate) fn trimmed_line_definition(
+    schema_id: u32,
+    segment: &FeatureSegment,
+    vertices: [u32; 2],
+) -> FeatureDefinition {
+    FeatureDefinition {
+        segments: Some(FeatureSegmentTable {
+            declared_count: 2,
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: std::iter::once(SegmentRow::Ordinary(segment.clone())).collect(),
+            offset: 0,
+        }),
+        trim_entities: Some(FeatureTrimEntityTable {
+            declared_count: None,
+            entity_ref: None,
+            entry_ref: None,
+            buckets: Vec::new(),
+            rows: vec![FeatureTrimEntity {
+                external_id: segment.external_id,
+                mode: None,
+                vertices,
+                kind: TrimEntityKind::Line,
+                offset: 1,
+            }],
+            solved_external_ids: vec![segment.external_id],
+            offset: 1,
+        }),
+        ..blank_definition(schema_id, None)
+    }
+}
+
+pub(crate) fn variable_row(variable_type: u32, key: u32, value: Option<f64>) -> FeatureVariableRow {
+    let lane = value.map_or(ScalarLane::Undefined, ScalarLane::Value);
+    FeatureVariableRow {
+        variable_type: VariableType::from(variable_type),
+        key,
+        value: lane,
+        value_body: Vec::new(),
+        guess: lane,
+        guess_body: Vec::new(),
+        known: Some(0),
+        homogeneity: Some(1),
+        uvar_id: None,
+        offset: 0,
+    }
+}
+
+/// An unprefixed entity-table entry of `class_id` at offset 0.
+pub(crate) fn table_entry(
+    entity_id: u32,
+    class_id: u32,
+    source_entity_id: Option<u32>,
+) -> FeatureEntityTableEntry {
+    FeatureEntityTableEntry {
+        entity_id,
+        payload: entry_payload(class_id, source_entity_id, None, None),
+        prefixed: false,
+        offset: 0,
+        end_offset: 0,
+    }
+}
+
+/// Hole 7 with cap planes 11 and 12 at Z 0 and 2, their outlines and
+/// envelopes, and cylinder rows 13 and 14. It holds no feature row.
+pub(crate) fn two_cap_hole_scan() -> ContainerScan<'static> {
+    let mut scan = empty_container_scan();
+    scan.features.entity_tables.push(
+        FeatureEntityTable::new(
+            7,
+            29,
+            [11, 12, 13, 14]
+                .into_iter()
+                .map(dummy_table_entry)
+                .collect(),
+            &BTreeSet::new(),
+            0,
+        )
+        .with_surface_ids([11, 12, 13, 14]),
+    );
+    for (id, z) in [(11, 0.0), (12, 2.0)] {
+        let offset = usize::try_from(id).expect("fixture index fits usize");
+        scan.surfaces
+            .rows
+            .push(surface_row(id, SurfaceKind::Plane, 7, offset));
+        scan.planes.outlines.push(z_outline_plane(id, z, offset));
+        scan.planes.envelopes.push(PlaneEnvelopeRecord {
+            surface_id: id,
+            body: Vec::new(),
+            envelope: PlaneEnvelope::Standard {
+                bounds_2d: [[None; 2]; 2],
+                corners_3d: [
+                    [Some(-1.0), Some(-1.0), Some(z)],
+                    [Some(1.0), Some(1.0), Some(z)],
+                ],
+            },
+            corner_coordinate_equal: [Some(false), Some(false), Some(true)],
+            scalar_tokens: Vec::new(),
+            row_offset: 0,
+            offset: 0,
+        });
+    }
+    for id in [13, 14] {
+        let offset = usize::try_from(id).expect("fixture index fits usize");
+        scan.surfaces
+            .rows
+            .push(surface_row(id, SurfaceKind::Cylinder, 7, offset));
+    }
+    scan
+}
+
+/// A resolved dimension with a zero auxiliary scalar and no stored bytes.
+pub(crate) fn resolved_dimension(
+    dimension_type: u32,
+    value: f64,
+    external_id: u32,
+) -> FeatureDimension {
+    FeatureDimension {
+        dimension_type,
+        value: DimensionValue::Resolved(value),
+        value_body: Vec::new(),
+        direction_byte: 0,
+        auxiliary_value: Some(0.0),
+        auxiliary_body: Vec::new(),
+        external_id,
+        references: None,
+        offset: 0,
+    }
+}
+
+/// A dimension table with prototype class 88 whose rows are
+/// `(dimension type, value, external identifier)`.
+pub(crate) fn dimension_table(rows: &[(u32, f64, u32)]) -> FeatureDimensionTable {
+    FeatureDimensionTable {
+        declared_count: u32::try_from(rows.len()).expect("fixture row count fits u32"),
+        entity_ref: Some(88),
+        rows: rows
+            .iter()
+            .map(|&(dimension_type, value, external_id)| {
+                resolved_dimension(dimension_type, value, external_id)
+            })
+            .collect(),
+        offset: 0,
+    }
+}
+
+/// One diameter dimension with external identifier 1 whose value is the
+/// smallest positive subnormal.
+pub(crate) fn subnormal_diameter_dimensions() -> FeatureDimensionTable {
+    FeatureDimensionTable {
+        declared_count: 1,
+        entity_ref: None,
+        rows: vec![FeatureDimension {
+            auxiliary_value: None,
+            ..resolved_dimension(4, f64::from_bits(1), 1)
+        }],
+        offset: 0,
+    }
+}
+
+/// A relation table of one positive relation on dimension 0.
+pub(crate) fn diameter_relation_table(
+    relation_type: u32,
+    operand_vectors: [[Option<u32>; 4]; 3],
+) -> FeatureRelationTable {
+    FeatureRelationTable {
+        rows_end: None,
+        declared_count: 3,
+        entity_ref: None,
+        rows: vec![FeatureRelation {
+            relation_id: 1,
+            used: 0,
+            operands: Vec::new(),
+            operand_vectors: Some(operand_vectors),
+            sign: 1,
+            dimension_id: 0,
+            relation_type,
+            body: Vec::new(),
+            offset: 0,
+        }],
+        skamps: None,
+        triples: None,
+        offset: 0,
+    }
+}
+
+/// A surface parameter record that holds only a resolved carrier.
+pub(crate) fn resolved_surface_parameters(
+    surface_id: u32,
+    offset: usize,
+    carrier: InlineSurfaceCarrier,
+) -> SurfaceParameterRecord {
+    SurfaceParameterRecord {
+        surface_id,
+        body: Vec::new(),
+        scalar_tokens: Vec::new(),
+        opaque_spans: Vec::new(),
+        scalar_frames: Vec::new(),
+        carrier: SurfaceParameterCarrier::Resolved(carrier),
+        boundary: SurfaceBodyBoundary::CompoundClose,
+        offset,
+        type26_minor_radius: InlineType26MinorRadius::Absent,
+        body_offset: offset,
+    }
+}
+
+/// The `VisibGeom` surface `id` of a neutral model.
+pub(crate) fn model_surface(id: u32, geometry: SolvedSurfaceGeometry) -> Surface {
+    Surface {
+        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(geometry),
+        source_object: None,
+    }
+}
+
+/// The plane through the origin with its normal on +Z and its U axis on +X.
+pub(crate) fn xy_plane_surface(id: u32) -> Surface {
+    model_surface(
+        id,
+        plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    )
+}
+
+pub(crate) fn plane_geometry(
+    origin: [f64; 3],
+    normal: [f64; 3],
+    u_axis: [f64; 3],
+) -> SolvedSurfaceGeometry {
+    SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(origin.into(), normal.into(), u_axis.into())
+            .expect("valid PlaneSurface fixture"),
+    )
+}
+
+pub(crate) fn cylinder_geometry(
+    origin: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    radius: f64,
+) -> SolvedSurfaceGeometry {
+    SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(origin.into(), axis.into(), ref_direction.into(), radius)
+            .expect("valid CylinderSurface fixture"),
+    )
+}
+
+pub(crate) fn sphere_geometry(
+    center: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    radius: f64,
+) -> SolvedSurfaceGeometry {
+    SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(center.into(), axis.into(), ref_direction.into(), radius)
+            .expect("valid SphereSurface fixture"),
+    )
+}
+
+pub(crate) fn torus_geometry(
+    center: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    major_radius: f64,
+    minor_radius: f64,
+) -> SolvedSurfaceGeometry {
+    SolvedSurfaceGeometry::Torus(
+        TorusSurface::try_new(
+            center.into(),
+            axis.into(),
+            ref_direction.into(),
+            major_radius,
+            minor_radius,
+        )
+        .expect("valid TorusSurface fixture"),
+    )
+}
+
+pub(crate) fn circle_geometry(
+    center: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    radius: f64,
+) -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(center.into(), axis.into(), ref_direction.into(), radius)
+            .expect("valid CircleCurve fixture"),
+    )
+}
+
+/// Scans a part whose only section is `VisibGeom`.
+pub(crate) fn scan_visibgeom(payload: Vec<u8>) -> crate::container::ContainerScan<'static> {
+    crate::container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]))
 }
 
 /// Build one `AllFeatur` row with the settled fixed root-schema prefix.
@@ -238,18 +868,53 @@ pub(crate) fn jpeg_payload() -> Vec<u8> {
     vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]
 }
 
-pub(crate) fn unix_compress_literals(payload: &[u8]) -> Vec<u8> {
-    let mut stream = vec![0x1f, 0x9d, 0x10];
-    let mut packed = vec![0; payload.len().saturating_mul(9).div_ceil(8)];
-    for (index, value) in payload.iter().copied().enumerate() {
+/// `values` packed least significant bit first in 9-bit codes.
+pub(crate) fn nine_bit_codes(values: &[u16]) -> Vec<u8> {
+    let mut packed = vec![0; values.len().saturating_mul(9).div_ceil(8)];
+    for (index, value) in values.iter().copied().enumerate() {
         for bit in 0..9 {
             let offset = index * 9 + bit;
-            packed[offset / 8] |= (u8::try_from((u16::from(value) >> bit) & 1)
-                .expect("fixture value fits u8"))
-                << (offset % 8);
+            packed[offset / 8] |=
+                u8::try_from((value >> bit) & 1).expect("fixture value fits u8") << (offset % 8);
         }
     }
-    stream.extend_from_slice(&packed);
+    packed
+}
+
+fn loop_array_prototype() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (name, value) in [
+        (b"lo_id".as_slice(), 1),
+        (b"lo_type".as_slice(), 2),
+        (b"lo_subtype".as_slice(), 3),
+        (b"feat_id".as_slice(), 4),
+        (b"attributes".as_slice(), 5),
+        (b"direction".as_slice(), 6),
+        (b"next_lo_ptr".as_slice(), 7),
+        (b"object_data".as_slice(), 8),
+    ] {
+        bytes.extend_from_slice(&[0xe0, 0x01]);
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(&[0, value]);
+    }
+    bytes.extend_from_slice(&[0xf1, 0xf7, 0x2a, 0xe3]);
+    bytes
+}
+
+/// A `lo_array` of `count` rows behind its prototype, closed by the next array.
+pub(crate) fn loop_array_frame(count: u8, rows: &[u8]) -> Vec<u8> {
+    let mut bytes = b"lo_array\0\xf3\xf8".to_vec();
+    bytes.extend_from_slice(&[count, 0xf7, 0x2a, 0xfb, 0xe3]);
+    bytes.extend(loop_array_prototype());
+    bytes.extend_from_slice(rows);
+    bytes.extend_from_slice(b"srf_array\0");
+    bytes
+}
+
+pub(crate) fn unix_compress_literals(payload: &[u8]) -> Vec<u8> {
+    let mut stream = vec![0x1f, 0x9d, 0x10];
+    let values = payload.iter().copied().map(u16::from).collect::<Vec<_>>();
+    stream.extend(nine_bit_codes(&values));
     stream
 }
 

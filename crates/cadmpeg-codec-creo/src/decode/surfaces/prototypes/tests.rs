@@ -318,9 +318,9 @@ fn first_instance_torus_radii_are_in_millimeters_at_ir_admission() {
     assert!((torus.minor_radius().get() - 6.35).abs() <= EPS_PROTOTYPE_RADIUS_MM);
 }
 
-#[test]
-fn prototype_local_frame_rejects_nonfinite_origin() {
-    let record = crate::surface::SurfacePrototypeRecord {
+/// A torus prototype whose 4 x 3 local system holds `values`.
+fn torus_with_local_sys(values: [f64; 12]) -> crate::surface::SurfacePrototypeRecord {
+    crate::surface::SurfacePrototypeRecord {
         family: crate::surface::SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
         parameters: vec![crate::surface::SurfaceNamedParameter {
             name: "local_sys".to_string(),
@@ -328,25 +328,7 @@ fn prototype_local_frame_rejects_nonfinite_origin() {
                 let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
                     .expect("valid scalar array");
                 assert_eq!(
-                    array.fill_values(
-                        [
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0,
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0,
-                            1.0,
-                            f64::NAN,
-                            0.0,
-                            0.0,
-                        ]
-                        .into_iter()
-                        .map(Some)
-                        .collect(),
-                    ),
+                    array.fill_values(values.into_iter().map(Some).collect(),),
                     None
                 );
                 array
@@ -356,57 +338,53 @@ fn prototype_local_frame_rejects_nonfinite_origin() {
             value_offset: 0,
         }],
         offset: 0,
-    };
+    }
+}
+
+#[test]
+fn prototype_local_frame_rejects_nonfinite_origin() {
+    let record = torus_with_local_sys([
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        f64::NAN,
+        0.0,
+        0.0,
+    ]);
 
     assert_eq!(super::prototype_local_frame(&record), None);
 }
 
 #[test]
 fn prototype_local_frame_rejects_nonfinite_unused_support_values() {
-    let record = crate::surface::SurfacePrototypeRecord {
-        family: crate::surface::SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
-        parameters: vec![crate::surface::SurfaceNamedParameter {
-            name: "local_sys".to_string(),
-            value: crate::surface::SurfaceNamedValue::ScalarArray({
-                let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
-                    .expect("valid scalar array");
-                assert_eq!(
-                    array.fill_values(
-                        [
-                            1.0,
-                            0.0,
-                            0.0,
-                            f64::NAN,
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0,
-                            1.0,
-                            0.0,
-                            0.0,
-                            0.0,
-                        ]
-                        .into_iter()
-                        .map(Some)
-                        .collect(),
-                    ),
-                    None
-                );
-                array
-            }),
-            body: Vec::new(),
-            offset: 0,
-            value_offset: 0,
-        }],
-        offset: 0,
-    };
+    let record = torus_with_local_sys([
+        1.0,
+        0.0,
+        0.0,
+        f64::NAN,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+    ]);
 
     assert_eq!(super::prototype_local_frame(&record), None);
 }
 
-#[test]
-fn legacy_ascii_cylinder_carrier_transfers_with_canonical_units() {
-    let data = r"#UGC:2 PART 1
+/// A legacy ASCII part whose one surface row is described by `body`.
+fn legacy_surface_part(body: &str) -> String {
+    format!(
+        r"#UGC:2 PART 1
 #-END_OF_UGC_HEADER
 #P_OBJECT 6
 @Sld_VisGeom 1 0
@@ -418,7 +396,34 @@ fn legacy_ascii_cylinder_carrier_transfers_with_canonical_units() {
 @boundary_type 7 1
 @next_geom_ptr 8 1
 @orient 9 1
-@srf_prim_ptr(cylinder) 10 0
+{body}#END_OF_P_OBJECT
+#Pro/ENGINEER  TM  Version H-01-21
+"
+    )
+}
+
+fn decode_part(
+    data: String,
+) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
+    CreoCodec.decode(
+        &mut Cursor::new(data.into_bytes()),
+        &DecodeOptions::default(),
+    )
+}
+
+fn surface_42(result: &cadmpeg_ir::codec::DecodeResult) -> Option<&cadmpeg_ir::geometry::Surface> {
+    result
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#42")
+}
+
+#[test]
+fn legacy_ascii_cylinder_carrier_transfers_with_canonical_units() {
+    let data = legacy_surface_part(
+        r"@srf_prim_ptr(cylinder) 10 0
 @local_sys 11 2
 @radius 12 2
 @principal_sys_units 13 10
@@ -437,26 +442,13 @@ fn legacy_ascii_cylinder_carrier_transfers_with_canonical_units() {
 5 11 [4][3]
 $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
 5 12 4000000000000000
-#END_OF_P_OBJECT
-#Pro/ENGINEER  TM  Version H-01-21
-"
-    .to_owned();
+",
+    );
     let nonvisible_data = data
         .replace("Sld_VisGeom", "Sld_NonVisGeom")
         .replace("active_geom", "inactive_geom");
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(data.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("legacy analytic surface decode");
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#42")
-        .expect("legacy cylinder surface");
+    let result = decode_part(data).expect("legacy analytic surface decode");
+    let surface = surface_42(&result).expect("legacy cylinder surface");
     let Some(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = surface.geometry.solved() else {
         panic!("legacy surface geometry: {:?}", surface.geometry);
     };
@@ -477,12 +469,8 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         0
     );
 
-    let nonvisible_result = CreoCodec
-        .decode(
-            &mut Cursor::new(nonvisible_data.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("non-visible legacy analytic surface decode");
+    let nonvisible_result =
+        decode_part(nonvisible_data).expect("non-visible legacy analytic surface decode");
     let nonvisible_surface = nonvisible_result
         .ir()
         .geometry
@@ -508,19 +496,8 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
 
 #[test]
 fn legacy_ascii_cone_carrier_transfers_signed_apex_frame() {
-    let data = r"#UGC:2 PART 1
-#-END_OF_UGC_HEADER
-#P_OBJECT 6
-@Sld_VisGeom 1 0
-@active_geom 2 0
-@srf_array 3 0
-@geom_type 4 1
-@geom_id 5 1
-@feat_id 6 1
-@boundary_type 7 1
-@next_geom_ptr 8 1
-@orient 9 1
-@srf_prim_ptr(cone) 10 0
+    let data = legacy_surface_part(
+        r"@srf_prim_ptr(cone) 10 0
 @local_sys 11 2
 @half_angle 12 2
 @principal_sys_units 13 10
@@ -539,23 +516,10 @@ fn legacy_ascii_cone_carrier_transfers_signed_apex_frame() {
 5 11 [4][3]
 $3FF,0,0,0,3FF,0,0,0,3FF,3FF0000000000000,4000000000000000,4008000000000000
 5 12 BFE921FB54442D18
-#END_OF_P_OBJECT
-#Pro/ENGINEER  TM  Version H-01-21
-"
-    .to_owned();
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(data.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("legacy cone decode");
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#42")
-        .expect("legacy cone surface");
+",
+    );
+    let result = decode_part(data).expect("legacy cone decode");
+    let surface = surface_42(&result).expect("legacy cone surface");
     let Some(SolvedSurfaceGeometry::Cone(cone_surface)) = surface.geometry.solved() else {
         panic!("legacy surface geometry: {:?}", surface.geometry);
     };
@@ -579,19 +543,8 @@ $3FF,0,0,0,3FF,0,0,0,3FF,3FF0000000000000,4000000000000000,4008000000000000
 
 #[test]
 fn legacy_ascii_plane_carrier_transfers_row_major_origin_and_axes() {
-    let data = r"#UGC:2 PART 1
-#-END_OF_UGC_HEADER
-#P_OBJECT 6
-@Sld_VisGeom 1 0
-@active_geom 2 0
-@srf_array 3 0
-@geom_type 4 1
-@geom_id 5 1
-@feat_id 6 1
-@boundary_type 7 1
-@next_geom_ptr 8 1
-@orient 9 1
-@srf_prim_ptr(plane) 10 0
+    let data = legacy_surface_part(
+        r"@srf_prim_ptr(plane) 10 0
 @local_sys 11 2
 @principal_sys_units 12 10
 0 12 millimeter Newton Second (mmNs)
@@ -608,23 +561,10 @@ fn legacy_ascii_plane_carrier_transfers_row_major_origin_and_axes() {
 4 10 ->
 5 11 [4][3]
 $3FF,0,0,0,3FF,0,0,0,3FF,3FF0000000000000,4000000000000000,4008000000000000
-#END_OF_P_OBJECT
-#Pro/ENGINEER  TM  Version H-01-21
-"
-    .to_owned();
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(data.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("legacy analytic plane decode");
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#42")
-        .expect("legacy plane surface");
+",
+    );
+    let result = decode_part(data).expect("legacy analytic plane decode");
+    let surface = surface_42(&result).expect("legacy plane surface");
     let Some(SolvedSurfaceGeometry::Plane(plane_surface)) = surface.geometry.solved() else {
         panic!("legacy surface geometry: {:?}", surface.geometry);
     };

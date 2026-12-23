@@ -393,13 +393,9 @@ mod tests {
 
     fn topology(id: u32) -> CurveTopologyRow {
         CurveTopologyRow {
-            id,
-            type_byte: 0,
-            feature_id: 139,
-            directions: [1, 1],
-            faces: [None, None],
             next_edges: [0, 0],
             offset: usize::try_from(id).expect("fixture index fits usize"),
+            ..crate::test_support::curve_topology_row(id, 139, [0, 0])
         }
     }
 

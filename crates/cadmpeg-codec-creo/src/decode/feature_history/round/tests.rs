@@ -4,38 +4,48 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::scalar::PositiveLength;
 // SPDX-License-Identifier: Apache-2.0
 
+/// Adds a surface of feature 5 whose parameter body closes without a resolved carrier.
+fn push_unresolved_surface(
+    scan: &mut crate::container::ContainerScan<'_>,
+    id: u32,
+    kind: crate::surface::SurfaceKind,
+    body: Vec<u8>,
+    scalar_tokens: Vec<crate::surface::SurfaceParameterScalar>,
+) {
+    let offset = usize::try_from(id).expect("fixture offset fits usize");
+    scan.surfaces
+        .rows
+        .push(crate::test_support::surface_row(id, kind, 5, offset));
+    scan.surfaces
+        .parameters
+        .push(crate::surface::SurfaceParameterRecord {
+            surface_id: id,
+            body,
+            scalar_tokens,
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(kind),
+            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+            offset,
+            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+            body_offset: offset,
+        });
+}
+
 fn round_sample_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Cylinder,
-        feature_id: 5,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 7,
-    });
     let token = crate::surface::SurfaceParameterScalar {
         value: Some(0.5),
         raw: vec![0x53, 0, 0, 0, 0, 0, 0].into(),
         offset: 0,
     };
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 7,
-            body: token.raw.clone().into_inner(),
-            scalar_tokens: vec![token],
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
-                crate::surface::SurfaceKind::Cylinder,
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 7,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 7,
-        });
+    push_unresolved_surface(
+        &mut scan,
+        7,
+        crate::surface::SurfaceKind::Cylinder,
+        token.raw.clone().into_inner(),
+        vec![token],
+    );
     scan
 }
 
@@ -59,34 +69,16 @@ fn round_sample_ir() -> cadmpeg_ir::document::CadIr {
 
 fn mixed_round_sample_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = round_sample_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 8,
-        kind: crate::surface::SurfaceKind::TorusOrSphere,
-        feature_id: 5,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 8,
-    });
     let body = vec![
         0x18, 0x0d, 0x41, 0xcf, 0xff, 0xff, 0xff, 0xe5, 0x79, 0x7b, 0x0e, 0x29, 0xdf, 0xff,
     ];
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 8,
-            body,
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
-                crate::surface::SurfaceKind::TorusOrSphere,
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 8,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 8,
-        });
+    push_unresolved_surface(
+        &mut scan,
+        8,
+        crate::surface::SurfaceKind::TorusOrSphere,
+        body,
+        Vec::new(),
+    );
     scan
 }
 
@@ -1177,31 +1169,36 @@ fn torus_radius_samples_read_the_torus_radius() {
     );
 }
 
-#[test]
-fn legacy_round_dimension_supplies_constant_radius() {
+/// The constant radius of feature 913 when its one legacy round states `radius`.
+fn legacy_constant_radius(radius: crate::feature::dimensions::RoundDimensionRadius) -> Option<f64> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
         .legacy_rounds
         .push(crate::legacy_feature::LegacyRoundFeature {
             feature_id: 913,
-            radius: crate::feature::dimensions::RoundDimensionRadius::Constant(
-                cadmpeg_ir::scalar::PositiveReal::new(2.0).expect("positive radius"),
-            ),
+            radius,
             edge_ids: None,
             offset: 0,
         });
     let ir = cadmpeg_ir::document::CadIr::empty();
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| super::round_constant_radius(
+    crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(
             ctx,
             &scan,
             &ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            913
-        ))
-        .expect("round constant radius"),
-        Some(2.0)
+            913,
+        )
+    })
+    .expect("round constant radius")
+}
+
+#[test]
+fn legacy_round_dimension_supplies_constant_radius() {
+    let radius = crate::feature::dimensions::RoundDimensionRadius::Constant(
+        cadmpeg_ir::scalar::PositiveReal::new(2.0).expect("positive radius"),
     );
+    assert_eq!(legacy_constant_radius(radius), Some(2.0));
 }
 
 #[test]
@@ -1234,27 +1231,8 @@ fn binary_round_dimension_supplies_constant_radius() {
 
 #[test]
 fn legacy_variable_round_dimension_withholds_radius() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features
-        .legacy_rounds
-        .push(crate::legacy_feature::LegacyRoundFeature {
-            feature_id: 913,
-            radius: crate::feature::dimensions::RoundDimensionRadius::Ambiguous,
-            edge_ids: None,
-            offset: 0,
-        });
-    let ir = cadmpeg_ir::document::CadIr::empty();
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| super::round_constant_radius(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            913
-        ))
-        .expect("round constant radius"),
-        None
-    );
+    let radius = crate::feature::dimensions::RoundDimensionRadius::Ambiguous;
+    assert_eq!(legacy_constant_radius(radius), None);
 }
 
 #[test]

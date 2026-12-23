@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use crate::test_support::blank_definition;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::AnnotationBuilder;
@@ -48,54 +49,76 @@ fn features(ids: &[&str]) -> SourceUnitCarriers {
     carriers
 }
 
+/// Definition 917 with one resolved linear dimension.
+fn one_dimension_definition(owner: Option<u32>) -> crate::feature::definitions::FeatureDefinition {
+    crate::feature::definitions::FeatureDefinition {
+        dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
+            declared_count: 1,
+            entity_ref: None,
+            rows: vec![crate::feature::definitions::FeatureDimension {
+                dimension_type: 2,
+                value: crate::feature::definitions::DimensionValue::Resolved(5.0),
+                value_body: Vec::new(),
+                direction_byte: 0,
+                auxiliary_value: None,
+                auxiliary_body: Vec::new(),
+                external_id: 3,
+                references: None,
+                offset: 10,
+            }],
+            offset: 9,
+        }),
+        offset: 8,
+        ..blank_definition(917, owner)
+    }
+}
+
 fn one_dimension_transfer() -> (crate::container::ContainerScan<'static>, SourceUnitCarriers) {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
         .definitions
-        .push(crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
-                declared_count: 1,
-                entity_ref: None,
-                rows: vec![crate::feature::definitions::FeatureDimension {
-                    dimension_type: 2,
-                    value: crate::feature::definitions::DimensionValue::Resolved(5.0),
-                    value_body: Vec::new(),
-                    direction_byte: 0,
-                    auxiliary_value: None,
-                    auxiliary_body: Vec::new(),
-                    external_id: 3,
-                    references: None,
-                    offset: 10,
-                }],
-                offset: 9,
-            }),
-            relations: None,
-            saved_section: None,
-            offset: 8,
-        });
+        .push(one_dimension_definition(None));
     (scan, features(&["creo:model:sketch_feature#917"]))
+}
+
+fn transfer(
+    scan: &crate::container::ContainerScan<'_>,
+    carriers: &mut SourceUnitCarriers,
+) -> Result<(usize, BTreeMap<String, ParameterId>), cadmpeg_core::CodecError> {
+    crate::decode::with_service_context(|ctx| {
+        transfer_feature_dimensions(ctx, scan, &mut AnnotationBuilder::new(), carriers)
+    })
+}
+
+/// Transfers the one-dimension scan with its row changed to a diameter of `value`.
+fn diameter_transfer(value: f64) -> (crate::container::ContainerScan<'static>, SourceUnitCarriers) {
+    let (mut scan, mut carriers) = one_dimension_transfer();
+    let row = &mut scan.features.definitions[0]
+        .dimensions
+        .as_mut()
+        .expect("dimensions")
+        .rows[0];
+    row.dimension_type = 4;
+    row.value = crate::feature::definitions::DimensionValue::Resolved(value);
+    transfer(&scan, &mut carriers).expect("dimensions transfer");
+    (scan, carriers)
+}
+
+fn native_value(scan: &crate::container::ContainerScan<'_>) -> Option<f64> {
+    scan.features.definitions[0]
+        .dimensions
+        .as_ref()
+        .expect("dimensions")
+        .rows[0]
+        .value
+        .resolved()
 }
 
 #[test]
 fn dimension_transfer_records_parameter_for_external_id() {
     let (scan, mut carriers) = one_dimension_transfer();
-    let (transferred, parameters) = crate::decode::with_service_context(|ctx| {
-        transfer_feature_dimensions(ctx, &scan, &mut AnnotationBuilder::new(), &mut carriers)
-    })
-    .expect("transfer the feature dimensions");
+    let (transferred, parameters) =
+        transfer(&scan, &mut carriers).expect("transfer the feature dimensions");
     assert_eq!(transferred, 1);
     assert_eq!(
         parameters.get("d3").map(ParameterId::as_str),
@@ -109,40 +132,7 @@ fn planned_dimension_ids_cover_owned_dimension_row() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
         .definitions
-        .push(crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: Some(40),
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
-                declared_count: 1,
-                entity_ref: None,
-                rows: vec![crate::feature::definitions::FeatureDimension {
-                    dimension_type: 2,
-                    value: crate::feature::definitions::DimensionValue::Resolved(5.0),
-                    value_body: Vec::new(),
-                    direction_byte: 0,
-                    auxiliary_value: None,
-                    auxiliary_body: Vec::new(),
-                    external_id: 3,
-                    references: None,
-                    offset: 10,
-                }],
-                offset: 9,
-            }),
-            relations: None,
-            saved_section: None,
-            offset: 8,
-        });
+        .push(one_dimension_definition(Some(40)));
     assert_eq!(planned_feature_dimension_parameter_ids(&scan).len(), 1);
 }
 
@@ -159,40 +149,7 @@ fn dimension_transfer_rejects_duplicate_owner_feature_ids() {
     });
     scan.features
         .definitions
-        .push(crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(917),
-                owner_feature_id: Some(40),
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: Some(crate::feature::definitions::FeatureDimensionTable {
-                declared_count: 1,
-                entity_ref: None,
-                rows: vec![crate::feature::definitions::FeatureDimension {
-                    dimension_type: 2,
-                    value: crate::feature::definitions::DimensionValue::Resolved(5.0),
-                    value_body: Vec::new(),
-                    direction_byte: 0,
-                    auxiliary_value: None,
-                    auxiliary_body: Vec::new(),
-                    external_id: 3,
-                    references: None,
-                    offset: 10,
-                }],
-                offset: 9,
-            }),
-            relations: None,
-            saved_section: None,
-            offset: 8,
-        });
+        .push(one_dimension_definition(Some(40)));
 
     assert_eq!(
         planned_feature_dimension_parameter_ids(&scan),
@@ -204,10 +161,7 @@ fn dimension_transfer_rejects_duplicate_owner_feature_ids() {
 
     let mut carriers = features(&["creo:model:feature#40"; 2]);
 
-    let (transferred, _) = crate::decode::with_service_context(|ctx| {
-        transfer_feature_dimensions(ctx, &scan, &mut AnnotationBuilder::new(), &mut carriers)
-    })
-    .expect("valid test fixture");
+    let (transferred, _) = transfer(&scan, &mut carriers).expect("valid test fixture");
 
     assert_eq!(transferred, 1);
 }
@@ -241,62 +195,22 @@ fn relation_coverage_refuses_rows_above_declared_empty_table() {
 
 #[test]
 fn diameter_parameter_doubles_the_native_radius() {
-    let (mut scan, mut carriers) = one_dimension_transfer();
-    let row = &mut scan.features.definitions[0]
-        .dimensions
-        .as_mut()
-        .expect("dimensions")
-        .rows[0];
-    row.dimension_type = 4;
-    row.value = crate::feature::definitions::DimensionValue::Resolved(7.0);
-    crate::decode::with_service_context(|ctx| {
-        transfer_feature_dimensions(ctx, &scan, &mut AnnotationBuilder::new(), &mut carriers)
-    })
-    .expect("dimensions transfer");
+    let (scan, carriers) = diameter_transfer(7.0);
     assert_eq!(
         carriers.parameters()[0].reading,
         Some(ParameterReading::Length(
             cadmpeg_ir::scalar::Length::new(14.0).expect("diameter")
         ))
     );
-    assert_eq!(
-        scan.features.definitions[0]
-            .dimensions
-            .as_ref()
-            .expect("dimensions")
-            .rows[0]
-            .value
-            .resolved(),
-        Some(7.0)
-    );
+    assert_eq!(native_value(&scan), Some(7.0));
     assert!(super::diameter_projection_loss(&scan).is_none());
 }
 
 #[test]
 fn diameter_overflow_retains_a_native_value_and_reports_loss() {
-    let (mut scan, mut carriers) = one_dimension_transfer();
-    let row = &mut scan.features.definitions[0]
-        .dimensions
-        .as_mut()
-        .expect("dimensions")
-        .rows[0];
-    row.dimension_type = 4;
-    row.value = crate::feature::definitions::DimensionValue::Resolved(f64::MAX);
-    crate::decode::with_service_context(|ctx| {
-        transfer_feature_dimensions(ctx, &scan, &mut AnnotationBuilder::new(), &mut carriers)
-    })
-    .expect("dimensions transfer");
+    let (scan, carriers) = diameter_transfer(f64::MAX);
     assert_eq!(carriers.parameters()[0].reading, None);
-    assert_eq!(
-        scan.features.definitions[0]
-            .dimensions
-            .as_ref()
-            .expect("dimensions")
-            .rows[0]
-            .value
-            .resolved(),
-        Some(f64::MAX)
-    );
+    assert_eq!(native_value(&scan), Some(f64::MAX));
     assert_eq!(
         super::diameter_projection_loss(&scan)
             .expect("projection loss")

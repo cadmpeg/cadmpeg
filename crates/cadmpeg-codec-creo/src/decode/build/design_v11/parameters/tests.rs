@@ -508,6 +508,15 @@ fn a_relation_that_states_every_dependency_has_no_note() {
 
 /// A section dimension takes its row in its definition's dimension table,
 /// and the dimensions of an owner fed by two tables state no position.
+/// The position the projection gives each of `parameters`.
+fn positions(parameters: &[Parameter]) -> Vec<Option<u32>> {
+    let (projected, _) = project_all(parameters, UnitSymbol::Mm);
+    projected
+        .iter()
+        .map(|parameter| parameter.position)
+        .collect()
+}
+
 #[test]
 fn a_section_dimension_is_placed_by_its_table_row() {
     let placed = |key, table, place| {
@@ -520,13 +529,6 @@ fn a_section_dimension_is_placed_by_its_table_row() {
             *row = place;
         }
         parameter
-    };
-    let positions = |parameters: &[Parameter]| {
-        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
-        projected
-            .iter()
-            .map(|parameter| parameter.position)
-            .collect::<Vec<_>>()
     };
     assert_eq!(
         positions(&[placed(1, 7, 1), placed(2, 7, 0)]),
@@ -544,13 +546,6 @@ fn curve_assignments_keep_source_order_not_dependency_order() {
             assignment.offset = offset;
         }
         parameter
-    };
-    let positions = |parameters: &[Parameter]| {
-        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
-        projected
-            .iter()
-            .map(|parameter| parameter.position)
-            .collect::<Vec<_>>()
     };
     assert_eq!(
         positions(&[placed(1, 20, 0), placed(2, 10, 1)]),
