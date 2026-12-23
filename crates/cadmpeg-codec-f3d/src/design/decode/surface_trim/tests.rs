@@ -10,8 +10,7 @@ use crate::design::decode::deleted_members::timestamp_table_spans_by_owner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::test_support::indexed_header;
-use std::io::{Cursor, Write};
-use zip::CompressionMethod;
+use crate::test_support::zip_fixture::manifest_archive;
 
 fn surface_trim_carrier(
     owner: u32,
@@ -89,12 +88,7 @@ fn surface_trim_output_carries_its_scope_identifier() {
         "{}:design-parameter-scope#800",
         crate::ids::native_scope(ENTRY)
     );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(ENTRY, stored).unwrap();
-    zip.write_all(&bytes).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(ENTRY, &bytes)]);
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         let operations = super::decode_surface_trim_operations(scan, &[scope.clone()]).unwrap();
         assert_eq!(operations.len(), 1);

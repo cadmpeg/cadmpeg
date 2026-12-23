@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::design::test_support::selection_envelope_head;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -1172,19 +1173,10 @@ fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
 
 /// `nested_selection_with_identity` with the LP-UTF16 context text `context`.
 fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_utf16};
+    use crate::test_support::indexed_header;
     let record_index = 100;
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"369", record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&(record_index + 3).to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, context);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes =
+        selection_envelope_head(*b"369", record_index, record_index + 3, None, 1, context);
     indexed_header(&mut bytes, *b"257", record_index);
     indexed_header(&mut bytes, *b"306", record_index + 1);
     indexed_header(&mut bytes, *b"359", record_index + 2);
@@ -1282,20 +1274,16 @@ fn a_nested_selection_reads_the_compact_sketch_point_identity() {
 /// A nested entity-selection member 100 whose reference to its `N+3` record is
 /// the typed reference of the inline-typed generation.
 fn typed_nested_selection(identity: &[u8]) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
+    use crate::test_support::indexed_header;
     let record_index = 100;
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"369", record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(record_index + 3).to_le_bytes());
-    lp_ascii(&mut bytes, "90055C05-546C-4EE7-B3C9-3DD922AD0C9C");
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes = selection_envelope_head(
+        *b"369",
+        record_index,
+        record_index + 3,
+        Some("90055C05-546C-4EE7-B3C9-3DD922AD0C9C"),
+        1,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     indexed_header(&mut bytes, *b"257", record_index);
     indexed_header(&mut bytes, *b"306", record_index + 1);
     indexed_header(&mut bytes, *b"359", record_index + 2);
@@ -1545,21 +1533,16 @@ fn sketch_region_companion_closes_before_a_later_face_recipe() {
 /// A typed-reference nested selection 100: its `N+3` reference is the 51-byte
 /// typed spelling and `N+3` holds the 45-byte curve identity.
 fn typed_reference_selection(presence: u32) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_utf16};
+    use crate::test_support::indexed_header;
     let record_index: u32 = 100;
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"396", record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(record_index + 3).to_le_bytes());
-    bytes.extend_from_slice(&36u32.to_le_bytes());
-    bytes.extend_from_slice(b"E2CEFD18-D755-4E09-8E7F-953A2F6D43F8");
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&presence.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes = selection_envelope_head(
+        *b"396",
+        record_index,
+        record_index + 3,
+        Some("E2CEFD18-D755-4E09-8E7F-953A2F6D43F8"),
+        presence,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     indexed_header(&mut bytes, *b"258", record_index);
     indexed_header(&mut bytes, *b"267", record_index + 1);
     indexed_header(&mut bytes, *b"266", record_index + 2);

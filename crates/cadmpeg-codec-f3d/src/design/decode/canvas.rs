@@ -302,6 +302,7 @@ fn parse_canvas_layout(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::parse_canvas_image;
+    use crate::test_support::zip_fixture::manifest_archive;
     use cadmpeg_core::serde_erase::json;
 
     fn header(bytes: &mut [u8], at: usize, tag: [u8; 3], index: u32) {
@@ -534,18 +535,10 @@ pub(crate) mod tests {
 
     #[test]
     fn canvas_projection_emits_one_asset() {
-        use std::io::{Cursor, Write};
-        use zip::CompressionMethod;
-
         const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
         let (bytes, scope) = fixture();
         let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(ENTRY, stored).unwrap();
-        zip.write_all(b"PNG").unwrap();
-        let archive = zip.finish().unwrap().into_inner();
+        let archive = manifest_archive(&[(ENTRY, b"PNG")]);
         crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             let assets = super::project_canvas_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),

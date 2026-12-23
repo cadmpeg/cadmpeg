@@ -285,3 +285,34 @@ fn empty_model_maps_archive(
         .unwrap();
     zip.finish().unwrap().into_inner()
 }
+
+/// A body binding of `entity_suffix` that resolved to `body`.
+pub(crate) fn resolved_body_binding(
+    stream: &str,
+    asm_key_offset: u64,
+    entity_suffix: u64,
+    blob_name: &str,
+    body: &str,
+) -> crate::records::bodies::DesignBodyBinding {
+    crate::records::bodies::DesignBodyBinding::try_from(
+        crate::records::bodies::DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            selector_ordinal: false,
+            consumers: Vec::new(),
+            id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
+            stream: stream.into(),
+            pair_count: 1,
+            pair_ordinal: 0,
+            asm_body_key: 7,
+            asm_body_key_offset: asm_key_offset,
+            entity_suffix,
+            entity_suffix_offset: asm_key_offset + 8,
+            blob_name: blob_name.into(),
+            blob_name_offset: asm_key_offset + 32,
+            body: Some(cadmpeg_ir::ids::BodyId::mint(body).expect("identity grammar")),
+        },
+    )
+    .unwrap()
+}

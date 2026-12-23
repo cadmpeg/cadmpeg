@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::{Cursor, Write};
-
-use zip::CompressionMethod;
+use crate::test_support::zip_fixture::{design_stream_archive, manifest_archive};
 
 use super::super::decode_parameters;
 use super::compact_null_owner::compact_null_owner_parameter_record;
+use super::parameter_type_metadata;
 use super::typed_parameter_record;
 use crate::design::test_support::parameter_record;
-use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::zip_fixture::with_scan;
 
 #[test]
@@ -32,12 +30,7 @@ fn compact_owned_parameter_reads_the_opaque_trailer_flag_of_each_source_kind() {
     let mut bulk = fixture(31, "Side1Offset", 1);
     bulk.extend_from_slice(&fixture(34, "Side1Offset", 2));
     bulk.extend_from_slice(&fixture(37, "TangencyWeight", 1));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(stream, &bulk)]);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
 
     let [offset, weight] = decoded.parameters.as_slice() else {
@@ -79,12 +72,7 @@ fn decode_keeps_the_first_frame_of_a_record_index_when_it_sets_the_opaque_flag()
         "d2",
         2.0,
     ));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(stream, &bulk)]);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     let [weight] = decoded.parameters.as_slice() else {
         panic!("one parameter for the record index");
@@ -101,12 +89,7 @@ fn decode_reports_typed_parameter_frames_that_match_no_grammar() {
     let mut rejected = typed_parameter_record(541, Some(540), "AlongDistance");
     rejected[81 + 4 + 2 * "3 mm".len()] = 7;
     bulk.extend_from_slice(&rejected);
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(stream, &bulk)]);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     let [parameter] = decoded.parameters.as_slice() else {
         panic!("expected the one well-formed typed parameter");
@@ -141,12 +124,7 @@ fn decode_reports_the_third_and_fourth_compact_owned_trailer_flags() {
     bulk.extend_from_slice(&fixture(34, [0, 0, 0, 1, 0]));
     bulk.extend_from_slice(&fixture(37, [0; 5]));
     bulk.extend_from_slice(&fixture(40, [0, 0, 0, 0, 1]));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(stream, &bulk)]);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     let owners: Vec<_> = decoded
         .parameters
@@ -187,25 +165,8 @@ fn decode_reports_untyped_parameter_frames_that_match_no_grammar() {
     rejected[7..11].copy_from_slice(&49u32.to_le_bytes());
     rejected[22..30].copy_from_slice(&9u64.to_le_bytes());
     bulk.extend_from_slice(&rejected);
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[19],
-        )],
-        &[],
-    );
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&metadata).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let metadata = parameter_type_metadata();
+    let archive = design_stream_archive(stream, &bulk, &metadata);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     assert_eq!(decoded.parameters.len(), 1);
     let [unparsed] = decoded.unparsed.as_slice() else {
@@ -222,25 +183,8 @@ fn decode_reads_compact_null_owner_frames_and_reports_those_that_do_not_close() 
     let mut rejected = compact_null_owner_parameter_record("d87", [0, 0, 0, 2, 0]);
     rejected[7..11].copy_from_slice(&902u32.to_le_bytes());
     bulk.extend_from_slice(&rejected);
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[19],
-        )],
-        &[],
-    );
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&metadata).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let metadata = parameter_type_metadata();
+    let archive = design_stream_archive(stream, &bulk, &metadata);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     let [parameter] = decoded.parameters.as_slice() else {
         panic!("expected the one closing null-owner parameter");
@@ -265,11 +209,6 @@ fn decode_reads_compact_null_owner_frames_and_reports_those_that_do_not_close() 
 fn decode_reports_a_compact_null_owner_frame_whose_tail_names_another_type() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let bulk = compact_null_owner_parameter_record("d87", [0, 0, 0, 1, 0]);
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
     let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (
@@ -289,10 +228,7 @@ fn decode_reports_a_compact_null_owner_frame_whose_tail_names_another_type() {
         ],
         &[],
     );
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&metadata).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = design_stream_archive(stream, &bulk, &metadata);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     assert!(decoded.parameters.is_empty());
     assert!(decoded.trailer_flags.is_empty());
@@ -303,25 +239,25 @@ fn decode_reports_a_compact_null_owner_frame_whose_tail_names_another_type() {
     assert_eq!(unparsed.frames.len(), 1);
 }
 
+/// An owned discriminated parameter at `record_index` with the given trailer.
+fn discriminated_trailer_frame(source_kind: &str, record_index: u32, trailer: &[u8]) -> Vec<u8> {
+    let mut frame = parameter_record(Some(0x5d), "1", source_kind, None, "d4", 1.0);
+    frame[7..11].copy_from_slice(&record_index.to_le_bytes());
+    let expression_end = 46 + 4 + 2;
+    frame.splice(expression_end..expression_end + 9, trailer.iter().copied());
+    frame
+}
+
 #[test]
 fn decode_reports_discriminated_trailers_that_set_an_uninterpreted_flag() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let fixture = |record_index: u32, trailer: &[u8]| {
-        let mut frame = parameter_record(Some(0x5d), "1", "TangencyWeight", None, "d4", 1.0);
-        frame[7..11].copy_from_slice(&record_index.to_le_bytes());
-        let expression_end = 46 + 4 + 2;
-        frame.splice(expression_end..expression_end + 9, trailer.iter().copied());
-        frame
+    let fixture = |record_index, trailer: &[u8]| {
+        discriminated_trailer_frame("TangencyWeight", record_index, trailer)
     };
     let mut bulk = fixture(71, &[0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
     bulk.extend_from_slice(&fixture(72, &[0; 10]));
     bulk.extend_from_slice(&fixture(73, &[0, 0, 0, 0, 1, 0, 0, 0, 0]));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(stream, &bulk)]);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
 
     assert_eq!(decoded.parameters.len(), 3);
@@ -336,22 +272,13 @@ fn decode_reports_discriminated_trailers_that_set_an_uninterpreted_flag() {
 #[test]
 fn decode_reports_discriminated_trailers_that_set_the_driven_flag() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let fixture = |record_index: u32, trailer: &[u8]| {
-        let mut frame = parameter_record(Some(0x5d), "1", "Linear Dimension-2", None, "d4", 1.0);
-        frame[7..11].copy_from_slice(&record_index.to_le_bytes());
-        let expression_end = 46 + 4 + 2;
-        frame.splice(expression_end..expression_end + 9, trailer.iter().copied());
-        frame
+    let fixture = |record_index, trailer: &[u8]| {
+        discriminated_trailer_frame("Linear Dimension-2", record_index, trailer)
     };
     let mut bulk = fixture(71, &[0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
     bulk.extend_from_slice(&fixture(72, &[0; 10]));
     bulk.extend_from_slice(&fixture(73, &[0, 0, 0, 0, 0, 1, 0, 0, 0]));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(stream, &bulk)]);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
 
     let driven = decoded

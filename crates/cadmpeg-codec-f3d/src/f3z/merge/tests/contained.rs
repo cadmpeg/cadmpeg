@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! External occurrences placed by their contained occurrences' component paths.
 
+use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
@@ -25,6 +26,15 @@ fn translation(x: f64, y: f64, z: f64) -> [[f64; 4]; 4] {
     ]
 }
 
+/// The path elements that name record 8506 and then each of `owners`, numbered
+/// from zero.
+fn owner_elements(owners: &[u64]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    std::iter::once(8506)
+        .chain(owners.iter().copied())
+        .zip(0..)
+        .map(|(target, discriminator)| element(local_reference(target), discriminator))
+}
+
 /// A component-path carrier: the referenced design's root component and its
 /// placement `contained`, this document's placement 8506, then `owners`.
 fn carrier(
@@ -35,77 +45,38 @@ fn carrier(
     owners: &[u64],
     transform: [[f64; 4]; 4],
 ) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&u32::try_from(3 + owners.len()).unwrap().to_le_bytes());
-    bytes.extend(typed_cross_document_reference(250, first_type, ROLE));
-    bytes.extend_from_slice(&20_u32.to_le_bytes());
-    bytes.extend(typed_cross_document_reference(
-        contained,
-        PLACEMENT,
-        second_role,
-    ));
-    bytes.extend_from_slice(&4_u32.to_le_bytes());
-    for (discriminator, target) in std::iter::once(8506)
-        .chain(owners.iter().copied())
-        .enumerate()
-    {
-        bytes.extend(local_reference(target));
-        bytes.extend_from_slice(&u32::try_from(discriminator).unwrap().to_le_bytes());
-    }
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(8506));
-    bytes.push(2);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    let mut elements = vec![
+        element(typed_cross_document_reference(250, first_type, ROLE), 20),
+        element(
+            typed_cross_document_reference(contained, PLACEMENT, second_role),
+            4,
+        ),
+    ];
+    elements.extend(owner_elements(owners));
+    carrier_record(
+        b"257",
+        entity_id,
+        &elements,
+        Some(transform),
+        &single_closing_reference(8506, true),
+    )
 }
 
 /// A component-path carrier of the external occurrence itself: the referenced
 /// design's root component, this document's placement 8506, then `owners`.
 fn owned_carrier(entity_id: u64, owners: &[u64], transform: [[f64; 4]; 4]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&u32::try_from(2 + owners.len()).unwrap().to_le_bytes());
-    bytes.extend(typed_cross_document_reference(250, ROOT_COMPONENT, ROLE));
-    bytes.extend_from_slice(&20_u32.to_le_bytes());
-    for (discriminator, target) in std::iter::once(8506)
-        .chain(owners.iter().copied())
-        .enumerate()
-    {
-        bytes.extend(local_reference(target));
-        bytes.extend_from_slice(&u32::try_from(discriminator).unwrap().to_le_bytes());
-    }
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(8506));
-    bytes.push(2);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    let mut elements = vec![element(
+        typed_cross_document_reference(250, ROOT_COMPONENT, ROLE),
+        20,
+    )];
+    elements.extend(owner_elements(owners));
+    carrier_record(
+        b"257",
+        entity_id,
+        &elements,
+        Some(transform),
+        &single_closing_reference(8506, true),
+    )
 }
 
 fn owned(entity_id: u64, owners: &[u64], world: [[f64; 4]; 4]) -> XrefOwnedPose {
