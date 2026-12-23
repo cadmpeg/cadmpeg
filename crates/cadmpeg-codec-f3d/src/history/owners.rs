@@ -482,10 +482,11 @@ fn read(
         feature.owner = owners.remove(&feature.scope).flatten();
         // A feature whose changed bodies a later feature consumes has no
         // output body. It belongs to the definition that owns the bodies of
-        // the history that it changes.
+        // the history that it changes, unless it is a joint or a rigid group,
+        // whose scope names the owner.
         let scope = &native.design_parameter_scopes[feature.scope];
         if let (true, Some(owner), Some(holder)) = (
-            feature.outputs.is_empty(),
+            feature.outputs.is_empty() && !component_context::is_joint(scope),
             &feature.owner,
             sources.changed.get(&scope.id),
         ) {

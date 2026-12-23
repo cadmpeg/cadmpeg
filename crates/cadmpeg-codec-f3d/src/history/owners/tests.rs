@@ -1004,6 +1004,27 @@ fn a_feature_that_changes_a_consumed_body_does_not_follow_its_consumer() {
     }
 }
 
+/// The owner that the scope of a joint names outranks the owner of a history
+/// that the joint changes.
+#[test]
+fn a_joint_does_not_follow_the_history_that_it_changes() {
+    for (kind, owner, charges) in [
+        (DesignFeatureKind::Extrude, 1, 1),
+        (DesignFeatureKind::Assemble, 0, 0),
+        (DesignFeatureKind::AsBuilt, 0, 0),
+    ] {
+        let mut document = Document::new([(20, kind)]);
+        let id = document.scope(20).id.clone();
+        let holder = HistoryOwner {
+            definition: document.definitions[1].id.clone(),
+            clustered: true,
+        };
+        document.changed.insert(id, holder);
+        assert_eq!(document.owner(20), Some(owner));
+        assert_eq!(document.read().1.len(), charges);
+    }
+}
+
 /// The selection operand of the feature 20 that names `identity`, or the
 /// entity `part` of it.
 fn selection(
