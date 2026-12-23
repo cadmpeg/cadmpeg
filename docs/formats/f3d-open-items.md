@@ -5244,12 +5244,12 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-### DR-4065Q. Untyped T-spline record kinds
+### DR-4065Q. T-spline symmetry with several isolated pairs
 
-**Question.** What are the fields and semantics of untyped T-spline cage records such as `105isolate`?
+**Question.** How does a T-spline cage state several isolated face pairs, and what does `105isolate` hold in a radial symmetry block (`105sym 1`)?
 
-**Known.** When parsing `.tsm` cages inside `TSplines.BlobParts`, the decoder encounters record kinds without typed semantics (including `105isolate`) and retains them untyped. A cage whose symmetry is cleared has no `105` record.
+**Known.** `f3d.md` §1.1.1 "A `105sym 0` record starts one cage-symmetry block" gives the record of one isolated face pair in a correspondence block. A cage whose symmetry is cleared has no `105` record.
 
-**Need.** A Form save of a T-spline body with a mirror symmetry and Isolate Symmetry on one face pair, compared with the save before the change.
+**Need.** A Form save of a T-spline body with a mirror symmetry and Isolate Symmetry on two face pairs, and one with a circular symmetry and Isolate Symmetry on one face, each compared with the save before the change.
 
-**Note.** Untyped records report `tspline.record-untyped`.
+**Note.** The decoder retains `105isolate` as an untyped record and reports `tspline.record-untyped`.
