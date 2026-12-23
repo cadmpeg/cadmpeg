@@ -224,6 +224,14 @@ impl Fixture {
         fixture.bend = feature(200, &[6, 25, 4, 5, 9, 46, 7, 10, 47]);
         fixture
     }
+    /// The 17-property plate that stores no attachment selection, relief,
+    /// transition, or corner control. The bend keeps relief and transition
+    /// records of its own.
+    pub(crate) fn unattached() -> Self {
+        let mut fixture = Self::new();
+        fixture.plate = feature(100, &[1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14]);
+        fixture
+    }
     pub(crate) fn property(&self, reference: Reference) -> Option<&PmDcFeatureProperty> {
         self.properties
             .iter()

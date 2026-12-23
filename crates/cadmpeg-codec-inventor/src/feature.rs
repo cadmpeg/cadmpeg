@@ -3355,6 +3355,16 @@ pub(crate) fn project(
             .iter()
             .map(|source| (source.id(), source)),
     );
+    let walls = projected
+        .iter()
+        .filter(|item| item.neutral && item.node.is_of(PLATE_CLASS_ID))
+        .map(|item| {
+            (
+                item.node.record.clone(),
+                (item.node.id.clone(), item.node.ordinal),
+            )
+        })
+        .collect::<HashMap<_, _>>();
     for item in &mut projected {
         if item.neutral || !item.node.is_of(sheet_metal::BEND_CLASS) {
             continue;
@@ -3366,9 +3376,17 @@ pub(crate) fn project(
         else {
             continue;
         };
-        let Some(result) =
-            sheet_metal::projection::project_bend_with_unread_line(ctx, source, &index)
-        else {
+        let ordinal = item.node.ordinal;
+        let Some(result) = sheet_metal::projection::project_bend_with_unread_line(
+            ctx,
+            source,
+            &index,
+            inventory,
+            |plate| {
+                let (id, place) = walls.get(&plate.id())?;
+                (*place < ordinal).then(|| id.clone())
+            },
+        ) else {
             continue;
         };
         item.result = Some(result?);
