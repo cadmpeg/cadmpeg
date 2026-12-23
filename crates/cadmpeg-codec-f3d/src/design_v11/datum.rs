@@ -730,13 +730,140 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
             })
             .collect()
     };
+    let unchecked = if ref_type == MIDPLANE_REF_TYPE {
+        "no check of the faces that its inputs select in its input state proves those roles against its solved frame"
+    } else {
+        "it does not resolve the inputs to check those roles against its solved frame"
+    };
     Some(Ok((
         ref_type,
         inputs,
-        Some(format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it does not resolve the inputs to check those roles against its solved frame")),
+        Some(format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; {unchecked}")),
     )))
 }
 
+/// The one sketch curve that the persistent selection `record` of the plane
+/// names.
+fn selected_sketch_curve(
+    source: &Source<'_>,
+    record: u32,
+) -> Option<cadmpeg_ir::design::selection::PickTarget> {
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    let mut named = source
+        .scope
+        .work_plane_frame()?
+        .input_selections
+        .as_deref()?
+        .iter()
+        .filter(|entry| entry.record_index() == record);
+    let (Some(DesignWorkPlaneInput::SketchCurve(curve)), None) = (named.next(), named.next())
+    else {
+        return None;
+    };
+    source.read.sketch_curve_target(
+        source.scope,
+        curve.sketch_placement_record,
+        curve.curve_identity,
+        source.feature,
+    )
+}
+
+/// The normal from which a compact angle plane measures its turn about a line
+/// of unit direction `line`: +z without its part along the line, or +y
+/// without its part along the line where the line is parallel to z.
+fn line_reference_normal(
+    line: cadmpeg_ir::math::Vector3,
+    sin_angular: f64,
+) -> Option<cadmpeg_ir::math::Vector3> {
+    use cadmpeg_ir::math::Vector3;
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let reference = if line.cross(z).norm() <= sin_angular {
+        Vector3::new(0.0, 1.0, 0.0)
+    } else {
+        z
+    };
+    cadmpeg_ir::units::UnitVector3::normalized(reference - line.scale(reference.dot(line)))
+        .map(Vector3::from)
+}
+
+/// Whether the unit vector `normal` is `reference` turned by the signed
+/// `angle` about the unit vector `axis` normal to it, by the right-hand rule,
+/// within the angle whose sine is `sin_angular`.
+fn is_turned(
+    normal: cadmpeg_ir::math::Vector3,
+    reference: cadmpeg_ir::math::Vector3,
+    axis: cadmpeg_ir::math::Vector3,
+    angle: f64,
+    sin_angular: f64,
+) -> bool {
+    use cadmpeg_ir::math::portable::Portable;
+    let (sin, cos) = angle.portable_sin_cos();
+    let turned = reference.scale(cos) + axis.cross(reference).scale(sin);
+    normal.dot(turned) > 0.0 && normal.cross(turned).norm() <= sin_angular
+}
+
+/// The plane from which a compact angle plane measures `angle` about the line
+/// through `point` with unit direction `line`: the plane of the line whose
+/// normal is `line_reference_normal`. `None` where the solved frame does not
+/// hold the line, or its normal is not that normal turned by the signed value
+/// about the line, by the right-hand rule, within the document tolerances.
+fn line_angle_parent(
+    source: &Source<'_>,
+    (point, line): (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
+    angle: f64,
+) -> Option<cadmpeg_ir::design::selection::Witness> {
+    use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
+    use cadmpeg_ir::math::portable::Portable;
+    use cadmpeg_ir::math::Vector3;
+    let frame = work_plane(source.scope)?;
+    let normal = Vector3::from(frame.normal);
+    let origin = frame.origin.get();
+    let tolerances = source.read.tolerances;
+    let (linear, sin_angular) = (
+        tolerances.linear.get(),
+        tolerances.angular.get().portable_sin(),
+    );
+    let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
+    if offset.dot(normal).abs() > linear {
+        return None;
+    }
+    let reference = line_reference_normal(line, sin_angular)?;
+    if !is_turned(normal, reference, line, angle, sin_angular) {
+        return None;
+    }
+    let surface = PlaneSurface::try_new(point, reference, line).ok()?;
+    Some(cadmpeg_ir::design::selection::Witness {
+        surface: Some(InlineSurface::Plane(surface)),
+        ..Default::default()
+    })
+}
+
+/// Whether the turn of a compact angle plane about a line of unit direction
+/// `line` by `angle` is specified: the line is parallel to a coordinate axis,
+/// or the angle is zero.
+fn line_turn_specified(line: cadmpeg_ir::math::Vector3, angle: f64, sin_angular: f64) -> bool {
+    use cadmpeg_ir::math::Vector3;
+    let axes = [
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ];
+    angle.abs() <= sin_angular
+        || axes
+            .into_iter()
+            .any(|axis| line.cross(axis).norm() <= sin_angular)
+}
+
+/// The inputs of a work plane whose placement has `refType` 3 and whose
+/// reference table holds the `RotateAngle` owner, one persistent selection,
+/// and the placement: the selection is the `Coincident` axis, and the plane
+/// has an `Angle` relation with the `RotateAngle` parameter. Where the
+/// selection names a sketch line and `line_angle_parent` proves the turn, the
+/// `Angle` relation has the plane it is measured from as a witness, with an
+/// unchecked note where `line_turn_specified` does not hold; otherwise that
+/// parent is unread and an unchecked note says why. `None` for another
+/// `refType`, reference table, or no unique placement; otherwise why the
+/// inputs are not read.
 fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
@@ -791,18 +918,62 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
         {
             return Err("its compact angle input is not one persistent entity selection");
         }
-        let angle = source
+        let (angle, value) = source
             .owner(*owner, &ValueKind::Quantity(Quantity::ANGLE))
-            .filter(|parameter| {
-                super::pattern::has_role(parameter, "RotateAngle") && evaluated(parameter).is_some()
-            })
-            .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?
-            .id
-            .clone();
-        Ok((ANGLE_REF_TYPE, vec![body::input(source.records([*axis], "the axis of the plane"), Some((Subject::Whole, Relation::Coincident))), ConstructionInput {
-            value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
-            ..body::input(selections::unread(), Some((Subject::Whole, Relation::Angle)))
-        }], Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned())))
+            .filter(|parameter| super::pattern::has_role(parameter, "RotateAngle"))
+            .and_then(|parameter| Some((parameter.id.clone(), evaluated(parameter)?)))
+            .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?;
+        let curve = selected_sketch_curve(source, *axis);
+        let line = curve
+            .as_ref()
+            .and_then(|target| source.read.sketch_line(target));
+        let parent = line.and_then(|line| line_angle_parent(source, line, value));
+        let sin_angular = {
+            use cadmpeg_ir::math::portable::Portable;
+            source.read.tolerances.angular.get().portable_sin()
+        };
+        let unchecked = match (&line, &parent) {
+            (Some((_, direction)), Some(_))
+                if !line_turn_specified(*direction, value, sin_angular) =>
+            {
+                Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame agrees with the turn that f3d.md §3.1 states, which is assumed for a line that is not parallel to a coordinate axis at an angle that is not zero (open item DR-12)".to_owned())
+            }
+            (_, Some(_)) => None,
+            (Some(_), None) => Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection, and its solved frame is not the plane of that line at the RotateAngle value to the reference normal that f3d.md §3.1 states, so the parent remains unread".to_owned()),
+            (None, None) => Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, and the decoder reads no planar sketch line with a solved sketch plane from that selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned()),
+        };
+        let axis = match curve {
+            Some(target) => {
+                source.selection(vec![read::named(target, *axis)], "the axis of the plane")
+            }
+            None => source.records([*axis], "the axis of the plane"),
+        };
+        let parent = match parent {
+            Some(witness) => {
+                let mut pick =
+                    selections::picked(cadmpeg_ir::design::selection::PickTarget::Native {
+                        within: None,
+                    });
+                pick.witness = Some(witness);
+                source.mark(
+                    "value.element.value.inputs.1.reference.value.picks.value.0.witness",
+                    cadmpeg_ir::Exactness::Inferred,
+                );
+                source.selection(vec![pick], "the parent plane")
+            }
+            None => selections::unread(),
+        };
+        Ok((
+            ANGLE_REF_TYPE,
+            vec![
+                body::input(axis, Some((Subject::Whole, Relation::Coincident))),
+                ConstructionInput {
+                    value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
+                    ..body::input(parent, Some((Subject::Whole, Relation::Angle)))
+                },
+            ],
+            unchecked,
+        ))
     })())
 }
 
@@ -1013,9 +1184,7 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
     {
         return Turn::Contradicted;
     }
-    let (sin, cos) = angle.portable_sin_cos();
-    let turned = canonical.scale(cos) + turn.cross(canonical).scale(sin);
-    if normal.dot(turned) > 0.0 && normal.cross(turned).norm() <= angular.portable_sin() {
+    if is_turned(normal, canonical, turn, angle, angular.portable_sin()) {
         Turn::Signed
     } else {
         Turn::Unsigned
@@ -1114,7 +1283,6 @@ enum PathInput {
 fn path_rule_inputs(
     source: &Source<'_>,
 ) -> Option<Result<(Vec<PathInput>, cadmpeg_ir::design::ids::ParameterId), &'static str>> {
-    use crate::records::feature::scope::DesignWorkPlaneInput;
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
         source.read.index.placements,
@@ -1195,11 +1363,6 @@ fn path_rule_inputs(
             .map(|parameter| parameter.id.clone())
             .ok_or("its placement value names no dimensionless PathDistance parameter of the plane with an evaluated value from 0 to 1")?;
         let stream = design_stream(source)?;
-        let recorded = source
-            .scope
-            .work_plane_frame()
-            .and_then(|frame| frame.input_selections.as_deref())
-            .unwrap_or_default();
         let mut seen = std::collections::BTreeSet::new();
         let mut resolved_paths = Vec::with_capacity(path_records.len());
         for &path in path_records {
@@ -1219,19 +1382,7 @@ fn path_rule_inputs(
             if !has_extra
                 && crate::records::feature::path_features::pipe::is_persistent(design_type)
             {
-                let mut named = recorded.iter().filter(|entry| entry.record_index() == path);
-                let Some(DesignWorkPlaneInput::SketchCurve(curve)) = named.next() else {
-                    return Err("its input is not a recipe selection with one registered type");
-                };
-                if named.next().is_some() {
-                    return Err("its input is not a recipe selection with one registered type");
-                }
-                let Some(target) = source.read.sketch_curve_target(
-                    source.scope,
-                    curve.sketch_placement_record,
-                    curve.curve_identity,
-                    source.feature,
-                ) else {
+                let Some(target) = selected_sketch_curve(source, path) else {
                     return Err("its input is not a recipe selection with one registered type");
                 };
                 resolved_paths.push(PathInput::SketchCurve {

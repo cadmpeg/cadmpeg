@@ -10,6 +10,7 @@ use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
+mod line_angle_plane;
 mod offset_work_plane;
 /// A quarter turn about z at (1, -2, 3) cm.
 const ROWS: [[f64; 4]; 4] = [

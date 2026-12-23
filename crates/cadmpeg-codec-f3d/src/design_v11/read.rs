@@ -1603,6 +1603,42 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The start and the unit direction, from start to end, of the planar
+    /// sketch line that `target` names, in the frame of its sketch.
+    pub(super) fn sketch_line(
+        &self,
+        target: &PickTarget,
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+        let PickTarget::SketchEntity(id) = target else {
+            return None;
+        };
+        let entity = self
+            .planar_entities
+            .iter()
+            .find(|entity| entity.id == *id)?;
+        let curve = match &entity.definition {
+            EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
+        };
+        let PlanarCurve::Line { start, end } = curve else {
+            return None;
+        };
+        let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+        let (x, y) = (
+            cadmpeg_ir::math::Vector3::from(frame.x_axis),
+            cadmpeg_ir::math::Vector3::from(frame.y_axis),
+        );
+        let (start, end) = (start.get(), end.get());
+        let origin = frame
+            .origin
+            .get()
+            .translated(x, start.u)
+            .translated(y, start.v);
+        let along = x.scale(end.u - start.u) + y.scale(end.v - start.v);
+        let direction = cadmpeg_ir::units::UnitVector3::normalized(along)?;
+        Some((origin, cadmpeg_ir::math::Vector3::from(direction)))
+    }
+
     /// The free and derived planar curves of the sketch entities `ids`, in
     /// order, or `None` when an entity is absent or is another kind of entity.
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {

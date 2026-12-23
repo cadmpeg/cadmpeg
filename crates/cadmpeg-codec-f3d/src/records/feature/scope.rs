@@ -2385,9 +2385,9 @@ pub(crate) struct DesignWorkPlaneTransform {
     /// Exact construction rule carried by this `WorkPlane` frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) work_plane_construction: Option<DesignWorkPlaneConstruction>,
-    /// The entity selections and the face or vertex recipe selections among
-    /// the scope's reference-table members, in table order, when any member is
-    /// one.
+    /// The entity, sketch-curve, sketch-profile, and face or vertex recipe
+    /// selections among the scope's reference-table members, in table order,
+    /// when any member is one.
     #[serde(
         rename = "work_plane_input_selections",
         default,

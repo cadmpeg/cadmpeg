@@ -797,7 +797,7 @@ fn work_plane_validator_admits_a_typed_three_point_construction_only_under_its_p
 fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
     use crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID;
     use crate::design::decode::placement_construction::work_planes::{
-        bind, OFFSET_REF_TYPE, PATH_REF_TYPE,
+        bind, ANGLE_REF_TYPE, OFFSET_REF_TYPE, PATH_REF_TYPE,
     };
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
@@ -883,14 +883,17 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
             profile(200, 110)
         ));
 
-        let mut path_pl = placements().remove(0);
-        path_pl.fields.ref_type.value = PATH_REF_TYPE;
-        let mut pscope = scope_referencing(&[408, path_pl.record_index, u64::from(REC)]);
-        assert!(bind(
-            std::slice::from_mut(&mut pscope),
-            std::slice::from_ref(&path_pl)
-        )
-        .is_empty());
+        let curve_plane = |ref_type: u32| {
+            let mut placement = placements().remove(0);
+            placement.fields.ref_type.value = ref_type;
+            let mut scope = scope_referencing(&[408, placement.record_index, u64::from(REC)]);
+            assert!(bind(
+                std::slice::from_mut(&mut scope),
+                std::slice::from_ref(&placement)
+            )
+            .is_empty());
+            (placement, scope)
+        };
         let curve = |sketch_placement_record: u64, curve_identity: u64, offset: u64| {
             vec![DesignWorkPlaneInput::SketchCurve(
                 DesignWorkPlaneSketchCurveInput {
@@ -901,11 +904,11 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
                 },
             )]
         };
-        let valid_path = |id_guid: &str, inputs: Vec<DesignWorkPlaneInput>| {
-            let mut s = pscope.clone();
+        let valid_curve = |ref_type: u32, id_guid: &str, inputs: Vec<DesignWorkPlaneInput>| {
+            let (placement, mut s) = curve_plane(ref_type);
             s.work_plane_frame_mut().unwrap().input_selections = Some(inputs);
             let native = crate::native::F3dNative {
-                design_placement_constructions: vec![path_pl.clone()],
+                design_placement_constructions: vec![placement],
                 design_record_headers: vec![
                     header(REC, 100),
                     header(REC + 3, 200),
@@ -920,13 +923,23 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
             let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
             super::super::work_geometry::valid_work_plane_construction(&ctx, &s, STREAM)
         };
-        assert!(valid_path(CURVE_IDENTITY_GUID, curve(300, 11, 229)));
-        assert!(!valid_path(
-            "90055C05-546C-4EE7-B3C9-3DD922AD0C9C",
+        for ref_type in [PATH_REF_TYPE, ANGLE_REF_TYPE] {
+            let valid = |id_guid: &str, inputs: Vec<DesignWorkPlaneInput>| {
+                valid_curve(ref_type, id_guid, inputs)
+            };
+            assert!(valid(CURVE_IDENTITY_GUID, curve(300, 11, 229)));
+            assert!(!valid(
+                "90055C05-546C-4EE7-B3C9-3DD922AD0C9C",
+                curve(300, 11, 229)
+            ));
+            assert!(!valid(CURVE_IDENTITY_GUID, curve(0, 11, 229)));
+            assert!(!valid(CURVE_IDENTITY_GUID, curve(300, 0, 229)));
+            assert!(!valid(CURVE_IDENTITY_GUID, curve(300, 11, 220)));
+        }
+        assert!(!valid_curve(
+            OFFSET_REF_TYPE,
+            CURVE_IDENTITY_GUID,
             curve(300, 11, 229)
         ));
-        assert!(!valid_path(CURVE_IDENTITY_GUID, curve(0, 11, 229)));
-        assert!(!valid_path(CURVE_IDENTITY_GUID, curve(300, 0, 229)));
-        assert!(!valid_path(CURVE_IDENTITY_GUID, curve(300, 11, 220)));
     });
 }

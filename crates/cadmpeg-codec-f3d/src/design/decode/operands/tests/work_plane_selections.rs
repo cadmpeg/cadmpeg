@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::operands::work_constructions::work_plane_input_selection;
+use crate::design::decode::operands::work_constructions::{
+    angle_plane_input, work_plane_input_selection,
+};
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::path_features::pipe::RECIPE_GUID;
 use crate::test_support::{indexed_header, lp_utf16};
@@ -120,6 +122,45 @@ fn a_work_plane_input_refuses_another_registration_identity_or_end() {
         ),
     ] {
         assert!(work_plane_input_selection(&bytes, &types, &header()).is_none());
+    }
+}
+
+#[test]
+fn an_angle_plane_input_names_an_entity_or_a_sketch_curve() {
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    const CURVE: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
+    let curve = |secondary: u64, container: u64, identity: u64| {
+        let mut record = vec![0; 10];
+        for value in [secondary, container, identity] {
+            record.extend_from_slice(&value.to_le_bytes());
+        }
+        selection(&record, INPUT + 4)
+    };
+    let read = |bytes: &[u8], identity| {
+        angle_plane_input(bytes, &types((SELECTION, 1), identity), &header())
+    };
+    let bytes = curve(0, 300, 11);
+    let Some(DesignWorkPlaneInput::SketchCurve(input)) = read(&bytes, (CURVE, 0)) else {
+        panic!("a sketch-curve selection")
+    };
+    assert_eq!(input.record_index, INPUT);
+    assert_eq!(input.sketch_placement_record, 300);
+    assert_eq!(input.curve_identity, 11);
+    let offset = usize::try_from(input.sketch_placement_offset).unwrap();
+    assert_eq!(bytes[offset..offset + 8], 300u64.to_le_bytes());
+    assert!(matches!(
+        read(&selection(&single(503), INPUT + 4), (IDENTITY, 0)),
+        Some(DesignWorkPlaneInput::Entity(_))
+    ));
+    for (bytes, identity) in [
+        (curve(0, 300, 11), (CURVE, 1)),
+        (curve(0, 300, 11), (IDENTITY, 0)),
+        (curve(7, 300, 11), (CURVE, 0)),
+        (curve(0, 0, 11), (CURVE, 0)),
+        (curve(0, 300, 0), (CURVE, 0)),
+        (selection(&single(503), INPUT + 4), (CURVE, 0)),
+    ] {
+        assert!(read(&bytes, identity).is_none());
     }
 }
 

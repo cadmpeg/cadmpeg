@@ -11,7 +11,7 @@ use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::F3dCodec;
 
-/// Both checks read one decode of the 1.28 MB controller.
+/// The checks read one decode of the 1.28 MB controller.
 #[test]
 fn controller_1wire_rgbw_corpus_decode() {
     let bytes = include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d");
@@ -20,6 +20,69 @@ fn controller_1wire_rgbw_corpus_decode() {
         .unwrap();
     controller_manifest_feature_families_and_closed_bodies(&decoded);
     controller_1wire_rgbw_corpus_decodes_display_names(&decoded);
+    compact_angle_planes_turn_about_their_sketch_lines(&decoded);
+}
+
+/// Three angle planes store one selection, which names a sketch line. The
+/// lines run along -y, +x, and +z.
+fn compact_angle_planes_turn_about_their_sketch_lines(decoded: &DecodeResult) {
+    use cadmpeg_ir::design::construction::{InputReference, Relation};
+    use cadmpeg_ir::design::ops::datum::DatumElement;
+    use cadmpeg_ir::geometry::InlineSurface;
+    use cadmpeg_ir::units::UnitVector3;
+
+    let mut references = Vec::new();
+    for feature in &decoded.ir().design.features {
+        let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+            continue;
+        };
+        let DatumElement::Plane(plane) = &datum.element else {
+            continue;
+        };
+        let [axis, parent] = plane.inputs.as_slice() else {
+            continue;
+        };
+        if parent
+            .role
+            .as_ref()
+            .is_none_or(|role| role.relation != Relation::Angle)
+        {
+            continue;
+        }
+        let [axis, parent] = [axis, parent].map(|input| {
+            let Some(InputReference::Picks(selection)) = &input.reference else {
+                panic!("an angle plane input without picks")
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("an unread angle plane input")
+            };
+            let [pick] = picks.as_slice() else {
+                panic!("one pick for each input")
+            };
+            pick
+        });
+        assert!(matches!(axis.target, PickTarget::SketchEntity(_)));
+        let Some(InlineSurface::Plane(surface)) = parent
+            .witness
+            .as_ref()
+            .and_then(|witness| witness.surface.as_ref())
+        else {
+            panic!("a witness plane")
+        };
+        references.push(*surface.frame().axis());
+    }
+    assert_eq!(
+        references,
+        [
+            UnitVector3::Z_AXIS,
+            UnitVector3::Z_AXIS,
+            UnitVector3::Y_AXIS
+        ]
+    );
+    assert!(!decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::F3dLossCode::WorkPlaneInputRolesUnchecked.kind()
+            && loss.message.contains("refType 3")
+    }));
 }
 
 fn controller_manifest_feature_families_and_closed_bodies(decoded: &DecodeResult) {

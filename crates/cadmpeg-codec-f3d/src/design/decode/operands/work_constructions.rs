@@ -279,8 +279,10 @@ const RECIPE_RECORD_TYPE_GUID: &str = "7ACC2A03-0261-4879-A14A-A93D661A5BDC";
 /// Record, on the frame of each `WorkPlane` whose placement has `refType` 3,
 /// the persistent entity selections among its reference-table members, with
 /// the primary identity each selects, as `work_plane_input_selection` reads
-/// them, and on the frame of each `WorkPlane` whose placement has `refType`
-/// 11 the face and vertex recipe selections among them, as
+/// them, or the sketch curve each selects, as `work_plane_path_curve_selection`
+/// reads them; on the frame of each `WorkPlane` whose placement has `refType`
+/// 13 only those sketch curves; and on the frame of each `WorkPlane` whose
+/// placement has `refType` 11 the face and vertex recipe selections, as
 /// `work_plane_recipe_input` reads them. A frame with no such member keeps no
 /// list.
 pub(crate) fn bind_work_plane_input_selections(
@@ -341,8 +343,7 @@ pub(crate) fn bind_work_plane_input_selections(
             .iter()
             .filter_map(|header| {
                 if ref_type == ANGLE_REF_TYPE {
-                    return work_plane_input_selection(bytes, &registrations, header)
-                        .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity);
+                    return angle_plane_input(bytes, &registrations, header);
                 }
                 if ref_type
                     == crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE
@@ -588,6 +589,22 @@ pub(crate) fn registered_path_curve_selection(
     ) && record
         .checked_add(3)
         .is_some_and(|identity| registered(identity, PATH_CURVE_IDENTITY_TYPE_GUID, 0))
+}
+
+/// The entity or the sketch curve that the persistent selection which `header`
+/// opens names as an input of an angle plane.
+pub(super) fn angle_plane_input(
+    bytes: &[u8],
+    registrations: &Registrations<'_>,
+    header: &DesignRecordHeader,
+) -> Option<crate::records::feature::scope::DesignWorkPlaneInput> {
+    use crate::records::feature::scope::DesignWorkPlaneInput;
+    work_plane_input_selection(bytes, registrations, header)
+        .map(DesignWorkPlaneInput::Entity)
+        .or_else(|| {
+            work_plane_path_curve_selection(bytes, registrations, header)
+                .map(DesignWorkPlaneInput::SketchCurve)
+        })
 }
 
 /// The persistent sketch-curve selection of the record that `header` opens,

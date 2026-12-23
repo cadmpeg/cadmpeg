@@ -203,6 +203,7 @@ type WalkChunkResult = Result<
         Vec<LossNote>,
         Vec<(FeatureId, exactness::Selected)>,
         Vec<FeatureId>,
+        Vec<FeatureId>,
     ),
     CodecError,
 >;
@@ -255,7 +256,8 @@ fn resolve_inner(
                     stream: &str,
                     scope_record_index: u32,
                     marks: &mut Vec<Mark>,
-                    losses: &mut Vec<LossNote>|
+                    losses: &mut Vec<LossNote>,
+                    proven_midway: &mut Vec<FeatureId>|
      -> Result<Option<(FeatureId, exactness::Selected, bool)>, CodecError> {
         let native_ref = feature
             .native_ref
@@ -281,6 +283,7 @@ fn resolve_inner(
             assumed_datum: std::cell::Cell::new(false),
             assumed_datum_face: std::cell::Cell::new(false),
             offset_parent: OffsetParentState::Unchanged,
+            midway: MidwayState::Unproven,
             linear_tolerance,
             angular_tolerance,
             changed: false,
@@ -337,6 +340,15 @@ fn resolve_inner(
                 feature.id
             )));
         }
+        if walker.midway != MidwayState::Unproven {
+            proven_midway.push(feature.id.clone());
+        }
+        if walker.midway == MidwayState::ProvenByCandidates {
+            losses.push(F3dLossCode::FeatureDatumReferencedFaceAssumed.note(format!(
+                "feature {}: the plane is midway between the referenced face candidates of its simple datum face recipes that the input state holds; the recipes are assumed to select these faces",
+                feature.id
+            )));
+        }
         if walker.changed {
             let groups = groups_by_scope
                 .get(&(stream, scope_record_index))
@@ -371,6 +383,7 @@ fn resolve_inner(
 
     let mut refreshed = Vec::new();
     let mut resolved_offset_parents = Vec::new();
+    let mut proven_midway = Vec::new();
     let helpers = cadmpeg_core::parallelism::available_helpers();
     if owned.len() >= 32 && helpers >= 1 {
         let workers = (helpers + 1).min(owned.len());
@@ -406,6 +419,7 @@ fn resolve_inner(
             let mut local_losses = Vec::new();
             let mut local_refreshed = Vec::new();
             let mut local_offset_parents = Vec::new();
+            let mut local_proven_midway = Vec::new();
             let mut err = None;
             for (feature, stream, scope_record_index) in chunk.iter_mut() {
                 match walk_one(
@@ -414,6 +428,7 @@ fn resolve_inner(
                     *scope_record_index,
                     &mut local_marks,
                     &mut local_losses,
+                    &mut local_proven_midway,
                 ) {
                     Ok(Some((feature_id, selected, resolved_offset_parent))) => {
                         if resolved_offset_parent {
@@ -435,29 +450,58 @@ fn resolve_inner(
                     local_losses,
                     local_refreshed,
                     local_offset_parents,
+                    local_proven_midway,
                 )),
             });
         };
         cadmpeg_core::parallelism::join_pool(helpers.min(tasks.len() - 1), &run_worker, run_worker);
         for slot in out_slots {
-            let (local_marks, local_losses, local_refreshed, local_offset_parents) = slot
+            let (
+                local_marks,
+                local_losses,
+                local_refreshed,
+                local_offset_parents,
+                local_proven_midway,
+            ) = slot
                 .ok_or_else(|| CodecError::malformed("parallel feature walk skipped a chunk"))??;
             marks.extend(local_marks);
             losses.extend(local_losses);
             refreshed.extend(local_refreshed);
             resolved_offset_parents.extend(local_offset_parents);
+            proven_midway.extend(local_proven_midway);
         }
     } else {
         for (feature, stream, scope_record_index) in owned {
-            if let Some((feature_id, selected, resolved_offset_parent)) =
-                walk_one(feature, stream, scope_record_index, marks, losses)?
-            {
+            if let Some((feature_id, selected, resolved_offset_parent)) = walk_one(
+                feature,
+                stream,
+                scope_record_index,
+                marks,
+                losses,
+                &mut proven_midway,
+            )? {
                 if resolved_offset_parent {
                     resolved_offset_parents.push(feature_id.clone());
                 }
                 refreshed.push((feature_id, selected));
             }
         }
+    }
+
+    if !proven_midway.is_empty() {
+        let kind = F3dLossCode::WorkPlaneInputRolesUnchecked.kind();
+        let proven = proven_midway
+            .iter()
+            .map(FeatureId::as_str)
+            .collect::<BTreeSet<_>>();
+        losses.retain(|loss| {
+            loss.code != kind
+                || !loss
+                    .message
+                    .strip_prefix("feature ")
+                    .and_then(|text| text.split_once(": "))
+                    .is_some_and(|(id, _)| proven.contains(id))
+        });
     }
 
     if !resolved_offset_parents.is_empty() {
@@ -1659,6 +1703,27 @@ impl<'a> OperandSlots<'a> {
             found = Some(candidate);
         }
         found
+    }
+
+    /// The face slots of a record that has only face operands, and whether they
+    /// are the referenced candidates of a recipe that selects no face. `None`
+    /// where the record has an edge, a vertex, or a body operand, or its face
+    /// operands conflict.
+    fn sole_faces(&self, key: OperandKey<'_>) -> Option<(Vec<i64>, bool)> {
+        if self.edges.contains_key(&key)
+            || self.vertices.contains_key(&key)
+            || self.faces.get(&key).is_some_and(Option::is_none)
+            || self
+                .bodies
+                .get(&key)
+                .is_some_and(|recipe| recipe.is_none_or(|recipe| recipe.body.is_some()))
+        {
+            return None;
+        }
+        if let Some((_, slots, _)) = self.resolve(key, ExpectedKind::Face) {
+            return Some((slots, false));
+        }
+        Some((self.datum_face_candidates.get(&key)?.clone()?, true))
     }
 
     fn resolve(
@@ -3840,6 +3905,17 @@ enum OffsetParentState {
     Resolved,
 }
 
+/// Whether the solved frame of the plane of the feature lies midway between its
+/// two inputs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MidwayState {
+    Unproven,
+    Proven,
+    /// Proven by several referenced face candidates of a recipe that selects no
+    /// face.
+    ProvenByCandidates,
+}
+
 struct FeatureWalker<'a, 'b> {
     states: &'a ScopeStates<'b>,
     slots: &'a OperandSlots<'a>,
@@ -3859,6 +3935,7 @@ struct FeatureWalker<'a, 'b> {
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
     offset_parent: OffsetParentState,
+    midway: MidwayState,
     linear_tolerance: f64,
     angular_tolerance: f64,
     changed: bool,
@@ -4805,6 +4882,151 @@ impl FeatureWalker<'_, '_> {
         true
     }
 
+    /// Whether the solved frame of `plane` lies midway between its two inputs:
+    /// the faces that each pick of its one `Midway` input selects in the input
+    /// state lie in one plane, the planes of the two picks differ, and each is
+    /// the mirror image of the other in the solved plane, within the document
+    /// tolerances.
+    fn midway(
+        &self,
+        plane: &Construction<cadmpeg_ir::design::construction::kinds::Plane>,
+    ) -> MidwayState {
+        use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
+        use cadmpeg_ir::math::Vector3;
+
+        let (Some(solved), [input]) = (&plane.resolved, plane.inputs.as_slice()) else {
+            return MidwayState::Unproven;
+        };
+        if input
+            .role
+            .as_ref()
+            .is_none_or(|role| role.subject != Subject::Whole || role.relation != Relation::Midway)
+        {
+            return MidwayState::Unproven;
+        }
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            return MidwayState::Unproven;
+        };
+        let Picks::Named(members) = &selection.picks else {
+            return MidwayState::Unproven;
+        };
+        let [first, second] = members.as_slice() else {
+            return MidwayState::Unproven;
+        };
+        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let (Some((first, first_candidates)), Some((second, second_candidates))) = (
+            self.selected_plane(&stored, first),
+            self.selected_plane(&stored, second),
+        ) else {
+            return MidwayState::Unproven;
+        };
+        let (origin, normal) = (solved.origin.get(), Vector3::from(solved.normal));
+        let to_first = Vector3::new(
+            first.0.x - origin.x,
+            first.0.y - origin.y,
+            first.0.z - origin.z,
+        );
+        let mirrored = (
+            first.0.translated(normal, -2.0 * to_first.dot(normal)),
+            first.1 - normal.scale(2.0 * first.1.dot(normal)),
+        );
+        if self.same_plane(first, second) || !self.same_plane(mirrored, second) {
+            MidwayState::Unproven
+        } else if first_candidates || second_candidates {
+            MidwayState::ProvenByCandidates
+        } else {
+            MidwayState::Proven
+        }
+    }
+
+    /// Whether two planes, each a point and a unit normal, are one plane
+    /// within the document tolerances, with either direction of the normals.
+    fn same_plane(
+        &self,
+        (point, normal): (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
+        (other_point, other_normal): (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
+    ) -> bool {
+        use cadmpeg_ir::math::portable::Portable;
+        let between = cadmpeg_ir::math::Vector3::new(
+            other_point.x - point.x,
+            other_point.y - point.y,
+            other_point.z - point.z,
+        );
+        normal.cross(other_normal).norm() <= self.angular_tolerance.portable_sin()
+            && between.dot(other_normal).abs() <= self.linear_tolerance
+    }
+
+    /// The one plane, as a point and a unit normal, that holds every face
+    /// which `pick` selects in the states `stored`, and whether these faces are
+    /// the candidates of a recipe that selects no face. A candidate that no
+    /// state holds is not counted. `None` where a selected slot names no face
+    /// or more than one face of a state, a face is not planar, the face
+    /// operands of the record conflict, or the record of the pick also has an
+    /// edge, a vertex, or a body operand.
+    fn selected_plane(
+        &self,
+        stored: &[&LiveState],
+        pick: &Picked,
+    ) -> Option<((cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3), bool)> {
+        let mut faces = Vec::new();
+        let mut candidates = false;
+        if let Some(resolved) = &pick.resolved {
+            for entity in resolved {
+                let EntityRef::Face(face) = entity else {
+                    return None;
+                };
+                faces.push(face.clone());
+            }
+        } else {
+            if pick.context.is_some() || pick.target != (PickTarget::Native { within: None }) {
+                return None;
+            }
+            let key = (
+                self.stream,
+                self.scope_record_index,
+                integer_native_record(pick)?,
+            );
+            let (slots, from_candidates) = self.slots.sole_faces(key)?;
+            candidates = from_candidates;
+            for slot in slots {
+                if self.states.slot_entities(
+                    stored,
+                    self.prefix,
+                    self.brep_source,
+                    EntityKind::Face,
+                    slot,
+                ) == 0
+                {
+                    if candidates {
+                        continue;
+                    }
+                    return None;
+                }
+                let EntityRef::Face(face) = self.states.match_slot(
+                    stored,
+                    self.prefix,
+                    self.brep_source,
+                    EntityKind::Face,
+                    slot,
+                )?
+                else {
+                    return None;
+                };
+                faces.push(face);
+            }
+        }
+        let (first, rest) = faces.split_first()?;
+        let plane = self.states.topo.face_oriented_plane(first)?;
+        rest.iter()
+            .all(|face| {
+                self.states
+                    .topo
+                    .face_oriented_plane(face)
+                    .is_some_and(|other| self.same_plane(plane, other))
+            })
+            .then_some((plane, candidates))
+    }
+
     fn construction<K: ConstructionKind>(
         &mut self,
         at: &str,
@@ -5623,6 +5845,7 @@ impl FeatureWalker<'_, '_> {
                         if !self.try_resolve_offset_plane_parent(plane) {
                             self.construction("element.value", plane, ExpectedKind::Any);
                         }
+                        self.midway = self.midway(plane);
                     }
                     DatumElement::Axis(axis) => {
                         self.construction("element.value", axis, ExpectedKind::Any);
