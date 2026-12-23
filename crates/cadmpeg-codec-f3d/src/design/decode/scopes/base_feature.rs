@@ -852,9 +852,9 @@ fn exact_typed_zero_body_base_feature(
 }
 
 /// Paste object whose owned scope stores the pasted bodies.
-const PASTE_BODIES_TYPE_GUID: &str = "BA3059E4-4B23-4D02-9D18-E7BB95C991F3";
+pub(crate) const PASTE_BODIES_TYPE_GUID: &str = "BA3059E4-4B23-4D02-9D18-E7BB95C991F3";
 /// Body-to-component object whose owned scope stores the moved bodies.
-const BODY_TO_COMPONENT_TYPE_GUID: &str = "56225BC7-69B7-446A-9AEA-6AA25BC7806E";
+pub(crate) const BODY_TO_COMPONENT_TYPE_GUID: &str = "56225BC7-69B7-446A-9AEA-6AA25BC7806E";
 
 /// A timeline object's reference to the Base Feature scope it owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

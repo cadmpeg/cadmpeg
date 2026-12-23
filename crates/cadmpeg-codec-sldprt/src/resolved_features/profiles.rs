@@ -152,6 +152,8 @@ pub(crate) struct ExactProfiles {
     stops: HashMap<String, crate::carchive::WalkStop>,
     /// The sweeps that the walk of each lane read.
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
+    /// Where the walk of each lane read a component in an assembly context.
+    contexts: HashMap<String, Vec<usize>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
@@ -316,6 +318,31 @@ impl ExactProfiles {
         let threads = self.threads.get(lane)?;
         let mut threads = threads.iter().filter(|thread| thread.name == name);
         threads.next().filter(|_| threads.next().is_none())
+    }
+
+    /// Keep where the walk of the lane `lane` read components in an assembly
+    /// context.
+    pub(crate) fn insert_contexts(&mut self, lane: &str, contexts: Vec<usize>) {
+        self.contexts.insert(lane.to_owned(), contexts);
+    }
+
+    /// The `FACE_ID_2001` list of the one face that the face references of the
+    /// lane `lane` in `span` name: a face of this part, so a span that holds a
+    /// component in an assembly context gives none.
+    pub(crate) fn sole_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
+        let contexts = self.contexts.get(lane).map_or(&[][..], Vec::as_slice);
+        if contexts.iter().any(|at| span.contains(at)) {
+            return None;
+        }
+        let mut lists = self
+            .face_refs(lane)
+            .iter()
+            .filter(|face| span.contains(&face.start))
+            .map(|face| face.hops.first()?.list());
+        let first = lists.next()??;
+        lists
+            .all(|list| list.as_ref() == Some(&first))
+            .then_some(first)
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.
