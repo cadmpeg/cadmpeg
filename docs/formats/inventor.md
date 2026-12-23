@@ -1360,6 +1360,42 @@ The participants of a pattern-feature record are its seed features.
 
 Content-header flag bit 2 (`0x4`) marks a suppressed feature, pattern-feature, or sketch record. Flag bit 19 (`0x80000`) marks a feature, pattern-feature, or sketch record below the end-of-part marker.
 
+Variable edge fillets use slot 1 instead of slot 0. Slot 1 names a
+`50a87acad211522d00083eab1b14dc09` type-2 reference collection. Each member
+is a `b2e999b7d211522d00083eab1b14dc09` set. After the content header, the
+set stores three references in order: edge collection, station list, and
+Boolean control. The decoder admits a false set control with the
+constant edge-fillet continuity reading. The property vector has at least
+16 slots, or 15 where the constant edge fillet stores 15; slots 0 and 10 are
+null. Slot 11 has Fillet enumeration type 2, value 0. Slots 2, 3, 4, 5, and 8
+use the explicit-selection Boolean reading of the constant edge fillet. Other
+Boolean meanings and interpolation are charged as
+`feature.variable-fillet-controls-assumed`; the stored Boolean values remain
+in source options.
+
+The station list has type `12316ebad211de2c00083eab1b14dc09`. Its content
+header precedes two type-2 reference lists. The first has at least two
+members and metadata `[count, 16]`, where count equals its member count.
+The second is empty. Each `2c9ab991d211de2c00083eab1b14dc09` station stores
+three references after its content header: work point, radius parameter,
+and edge item. The work point uses internal centimetres. The radius is zero
+or a positive length, at least one station of a set has a positive radius, and
+each radius keeps its parameter binding. The set edge collection has one edge
+item, which lists one selector, and the station edge item must equal it. A set
+with several edges is refused because chain order is not proved. One station,
+an invalid list count, and unresolved operands also retain the feature
+natively with the operand refusal reason.
+
+The edge selector joins its stored edge revision in the input state, as the
+selector of a constant edge fillet does. A generated edge name alone does not
+state the edge ends, so it does not replace this join. Each station is a CADIR
+point. A point that is at an end of the joined input edge, within 1e-5 mm,
+agrees with the edge. For another point, and for an edge that does not join,
+the most likely reading is that the work point is on the edge of the station
+record; the reader charges `feature.variable-fillet-station-assumed`. An edge
+that does not join keeps its native selection. CADIR stations leave
+interpolation and chain start unspecified.
+
 ### 13.2 Loft and sweep operands
 
 Feature-label classes `e0ef542fd111340900084eba32a3dc09`, `808b00afd41140881000fca5bba647b5`, and `05daba90d111386100080bbd0663dc09` identify solid loft, surface loft, and sweep respectively. Operand references select records in the feature's PmDc segment.
