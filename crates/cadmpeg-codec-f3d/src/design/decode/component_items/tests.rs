@@ -178,6 +178,16 @@ fn marks(
     created: &Created,
     stream: &str,
 ) -> (Option<DesignComponentItem>, bool) {
+    marks_beside(scope, created, stream, &HashSet::new())
+}
+
+/// [`marks`], where the scopes `placed` belong to other timeline items.
+fn marks_beside(
+    scope: &DesignParameterScope,
+    created: &Created,
+    stream: &str,
+    placed: &HashSet<u64>,
+) -> (Option<DesignComponentItem>, bool) {
     let mut bytes = vec![0; usize::try_from(scope.paired_byte_offset()).unwrap()];
     header(&mut bytes, *b"258", 322);
     bytes.extend_from_slice(&[0; 8]);
@@ -190,7 +200,7 @@ fn marks(
         view,
         stream,
         created,
-        &HashSet::from([u64::from(ITEM)]),
+        (&HashSet::from([u64::from(ITEM)]), placed),
         &mut scopes,
     );
     (scopes[0].component_item, scopes[0].component_unread)
@@ -229,6 +239,28 @@ fn a_scope_that_can_change_a_body_and_has_no_one_record_is_unread() {
             results: vec![located(41)],
         });
         assert_eq!(marks(&owned, created, STREAM), (None, true));
+    }
+}
+
+#[test]
+fn a_scope_of_another_timeline_item_takes_no_item_and_is_not_unread() {
+    let scope = scope_of(DesignFeatureKind::Extrude, None);
+    let item = Located {
+        value: ITEM,
+        offset: 47,
+    };
+    for (named, item, unread) in [(Some(item), true, false), (None, false, true)] {
+        let created = Created {
+            items: HashMap::from([(COLLECTION, named)]),
+            unread: false,
+        };
+        let marked = |placed: &[u64]| {
+            let placed = placed.iter().copied().collect();
+            marks_beside(&scope, &created, STREAM, &placed)
+        };
+        let (found, open) = marked(&[321]);
+        assert_eq!((found.is_some(), open), (item, unread));
+        assert_eq!(marked(&[322]), (None, false));
     }
 }
 

@@ -577,7 +577,7 @@ type Case = (
 
 /// The bytes and types of `scopes`, whose components the PCB items 11 and 12
 /// create, with the browser nodes of [`extrude_source`] and one whole-body
-/// selection of node 30 for each `Combine`.
+/// selection of node 30 for each `Combine` and `RemoveBody`.
 fn component_source(scopes: &[ComponentScope], listed: &[u64]) -> (Vec<u8>, MetaStream) {
     use crate::design::decode::component_items::{COMPONENT_RECORD, PCB};
     let runs = |consumed| Runs {
@@ -627,7 +627,7 @@ fn component_source(scopes: &[ComponentScope], listed: &[u64]) -> (Vec<u8>, Meta
     ]);
     let selections = (1..18)
         .rev()
-        .zip(scopes.iter().filter(|scope| scope.1 == COMBINE_TYPE_GUID))
+        .zip(scopes.iter().filter(|scope| scope.1 != EXTRUDE_TYPE_GUID))
         .map(|(record, scope)| (record, 30, u64::from(scope.0)))
         .collect::<Vec<_>>();
     if !selections.is_empty() {
@@ -713,6 +713,39 @@ fn a_scope_of_a_component_consumes_at_the_item_that_creates_the_component() {
                 assumed.iter().map(|scope| (*scope, 50)).collect()
             ),
             "{case}"
+        );
+    }
+}
+
+/// The `Combine` 60 names the `RemoveBody` scope 43 of the same component.
+#[test]
+fn an_owned_removal_scope_of_a_component_stands_where_its_owner_stands() {
+    for (owner, listed, consumers, placed) in [
+        (Some(COMBINE_TYPE_GUID), vec![11, 60], vec![43, 60], true),
+        (Some(COMBINE_TYPE_GUID), vec![11], vec![11, 43, 60], false),
+        (None, vec![11], vec![11, 43], false),
+    ] {
+        let (mut bytes, mut meta) =
+            component_source(&[(43, REMOVE_BODY_TYPE_GUID, &[], 11)], &listed);
+        if let Some(guid) = owner {
+            append_items(&mut bytes, &mut meta, &[(guid, 60, 43)]);
+        }
+        let consumers = consumers.into_iter().collect::<BTreeSet<_>>();
+        // The unlisted owner stores its paired header.
+        if owner.is_some() && !listed.contains(&60) {
+            meta.secondary_records.push(primary_record(60, bytes.len()));
+            indexed_header(&mut bytes, *b"258", 60);
+            bytes.extend_from_slice(&[0; 8]);
+            local(&mut bytes, 911);
+        }
+        assert_eq!(
+            consumption(&bytes, &meta),
+            (HashMap::from([(50, consumers)]), BTreeSet::new()),
+            "{owner:?} {listed:?}"
+        );
+        assert_eq!(
+            removals_of_listed_items(&bytes, &meta).unwrap(),
+            placed.then_some(43).into_iter().collect::<HashSet<_>>()
         );
     }
 }

@@ -240,11 +240,12 @@ pub(crate) fn mark_component_items(
                     paired: frame.member_end.checked_sub(frame.start)?,
                 })
             });
+        let placed = super::body_consumers::removals_of_listed_items(bytes, &meta)?;
         mark(
             view,
             &crate::ids::native_scope(&entry.name),
             &created(records, &items),
-            &items,
+            (&items, &placed),
             scopes,
         );
     }
@@ -255,17 +256,19 @@ pub(crate) fn mark_component_items(
 /// that `created` holds for its owner collection where that is one of `pcb`.
 /// A scope whose collection does not read, or whose component can be that of
 /// a PCB item and has no one record, is marked as unread, also where its frame
-/// names an owner, which can be no timeline item.
+/// names an owner, which can be no timeline item. The scopes `placed` belong to
+/// timeline items of their own and are not marked.
 fn mark(
     view: View<'_>,
     stream: &str,
     created: &Created,
-    pcb: &HashSet<u64>,
+    (pcb, placed): (&HashSet<u64>, &HashSet<u64>),
     scopes: &mut [DesignParameterScope],
 ) {
     for scope in scopes
         .iter_mut()
         .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream))
+        .filter(|scope| !placed.contains(&u64::from(scope.record_index)))
     {
         let Some(at) = usize::try_from(scope.paired_byte_offset())
             .ok()

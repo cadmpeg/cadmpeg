@@ -169,7 +169,7 @@ struct ConsumedNode {
     entity: u64,
     node: Option<DesignCombineBodyNode>,
     /// The timeline item that creates the component of a scope that no
-    /// timeline lists.
+    /// timeline lists and no other scope owns.
     item: Option<u64>,
     /// Whether the scope stands at a timeline item, its consumed-node run
     /// omits the node, and it consumes the body because no other timeline item
@@ -220,12 +220,7 @@ fn consumed_nodes(
     let groups = entities_of(meta, |guid| {
         OPERAND_GROUP_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
-    let timeline: HashSet<u64> = entities_of(meta, |guid| {
-        FEATURE_TIMELINE_TYPE_GUID.eq_ignore_ascii_case(guid)
-    })
-    .into_iter()
-    .flat_map(|record| named_records(bytes, &frames, record))
-    .collect();
+    let timeline = timeline_records(bytes, meta, &frames);
     let creating = CreatingItems::read(bytes, meta, &frames);
     let item_of = |scope: u64| {
         let frame = frames.get(&scope).filter(|_| !timeline.contains(&scope))?;
@@ -332,6 +327,10 @@ fn consumed_nodes(
         });
     consumed.extend(ended);
     let items = removal_items(bytes, meta, &frames, &timeline);
+    // A removal scope with an owner stands where its owner stands.
+    for named in &mut consumed {
+        named.item = named.item.filter(|_| !items.contains_key(&named.scope));
+    }
     let owned = consumed
         .iter()
         .flat_map(|named| {
@@ -370,6 +369,38 @@ fn consumed_nodes(
         .collect();
     consumed.extend(unclaimed);
     Ok(with_creating_items(consumed))
+}
+
+/// The `RemoveBody` scopes that no timeline lists and whose owner stands at a
+/// timeline item of its own ([`removal_items`]).
+pub(super) fn removals_of_listed_items(
+    bytes: &[u8],
+    meta: &MetaStream,
+) -> Result<HashSet<u64>, CodecError> {
+    let frames = primary_record_frames(meta, bytes.len())?
+        .into_iter()
+        .map(|frame| (frame.entity_id, frame))
+        .collect();
+    let timeline = timeline_records(bytes, meta, &frames);
+    Ok(removal_items(bytes, meta, &frames, &timeline)
+        .into_iter()
+        .filter(|(_, owners)| owners.iter().any(|owner| timeline.contains(owner)))
+        .map(|(removal, _)| removal)
+        .collect())
+}
+
+/// The records that the timelines of the stream list.
+fn timeline_records(
+    bytes: &[u8],
+    meta: &MetaStream,
+    frames: &HashMap<u64, PrimaryRecordFrame>,
+) -> HashSet<u64> {
+    entities_of(meta, |guid| {
+        FEATURE_TIMELINE_TYPE_GUID.eq_ignore_ascii_case(guid)
+    })
+    .into_iter()
+    .flat_map(|record| named_records(bytes, frames, record))
+    .collect()
 }
 
 /// `consumed`, and each node again for the item that creates the component of
