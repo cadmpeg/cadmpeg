@@ -6,8 +6,8 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::position::{
-    DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition, DesignCapturedPositions,
-    DesignCapturedPrefix, FREEDOM_FIXED_LEN,
+    suffix_zero_counts, DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition,
+    DesignCapturedPositions, DesignCapturedPrefix, DesignPositionVersion, FREEDOM_FIXED_LEN,
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
@@ -18,62 +18,60 @@ use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
+/// The operation base type of the scope classes. Its version selects the end of
+/// the Position suffix.
+const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 pub(crate) const KIND: &str = "Position";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-
-#[derive(Clone, Copy)]
-pub(super) enum PositionLayout {
-    V4,
-    V5,
-    V6,
-}
-
-impl PositionLayout {
-    pub(super) fn admits_locator_version(self, version: u32) -> bool {
-        match self {
-            Self::V4 => matches!(version, 2 | 3),
-            Self::V5 => version == 3,
-            Self::V6 => version == 5,
-        }
-    }
-}
 
 pub(super) fn registered(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
-) -> Option<PositionLayout> {
+) -> Option<DesignPositionVersion> {
     let (guid, version) = types.get(&u64::from(scope.record_index))?;
-    if !guid.eq_ignore_ascii_case(TYPE_GUID) {
-        return None;
-    }
-    match version {
-        4 => Some(PositionLayout::V4),
-        5 => Some(PositionLayout::V5),
-        6 => Some(PositionLayout::V6),
-        _ => None,
+    guid.eq_ignore_ascii_case(TYPE_GUID)
+        .then(|| DesignPositionVersion::try_from(*version).ok())
+        .flatten()
+}
+
+/// The version of the operation base type, when the segment has one type row for
+/// it.
+pub(super) fn operation_base_version(
+    rows: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
+) -> Option<u32> {
+    let mut rows = rows.values().filter(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
+    });
+    let version = rows.next()?.version;
+    rows.next().is_none().then_some(version)
+}
+
+pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u32) -> bool {
+    match position {
+        DesignPositionVersion::V4 => matches!(locator, 2 | 3),
+        DesignPositionVersion::V5 => locator == 3,
+        DesignPositionVersion::V6 => locator == 5,
     }
 }
 
-/// The loss for the assumption that reads the prefix of `positions`.
-pub(super) fn assumed_prefix(
+/// The loss for the assumption that reads the joints of `positions`.
+pub(super) fn assumed_joints(
     scope: &DesignParameterScope,
-    types: &StreamTypes<'_>,
     positions: &DesignCapturedPositions,
 ) -> Option<LossNote> {
-    let assumption = match &positions.prefix {
-        None => "the bytes before the row count are not read as a joint list with its rows, and the row is read at the fixed place of a one-joint prefix",
-        Some(prefix)
-            if !prefix.joints.is_empty()
-                && matches!(registered(scope, types), Some(PositionLayout::V6)) =>
-        {
-            "the joints of version 6 are read in the field order of version 5"
-        }
-        Some(_) => return None,
-    };
-    Some(
-        crate::loss::F3dLossCode::PositionPrefixAssumed
-            .note(format!("Position scope {}: {assumption}.", scope.id)),
-    )
+    (matches!(positions.class_version, DesignPositionVersion::V6)
+        && positions
+            .prefix
+            .as_ref()
+            .is_some_and(|prefix| !prefix.joints.is_empty()))
+    .then(|| {
+        crate::loss::F3dLossCode::PositionPrefixAssumed.note(format!(
+            "Position scope {}: the joint count of version 6 is read from the last u32 before the joints, and the joints in the field order of version 5.",
+            scope.id
+        ))
+    })
 }
 
 /// The loss for those of `records`, the Position records of one stream, that no
@@ -100,8 +98,9 @@ pub(in crate::design) fn decode(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
+    operation_base: Option<u32>,
 ) -> Result<Option<DesignCapturedPositions>, CodecError> {
-    let Some(layout) = registered(scope, types) else {
+    let Some(version) = registered(scope, types) else {
         return Ok(None);
     };
     let Some(end) = usize::try_from(scope.reference_count_offset()).ok() else {
@@ -110,7 +109,12 @@ pub(in crate::design) fn decode(
     let Some(bounded) = bytes.get(..end) else {
         return Ok(None);
     };
-    let general = match read_prefix(ctx, bounded, scope, layout) {
+    let Some(bounded) =
+        rows_end(bounded, version, operation_base).and_then(|rows_end| bounded.get(..rows_end))
+    else {
+        return Ok(None);
+    };
+    let general = match read_prefix(ctx, bounded, scope, version) {
         Some((prefix, view, count)) => {
             read_rows(ctx, bounded, view, count)?.map(|rows| (Some(prefix), rows))
         }
@@ -118,7 +122,7 @@ pub(in crate::design) fn decode(
     };
     let (prefix, mut rows) = match general {
         Some(read) => read,
-        None => match single_row(bounded, scope, layout) {
+        None => match single_row(bounded, end, scope, version) {
             Some((view, count)) => match read_rows(ctx, bounded, view, count)? {
                 Some(rows) => (None, rows),
                 None => return Ok(None),
@@ -151,6 +155,8 @@ pub(in crate::design) fn decode(
         };
     }
     let positions = DesignCapturedPositions {
+        class_version: version,
+        operation_base_version: operation_base,
         prefix,
         rows,
         paths,
@@ -192,8 +198,15 @@ fn read_rows(
 }
 
 /// The offset of the null GUID text whose Position suffix ends at `end`.
-fn suffix_identity_at(bytes: &[u8], end: usize) -> Option<usize> {
-    let at = end.checked_sub(suffix::LEN - suffix::IDENTITY_LENGTH)?;
+fn suffix_identity_at(bytes: &[u8], end: usize, operation_base: Option<u32>) -> Option<usize> {
+    suffix_zero_counts(operation_base)
+        .iter()
+        .find_map(|zeros| identity_before_zeros(bytes, end, *zeros))
+}
+
+/// The offset of the null GUID text that `zeros` zero bytes before `end` follow.
+fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize> {
+    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zeros)?;
     let mut tail = View::over_retained(bytes).child(at, end)?;
     if tail.u32_le()? != suffix::IDENTITY_LENGTH_VALUE {
         return None;
@@ -203,23 +216,31 @@ fn suffix_identity_at(bytes: &[u8], end: usize) -> Option<usize> {
             return None;
         }
     }
-    (tail.take(suffix::ZERO_TAIL_VALUE.len())? == suffix::ZERO_TAIL_VALUE && tail.is_empty())
-        .then_some(at)
+    (tail.take(zeros)?.iter().all(|byte| *byte == 0) && tail.is_empty()).then_some(at)
 }
 
 /// Whether an empty reference table counted at `count_at` follows a Position
 /// suffix.
-pub(super) fn empty_reference_table_at(bytes: &[u8], count_at: usize) -> bool {
-    View::u32_le_at(bytes, count_at) == Some(0) && suffix_identity_at(bytes, count_at).is_some()
+pub(super) fn empty_reference_table_at(
+    bytes: &[u8],
+    count_at: usize,
+    operation_base: Option<u32>,
+) -> bool {
+    View::u32_le_at(bytes, count_at) == Some(0)
+        && suffix_identity_at(bytes, count_at, operation_base).is_some()
 }
 
 /// The end of the rows of a scope whose reference count is at the end of
 /// `bytes`.
-fn rows_end(bytes: &[u8], layout: PositionLayout) -> Option<usize> {
-    let identity_at = suffix_identity_at(bytes, bytes.len())?;
-    match layout {
-        PositionLayout::V4 => Some(identity_at),
-        PositionLayout::V5 | PositionLayout::V6 => {
+fn rows_end(
+    bytes: &[u8],
+    version: DesignPositionVersion,
+    operation_base: Option<u32>,
+) -> Option<usize> {
+    let identity_at = suffix_identity_at(bytes, bytes.len(), operation_base)?;
+    match version {
+        DesignPositionVersion::V4 => Some(identity_at),
+        DesignPositionVersion::V5 | DesignPositionVersion::V6 => {
             let at = identity_at.checked_sub(suffix::IDENTITY_LENGTH)?;
             (View::u32_le_at(bytes, at)? == suffix::ZERO_WORD_VALUE).then_some(at)
         }
@@ -231,12 +252,12 @@ fn read_prefix<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
     scope: &DesignParameterScope,
-    layout: PositionLayout,
+    version: DesignPositionVersion,
 ) -> Option<(DesignCapturedPrefix, View<'a>, usize)> {
-    let (mut view, flag, joint_count) = joint_list(bytes, scope, layout)?;
+    let (mut view, flag, joint_count) = joint_list(bytes, scope, version)?;
     let mut joints = Vec::new();
     for _ in 0..joint_count {
-        joints.push(read_joint(ctx, bytes, &mut view, layout)?);
+        joints.push(read_joint(ctx, bytes, &mut view, version)?);
     }
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), row::LEN)?.get();
@@ -246,10 +267,10 @@ fn read_prefix<'a>(
 fn joint_list<'a>(
     bytes: &'a [u8],
     scope: &DesignParameterScope,
-    layout: PositionLayout,
+    version: DesignPositionVersion,
 ) -> Option<(View<'a>, bool, usize)> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let mut view = View::over_retained(bytes).child(start, rows_end(bytes, layout)?)?;
+    let mut view = View::over_retained(bytes).child(start, bytes.len())?;
     view.seek(start.checked_add(prefix::ZERO_RUN)?)?;
     if view.take(prefix::ZERO_RUN_VALUE.len())? != prefix::ZERO_RUN_VALUE {
         return None;
@@ -259,33 +280,36 @@ fn joint_list<'a>(
         1 => true,
         _ => return None,
     };
-    if (flag || matches!(layout, PositionLayout::V6)) && view.u32_le()? != prefix::ZERO_WORD_VALUE {
-        return None;
+    let version_word = matches!(version, DesignPositionVersion::V6);
+    for present in [flag, version_word] {
+        if present && view.u32_le()? != prefix::ZERO_WORD_VALUE {
+            return None;
+        }
     }
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), JOINT_MIN_LEN)?.get();
     Some((view, flag, count))
 }
 
-/// The one row of the fixed version-4 form, whose bytes before the row count
-/// are not a joint list.
+/// The one row of the fixed version-4 place, whose bytes before the row count
+/// are no joint list. `rows` ends at the suffix, and the frame at `end`.
 fn single_row<'a>(
-    bytes: &'a [u8],
+    rows: &'a [u8],
+    end: usize,
     scope: &DesignParameterScope,
-    layout: PositionLayout,
+    version: DesignPositionVersion,
 ) -> Option<(View<'a>, usize)> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let row_count = View::u32_le_at(bytes, start.checked_add(v4::ROW_COUNT)?)?;
-    if !matches!(layout, PositionLayout::V4)
-        || start.checked_add(v4::LEN)? != bytes.len()
+    let row_count = View::u32_le_at(rows, start.checked_add(v4::ROW_COUNT)?)?;
+    if !matches!(version, DesignPositionVersion::V4)
+        || start.checked_add(v4::LEN)? != end
         || row_count != v4::ROW_COUNT_VALUE
     {
         return None;
     }
-    let rows =
-        View::over_retained(bytes).child(start.checked_add(v4::ROW)?, rows_end(bytes, layout)?)?;
-    let count = rows.counted(u64::from(row_count), row::LEN)?.get();
-    Some((rows, count))
+    let view = View::over_retained(rows).child(start.checked_add(v4::ROW)?, rows.len())?;
+    let count = view.counted(u64::from(row_count), row::LEN)?.get();
+    Some((view, count))
 }
 
 /// Two null references, the selector, and the freedom count.
@@ -297,10 +321,10 @@ fn read_joint(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     view: &mut View<'_>,
-    layout: PositionLayout,
+    version: DesignPositionVersion,
 ) -> Option<DesignCapturedJoint> {
     let start = view.position();
-    let leading = if matches!(layout, PositionLayout::V4) {
+    let leading = if matches!(version, DesignPositionVersion::V4) {
         None
     } else {
         Some(read_freedoms(ctx, bytes, view)?)

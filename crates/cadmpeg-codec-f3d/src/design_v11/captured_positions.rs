@@ -95,7 +95,9 @@ fn options(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::feature::position::DesignCapturedPosition;
+    use crate::records::feature::position::{
+        DesignCapturedPosition, DesignCapturedPrefix, DesignPositionVersion,
+    };
     use crate::records::identity::Located;
     use cadmpeg_ir::scalar::FiniteReal;
 
@@ -116,7 +118,9 @@ mod tests {
         ]
         .map(|value| FiniteReal::new(value).unwrap());
         let positions = DesignCapturedPositions {
-            prefix: None,
+            class_version: DesignPositionVersion::V6,
+            operation_base_version: None,
+            prefix: Some(DesignCapturedPrefix::default()),
             rows: vec![
                 row(Some(Located {
                     value: coefficients,
@@ -148,7 +152,7 @@ mod tests {
             assert!(stated
                 .omitted
                 .contains("does not state its 2 captured rows"));
-            assert!(stated.omitted.contains("the unread bytes before the row"));
+            assert!(stated.omitted.contains("the 0 joints that the scope lists"));
             assert!(ctx.resource_refusal().is_none());
         });
     }

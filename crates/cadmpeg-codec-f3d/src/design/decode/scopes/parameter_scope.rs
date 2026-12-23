@@ -261,6 +261,7 @@ struct StreamScopeContext<'a> {
     records: &'a IndexedRecordOffsets,
     stream_types: &'a HashMap<u64, (&'a str, u32)>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
+    operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
@@ -424,6 +425,7 @@ fn read_streams(
             records: &records,
             stream_types: &stream_types,
             class_types: &class_types,
+            operation_base: super::position::operation_base_version(&class_types),
             axis_classes: &axis_classes,
             body_owners: &body_owners,
             split_face_frames: &split_face_frames,
@@ -576,13 +578,14 @@ fn decode_header_chunk(
                 }
             }
         }
-        let Some(mut scope) = parse_parameter_scope_with_type_guid(
+        let Some(mut scope) = parse_registered_parameter_scope(
             bytes,
             records,
             header.record_index,
             &header.class_tag,
             header.byte_offset,
             type_guid,
+            stream_ctx.operation_base,
         )?
         else {
             if let Some((tail_length, end)) =
@@ -730,10 +733,16 @@ fn decode_header_chunk(
         }
         if type_info.is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
         {
-            scope.captured_positions =
-                super::position::decode(ctx, bytes, records, &scope, stream_types)?;
+            scope.captured_positions = super::position::decode(
+                ctx,
+                bytes,
+                records,
+                &scope,
+                stream_types,
+                stream_ctx.operation_base,
+            )?;
             losses.extend(match &scope.captured_positions {
-                Some(positions) => super::position::assumed_prefix(&scope, stream_types, positions),
+                Some(positions) => super::position::assumed_joints(&scope, positions),
                 None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
                     "Position scope {} has no admitted captured-position envelope, or its joints exceed the retained budget; the decoder retains its native scope.", scope.id
                 ))),
@@ -2400,6 +2409,28 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
     byte_offset: u64,
     type_guid: Option<&str>,
 ) -> Result<Option<DesignParameterScope>, CodecError> {
+    parse_registered_parameter_scope(
+        bytes,
+        records,
+        record_index,
+        class_tag,
+        byte_offset,
+        type_guid,
+        None,
+    )
+}
+
+/// Parse a scope with the type GUID of its class and the version of the
+/// operation base type.
+pub(super) fn parse_registered_parameter_scope(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+    class_tag: &crate::records::references::DesignClassTag,
+    byte_offset: u64,
+    type_guid: Option<&str>,
+    operation_base: Option<u32>,
+) -> Result<Option<DesignParameterScope>, CodecError> {
     (|| {
         let start = usize::try_from(byte_offset).ok()?;
         let paired_at = records.first_at_or_after(start.checked_add(11)?, record_index)?;
@@ -2612,7 +2643,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
             let empty_position_table = kind.as_str() == super::position::KIND
                 && count_at.checked_add(4) == Some(reference_table_end)
-                && super::position::empty_reference_table_at(bytes, count_at);
+                && super::position::empty_reference_table_at(bytes, count_at, operation_base);
             if !empty_position_table
                 && !scope_reference_table_ends_at(
                     kind.as_str(),

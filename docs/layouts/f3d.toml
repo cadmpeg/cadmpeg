@@ -49662,7 +49662,7 @@ anchor = "references at offsets 26, 77, and 128"
 
 [[record]]
 name = "captured_position_prefix"
-note = "Offsets are relative to the scope primary indexed header. The form without joints whose zero word is present."
+note = "Offsets are relative to the scope primary indexed header. The form without joints that has one zero word."
 kind = "byte"
 section = "Captured component positions"
 anchor = "The 33-byte prefix form without joints"

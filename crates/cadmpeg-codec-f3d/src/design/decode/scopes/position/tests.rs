@@ -11,7 +11,7 @@ fn read(
 ) -> Option<DesignCapturedPositions> {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     crate::test_support::with_decode_context(|ctx| {
-        decode(ctx, bytes, &records, scope, types).unwrap()
+        decode(ctx, bytes, &records, scope, types, None).unwrap()
     })
 }
 
@@ -277,7 +277,7 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 8 * 1024 * 1024;
     let positions = crate::test_support::with_decode_policy(&policy, |ctx| {
-        decode(ctx, &bytes, &records, &scope, &types)
+        decode(ctx, &bytes, &records, &scope, &types, None)
             .unwrap()
             .unwrap()
     });
@@ -293,7 +293,7 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
     policy.limits.max_retained_bytes = 512 * 1024;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         assert!(matches!(
-            decode(ctx, &bytes, &records, &scope, &types),
+            decode(ctx, &bytes, &records, &scope, &types, None),
             Err(CodecError::ResourceLimit(_))
         ));
         assert!(ctx.resource_refusal().is_some());
@@ -387,7 +387,7 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                 let prefix = positions.prefix.as_ref().unwrap();
                 assert_eq!(prefix.flag, flag, "{context}");
                 assert_eq!(
-                    assumed_prefix(&scope, &types, &positions).is_some(),
+                    assumed_joints(&scope, &positions).is_some(),
                     version == 6 && joint_count != 0,
                     "{context}"
                 );
@@ -508,6 +508,117 @@ fn an_empty_reference_table_needs_the_position_suffix() {
 }
 
 #[test]
+fn position_suffix_can_end_with_one_zero_byte_for_operation_base_version_one() {
+    let record = Record {
+        version: 4,
+        flag: false,
+        typed: true,
+        joints: &[],
+        rows: &[(0, 700, Some(MOVED))],
+    };
+    let (long, _) = record.bytes();
+    let count_at = usize::try_from(admit(&long).unwrap().reference_count_offset()).unwrap();
+    let mut short = long.clone();
+    short.drain(count_at - 2..count_at);
+    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 4))]);
+    for (bytes, base, reads) in [
+        (&short, Some(1), true),
+        (&short, Some(3), false),
+        (&short, None, false),
+        (&long, None, true),
+        (&long, Some(1), true),
+        (&long, Some(3), true),
+        (&long, Some(4), true),
+    ] {
+        let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+        let scope = super::super::parameter_scope::parse_registered_parameter_scope(
+            bytes,
+            &records,
+            500,
+            &"257".to_owned().try_into().unwrap(),
+            0,
+            Some(TYPE_GUID),
+            base,
+        )
+        .unwrap();
+        assert_eq!(scope.is_some(), reads, "{base:?}");
+        let Some(mut scope) = scope else { continue };
+        let positions = crate::test_support::with_decode_context(|ctx| {
+            decode(ctx, bytes, &records, &scope, &types, base).unwrap()
+        })
+        .unwrap();
+        assert_eq!(positions.operation_base_version, base);
+        assert_eq!(positions.rows[0].target.value, 700);
+        scope.captured_positions = Some(positions);
+        let decoded: DesignParameterScope =
+            json::from_value(json::to_value(&scope).unwrap()).unwrap();
+        assert_eq!(decoded, scope);
+        let mut other = scope.captured_positions.clone().unwrap();
+        other.operation_base_version = Some(3);
+        assert_eq!(other.valid_for_scope(&scope), bytes == &long);
+    }
+}
+
+#[test]
+fn the_operation_base_version_needs_one_type_row() {
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    let row = |version, offset| {
+        SegmentType::try_new(
+            format!("f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#{offset}"),
+            SegmentTypeData {
+                byte_offset: offset,
+                type_guid: OPERATION_BASE_TYPE_GUID.to_owned().try_into().unwrap(),
+                type_guid_offset: offset,
+                base_type_guid: BaseTypeGuid::Absent,
+                version,
+                version_offset: offset,
+                module: "Fusion".into(),
+                entities: crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+            },
+        )
+        .unwrap()
+    };
+    let [one, other] = [row(1, 0), row(4, 1)];
+    let rows = std::collections::HashMap::from([(256, &one)]);
+    assert_eq!(operation_base_version(&rows), Some(1));
+    let rows = std::collections::HashMap::from([(256, &one), (257, &other)]);
+    assert_eq!(operation_base_version(&rows), None);
+    assert_eq!(
+        operation_base_version(&std::collections::HashMap::new()),
+        None
+    );
+}
+
+#[test]
+fn captured_position_wire_refuses_null_fields_and_another_class_version() {
+    let record = Record {
+        version: 6,
+        flag: false,
+        typed: false,
+        joints: &[],
+        rows: &[(0, 700, None)],
+    };
+    let (bytes, _) = record.bytes();
+    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 6))]);
+    let scope = admit(&bytes).unwrap();
+    let wire = json::to_value(read(&bytes, &scope, &types).unwrap()).unwrap();
+    assert!(json::from_value::<DesignCapturedPositions>(wire.clone()).is_ok());
+    for (key, value) in [
+        ("prefix", serde_json::Value::Null),
+        ("operation_base_version", serde_json::Value::Null),
+        ("class_version", serde_json::Value::Null),
+        ("class_version", 7.into()),
+    ] {
+        let mut wire = wire.clone();
+        wire[key] = value;
+        assert!(
+            json::from_value::<DesignCapturedPositions>(wire).is_err(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn position_kind_of_nine_letters_is_not_ambiguous_with_the_null_guid() {
     let record = Record {
         version: 5,
@@ -561,7 +672,6 @@ fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_lis
     assert_eq!(scope.reference_count_offset(), 319);
     let stored = read(&bytes, &scope, &types).unwrap();
     assert_eq!(stored.prefix.as_ref().unwrap().joints.len(), 1);
-    assert!(assumed_prefix(&scope, &types, &stored).is_none());
 
     let mut nonfinite = bytes.clone();
     nonfinite[86..94].copy_from_slice(&f64::NAN.to_le_bytes());
@@ -573,11 +683,7 @@ fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_lis
         let positions = read(&changed, &scope, &types).unwrap();
         assert!(positions.prefix.is_none());
         assert_eq!(positions.rows, stored.rows);
-        let loss = assumed_prefix(&scope, &types, &positions).unwrap();
-        assert_eq!(
-            loss.code,
-            crate::loss::F3dLossCode::PositionPrefixAssumed.kind()
-        );
+        assert!(assumed_joints(&scope, &positions).is_none());
         let mut scope = scope.clone();
         scope.captured_positions = Some(positions);
         let decoded: DesignParameterScope =
@@ -613,8 +719,10 @@ fn captured_position_record_refuses_a_prefix_or_rows_of_another_length() {
     let scope = admit(&bytes).unwrap();
     let stored = read(&bytes, &scope, &types).unwrap();
     assert!(stored.valid_for_scope(&scope));
-    let changes: [fn(&mut DesignCapturedPositions); 6] = [
+    let changes: [fn(&mut DesignCapturedPositions); 8] = [
         |positions| positions.prefix = None,
+        |positions| positions.class_version = DesignPositionVersion::V4,
+        |positions| positions.class_version = DesignPositionVersion::V6,
         |positions| positions.prefix.as_mut().unwrap().flag = true,
         |positions| positions.prefix.as_mut().unwrap().joints.clear(),
         |positions| {
@@ -630,6 +738,30 @@ fn captured_position_record_refuses_a_prefix_or_rows_of_another_length() {
         let mut changed = stored.clone();
         change(&mut changed);
         assert!(!changed.valid_for_scope(&scope), "change {ordinal}");
+    }
+}
+
+#[test]
+fn captured_position_record_without_rows_refuses_another_prefix_flag() {
+    for version in [4, 5, 6] {
+        for flag in [false, true] {
+            let record = Record {
+                version,
+                flag,
+                typed: false,
+                joints: &[],
+                rows: &[],
+            };
+            let (bytes, _) = record.bytes();
+            let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+            let scope = admit(&bytes).unwrap();
+            let mut positions = read(&bytes, &scope, &types).unwrap();
+            assert_eq!(u32::from(positions.class_version), version);
+            let prefix = positions.prefix.as_mut().unwrap();
+            assert_eq!(prefix.flag, flag);
+            prefix.flag = !flag;
+            assert!(!positions.valid_for_scope(&scope), "{version} {flag}");
+        }
     }
 }
 
@@ -653,7 +785,7 @@ fn a_budget_that_refuses_the_joints_leaves_the_position_unread_and_the_decode_ru
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 256 * 1024;
     crate::test_support::with_decode_policy(&policy, |ctx| {
-        assert!(decode(ctx, &bytes, &records, &scope, &types)
+        assert!(decode(ctx, &bytes, &records, &scope, &types, None)
             .unwrap()
             .is_none());
         assert!(ctx.resource_refusal().is_none());

@@ -187,8 +187,10 @@ impl Record<'_> {
         super::indexed_header(&mut bytes, *b"257", 500);
         bytes.extend_from_slice(&[0; 9]);
         bytes.push(u8::from(self.flag));
-        if self.flag || self.version == 6 {
-            bytes.extend_from_slice(&[0; 4]);
+        for present in [self.flag, self.version == 6] {
+            if present {
+                bytes.extend_from_slice(&[0; 4]);
+            }
         }
         let joint_count_at = bytes.len();
         bytes.extend_from_slice(&u32::try_from(self.joints.len()).unwrap().to_le_bytes());

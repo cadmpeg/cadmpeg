@@ -10,15 +10,18 @@ const MATRIX: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// A design with one captured Position of two rows. `change` takes the stream
-/// that ends with the scope frame, and the offset of its reference count.
-fn position_member(change: fn(&mut Vec<u8>, usize)) -> Vec<u8> {
+/// A design with one captured Position of two rows, whose type row states
+/// `version`, in a segment with version `base` of the operation base type.
+/// `change` takes the stream that ends with the scope frame, and the offset of
+/// its reference count.
+fn position_member(version: u32, base: u32, change: fn(&mut Vec<u8>, usize)) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
     const PATH: &str = "96CBEA21-17E0-4BCB-BA77-04EA87B47934";
     const TIMELINE: &str = "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B";
     const TIMELINE_BASE: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
+    const OPERATION_BASE: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
     const OTHER: &str = "00000000-0000-4000-8000-000000000002";
     let (mut bulk, scope, mut types) =
         crate::test_support::position::fixture(&[Some(MATRIX), None]);
@@ -51,13 +54,14 @@ fn position_member(change: fn(&mut Vec<u8>, usize)) -> Vec<u8> {
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (PLACEMENT, "", 2, "Component", &[10]),
-            (POSITION, "", 6, "Fusion", &[500]),
+            (POSITION, "", version, "Fusion", &[500]),
             (OTHER, "", 0, "Fusion", &[]),
             (LOCATOR, "", 5, "Fusion", &[700]),
             (PATH, "", 1, "Fusion", &[701]),
             (OTHER, "", 0, "Fusion", &[702]),
             (OTHER, "", 0, "Fusion", &[703]),
             (TIMELINE, TIMELINE_BASE, 2, "Fusion", &[35]),
+            (OPERATION_BASE, "", base, "Fusion", &[]),
         ],
         &[
             (500, 0),
@@ -91,18 +95,41 @@ fn position_member(change: fn(&mut Vec<u8>, usize)) -> Vec<u8> {
 }
 
 #[test]
-fn position_reports_an_unread_record_an_unread_envelope_and_an_assumed_joint_order() {
+fn position_reports_an_unread_record_an_unread_envelope_another_version_and_an_assumed_joint_order()
+{
     use crate::layout::captured_position_prefix as prefix;
     use crate::loss::F3dLossCode::{PositionEnvelopeUnparsed, PositionPrefixAssumed};
     let unparsed = PositionEnvelopeUnparsed.kind();
     let assumed = PositionPrefixAssumed.kind();
-    let cases: [(fn(&mut Vec<u8>, usize), bool, Option<_>); 4] = [
-        (|_, _| {}, true, None),
-        // Without its reference count, the record has no scope.
-        (|bulk, count_at| bulk[count_at] = 0, false, Some(&unparsed)),
-        // A row flag is zero or one.
-        (|bulk, _| bulk[prefix::LEN] = 2, true, Some(&unparsed)),
+    let cases: [(u32, u32, fn(&mut Vec<u8>, usize), bool, Option<_>); 9] = [
+        (6, 4, |_, _| {}, true, None),
+        // Another class version has no known layout.
+        (3, 4, |_, _| {}, true, Some(&unparsed)),
+        (7, 4, |_, _| {}, true, Some(&unparsed)),
+        // A set flag adds one zero word.
         (
+            6,
+            4,
+            |bulk, _| {
+                bulk[prefix::ZERO_WORD - 1] = 1;
+                bulk.splice(prefix::ZERO_WORD..prefix::ZERO_WORD, [0; 4]);
+            },
+            true,
+            None,
+        ),
+        // Without its reference count, the record has no scope.
+        (
+            6,
+            4,
+            |bulk, count_at| bulk[count_at] = 0,
+            false,
+            Some(&unparsed),
+        ),
+        // A row flag is zero or one.
+        (6, 4, |bulk, _| bulk[prefix::LEN] = 2, true, Some(&unparsed)),
+        (
+            6,
+            4,
             |bulk, _| {
                 let mut joint = 0_u32.to_le_bytes().to_vec();
                 joint.extend(crate::test_support::position::reference(801, false));
@@ -116,9 +143,18 @@ fn position_reports_an_unread_record_an_unread_envelope_and_an_assumed_joint_ord
             true,
             Some(&assumed),
         ),
+        // Base version 1 stores one zero byte before the reference count.
+        (
+            6,
+            1,
+            |bulk, count_at| drop(bulk.drain(count_at - 2..count_at)),
+            true,
+            None,
+        ),
+        (6, 1, |_, _| {}, true, None),
     ];
-    for (ordinal, (change, scoped, expected)) in cases.into_iter().enumerate() {
-        let decoded = super::decode(position_member(change));
+    for (ordinal, (version, base, change, scoped, expected)) in cases.into_iter().enumerate() {
+        let decoded = super::decode(position_member(version, base, change));
         let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
         assert_eq!(
             native
@@ -146,7 +182,7 @@ fn position_reports_an_unread_record_an_unread_envelope_and_an_assumed_joint_ord
 #[test]
 fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     let role = crate::test_support::assembly_fixture::XREF_ROLE;
-    let position_member = position_member(|_, _| {});
+    let position_member = position_member(6, 4, |_, _| {});
     let decoded = super::decode(position_member.clone());
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let scope = native

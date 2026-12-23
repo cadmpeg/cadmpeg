@@ -12452,7 +12452,7 @@ pub(crate) mod sphere_typed_prefix {
 /// Spec §Captured component positions. Record length 33 B.
 ///
 /// ```text
-/// Offsets are relative to the scope primary indexed header. The form without joints whose zero word is present.
+/// Offsets are relative to the scope primary indexed header. The form without joints that has one zero word.
 /// ```
 pub(crate) mod captured_position_prefix {
     /// Record length in bytes. Spec §Captured component positions.
@@ -12505,6 +12505,7 @@ pub(crate) mod captured_position_matrix {
 /// ```
 pub(crate) mod captured_position_suffix {
     /// Record length in bytes. Spec §Captured component positions.
+    #[cfg(test)]
     pub(crate) const LEN: usize = 83;
     /// Stated value of `zero_word` (`u32`). Spec §Captured component positions.
     pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
@@ -12512,6 +12513,8 @@ pub(crate) mod captured_position_suffix {
     pub(crate) const IDENTITY_LENGTH: usize = 4;
     /// Stated value of `identity_length` (`u32`). Spec §Captured component positions.
     pub(crate) const IDENTITY_LENGTH_VALUE: u32 = 0x0000_0024;
+    /// Offset of `zero_tail` (`bytes[3]`). Spec §Captured component positions.
+    pub(crate) const ZERO_TAIL: usize = 80;
     /// Stated value of `zero_tail` (`bytes[3]`). Spec §Captured component positions.
     pub(crate) const ZERO_TAIL_VALUE: [u8; 3] = [0x00, 0x00, 0x00];
 }
