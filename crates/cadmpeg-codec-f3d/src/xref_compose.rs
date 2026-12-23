@@ -384,6 +384,7 @@ pub(crate) mod own_path;
 pub(crate) mod superseded;
 
 pub(crate) mod operation_pose {
+    use super::own_path::OwnPlaced;
     use super::{
         contained_pose_is_nested, neutral_transform, BTreeMap, BTreeSet, CodecError, DecodeContext,
         DesignComponentOccurrence, F3dLossCode, LossNote, NativeToken, Occurrence, Transform,
@@ -860,7 +861,7 @@ pub(crate) mod operation_pose {
             protected,
             losses,
         )
-        .map(|(count, _)| count)
+        .map(|projection| projection.changed)
     }
 
     pub(crate) fn project_protected(
@@ -870,7 +871,7 @@ pub(crate) mod operation_pose {
         poses: &BTreeMap<String, OperationPose>,
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         losses: &mut Vec<LossNote>,
-    ) -> Result<(usize, BTreeSet<cadmpeg_ir::ids::OccurrenceId>), CodecError> {
+    ) -> Result<Projection, CodecError> {
         let projection = project_in_members_protected(
             ctx,
             token,
@@ -881,15 +882,18 @@ pub(crate) mod operation_pose {
             &BTreeMap::new(),
         )?;
         charge_assumed_frames(&projection.assumed_frames, losses);
-        Ok((projection.changed, projection.occurrences))
+        Ok(projection)
     }
 
     /// What one projection pass did, with its definitions by native record.
+    #[derive(Default)]
     pub(crate) struct Projection {
         /// Instance transforms that changed.
         changed: usize,
         /// The instances that take the pose of their table.
         pub(crate) occurrences: BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+        /// Those of them whose own component paths are superseded.
+        pub(crate) own_placed: Vec<OwnPlaced>,
         /// The definitions whose pose stands in an assumed frame.
         pub(crate) assumed_frames: BTreeSet<String>,
         /// The refused definitions with an instance that still has its earlier pose.
@@ -922,12 +926,7 @@ pub(crate) mod operation_pose {
         losses: &mut Vec<LossNote>,
         earlier: &BTreeMap<cadmpeg_ir::ids::OccurrenceId, Transform>,
     ) -> Result<Projection, CodecError> {
-        let mut projection = Projection {
-            changed: 0,
-            occurrences: BTreeSet::new(),
-            assumed_frames: BTreeSet::new(),
-            kept: BTreeSet::new(),
-        };
+        let mut projection = Projection::default();
         if poses.is_empty() {
             return Ok(projection);
         }
@@ -937,8 +936,12 @@ pub(crate) mod operation_pose {
         let mut streams = BTreeMap::new();
         let mut carriers = BTreeMap::new();
         let mut stored = BTreeMap::new();
+        let mut own_paths = BTreeSet::new();
         for r in ns.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references") {
             let r = r?;
+            if has_own_path(&r) {
+                own_paths.insert(r.id.clone());
+            }
             if let Some(s) = r.placement_source {
                 if let Some(transform) = r.transform {
                     stored.insert(r.id.clone(), neutral_transform(transform.rows())?);
@@ -1153,6 +1156,15 @@ pub(crate) mod operation_pose {
             let mut assumed_frame = false;
             for &i in instances {
                 placed.push((i, local));
+                if own_paths.contains(key) {
+                    projection.own_placed.push(OwnPlaced {
+                        position: i,
+                        frame: placement
+                            .candidates
+                            .get(&i)
+                            .and_then(|(boundary, _)| *boundary),
+                    });
+                }
                 assumed_frame |= !agree(local, stored.get(key).copied().unwrap_or_default())
                     && placement.parent_leaves_pose_frame(i)?;
             }

@@ -19,6 +19,7 @@ use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::xref::{XrefOwnedPose, XrefReference};
 use crate::xref::operation_pose::agree;
 use crate::xref::{OccurrencePlacementFailure, XrefTable};
+use crate::xref_compose::operation_pose::Projection;
 
 /// The local owners of an instance, innermost first.
 struct Owners {
@@ -58,14 +59,6 @@ impl<'a> Tree<'a> {
         }
     }
 
-    /// The position of the occurrence that holds each occurrence.
-    fn parent_positions(&self) -> Vec<Option<usize>> {
-        self.occurrences
-            .iter()
-            .map(|occurrence| self.index.get(self.parents.get(&occurrence.id)?).copied())
-            .collect()
-    }
-
     fn owners(&self, instance: &OccurrenceId) -> Result<Owners, CodecError> {
         let mut owners = Owners {
             records: Vec::new(),
@@ -101,7 +94,9 @@ impl<'a> Tree<'a> {
     }
 }
 
-/// An instance placed at the pose of its own component path.
+/// An instance at a pose that a record of its complete occurrence chain
+/// states: an own component path, or an operation table beside superseded own
+/// component paths.
 #[derive(Clone, Copy)]
 pub(crate) struct OwnPlaced {
     pub(crate) position: usize,
@@ -116,22 +111,22 @@ struct Placed {
     /// tables included.
     protected: BTreeSet<OccurrenceId>,
     own: Vec<OwnPlaced>,
-    /// The position of the occurrence that holds each occurrence.
-    parents: Vec<Option<usize>>,
 }
 
 /// Places the external occurrences at the poses of their own component paths,
-/// then the members of the rigid groups.
+/// then the members of the rigid groups. `operations` is what the operation
+/// tables placed.
 pub(crate) fn place_with_rigid_groups(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     joints: &[ScopeJoint],
-    protected: BTreeSet<OccurrenceId>,
+    operations: Projection,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let placed = place(ctx, token, ir, protected, losses)?;
-    keep_own_poses(ir, &placed.parents, &placed.own, |ir| {
+    let mut placed = place(ctx, token, ir, operations.occurrences, losses)?;
+    placed.own.extend(operations.own_placed);
+    keep_own_poses(ir, &BTreeMap::new(), &placed.own, |ir| {
         crate::design::assembly::rigid_group_poses::state_member_poses(
             ctx,
             token,
@@ -145,15 +140,19 @@ pub(crate) fn place_with_rigid_groups(
 }
 
 /// Runs `place_groups`, which places the members of the rigid groups. An
-/// instance of `placed` keeps the pose of its own component path when a group
-/// places one of its owners. `parents` gives the position of the occurrence
-/// that holds each occurrence.
+/// instance of `placed` keeps its pose when a group places one of its owners.
+/// `instance_scopes` names the placement that each member occurrence sits in.
 pub(crate) fn keep_own_poses(
     ir: &mut cadmpeg_ir::CadIr,
-    parents: &[Option<usize>],
+    instance_scopes: &BTreeMap<OccurrenceId, String>,
     placed: &[OwnPlaced],
     place_groups: impl FnOnce(&mut cadmpeg_ir::CadIr) -> Result<usize, CodecError>,
 ) -> Result<(), CodecError> {
+    let parents = if placed.is_empty() {
+        Vec::new()
+    } else {
+        parent_positions(&ir.model, instance_scopes)
+    };
     let local_of = |occurrences: &[Occurrence], own: OwnPlaced| {
         occurrences
             .get(own.position)
@@ -164,13 +163,13 @@ pub(crate) fn keep_own_poses(
         .iter()
         .map(|&own| {
             let occurrences = &ir.model.occurrences;
-            let owner = owner_pose(occurrences, parents, own)?;
+            let owner = owner_pose(occurrences, &parents, own)?;
             Ok((own, owner, local_of(occurrences, own)))
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
     place_groups(ir)?;
     for (own, owner, local) in before {
-        let moved = owner_pose(&ir.model.occurrences, parents, own)?;
+        let moved = owner_pose(&ir.model.occurrences, &parents, own)?;
         if moved == owner || local_of(&ir.model.occurrences, own) != local {
             continue;
         }
@@ -185,7 +184,30 @@ pub(crate) fn keep_own_poses(
     Ok(())
 }
 
-/// The pose of the owner of an instance in the frame of its component path.
+/// The position of the occurrence that holds each occurrence.
+fn parent_positions(
+    model: &Model,
+    instance_scopes: &BTreeMap<OccurrenceId, String>,
+) -> Vec<Option<usize>> {
+    let index = model
+        .occurrences
+        .iter()
+        .enumerate()
+        .map(|(position, occurrence)| (&occurrence.id, position))
+        .collect::<BTreeMap<_, _>>();
+    let parents = crate::tree::parent_ids_in_members(
+        &model.product_definitions,
+        &model.occurrences,
+        instance_scopes,
+    );
+    model
+        .occurrences
+        .iter()
+        .map(|occurrence| index.get(parents.get(&occurrence.id)?).copied())
+        .collect()
+}
+
+/// The pose of the owner of an instance in the frame of its stored pose.
 fn owner_pose(
     occurrences: &[Occurrence],
     parents: &[Option<usize>],
@@ -228,7 +250,6 @@ fn place(
     let mut placed = Placed {
         protected,
         own: Vec::new(),
-        parents: Vec::new(),
     };
     let Some(namespace) = ir.native.own(token).filter(|_| !ctx.container_only()) else {
         return Ok(placed);
@@ -291,9 +312,9 @@ fn place(
             disagreeing += 1;
             continue;
         }
-        posed.push((position, below(owners.world, world)?));
+        let lists_every_owner = owners.complete && most == Some(owners.records.len());
+        posed.push((position, below(owners.world, world)?, lists_every_owner));
     }
-    placed.parents = tree.parent_positions();
     let own_poses = references
         .values()
         .map(|reference| reference.owned_poses.len())
@@ -302,7 +323,7 @@ fn place(
     let count = posed.len();
     let identity = Transform::identity().rows();
     let mut left_identity = 0;
-    for (position, local) in posed {
+    for (position, local, lists_every_owner) in posed {
         if let Some(occurrence) = ir.model.occurrences.get_mut(position) {
             if occurrence.transform.unwrap_or_default().rows() == identity
                 && local.rows() != identity
@@ -312,10 +333,12 @@ fn place(
             placed.protected.insert(occurrence.id.clone());
             occurrence.transform = Some(local);
         }
-        placed.own.push(OwnPlaced {
-            position,
-            frame: None,
-        });
+        if lists_every_owner {
+            placed.own.push(OwnPlaced {
+                position,
+                frame: None,
+            });
+        }
     }
     crate::design::assembly::release_joint_placed(losses, left_identity);
     if count != 0 {

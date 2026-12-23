@@ -3082,7 +3082,7 @@ fn standalone(
         &decoded.ir,
         &mut decoded.body.losses,
     )?;
-    let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
+    let operations = crate::xref_compose::operation_pose::project_protected(
         ctx,
         token,
         &mut decoded.ir,
@@ -3095,7 +3095,7 @@ fn standalone(
         token,
         &mut decoded.ir,
         &decoded.joints,
-        operation_protected,
+        operations,
         &mut decoded.body.losses,
     )?;
     let has_scene =

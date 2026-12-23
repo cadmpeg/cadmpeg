@@ -31,7 +31,7 @@ fn place_without_members(
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         ir,
         &[],
-        BTreeSet::new(),
+        crate::xref_compose::operation_pose::Projection::default(),
         losses,
     )
     .unwrap();

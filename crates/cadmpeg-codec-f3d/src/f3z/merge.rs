@@ -887,7 +887,9 @@ impl MergeSession<'_, '_> {
 /// Projects the operation poses before and after `place_parents` places the
 /// boundary and contained parents. The occurrences that either projection
 /// places join `protected` only after the second projection, so that the
-/// second projection places them under their parents' final poses.
+/// second projection places them under their parents' final poses. Returns the
+/// result of `place_parents` and the occurrences with superseded own component
+/// paths that the tables place.
 fn project_operation_poses_around(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -903,7 +905,7 @@ fn project_operation_poses_around(
         &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<usize, CodecError>,
-) -> Result<usize, CodecError> {
+) -> Result<(usize, Vec<OwnPlaced>), CodecError> {
     let first = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         token,
@@ -935,7 +937,7 @@ fn project_operation_poses_around(
     crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
     protected.extend(first.occurrences);
     protected.extend(second.occurrences);
-    Ok(placed)
+    Ok((placed, second.own_placed))
 }
 
 /// The external document definitions that an occurrence of `model` places.
@@ -1332,7 +1334,8 @@ struct MemberPoseIndex {
     children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     by_native_ref:
         std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
-    /// The occurrences that their own component paths place.
+    /// The occurrences that their own component paths place with a list of
+    /// every owner.
     own_placed: Vec<OwnPlaced>,
 }
 
@@ -1674,6 +1677,7 @@ fn place_contained_poses_in_members_cached(
     let mut owned_disagreeing = 0usize;
     let mut bound = BTreeSet::new();
     let mut bound_owned = BTreeSet::new();
+    let mut owned_placed = 0usize;
     let mut own_placed = Vec::new();
     let mut qualified_constraints = false;
     let saved_state_native = references
@@ -1933,10 +1937,13 @@ fn place_contained_poses_in_members_cached(
                 }
                 placed.push((target, first));
                 if own_pose {
-                    own_placed.push(OwnPlaced {
-                        position: target,
-                        frame: boundary_index,
-                    });
+                    owned_placed += 1;
+                    if *complete && reach == owners.len() {
+                        own_placed.push(OwnPlaced {
+                            position: target,
+                            frame: boundary_index,
+                        });
+                    }
                 }
             }
         }
@@ -1977,7 +1984,6 @@ fn place_contained_poses_in_members_cached(
         } else {
             0
         };
-    let owned_placed = own_placed.len();
     let count = placed.len() - owned_placed;
     let mut left_identity = 0usize;
     placed.sort_by_key(|(position, _)| {

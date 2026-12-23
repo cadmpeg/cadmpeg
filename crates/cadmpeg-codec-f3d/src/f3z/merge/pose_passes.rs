@@ -72,7 +72,7 @@ impl PosePasses<'_> {
             ordered,
             &mut pose_index,
         )?;
-        left_identity += project_operation_poses_around(
+        let (placed, table_placed) = project_operation_poses_around(
             ctx,
             self.token,
             ir,
@@ -101,6 +101,7 @@ impl PosePasses<'_> {
                 Ok(placed)
             },
         )?;
+        left_identity += placed;
         left_identity += place_contained_poses_in_members_cached(
             ctx,
             ir,
@@ -113,23 +114,24 @@ impl PosePasses<'_> {
             },
             &mut pose_index,
         )?;
-        let (parents, own_placed) = pose_index.as_ref().map_or_else(Default::default, |index| {
-            (
-                index.parent_positions.as_slice(),
-                index.own_placed.as_slice(),
-            )
-        });
-        crate::xref_compose::own_path::keep_own_poses(ir, parents, own_placed, |ir| {
-            crate::design::assembly::rigid_group_poses::state_member_poses(
-                ctx,
-                self.token,
-                ir,
-                self.joints,
-                protected,
-                self.instance_scopes,
-                losses,
-            )
-        })?;
+        let mut own_placed = pose_index.map_or_else(Vec::new, |index| index.own_placed);
+        own_placed.extend(table_placed);
+        crate::xref_compose::own_path::keep_own_poses(
+            ir,
+            self.instance_scopes,
+            &own_placed,
+            |ir| {
+                crate::design::assembly::rigid_group_poses::state_member_poses(
+                    ctx,
+                    self.token,
+                    ir,
+                    self.joints,
+                    protected,
+                    self.instance_scopes,
+                    losses,
+                )
+            },
+        )?;
         crate::design::assembly::release_joint_placed(losses, left_identity);
         Ok(())
     }
