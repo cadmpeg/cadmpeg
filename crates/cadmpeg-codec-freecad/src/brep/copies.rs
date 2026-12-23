@@ -79,18 +79,22 @@ fn located(payload: &ShapePayload, source: Transform) -> Result<StoredCopies, Co
 
 /// Whether `location` proves that the shape it places is in the frame of an
 /// object placed at `source`: its first factor is `source` and its second
-/// removes it. An object at the identity needs no such factors.
+/// removes it. An object at the identity needs no such factors, and its copies
+/// can have any.
 fn starts_from(
     location: LocationRef,
     locations: &[TextLocation],
     source: Transform,
 ) -> Result<bool, CodecError> {
+    if agrees(source, Transform::identity()) {
+        return Ok(true);
+    }
     let factors = match location {
         LocationRef::Identity => &[][..],
         LocationRef::Table(index) => index.resolve(locations)?.factors.as_slice(),
     };
     let [first, second, ..] = factors else {
-        return Ok(agrees(source, Transform::identity()));
+        return Ok(false);
     };
     let start = powered(first, locations)?;
     let removed = powered(second, locations)?

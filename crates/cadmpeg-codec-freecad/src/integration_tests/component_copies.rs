@@ -315,8 +315,9 @@ fn an_array_of_an_array_places_the_inner_array() {
     assert_valid_document(result.ir());
 }
 
-fn point_array(stored: &str) -> cadmpeg_ir::DecodeResult {
-    let base = at([1.0, 0.0, 0.0]);
+/// A point array of two copies of a base at `base`, with the shape `stored`.
+fn point_array(base: [f64; 3], stored: &str) -> cadmpeg_ir::DecodeResult {
+    let base = at(base);
     let mut properties = array(POINT_ARRAY, "Base", 2, &at([0.0, 0.0, 0.0]));
     properties.push(shape("Array"));
     decode(
@@ -340,7 +341,7 @@ fn point_array(stored: &str) -> cadmpeg_ir::DecodeResult {
 
 #[test]
 fn a_point_array_reads_its_copies_from_its_stored_compound() {
-    let result = point_array(LOCATED_COPIES);
+    let result = point_array([1.0, 0.0, 0.0], LOCATED_COPIES);
     let ir = result.ir();
     assert_eq!(copies(ir, "Array").len(), 2);
     assert_eq!(ir.geometry.bodies.len(), 1);
@@ -354,9 +355,28 @@ fn a_point_array_reads_its_copies_from_its_stored_compound() {
 }
 
 #[test]
+fn copies_of_a_base_at_the_identity_have_any_location_factors() {
+    // The first copy moves by (0, 5, 0) and then by (1, 0, 0): two factors that
+    // are not a placement and its inverse. The second moves by (0, 5, 0) alone.
+    let stored = LOCATED_COPIES
+        .replace("2 1 1 2 1 3 1 0", "2 3 1 1 1 0")
+        .replace("2 1 1 2 1 4 1 0", "2 3 1 0");
+    let result = point_array([0.0, 0.0, 0.0], &stored);
+    let ir = result.ir();
+    assert_eq!(copies(ir, "Array").len(), 2);
+    assert_world(
+        &world_vertices(ir),
+        "Base.Shape.brp",
+        &[[1.0, 0.0, 0.0], [2.0, 5.0, 0.0], [1.0, 5.0, 0.0]],
+    );
+    assert_eq!(refusals(&result), Vec::<String>::new());
+    assert_valid_document(ir);
+}
+
+#[test]
 fn a_compound_that_does_not_start_from_its_base_stays_a_shape() {
     let stored = LOCATED_COPIES.replace("2 1 1 2 1 4 1 0", "2 4 1 0");
-    let result = point_array(&stored);
+    let result = point_array([1.0, 0.0, 0.0], &stored);
     let refusals = refusals(&result);
     assert_eq!(refusals.len(), 1);
     assert!(refusals[0].contains("does not start from the placement of its Base"));
