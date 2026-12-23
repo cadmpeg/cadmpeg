@@ -80,6 +80,9 @@ Built through the Fusion API in Fusion `2706.1.17` with the root component activ
 | `timeline_marker_after_occurrence.f3d` | 3 of 5 | Timeline contains `Sketch1`, `Extrude1`, an occurrence of a new empty component, `Sketch2`, and `Extrude2`, with the marker directly after the occurrence |
 | `timeline_position_rolled_back.f3d` | 6 of 7 | Components `A` and `B` hold one box each; the captured position `Position1` of the moved `B` is rolled back |
 | `timeline_position_suppressed.f3d` | 7 of 7 | The same design with `Position1` suppressed |
+| `component_step_suppressed_nested.f3d` | 9 of 9 | Component `A` holds a box, component `B` a cube at `(50, 0, 0) mm`, and component `D` in `B` a cube; the item that creates `B` is suppressed. The API lists occurrence `A:1` and its body alone, and reports every later item suppressed |
+| `component_mirror_suppressed.f3d` | 7 of 7 | Components `A` and `B` and their mirror about the `YZ` plane; the mirror item is suppressed. The API lists occurrences `A:1` and `B:1` with their bodies |
+| `component_step_rolled_back.f3d` | 3 of 6 | Components `A` and `B`; the marker stands before the item that creates `B`. The API lists occurrence `A:1` and its body alone |
 | `timeline_group_suppressed.f3d` | — | `Sketch3` and `Extrude3` cut a `5 mm` hole at `(15, 15) mm` through `T` inside suppressed timeline group `HoleGroup`; the API reports both items suppressed |
 
 ## Extrude fixtures

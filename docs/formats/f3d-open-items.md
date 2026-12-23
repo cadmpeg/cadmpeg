@@ -241,6 +241,16 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Saves of a `Combine` whose target and tool come from two `Extrude` features, with the `Combine` and each `Extrude` suppressed in each order, and the same saves with the `Combine` after the marker, with the state bytes of each compared. A save that sets state byte 2, with the application state that causes it. Saves of a sole `Sketch` and of a `Form` before and after a compute, with their `s0` compared. A save with the timeline marker moved before a new body-making feature that was never computed, with the result-body records of that feature compared with those of the same feature after a compute.
 
+### DR-9001. Occurrences of suppressed Component Insert, component pattern, body-to-component and PCB items
+
+**Question.** Does a suppressed Component Insert or component pattern take the occurrences that it creates out of the product? Which occurrences does a body-to-component item or a PCB item create?
+
+**Known.** `f3d.md` §3.1 "**Occurrences of a suppressed item.**" gives the rule for a new-component group, a `CopyPaste` scope and a `DerivedInstance` scope. A body-to-component object (type `56225BC7-69B7-446A-9AEA-6AA25BC7806E`) and the new-component group of the component that it creates store one LP-UTF16 GUID that is not null, and no timeline item names that group. While the object is suppressed, its source body stays in the body map of the source component, and the body map of the created component holds no pair. The component naming space (type `904F885E-D859-4755-A7EF-6EBED8732FAD`, version `1`) stores a u32 count at offset 37 and that many plain references to occurrence placements before its reference to the component. The run omits an occurrence of the component whose creating item is suppressed or rolled back, and the occurrence of a suppressed body-to-component object.
+
+**Need.** Designs with a suppressed Component Insert, a suppressed component pattern and a suppressed PCB item. Naming spaces of components with removed, moved and external occurrences, and of the container generation whose references carry inline type GUIDs, to establish whether the run lists every occurrence in the product.
+
+**Note.** The decoder states the occurrences of a suppressed Component Insert or component pattern as suppressed. It leaves the occurrences of a suppressed or rolled-back body-to-component or PCB item in the product. Both readings charge `feature.occurrence-suppression-assumed`. A configuration that is not active takes the occurrence state of the active one without a charge.
+
 ### DR-1005. Live flags of duplicate scope envelopes
 
 **Question.** Same-index scope envelopes can differ only in their tail state bytes or in the suppression flags of their Thread companion or reciprocal Hole tails, with no envelope bound to an ASM transition or with every bound envelope bound to the same ASM transition and no single envelope at a primary record frame, or only in their tail state bytes and their no-result and rolled-back flags, with no envelope bound to an ASM transition and no single envelope at a primary record frame. Which envelope's tail state is live?

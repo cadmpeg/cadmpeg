@@ -2673,6 +2673,21 @@ impl<'a> F3dDecodeSession<'a> {
         if geometry_only(self.ctx, self.scan, &self.report_scope) {
             return Ok(finalize_path);
         }
+        self.report
+            .losses
+            .extend(crate::design::components::suppressed::state(
+                &mut self.ir.model.occurrences,
+                &crate::design::components::suppressed::Sources {
+                    scopes: &prereqs.design_parameter_scopes,
+                    timelines: prereqs.feature_timelines().unwrap_or_default(),
+                    types: &prereqs.design_types,
+                    groups: &prereqs.design_new_components,
+                    carriers: &prereqs.design_component_occurrences,
+                    references: prereqs
+                        .xref_table()
+                        .map_or(&[], |table| table.references.as_slice()),
+                },
+            ));
         let occurrence_paths = crate::design::components::paths::LocalOccurrencePaths::new(
             &prereqs.design_component_occurrences,
             prereqs
