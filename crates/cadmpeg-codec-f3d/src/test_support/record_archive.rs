@@ -4,7 +4,7 @@
 
 use super::streams_fixture::{
     design_metastream_with_records, generated_design_bulkstream, generated_design_types,
-    with_secondary_records, GeneratedDesignMetastreamVariant,
+    GeneratedDesignMetastreamVariant,
 };
 use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
@@ -138,4 +138,20 @@ impl RecordArchive {
             &metastream,
         )
     }
+}
+
+/// `metastream`, a generated segment without a secondary record index, with
+/// the index `records`.
+pub(crate) fn with_secondary_records(mut metastream: Vec<u8>, records: &[(u64, u64)]) -> Vec<u8> {
+    // The segment ends with the count of its secondary index and 16 bytes.
+    let count_at = metastream.len() - 20;
+    assert_eq!(metastream.split_off(count_at), [0; 20]);
+    let count = u32::try_from(records.len()).expect("secondary count");
+    metastream.extend_from_slice(&count.to_le_bytes());
+    for (record, offset) in records {
+        metastream.extend_from_slice(&record.to_le_bytes());
+        metastream.extend_from_slice(&offset.to_le_bytes());
+    }
+    metastream.extend_from_slice(&[0; 16]);
+    metastream
 }

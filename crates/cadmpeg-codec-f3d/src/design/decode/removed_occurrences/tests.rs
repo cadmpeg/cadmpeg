@@ -9,7 +9,8 @@ use crate::test_support::cut_paste;
 use crate::test_support::occurrence_tree::{
     carrier, guid, occurrence, parents, xref_reference, STREAM,
 };
-use crate::test_support::streams_fixture::{design_metastream_with_magic, with_secondary_records};
+use crate::test_support::record_archive::with_secondary_records;
+use crate::test_support::streams_fixture::design_metastream_with_magic;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_instance_properties_and_design_with_metastream, with_scan,
 };

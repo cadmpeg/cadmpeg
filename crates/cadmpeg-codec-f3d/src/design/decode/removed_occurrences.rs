@@ -165,9 +165,9 @@ impl StreamRemovals<'_, '_> {
             return Ok(());
         }
         let records = self.records()?;
-        for entity in removals.difference(&self.cuts.named).copied() {
+        for entity in removals.difference(&self.cuts.named) {
             let removal = records
-                .get(&entity)
+                .get(entity)
                 .and_then(|record| Some((read_removal(record.members)?, record.owner)));
             let Some((removal, owner)) = removal else {
                 out.unread += 1;
