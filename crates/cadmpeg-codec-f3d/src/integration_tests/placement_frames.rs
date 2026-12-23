@@ -171,3 +171,37 @@ fn a_carrier_of_another_form_states_no_frame() {
         assert!(frame(placement).is_none(), "{inputs} inputs, byte {flip}");
     }
 }
+
+#[test]
+fn a_joint_origin_at_the_component_origin_states_the_identity_frame() {
+    for archive in [
+        &include_bytes!("../../../../corpus/f3d/component_insert_moved_by_joint.f3z")[..],
+        &include_bytes!("../../../../corpus/f3d/occurrence_carriers_gating_attributes.f3z")[..],
+    ] {
+        let result = decode(archive.to_vec());
+        let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+        assert!(validation.is_ok(), "{validation:#?}");
+        let frames = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Datum(datum) => match &datum.element {
+                    DatumElement::Frame(frame) => frame.resolved.clone(),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [frame] = frames.as_slice() else {
+            panic!("one solved frame datum, found {}", frames.len());
+        };
+        assert_frame(
+            Some(frame.clone()),
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+    }
+}
