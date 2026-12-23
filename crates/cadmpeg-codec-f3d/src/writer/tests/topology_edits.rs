@@ -172,11 +172,11 @@ fn body_key_edit_in_a_blob_read_by_key_is_written() {
     assert_eq!(edits.asm.get(&1), Some(&500));
 }
 
-/// The pair at offset 40 belongs to the edited body and the pair at offset 140
-/// to a body with the same key in another blob. A body of a blob that the
-/// decoder does not solve has no entity.
+/// The snapshot pair at offset 40 belongs to the edited body. The pair at
+/// offset 140 has the same key, names the blob `second` and joins the body
+/// `other`. A pair without a solved body joins none.
 fn pairs_of_a_body_key_edit(
-    extension: &str,
+    second: &str,
     other: Option<cadmpeg_ir::ids::BodyId>,
 ) -> std::collections::BTreeSet<(u64, u64)> {
     let entity =
@@ -191,10 +191,10 @@ fn pairs_of_a_body_key_edit(
             body: entity(1),
             record_index: 1,
             body_ordinal: 0,
-            source_brep: Some(format!("BREP.source.{extension}")),
+            source_brep: Some("BREP.source.smb".into()),
             asm_body_key: Some(436),
         });
-    for (offset, blob, body) in [(40, "source", Some(entity(1))), (140, "other", other)] {
+    for (offset, blob, body) in [(40, "source", Some(entity(1))), (140, second, other)] {
         baseline.design_body_bindings.push(
             crate::records::bodies::DesignBodyBinding::try_from(
                 crate::records::bodies::DesignBodyBindingWire {
@@ -206,7 +206,7 @@ fn pairs_of_a_body_key_edit(
                     asm_body_key_offset: offset,
                     entity_suffix: offset,
                     entity_suffix_offset: offset + 8,
-                    blob_name: format!("BREP.{blob}.{extension}"),
+                    blob_name: format!("BREP.{blob}.smb"),
                     blob_name_offset: offset + 20,
                     body,
                     component_owner: None,
@@ -249,23 +249,22 @@ fn pairs_of_a_body_key_edit(
 }
 
 #[test]
-fn body_key_edit_keeps_the_equal_key_of_a_snapshot_pair_of_another_blob() {
-    let other = cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#2").expect("identity grammar");
-    for other in [None, Some(other)] {
+fn body_key_edit_writes_the_snapshot_pairs_of_the_edited_body_only() {
+    let second = cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#2").expect("identity grammar");
+    for (blob, other, written) in [
+        ("other", None, false),
+        ("other", Some(second.clone()), false),
+        ("source", None, true),
+        ("source", Some(second), false),
+    ] {
+        let mut expected = std::collections::BTreeSet::from([(40, 500)]);
+        if written {
+            expected.insert((140, 500));
+        }
         assert_eq!(
-            pairs_of_a_body_key_edit("smb", other),
-            std::collections::BTreeSet::from([(40, 500)])
-        );
-    }
-}
-
-#[test]
-fn body_key_edit_writes_each_modern_pair_with_the_equal_key() {
-    let other = cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#2").expect("identity grammar");
-    for other in [None, Some(other)] {
-        assert_eq!(
-            pairs_of_a_body_key_edit("smbh", other),
-            std::collections::BTreeSet::from([(40, 500), (140, 500)])
+            pairs_of_a_body_key_edit(blob, other.clone()),
+            expected,
+            "{blob} {other:?}"
         );
     }
 }

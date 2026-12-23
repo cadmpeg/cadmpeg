@@ -165,16 +165,8 @@ pub(crate) struct BodyRecord {
 
 /// The nested module design, whose body belongs to component `300`, with
 /// `appearances` and with the strings `own` in the record of the body.
+/// The body map has the form `map`.
 pub(crate) fn f3d_with_occurrence_appearances(
-    own: Option<BodyRecord>,
-    appearances: &[Record],
-) -> Vec<u8> {
-    f3d_with_body_map_and_occurrence_appearances(BodyMapForm::Modern, own, appearances)
-}
-
-/// The design of [`f3d_with_occurrence_appearances`] with a body map of the
-/// form `map`.
-pub(crate) fn f3d_with_body_map_and_occurrence_appearances(
     map: BodyMapForm,
     own: Option<BodyRecord>,
     appearances: &[Record],

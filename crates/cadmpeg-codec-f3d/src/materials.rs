@@ -3171,6 +3171,12 @@ fn resolve_body_physical_materials(
                 }
             };
             let Some(phys_def) = phys_def else {
+                if binding.is_some_and(DesignBodyBinding::of_snapshot_map) {
+                    losses.push(F3dLossCode::BodyPhysicalMaterialUnresolved.note(format!(
+                        "Body-presentation owner {owner_id} (ASM body key {}) names the physical material {}, which is no decoded material; its physical material and density stay unbound.",
+                        map_pair.asm_key, material.physical_token
+                    )));
+                }
                 continue;
             };
             let material_id = crate::ids::physical_material_id(appearance_key(&phys_def.guid)?);

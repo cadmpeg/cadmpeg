@@ -725,6 +725,8 @@ pub(crate) enum F3dLossCode {
     FaceAppearanceUnresolved,
     /// Bodies do not state an appearance whose visual token their records store.
     BodyAppearanceUnread,
+    /// The physical material of a body that a snapshot body map joins is no decoded material.
+    BodyPhysicalMaterialUnresolved,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
     /// Bodies take their appearance from the record of another body that names them.
@@ -2075,6 +2077,7 @@ impl F3dLossCode {
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::BodyAppearanceUnread => "material.body-appearance-unread",
+            Self::BodyPhysicalMaterialUnresolved => "material.body-physical-material-unresolved",
             Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
             Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
@@ -3067,6 +3070,7 @@ impl F3dLossCode {
             | Self::BodyDisplayAssumed
             | Self::FaceAppearanceUnresolved
             | Self::BodyAppearanceUnread
+            | Self::BodyPhysicalMaterialUnresolved
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
@@ -4076,6 +4080,7 @@ impl F3dLossCode {
             | Self::BodyDisplayAssumed
             | Self::FaceAppearanceUnresolved
             | Self::BodyAppearanceUnread
+            | Self::BodyPhysicalMaterialUnresolved
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed

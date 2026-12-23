@@ -2852,6 +2852,16 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** The decoder reports this selection with `design.flagged-base-feature-body-selected`. The body-presentation owners of such a stream join through the pairs of the same snapshot maps. The `Base Feature` of such a design has no history partition, so its output state chain stays unbound and the decoder reports `feature.output-state-chain-unbound`.
 
+### DR-4351. Modern body-map selectors of other BREP blobs in a body-key edit
+
+**Question.** Which selectors of the modern body maps of a Design stream change with the ASM body key of one body, when bodies in several BREP blobs have that key?
+
+**Known.** `f3d.md` §3.1 "**Body appearance join:**" makes the BREP basename part of the body identity. Two modern body maps of one stream can name two blobs and store the same nonnegative selector, each for a body of its own blob. Each pair can join a body-presentation owner with a material assignment.
+
+**Need.** A design with two bodies that have the same ASM body key in two `.smbh` blobs, saved before and after an edit that changes the key of one of them, with the pairs of both body maps.
+
+**Conflict.** Equal selectors in different BREP basenames do not alias, so the pair of the other blob names another body and keeps its key. The writer changes each modern selector that equals the old key and that a material assignment joins, in every blob. The other body then has no equal key in its blob.
+
 ### DR-1080. Two-sided distance Extrude with distances of opposite sign, with a draft or a wall thickness
 
 **Question.** Where does a two-sided distance Extrude with distances of opposite sign put its solid when a side has a draft, and when it has a wall thickness?

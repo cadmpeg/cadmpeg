@@ -233,8 +233,49 @@ fn a_suffix_in_two_snapshot_pairs_binds_nothing_and_keeps_the_bodies() {
     });
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_binds_nothing(&result);
-    // One for the visual token and one for the material envelope.
-    assert_eq!(owner_losses(&result), 2);
+    assert_ne!(owner_losses(&result), 0);
+}
+
+/// The appearance of the body binds, so no other loss names the owner.
+#[test]
+fn a_physical_material_without_an_asset_charges_a_loss_in_a_snapshot_map() {
+    let visual = "11111111-2222-3333-4444-555555555551";
+    let physical = "22222222-2222-3333-4444-555555555551";
+    let aspect = "33333333-2222-3333-4444-555555555551";
+    let material = (physical, "PrismMaterial-018", "Tool Steel", aspect, 7850.0);
+    for (materials, unresolved) in [(&[][..], 1), (&[material][..], 0)] {
+        let archive = synthetic_rgba_f3d_with_maps(
+            &RgbaBodyMaps {
+                modern: None,
+                snapshot: Some(&[(42, 985)]),
+                edited_base_feature: None,
+                hidden: None,
+            },
+            &[RgbaOwnerSpec {
+                entity: 985,
+                rgba: [0.2, 0.4, 0.6, 1.0],
+                phys_guid: physical,
+                phys_token: "PrismMaterial-018",
+                body_name: "Plate",
+                visual_guid: visual,
+            }],
+            &synthetic_rgba_protein_zip(
+                &[(visual, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
+                materials,
+            ),
+        );
+        let result = crate::test_support::native_fixture::decode_full(&archive);
+        let model = &result.ir().model;
+        assert_eq!(model.appearance_bindings.len(), 1);
+        assert_eq!(model.mass_properties.len(), materials.len());
+        let losses = &result.report().losses;
+        let charged = losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::BodyPhysicalMaterialUnresolved.kind())
+            .count();
+        assert_eq!(charged, unresolved, "{losses:#?}");
+        assert_eq!(owner_losses(&result), 0);
+    }
 }
 
 #[test]

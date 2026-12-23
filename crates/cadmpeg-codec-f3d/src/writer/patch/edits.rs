@@ -2028,6 +2028,11 @@ pub(in crate::writer) fn validate_body_native_key_edits(
             "F3D body-key regeneration requires the unchanged metadata-id set".into(),
         ));
     }
+    let snapshot_bindings = baseline_body_bindings
+        .iter()
+        .filter(|binding| binding.of_snapshot_map())
+        .map(|binding| ((binding.stream(), binding.asm_body_key_offset()), binding))
+        .collect::<BTreeMap<_, _>>();
     let mut edits = BodyNativeKeyEdits::default();
     for (id, before) in baseline {
         let after = target[&id];
@@ -2076,11 +2081,10 @@ pub(in crate::writer) fn validate_body_native_key_edits(
                 {
                     let stream = native_stream(&assignment.id, ":material-assignment#")?;
                     let offset = assignment.asm_body_key_offset;
-                    let of_another_body = baseline_body_bindings.iter().any(|binding| {
-                        binding.of_snapshot_map()
-                            && binding.asm_body_key_offset() == offset
-                            && binding.stream() == stream
-                            && binding.body.as_ref().map_or_else(
+                    let of_another_body = snapshot_bindings
+                        .get(&(stream.as_str(), offset))
+                        .is_some_and(|binding| {
+                            binding.body.as_ref().map_or_else(
                                 || {
                                     before
                                         .source_brep
@@ -2089,7 +2093,7 @@ pub(in crate::writer) fn validate_body_native_key_edits(
                                 },
                                 |body| body != &before.body,
                             )
-                    });
+                        });
                     if !of_another_body {
                         joined.push((stream, offset));
                     }

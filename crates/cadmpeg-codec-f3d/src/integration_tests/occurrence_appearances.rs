@@ -14,9 +14,8 @@ use crate::records::presentation::{
 };
 use crate::test_support::component_design::BodyMapForm;
 use crate::test_support::occurrence_appearance_fixture::{
-    f3d_with_body_map_and_occurrence_appearances, f3d_with_occurrence_appearances,
-    f3d_without_body_with_occurrence_appearance, BodyRecord, Record, StoredPath,
-    EXTERNAL_OCCURRENCE,
+    f3d_with_occurrence_appearances, f3d_without_body_with_occurrence_appearance, BodyRecord,
+    Record, StoredPath, EXTERNAL_OCCURRENCE,
 };
 
 const RED: &str = "11111111-2222-3333-4444-555555555555";
@@ -27,7 +26,15 @@ const NATIVE: &str = "appearance.occurrence-appearance-native";
 const ASSUMED: &str = "appearance.occurrence-appearance-assumed";
 
 fn design(own: Option<BodyRecord>, appearances: &[Record]) -> EditableDecodeResult {
-    let result = decode(f3d_with_occurrence_appearances(own, appearances));
+    design_with_body_map(BodyMapForm::Modern, own, appearances)
+}
+
+fn design_with_body_map(
+    map: BodyMapForm,
+    own: Option<BodyRecord>,
+    appearances: &[Record],
+) -> EditableDecodeResult {
+    let result = decode(f3d_with_occurrence_appearances(map, own, appearances));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the design");
     assert!(validation.is_ok(), "{validation:#?}");
     result
@@ -299,13 +306,7 @@ fn the_appearance_of_a_body_holds_in_every_instance() {
 fn an_appearance_of_a_body_holds_over_that_of_an_occurrence_in_each_body_map_form() {
     let appearances = [Record::set(&[401], RED)];
     for map in [BodyMapForm::Modern, BodyMapForm::Snapshot] {
-        let design = |own| {
-            decode(f3d_with_body_map_and_occurrence_appearances(
-                map,
-                own,
-                &appearances,
-            ))
-        };
+        let design = |own| design_with_body_map(map, own, &appearances);
         let without = design(None);
         let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];
         assert_eq!(bound(&without), shown, "{map:?}");
@@ -325,16 +326,18 @@ fn an_appearance_of_a_body_holds_over_that_of_an_occurrence_in_each_body_map_for
 fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
     // A user library can store a name in place of a numbered material.
     for material in ["PrismMaterial-018", "Acrylic black mat"] {
-        let own = BodyRecord {
-            material,
-            visual: BLUE,
-            library: PHYSICAL_MATERIAL_LIBRARY_ID,
-        };
-        let result = design(Some(own), &[Record::set(&[401], RED)]);
-        let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];
-        assert_eq!(bound(&result), shown, "{material}");
-        assert_eq!(count_losses(&result, ASSUMED), 1, "{material}");
-        assert_eq!(native_losses(&result), 0, "{material}");
+        for map in [BodyMapForm::Modern, BodyMapForm::Snapshot] {
+            let own = BodyRecord {
+                material,
+                visual: BLUE,
+                library: PHYSICAL_MATERIAL_LIBRARY_ID,
+            };
+            let result = design_with_body_map(map, Some(own), &[Record::set(&[401], RED)]);
+            let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];
+            assert_eq!(bound(&result), shown, "{material} {map:?}");
+            assert_eq!(count_losses(&result, ASSUMED), 1, "{material} {map:?}");
+            assert_eq!(native_losses(&result), 0, "{material} {map:?}");
+        }
     }
 }
 
