@@ -146,7 +146,7 @@ impl Parameters {
         }
         let by_id: BTreeMap<_, _> = records.iter().map(|p| (&p.id, p)).collect();
         if by_id.len() != records.len() {
-            return Err(unsupported("duplicate parameter id"));
+            return Err(CodecError::malformed("duplicate parameter id"));
         }
         let rows: BTreeMap<_, _> = by_id.keys().copied().zip(1..).collect();
         let mut pending = BTreeMap::new();
@@ -187,13 +187,18 @@ impl Parameters {
             let mut remaining = 0;
             let text = render(node, &mut |target| {
                 let row = *rows.get(target).ok_or_else(|| {
-                    unsupported(format!("unresolved parameter reference to {target}"))
+                    CodecError::malformed(format_args!(
+                        "parameter {id}: unresolved parameter reference to {target}"
+                    ))
                 })?;
                 dependents.entry(row).or_default().push(id);
                 remaining += 1;
                 Ok(row)
             })
-            .map_err(|error| refuse(&error.to_string()))?;
+            .map_err(|error| match error {
+                CodecError::NotImplemented(reason) => refuse(&reason),
+                other => other,
+            })?;
             formula::parse(&text).map_err(|_| refuse("unsupported FreeCAD formula"))?;
             pending.insert(
                 id,
@@ -412,7 +417,7 @@ mod tests {
         records.remove(0);
         assert!(matches!(
             Parameters::lower(records, scope),
-            Err(CodecError::NotImplemented(_))
+            Err(CodecError::Malformed(_))
         ));
     }
 }

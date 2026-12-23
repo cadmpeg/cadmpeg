@@ -2814,8 +2814,8 @@ No other FreeCAD code carries a strict floor.
 
 The schema-4 target constructs a new document when the input has no retained FCStd
 archive graph, or when a geometry-depth decode holds bodies. Construction uses the
-parametric path when the input carries design history, and topology synthesis when it
-does not.
+parametric path when the input carries design history that the path admits, and topology
+synthesis otherwise.
 
 Parametric construction compiles a resolved design history into `PartDesign::Body`
 objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
@@ -2829,8 +2829,12 @@ or untranslated source expressions; XY-plane sketches with one simple closed loo
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
-solid `NewBody` pads or single-resolved-target `Cut` pockets. Any design history outside
-these admission limits is refused rather than replaced by topology synthesis. For a
+solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
+outside these admission limits and the document has bodies, topology synthesis writes the
+bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+`export:evaluation.stale` names each stale or failed current state whose bodies are
+written. The write is refused where topology synthesis can write no body, and where the
+history is malformed: a repeated identity, or a reference to an absent record. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
 `fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
@@ -2840,7 +2844,8 @@ modifiers, the writer assumes the origin XY plane and reports
 arena vocabulary, and native records from other formats are reported through native
 dispositions.
 
-Topology synthesis applies when the input has no design history. Each supported body
+Topology synthesis applies when the input has no design history, or a history that the
+parametric path does not admit. Each supported body
 becomes a `Part::Feature`. Its `Shape` property requests a text B-rep member. Body
 placement is stored in the root shape location and the `Placement` property. Product
 definitions become `App::Part` containers; occurrences become `App::Link` objects with
