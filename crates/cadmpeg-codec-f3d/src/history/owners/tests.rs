@@ -352,6 +352,37 @@ fn roster_owner() -> crate::records::body_ownership::BodyOwnership {
     }
 }
 
+/// A design body binding of `body`, which [`roster_owner`] owns.
+fn assumed_binding(body: &BodyId) -> crate::records::bodies::DesignBodyBinding {
+    json::from_value(cadmpeg_core::json!({
+        "id": "f3d:Design/BulkStream.dat:design-body-binding#1000",
+        "stream": "Design/BulkStream.dat",
+        "pair_count": 1, "pair_ordinal": 0,
+        "asm_body_key": 11, "asm_body_key_offset": 1000,
+        "entity_suffix": 200, "entity_suffix_offset": 1008,
+        "blob_name": "BREP.", "blob_name_offset": 1032,
+        "body": body,
+        "component_owner": roster_owner(),
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_feature_belongs_to_the_one_definition_that_holds_its_assumed_output() {
+    let mut document = Document::extrusions();
+    let assumed: BodyId = "f3d:brep/assumed.smbh/brep:entity#1".try_into().unwrap();
+    document.definitions[1].bodies = vec![assumed.clone()];
+    document
+        .native
+        .design_body_bindings
+        .push(assumed_binding(&assumed));
+    document.scope(20).output_bodies = vec![assumed.clone()];
+    assert_eq!(document.owner(20), Some(1));
+    let (rows, losses) = document.read();
+    assert_eq!(document.feature(&rows, 20).outputs, [assumed]);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
 #[test]
 fn assumed_output_membership_retains_every_output_and_releases_the_owner() {
     let mut document = Document::extrusions();
@@ -359,19 +390,10 @@ fn assumed_output_membership_retains_every_output_and_releases_the_owner() {
     let assumed: BodyId = "f3d:brep/assumed.smbh/brep:entity#1".try_into().unwrap();
     document.definitions[0].bodies = vec![owned.clone()];
     document.definitions[1].bodies = vec![assumed.clone()];
-    document.native.design_body_bindings.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "f3d:Design/BulkStream.dat:design-body-binding#1000",
-            "stream": "Design/BulkStream.dat",
-            "pair_count": 1, "pair_ordinal": 0,
-            "asm_body_key": 11, "asm_body_key_offset": 1000,
-            "entity_suffix": 200, "entity_suffix_offset": 1008,
-            "blob_name": "BREP.", "blob_name_offset": 1032,
-            "body": assumed,
-            "component_owner": roster_owner(),
-        }))
-        .unwrap(),
-    );
+    document
+        .native
+        .design_body_bindings
+        .push(assumed_binding(&assumed));
     let outputs = vec![owned, assumed];
     document.scope(20).output_bodies.clone_from(&outputs);
     let (rows, losses) = document.read();

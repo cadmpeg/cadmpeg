@@ -12,7 +12,7 @@ fn reference(target: u64) -> Vec<u8> {
 }
 
 fn roster(count: u32, owners: &[u64], component: u64) -> Vec<u8> {
-    let mut bytes = vec![0; roster_layout::OWNER_COUNT];
+    let mut bytes = [0; roster_layout::OWNER_COUNT].to_vec();
     bytes.extend_from_slice(&count.to_le_bytes());
     for target in owners.iter().chain([&component]) {
         bytes.extend_from_slice(&reference(*target));
@@ -56,7 +56,7 @@ fn a_roster_refuses_a_wrong_count_a_repeated_owner_a_null_target_and_other_exten
 
 #[test]
 fn an_owner_record_names_its_container_and_its_roster_at_fixed_offsets() {
-    let mut bytes = vec![0; owner_layout::LEN];
+    let mut bytes = [0; owner_layout::LEN].to_vec();
     for (at, target) in [
         (owner_layout::BODY_CONTAINER, 501),
         (owner_layout::ROSTER, 60),
@@ -76,7 +76,7 @@ fn an_owner_record_names_its_container_and_its_roster_at_fixed_offsets() {
 
 #[test]
 fn one_reference_names_a_record_once() {
-    let mut bytes = vec![7; 5];
+    let mut bytes = [7; 5].to_vec();
     bytes.extend_from_slice(&reference(60));
     assert!(names_once(&bytes, 60));
     assert!(!names_once(&bytes, 61));
