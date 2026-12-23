@@ -8029,6 +8029,7 @@ Parsed by:
 | 46 | 128 | `transform` | `f64[16]` | little | spec | a row-major rigid transform of 16 little-endian f64 values at offset 46 |
 | 174 | 4 | `null_guid_code_unit_count` | `u32` | little | spec | the null component GUID count at offset 174 · value `36` |
 | 178 | 72 | `null_guid_utf16_payload` | `bytes[72]` | little | spec | payload at offset 178 |
+| 250 | 3 | `zero_after_null_guid` | `bytes[3]` | little | spec | three zero bytes at offsets 250 through 252 |
 | 253 | 4 | `reference_count` | `u32` | little | spec | one ordered reference at offset 253 · value `1` |
 | 257 | 1 | `reference_marker` | `u8` | little | spec | marker 1 at offset 257 · value `1` |
 | 258 | 4 | `reference_record_index` | `u32` | little | spec | the relation index at offset 258 |
@@ -8043,7 +8044,6 @@ Unstated regions:
 - `11..21` (10 B): Ten zero bytes occupy offsets 11 through 20.
 - `29..33` (4 B): Four zero bytes occupy offsets 29 through 32.
 - `38..44` (6 B): Six zero bytes occupy offsets 38 through 43.
-- `250..253` (3 B): Three zero bytes occupy offsets 250 through 252.
 - `262..268` (6 B): Six zero bytes occupy offsets 262 through 267.
 - `312..339` (27 B): The fixed generation tail precedes the preceding history-state identity.
 - `343..385` (42 B): The remaining fixed generation tail ends at the paired class-262 header.

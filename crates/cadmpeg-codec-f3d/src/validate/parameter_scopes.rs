@@ -1158,21 +1158,13 @@ pub(super) fn validate_parameter_scopes(
             Some(construction) => {
                 let relation =
                     records_by_index.get(&(native_stream, construction.relation_record_index));
-                // The typed frame's fields move four bytes later behind the
-                // marked head, and the identity placement stores no transform.
-                let typed_prologue_length = scope
-                    .reference_count_offset()
-                    .checked_sub(scope.byte_offset())
-                    .and_then(|length| length.checked_sub(3));
-                let typed_matrix_prologue = u64_from_index(
-                    crate::layout::component_insert_typed_matrix_scope_584_prefix::LEN,
-                );
-                let typed_shift = typed_prologue_length
-                    .and_then(|length| length.checked_sub(typed_matrix_prologue))
-                    .filter(|shift| matches!(shift, 0 | 4));
-                let typed_identity_prologue = typed_prologue_length
-                    .and_then(|length| length.checked_sub(typed_matrix_prologue - 128))
-                    .is_some_and(|shift| matches!(shift, 0 | 4));
+                let typed_prologue =
+                    crate::records::feature::assembly_features::component_insert_prologue_length(
+                        scope,
+                    )
+                    .and_then(crate::records::feature::assembly_features::typed_insert_prologue);
+                let typed_transform = typed_prologue.and_then(|form| form.typed_transform_offset());
+                let typed_identity_prologue = typed_prologue.is_some_and(|form| !form.matrix);
                 let read_frames =
                     crate::records::feature::assembly_features::component_insert_read_frame_lengths(
                         scope,
@@ -1234,13 +1226,8 @@ pub(super) fn validate_parameter_scopes(
                         _,
                         Some(matrix),
                     ) if matrix.carrier_offset.is_none() => {
-                        typed_shift.and_then(|shift| {
-                            scope.byte_offset().checked_add(
-                                u64_from_index(
-                                    crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
-                                ) + shift,
-                            )
-                        }) == Some(matrix.scope.offset)
+                        typed_transform.and_then(|offset| scope.byte_offset().checked_add(offset))
+                            == Some(matrix.scope.offset)
                     }
                     (
                         crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
@@ -1256,11 +1243,7 @@ pub(super) fn validate_parameter_scopes(
                             (
                                 crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
                                 _,
-                            ) => typed_shift.map(|shift| {
-                                u64_from_index(
-                                    crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
-                                ) + shift
-                            }),
+                            ) => typed_transform,
                             _ => None,
                         };
                         scope_delta.is_some_and(|delta| {

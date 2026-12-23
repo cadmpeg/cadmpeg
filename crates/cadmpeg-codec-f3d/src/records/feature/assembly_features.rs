@@ -26,22 +26,189 @@ pub(crate) const TYPED_COMPONENT_INSERT_FRAME_LENGTH: u64 = 584;
 
 /// Fixed scope tails of `Component Insert` frames that name the 57-byte
 /// relation.
-pub(crate) const INSERT_TAILS_WITH_57_BYTE_RELATION: [u64; 3] = [76, 77, 87];
+const INSERT_TAILS_WITH_57_BYTE_RELATION: [u64; 3] = [76, 77, 87];
 /// Fixed scope tails of `Component Insert` frames that name the 58-byte
 /// relation.
-pub(crate) const INSERT_TAILS_WITH_58_BYTE_RELATION: [u64; 2] = [78, 88];
+const INSERT_TAILS_WITH_58_BYTE_RELATION: [u64; 2] = [78, 88];
 /// The scope tail of the typed `Component Insert` frame.
 pub(crate) const TYPED_INSERT_SCOPE_TAIL: u64 = 196;
 
+/// The bytes of a `Component Insert` prologue before the occurrence identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InsertPrologueHead {
+    /// Ten zero bytes.
+    TenZero,
+    /// Fourteen zero bytes.
+    FourteenZero,
+    /// Nine zero bytes and `01 00 00 00 00`.
+    Marked,
+    /// Nine zero bytes, `01 00 00 00 00` and four zero bytes.
+    MarkedShifted,
+}
+
+/// The fields of a `Component Insert` prologue that select its frames: the
+/// head, the plain or typed relation reference, and the matrix or identity
+/// placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InsertPrologueForm {
+    pub(crate) head: InsertPrologueHead,
+    pub(crate) typed: bool,
+    pub(crate) matrix: bool,
+}
+
+impl InsertPrologueForm {
+    const fn new(head: InsertPrologueHead, typed: bool, matrix: bool) -> Self {
+        Self {
+            head,
+            typed,
+            matrix,
+        }
+    }
+
+    /// The byte length from the primary header through the null GUID.
+    pub(crate) fn length(self) -> u64 {
+        use crate::layout::component_insert_identity_scope_272_prefix as fourteen_zero_identity;
+        use crate::layout::component_insert_identity_scope_276_prefix as shifted_identity;
+        use crate::layout::component_insert_identity_scope_shifted_prefix as ten_zero_identity;
+        use crate::layout::component_insert_matrix_scope_400_prefix as fourteen_zero_matrix;
+        use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
+        use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
+        use InsertPrologueHead::{FourteenZero, Marked, MarkedShifted, TenZero};
+        let plain = match (self.head, self.matrix) {
+            (TenZero, false) => ten_zero_identity::LEN,
+            (TenZero, true) => ten_zero_matrix::ZERO_AFTER_NULL_GUID,
+            (FourteenZero | Marked, false) => fourteen_zero_identity::LEN,
+            (FourteenZero | Marked, true) => fourteen_zero_matrix::LEN,
+            (MarkedShifted, false) => shifted_identity::LEN,
+            (MarkedShifted, true) => shifted_matrix::LEN,
+        };
+        // A typed relation reference is the 51-byte typed local reference in
+        // place of the 11-byte plain one; the 584-byte typed prefix is the
+        // ten-zero matrix prologue in this form.
+        let typed_extra = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_LOCAL_REFERENCE_LEN;
+        u64_from_index(if self.typed {
+            plain + typed_extra
+        } else {
+            plain
+        })
+    }
+
+    /// The offset of the transform in a typed matrix prologue: that of the
+    /// 584-byte typed frame, four bytes later behind the marked head.
+    pub(crate) fn typed_transform_offset(self) -> Option<u64> {
+        use crate::layout::component_insert_identity_scope_compact as marked;
+        use crate::layout::component_insert_identity_scope_shifted_prefix as ten_zero;
+        use crate::layout::component_insert_typed_matrix_scope_584_prefix as typed;
+        let head_shift = match self.head {
+            InsertPrologueHead::TenZero => 0,
+            InsertPrologueHead::Marked => {
+                marked::OCCURRENCE_IDENTITY - ten_zero::OCCURRENCE_IDENTITY
+            }
+            InsertPrologueHead::FourteenZero | InsertPrologueHead::MarkedShifted => return None,
+        };
+        (self.typed && self.matrix).then(|| u64_from_index(typed::TRANSFORM + head_shift))
+    }
+}
+
+/// The typed prologue that the decoder reads with this prologue length.
+pub(crate) fn typed_insert_prologue(prologue_length: u64) -> Option<InsertPrologueForm> {
+    INSERT_PROLOGUE_FRAMES
+        .iter()
+        .map(|(form, _)| *form)
+        .find(|form| form.typed && form.length() == prologue_length)
+}
+
+/// The byte length of a plain marked reference: `01`, u32 target, six zero
+/// bytes.
+const PLAIN_LOCAL_REFERENCE_LEN: usize = 11;
+
+/// The prologues that the decoder reads and the scope tails of the frames
+/// that the generation map lists with each; the typed prologues other than
+/// the ten-zero matrix one have no frame of the map.
+pub(crate) const INSERT_PROLOGUE_FRAMES: [(InsertPrologueForm, &[u64]); 12] = {
+    use InsertPrologueHead::{FourteenZero, Marked, MarkedShifted, TenZero};
+    [
+        (
+            InsertPrologueForm::new(TenZero, false, false),
+            &[76, 77, 87],
+        ),
+        (InsertPrologueForm::new(TenZero, false, true), &[77, 87]),
+        (
+            InsertPrologueForm::new(FourteenZero, false, false),
+            &[77, 87, 88],
+        ),
+        (
+            InsertPrologueForm::new(FourteenZero, false, true),
+            &[87, 88],
+        ),
+        (InsertPrologueForm::new(Marked, false, false), &[77]),
+        (InsertPrologueForm::new(Marked, false, true), &[77, 87]),
+        (
+            InsertPrologueForm::new(MarkedShifted, false, false),
+            &[87, 88],
+        ),
+        (
+            InsertPrologueForm::new(MarkedShifted, false, true),
+            &[77, 88],
+        ),
+        (
+            InsertPrologueForm::new(TenZero, true, true),
+            &[TYPED_INSERT_SCOPE_TAIL],
+        ),
+        (InsertPrologueForm::new(TenZero, true, false), &[]),
+        (InsertPrologueForm::new(Marked, true, true), &[]),
+        (InsertPrologueForm::new(Marked, true, false), &[]),
+    ]
+};
+
+/// The frame lengths, other than its own, that a `Component Insert` scope
+/// with this prologue length, frame length and scope tail is read as.
+///
+/// The prologue length names the prologues that have it; the fourteen-zero
+/// and marked heads share each length. The scope is read as another frame
+/// only when no prologue of that length has a frame of the map with this
+/// tail, and only as the frames of the map with a tail of the same relation
+/// generation that every such prologue has. A typed prologue with the typed
+/// scope tail is read as the typed frame.
+pub(crate) fn component_insert_tail_readings(
+    prologue_length: u64,
+    frame_length: u64,
+    tail: u64,
+) -> Vec<u64> {
+    let prologues = INSERT_PROLOGUE_FRAMES
+        .iter()
+        .filter(|(form, _)| form.length() == prologue_length)
+        .collect::<Vec<_>>();
+    if prologues.is_empty() || prologues.iter().any(|(_, tails)| tails.contains(&tail)) {
+        return Vec::new();
+    }
+    if prologues.iter().all(|(form, _)| form.typed) {
+        return if tail == TYPED_INSERT_SCOPE_TAIL {
+            vec![TYPED_COMPONENT_INSERT_FRAME_LENGTH]
+        } else {
+            Vec::new()
+        };
+    }
+    let generation: &[u64] = if INSERT_TAILS_WITH_57_BYTE_RELATION.contains(&tail) {
+        &INSERT_TAILS_WITH_57_BYTE_RELATION
+    } else if INSERT_TAILS_WITH_58_BYTE_RELATION.contains(&tail) {
+        &INSERT_TAILS_WITH_58_BYTE_RELATION
+    } else {
+        return Vec::new();
+    };
+    let Some(head_length) = frame_length.checked_sub(tail) else {
+        return Vec::new();
+    };
+    generation
+        .iter()
+        .filter(|mapped| prologues.iter().all(|(_, tails)| tails.contains(mapped)))
+        .filter_map(|mapped| head_length.checked_add(*mapped))
+        .collect()
+}
+
 /// The frame lengths that a construction of the `Component Insert` scope can
 /// be read as: the scope's own length and, for an unlabeled one-reference
-/// scope whose prologue and scope tail are no frame of the generation map,
-/// each length with the same prologue and a fixed scope tail of the same
-/// relation generation, or the typed frame for a typed prologue variant.
-///
-/// The prologue length alone does not tell the fourteen-zero head from the
-/// marked head, so a tail counts as mapped when the map lists it for either
-/// head; the 389-byte marked matrix frame is mapped only for its class pair.
+/// scope, the lengths of [`component_insert_tail_readings`].
 pub(crate) fn component_insert_read_frame_lengths(
     scope: &super::scope::DesignParameterScope,
 ) -> Vec<u64> {
@@ -49,63 +216,42 @@ pub(crate) fn component_insert_read_frame_lengths(
         return Vec::new();
     };
     let mut lengths = vec![frame_length];
-    if scope.label.is_some() || scope.reference_members().len() != 1 {
-        return lengths;
+    if let Some((prologue_length, tail)) = component_insert_prologue_and_tail(scope) {
+        lengths.extend(component_insert_tail_readings(
+            prologue_length,
+            frame_length,
+            tail,
+        ));
     }
-    let (Some(tail), Some(prologue_length)) = (
-        scope
-            .paired_byte_offset()
-            .checked_sub(scope.feature_ordinal_offset()),
-        scope
-            .reference_count_offset()
-            .checked_sub(scope.byte_offset())
-            .and_then(|length| length.checked_sub(3)),
-    ) else {
-        return lengths;
-    };
-    let Some(head_length) = frame_length.checked_sub(tail) else {
-        return lengths;
-    };
-    let class_414_264 =
-        scope.class_tag.as_str() == "414" && scope.paired_class_tag.as_str() == "264";
-    let identity = |shift: u64| {
-        u64_from_index(crate::layout::component_insert_identity_scope_shifted_prefix::LEN) + shift
-    };
-    let typed = u64_from_index(crate::layout::component_insert_typed_matrix_scope_584_prefix::LEN);
-    let mapped: &[u64] = match prologue_length {
-        length if length == identity(0) => &[76, 77, 87],
-        length if length == identity(128) => &[77, 87],
-        length if length == identity(4) => &[77, 87, 88],
-        length if length == identity(4 + 128) && class_414_264 => &[77, 87, 88],
-        length if length == identity(4 + 128) => &[87, 88],
-        length if length == identity(8) => &[87, 88],
-        length if length == identity(8 + 128) => &[77, 88],
-        length if length == typed => &[TYPED_INSERT_SCOPE_TAIL],
-        length if [typed + 4, typed - 128, typed + 4 - 128].contains(&length) => {
-            if tail == TYPED_INSERT_SCOPE_TAIL {
-                lengths.push(TYPED_COMPONENT_INSERT_FRAME_LENGTH);
-            }
-            return lengths;
-        }
-        _ => return lengths,
-    };
-    if mapped.contains(&tail) {
-        return lengths;
-    }
-    let generation: &[u64] = if INSERT_TAILS_WITH_57_BYTE_RELATION.contains(&tail) {
-        &INSERT_TAILS_WITH_57_BYTE_RELATION
-    } else if INSERT_TAILS_WITH_58_BYTE_RELATION.contains(&tail) {
-        &INSERT_TAILS_WITH_58_BYTE_RELATION
-    } else {
-        return lengths;
-    };
-    lengths.extend(
-        generation
-            .iter()
-            .filter(|&&other| other != tail)
-            .filter_map(|other| head_length.checked_add(*other)),
-    );
     lengths
+}
+
+/// The prologue length and the scope-tail length of an unlabeled
+/// one-reference scope, from its stored offsets.
+pub(crate) fn component_insert_prologue_and_tail(
+    scope: &super::scope::DesignParameterScope,
+) -> Option<(u64, u64)> {
+    if scope.label.is_some() || scope.reference_members().len() != 1 {
+        return None;
+    }
+    let tail = scope
+        .paired_byte_offset()
+        .checked_sub(scope.feature_ordinal_offset())?;
+    Some((component_insert_prologue_length(scope)?, tail))
+}
+
+/// The prologue length of a `Component Insert` scope: its reference table
+/// stands three zero bytes after the null GUID.
+pub(crate) fn component_insert_prologue_length(
+    scope: &super::scope::DesignParameterScope,
+) -> Option<u64> {
+    use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
+    scope
+        .reference_count_offset()
+        .checked_sub(scope.byte_offset())?
+        .checked_sub(u64_from_index(
+            ten_zero_matrix::REFERENCE_COUNT - ten_zero_matrix::ZERO_AFTER_NULL_GUID,
+        ))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
