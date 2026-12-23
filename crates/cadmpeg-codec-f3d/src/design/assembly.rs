@@ -674,17 +674,37 @@ pub(crate) fn path_keys_allow_wrapper_gap(
     path: &DesignAssemblyOperandPath,
 ) -> bool {
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble {
-        path.occurrence_guids().len() >= 2
+        one_typed_record(path) && path.occurrence_guids().len() >= 2
     } else {
         path.two_keys_in_one_typed_record()
     }
 }
 
-/// Whether one typed record holds `path` and its wrapper skips the next index.
+/// Whether the wrapper of `path` skips the index after its one typed record.
+pub(crate) fn path_has_wrapper_gap(
+    scope: &DesignParameterScope,
+    path: &DesignAssemblyOperandPath,
+    types: &std::collections::HashMap<u64, (&str, u32)>,
+) -> bool {
+    let link = path.link();
+    path_keys_allow_wrapper_gap(scope, path)
+        && typed_path_wrapper_gap(
+            scope,
+            link.locator_record_index,
+            path.record_index,
+            link.wrapper_record_index,
+            types,
+        )
+}
+
+/// Whether one typed record holds `path`: each record has four identity GUIDs.
+fn one_typed_record(path: &DesignAssemblyOperandPath) -> bool {
+    path.admitted_by_type() && path.identity_guids().len() == 4
+}
+
 fn one_record_path_wrapper_gap(path: &DesignAssemblyOperandPath) -> bool {
     let link = path.link();
-    path.admitted_by_type()
-        && path.identity_guids().len() == 4
+    one_typed_record(path)
         && path_wrapper_skips_index(
             link.locator_record_index,
             path.record_index,
@@ -1558,6 +1578,11 @@ fn project_assembly_joint(
                 paths,
             );
             let frames = operands.each_ref().map(|operand| operand.frame.clone());
+            let unprojected = || {
+                CodecError::NotImplemented(
+                    "assembly joint operand names no projected occurrence or origin".into(),
+                )
+            };
             let skips_index = scope.kind()
                 == crate::records::feature::scope::DesignFeatureKind::Assemble
                 && operands.iter().any(|operand| {
@@ -1576,14 +1601,10 @@ fn project_assembly_joint(
                 match complete {
                     Some(operands) => operands,
                     None if alignment.frame_sense.is_some() => native_connectors(&frames),
-                    None => return Ok(None),
+                    None => return Err(unprojected()),
                 }
             } else {
-                projected.ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "assembly joint operand names no projected occurrence or origin".into(),
-                    )
-                })?
+                projected.ok_or_else(unprojected)?
             };
             (frames, projected, None)
         }

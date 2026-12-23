@@ -5,7 +5,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use crate::records::feature::scope_joint::OperandContainer;
+use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
@@ -69,13 +69,20 @@ fn append_path(
     }
 }
 
+/// Append a path of three keys in one record, whose wrapper skips index 42, and
+/// a path of one key.
+fn append_paths(bytes: &mut Vec<u8>, types: &mut StreamTypes<'static>) {
+    append_path(bytes, types, 40, 43, &NESTED_KEYS);
+    types.remove(&42);
+    append_path(bytes, types, 50, 52, &[PLAIN_KEY]);
+    indexed_header(bytes, *b"494", 200);
+}
+
 /// An `Assemble` scope whose first connector path has three keys in one record
 /// and a wrapper two indexes after it.
 fn scope_with_skipped_index() -> DesignParameterScope {
     let (mut bytes, mut scope, owners, mut types) = fixture(false, true, true, 8);
-    append_path(&mut bytes, &mut types, 40, 43, &NESTED_KEYS);
-    append_path(&mut bytes, &mut types, 50, 52, &[PLAIN_KEY]);
-    indexed_header(&mut bytes, *b"494", 200);
+    append_paths(&mut bytes, &mut types);
     let records = IndexedRecordOffsets::build(&bytes);
     let decoded = crate::test_support::with_decode_context(|ctx| {
         alignment(ctx, &bytes, &records, &scope, &owners, &types)
@@ -93,14 +100,48 @@ fn scope_with_skipped_index() -> DesignParameterScope {
     scope
 }
 
+/// The scope of `scope_with_skipped_index` with a frame of 627 bytes, whose
+/// alignment is read without its facing.
+fn scope_without_facing() -> DesignParameterScope {
+    let (mut bytes, mut scope, mut owners, mut types) =
+        versioned_fixture(3, 4, false, true, false, 0);
+    owners.truncate(4);
+    append_paths(&mut bytes, &mut types);
+    assert_eq!(scope.frame_length(), 627);
+    let decoded = crate::test_support::with_decode_context(|ctx| {
+        super::super::super::assembly_alignment::exact_assembly_alignment_with_types(
+            ctx,
+            &bytes,
+            &IndexedRecordOffsets::build(&bytes),
+            &scope,
+            &owners,
+            &types,
+        )
+    })
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        decoded.form,
+        Some(DesignAssemblyAlignmentForm::Qualified(_))
+    ));
+    assert_eq!(decoded.frame_sense, None);
+    assert_eq!(
+        decoded.operand_frames().unwrap(),
+        parse(&bytes, &scope, &types).unwrap().frames
+    );
+    if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
+        *slot = Some(decoded);
+    }
+    scope
+}
+
 fn occurrence_id(key: &str) -> OccurrenceId {
     OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap()
 }
 
-/// Project the scope in a document that stores `keys`: the nested keys place
+/// Project `scope` in a document that stores `keys`: the nested keys place
 /// each component in the one before it.
-fn project(keys: &[&str]) -> AssemblyJointProjection {
-    let scope = scope_with_skipped_index();
+fn project(scope: DesignParameterScope, keys: &[&str]) -> AssemblyJointProjection {
     let stream = native_stream(&scope.id).unwrap().to_owned();
     let mut carriers = Vec::new();
     let mut occurrences = Vec::new();
@@ -164,12 +205,7 @@ fn charges(projection: &AssemblyJointProjection, code: F3dLossCode) -> bool {
         .any(|loss| loss.code == code.kind())
 }
 
-#[test]
-fn a_path_whose_wrapper_skips_an_index_names_its_innermost_occurrence() {
-    let projection = project(&[NESTED_KEYS[0], NESTED_KEYS[1], NESTED_KEYS[2], PLAIN_KEY]);
-    let [joint] = projection.joints.as_slice() else {
-        panic!("one joint");
-    };
+fn names_innermost_occurrences(joint: &ScopeJoint) {
     for (connector, key) in joint.connectors.iter().zip([NESTED_KEYS[2], PLAIN_KEY]) {
         assert_eq!(
             connector.operand.container,
@@ -180,6 +216,19 @@ fn a_path_whose_wrapper_skips_an_index_names_its_innermost_occurrence() {
         );
         assert!(connector.operand.subelements.is_empty());
     }
+}
+
+#[test]
+fn a_path_whose_wrapper_skips_an_index_names_its_innermost_occurrence() {
+    let projection = project(
+        scope_with_skipped_index(),
+        &[NESTED_KEYS[0], NESTED_KEYS[1], NESTED_KEYS[2], PLAIN_KEY],
+    );
+    let [joint] = projection.joints.as_slice() else {
+        panic!("one joint");
+    };
+    names_innermost_occurrences(joint);
+    assert_eq!(joint.sense, Some(DesignJointFrameSense::Opposed));
     let rows = joint.connectors[1].frame.rows();
     for (row, expected) in rows.iter().zip([30.0, -20.0, 40.0]) {
         assert!((row[3] - expected).abs() < EPS_ALIGNMENT);
@@ -204,7 +253,7 @@ fn an_incomplete_path_with_a_skipped_index_keeps_the_native_connectors() {
     let without_nested = [PLAIN_KEY];
     let without_plain = NESTED_KEYS;
     for keys in [&without_leaf[..], &without_nested, &without_plain] {
-        let projection = project(keys);
+        let projection = project(scope_with_skipped_index(), keys);
         let [joint] = projection.joints.as_slice() else {
             panic!("the joint is kept: {:?}", projection.losses);
         };
@@ -232,6 +281,35 @@ fn an_incomplete_path_with_a_skipped_index_keeps_the_native_connectors() {
         assert!(!charges(
             &projection,
             F3dLossCode::AssemblyOperandPathWordAssumed
+        ));
+    }
+}
+
+#[test]
+fn a_skipped_index_joint_without_a_facing_projects_with_complete_paths() {
+    let projection = project(
+        scope_without_facing(),
+        &[NESTED_KEYS[0], NESTED_KEYS[1], NESTED_KEYS[2], PLAIN_KEY],
+    );
+    let [joint] = projection.joints.as_slice() else {
+        panic!("one joint: {:?}", projection.losses);
+    };
+    names_innermost_occurrences(joint);
+    assert_eq!(joint.sense, None);
+    for (connector, translation) in joint.connectors.iter().zip([[0.0; 3], [30.0, -20.0, 40.0]]) {
+        for (row, expected) in connector.frame.rows().iter().zip(translation) {
+            assert!((row[3] - expected).abs() < EPS_ALIGNMENT);
+        }
+    }
+
+    let without_leaf = [NESTED_KEYS[0], NESTED_KEYS[1], PLAIN_KEY];
+    for keys in [&without_leaf[..], &[PLAIN_KEY], &NESTED_KEYS] {
+        let projection = project(scope_without_facing(), keys);
+        assert!(projection.joints.is_empty());
+        assert!(charges(&projection, F3dLossCode::AssemblyJointUnprojected));
+        assert!(!charges(
+            &projection,
+            F3dLossCode::AssemblyConnectorOperandsAssumed
         ));
     }
 }
