@@ -155,7 +155,7 @@ fn a_view_table_cut_short_keeps_the_records_before_the_cut() {
     assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 1);
 
     let mut losses = Vec::new();
-    assert!(table_curves(&body[..ct::LEN + 1], &mut losses).is_empty());
+    assert!(table_curves(&body[..=ct::LEN], &mut losses).is_empty());
     assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 1);
 }
 
