@@ -663,6 +663,14 @@ impl FaceOperandPlan<'_> {
             scope_histories,
             &mut withdrawals,
         )?;
+        super::delete_face::bind_delete_face_groups(
+            operands,
+            scopes,
+            self.operand_groups,
+            histories,
+            scope_histories,
+            &mut withdrawals,
+        );
         Ok(FaceOperandLosses {
             losses: withdrawals.losses,
             own_names: withdrawals.own_names,

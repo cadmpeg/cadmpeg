@@ -739,7 +739,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     .unwrap();
     assert_eq!(resolved[0].resolved_face_slots, [10]);
 
-    // Healing changes candidate face 10 and keeps it, and deletes face 30.
+    // Healing changes candidate face 10 and keeps it, and deletes faces 30 and 40.
     let revised = |state_id, faces, next_ref, record_ref| {
         let (state, topology, _) = make_state(state_id, faces, next_ref);
         let versions = vec![crate::history_records::AsmEntityVersion {
@@ -755,7 +755,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         false,
         vec![
             revised(8, vec![10, 20], Some(7), 2),
-            revised(7, vec![10, 20, 30], None, 1),
+            revised(7, vec![10, 20, 30, 40], None, 1),
         ],
     );
     let faces = &kept_history.states()[0]
@@ -766,7 +766,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         .faces;
     assert_eq!(
         (&faces.updated[..], &faces.deleted[..]),
-        (&[10][..], &[30][..])
+        (&[10][..], &[30, 40][..])
     );
     let mut kept = vec![operand.clone()];
     crate::test_support::with_decode_context(|decode_ctx| {
@@ -783,7 +783,8 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
     .unwrap();
     assert!(kept[0].resolved_face_slots.is_empty());
 
-    // Negative: when an unrelated face changed instead of candidate face 10, keep unresolved.
+    // The operation keeps candidate face 10. The one member selects the one
+    // face that the operation deletes, under a loss.
     let unrelated_history = crate::test_support::history::history(
         "history".into(),
         0,
@@ -794,11 +795,11 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             make_state(7, vec![10, 20], None),
         ],
     );
-    let mut unresolved = vec![operand];
-    crate::test_support::with_decode_context(|decode_ctx| {
+    let mut counted = vec![operand];
+    let losses = crate::test_support::with_decode_context(|decode_ctx| {
         bind_face_operand_history_candidates(
             decode_ctx,
-            &mut unresolved,
+            &mut counted,
             &[scope],
             std::slice::from_ref(&group),
             &[],
@@ -807,5 +808,10 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         )
     })
     .unwrap();
-    assert!(unresolved[0].resolved_face_slots.is_empty());
+    assert_eq!(counted[0].resolved_face_slots, [20]);
+    let codes = losses.into_iter().map(|loss| loss.code);
+    assert_eq!(
+        codes.collect::<Vec<_>>(),
+        [crate::loss::F3dLossCode::FeatureDeleteFaceTransitionFacesAssumed.kind()]
+    );
 }
