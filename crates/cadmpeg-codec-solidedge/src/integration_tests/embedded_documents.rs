@@ -79,7 +79,7 @@ fn an_embedded_body_copy_is_an_instance_body_in_the_coordinates_of_its_document(
     let [instance] = &root.instance_bodies[..] else {
         panic!("one instance entry: {:?}", root.instance_bodies);
     };
-    assert_eq!(instance.bodies, [body.id.clone()]);
+    assert_eq!(instance.bodies, std::slice::from_ref(&body.id));
     assert_eq!(
         instance.occurrence,
         OccurrencePath(vec![PathStep {
@@ -135,6 +135,7 @@ fn an_embedded_body_without_a_mutual_link_belongs_to_an_unplaced_definition() {
         .find(|definition| definition.bodies.contains(&body.id))
         .unwrap();
     assert_eq!(owner.storage, Storage::Embedded);
+    assert!(ir.design.scopes[0].unproduced.contains(&body.id));
     assert!(ir
         .model
         .occurrences
