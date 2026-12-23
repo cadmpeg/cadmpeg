@@ -8008,6 +8008,7 @@ Parsed by:
 | 46 | 128 | `transform` | `f64[16]` | little | spec | a row-major rigid transform of 16 little-endian f64 values at offset 46 |
 | 174 | 4 | `null_guid_code_unit_count` | `u32` | little | spec | the null component GUID count at offset 174 · value `36` |
 | 178 | 72 | `null_guid_utf16_payload` | `bytes[72]` | little | spec | payload at offset 178 |
+| 250 | 3 | `zero_after_null_guid` | `bytes[3]` | little | spec | three zero bytes at offsets 250 through 252 |
 | 253 | 4 | `reference_count` | `u32` | little | spec | one ordered reference at offset 253 · value `1` |
 | 257 | 1 | `reference_marker` | `u8` | little | spec | marker 1 at offset 257 · value `1` |
 | 258 | 4 | `reference_record_index` | `u32` | little | spec | the relation index at offset 258 |
@@ -8022,7 +8023,6 @@ Unstated regions:
 - `11..21` (10 B): Ten zero bytes occupy offsets 11 through 20.
 - `29..33` (4 B): Four zero bytes occupy offsets 29 through 32.
 - `38..44` (6 B): Six zero bytes occupy offsets 38 through 43.
-- `250..253` (3 B): Three zero bytes occupy offsets 250 through 252.
 - `262..268` (6 B): Six zero bytes occupy offsets 262 through 267.
 - `312..339` (27 B): The fixed generation tail precedes the preceding history-state identity.
 - `343..385` (42 B): The remaining fixed generation tail ends at the paired class-262 header.
@@ -11521,6 +11521,51 @@ Unstated regions:
 
 - `0..101` (101 B): Scope envelope or uninterpreted bytes.
 - `299..620` (321 B): Scope envelope follows the edge groups.
+
+## `body_container_owner`
+
+Spec §3.1 · layout: byte offsets · size: 126 B
+
+A Body-container owner record that a Body container names.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | the indexed header |
+| 11 | 8 | `zero_a` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 19 | 5 | `control` | `bytes[5]` | little | spec | five control bytes |
+| 24 | 11 | `tracking` | `bytes[11]` | little | spec | a tracking reference |
+| 35 | 8 | `zero_b` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 43 | 4 | `ordinal` | `u32` | little | spec | the u32 owner ordinal |
+| 47 | 11 | `body_container` | `bytes[11]` | little | spec | the reference to the Body container |
+| 58 | 11 | `second_tracking` | `bytes[11]` | little | spec | a second tracking reference |
+| 69 | 11 | `sketch_collection` | `bytes[11]` | little | spec | the reference to the sketch collection |
+| 80 | 11 | `construction_collection` | `bytes[11]` | little | spec | the reference to the construction collection |
+| 91 | 4 | `zero_c` | `u32` | little | spec | u32 `0` · value `0` |
+| 95 | 11 | `paired_header` | `bytes[11]` | little | spec | a paired header |
+| 106 | 9 | `zero_d` | `bytes[9]` | little | spec | nine zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 115 | 11 | `roster` | `bytes[11]` | little | spec | the reference to the owner roster |
+
+## `body_container_owner_roster_head`
+
+Spec §3.1 · layout: byte offsets · size: 50 B
+
+The owner references and the component-definition reference follow.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | the indexed header |
+| 11 | 10 | `zero_a` | `bytes[10]` | little | spec | ten zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 21 | 1 | `flag` | `u8` | little | spec | a flag byte `1` · value `1` |
+| 22 | 4 | `last_ordinal` | `u32` | little | spec | the u32 highest owner ordinal |
+| 26 | 11 | `paired_header` | `bytes[11]` | little | spec | a paired header |
+| 37 | 9 | `zero_c` | `bytes[9]` | little | spec | nine zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 46 | 4 | `owner_count` | `u32` | little | spec | the u32 owner count |
 
 ## `operation_table_header`
 
@@ -17943,6 +17988,29 @@ Unstated regions:
 - `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+
+## `joint_origin_identity_carrier_v16`
+
+Spec §3.1 · layout: byte offsets · size: 260 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 60 | 7 | `reference_suffix` | `bytes[7]` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 67 | 1 | `z_flip` | `u8` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 68 | 1 | `identity_marker` | `u8` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix · value `1` |
+| 157 | 4 | `input_count` | `u32` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 161 | 11 | `first_input_reference` | `bytes[11]` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 249 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 249 + 11 minus 11. |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `69..157` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `172..249` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
 ## `coordinate_system_direct_carrier_v16`
 

@@ -6,9 +6,11 @@
 //! Stored lengths are metres; the design states millimetres.
 
 use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
+    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
+    Selection, Witness,
 };
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
@@ -20,6 +22,8 @@ use crate::extents::MM_PER_M;
 use crate::layout::{bend_arc, spline_face, topology_proxy};
 use crate::psm::Object;
 
+/// The class of a topology proxy.
+pub(crate) const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 /// Bytes of one `f64`.
 const REAL: usize = 8;
 /// The last ten bytes of the geometry class identifier of a topology proxy
@@ -440,6 +444,51 @@ pub(crate) fn sheet_edges<O: MemberOrder>(
 /// The reason that a flange or hem states for [`sheet_edges`] with an unread
 /// record.
 pub(crate) const UNREAD_EDGE_RECORD: &str = "a record of the edge object does not read";
+
+/// The offset after the one occurrence of `name` in `bytes` that follows its
+/// own `u32` byte count. `name` includes its zero byte. `None` where the bytes
+/// hold no counted occurrence or more than one.
+pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
+    let mut ends = bytes
+        .windows(name.len())
+        .enumerate()
+        .filter_map(|(at, value)| {
+            (value == name
+                && at
+                    .checked_sub(4)
+                    .and_then(|start| View::u32_le_at(bytes, start))
+                    .and_then(|count| usize::try_from(count).ok())
+                    == Some(name.len()))
+            .then_some(at.checked_add(name.len())?)
+        });
+    let end = ends.next()?;
+    ends.next().is_none().then_some(end)
+}
+
+/// The edges of a curve that feature `owner` made, as a sweep path, and
+/// whether each record reads. A proxy without a readable record is an error.
+pub(crate) fn curve_path(
+    proxy: &Object<'_>,
+    owner: &FeatureId,
+) -> Result<(OrderedSelection, bool), String> {
+    let (mut picks, mut unread) = edge_picks(proxy);
+    if picks.is_empty() {
+        return Err("the path curve does not store a readable edge".to_owned());
+    }
+    let complete = unread.is_empty();
+    picks.append(&mut unread);
+    for pick in &mut picks {
+        pick.target = PickTarget::Native {
+            within: Some(NativeOwner::Feature(owner.clone())),
+        };
+    }
+    let (selection, stated) = selection(picks, complete);
+    if matches!(selection.picks, Picks::Named(_)) {
+        Ok((selection, stated))
+    } else {
+        Err("the path curve selection is invalid".to_owned())
+    }
+}
 
 /// The distinct edges of the records that read, and one named pick for each
 /// other record.
