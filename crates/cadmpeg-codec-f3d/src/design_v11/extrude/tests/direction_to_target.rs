@@ -30,15 +30,16 @@ fn with_plane(mut document: Document, z: f64) -> Document {
     document.entities([entity(131, 39, None), entity(141, 39, None)])
 }
 
-/// The travel runs from the profile plane to a parallel face. A stored reversal
-/// that disagrees with it is charged where it is set.
+/// The travel runs from the profile plane to a parallel face where the stored
+/// reversal is not set. A set reversal stays, and is charged where the face lies
+/// ahead of the profile plane.
 #[test]
 fn a_target_face_gives_the_direction() {
     for (z, stored, expected, assumed) in [
         (8.0, false, false, false),
         (-8.0, false, true, false),
         (-8.0, true, true, false),
-        (8.0, true, false, true),
+        (8.0, true, true, true),
     ] {
         for normal_reversed in [false, true] {
             let stated = over_face_at(z, to_target(stored), UP, normal_reversed)
@@ -51,23 +52,26 @@ fn a_target_face_gives_the_direction() {
 }
 
 /// The offset moves the end of the travel along the plane normal. An offset
-/// that moves it across the start plane, or off it, is charged.
+/// that moves it across the start plane, or off it, is charged. A set reversal
+/// stays.
 #[test]
 fn a_target_plane_gives_the_direction_with_its_offset() {
-    for (z, offset, expected, assumed) in [
-        (12.0, 0.0, false, false),
-        (-12.0, 0.0, true, false),
-        (-12.0, 2.0, true, false),
-        (-12.0, -2.0, true, false),
-        (-12.0, 14.0, false, true),
-        (12.0, -14.0, true, true),
-        (0.0, 2.0, false, true),
+    for (z, offset, stored, expected, assumed) in [
+        (12.0, 0.0, false, false, false),
+        (-12.0, 0.0, false, true, false),
+        (-12.0, 2.0, false, true, false),
+        (-12.0, -2.0, false, true, false),
+        (-12.0, 14.0, false, false, true),
+        (12.0, -14.0, false, true, true),
+        (0.0, 2.0, false, false, true),
+        (-12.0, 14.0, true, true, true),
+        (12.0, -14.0, true, true, true),
     ] {
         let document =
-            with_plane(over_face(to_target(false), UP, false), z).groups([end(1, 130, 131)]);
+            with_plane(over_face(to_target(stored), UP, false), z).groups([end(1, 130, 131)]);
         let stated = length(document, "Side1Offset", offset).stated();
-        assert_eq!(reversed(&stated), Some(expected), "{z} {offset}");
-        assert_eq!(stated.noted(ASSUMED), assumed, "{z} {offset}");
+        assert_eq!(reversed(&stated), Some(expected), "{z} {offset} {stored}");
+        assert_eq!(stated.noted(ASSUMED), assumed, "{z} {offset} {stored}");
         assert!(matches!(limits(&stated).1, Limit::ToPlane(_)));
     }
 }
@@ -179,6 +183,25 @@ fn a_profile_sketch_of_another_component_gives_no_direction() {
     document.records.design_parameter_scopes.push(sketch);
     document.records.design_sketch_placements[0].scope_record_index = Some(50);
     assert!(document.stated().noted(ASSUMED));
+}
+
+/// The plane faces of the input state are in the frame of the component of the
+/// extrusion, which the profile sketch of another component does not share.
+#[test]
+fn a_target_face_gives_no_direction_to_a_sketch_of_another_component() {
+    for (shared, expected) in [(true, true), (false, false)] {
+        let mut document =
+            over_face_at(-8.0, to_target(false), UP, false).groups([end(1, 120, 121)]);
+        document.records.design_parameter_scopes[0].product_owner =
+            Some(DesignScopeOwner::Document);
+        let mut sketch = work_plane(50);
+        sketch.product_owner = shared.then_some(DesignScopeOwner::Document);
+        document.records.design_parameter_scopes.push(sketch);
+        document.records.design_sketch_placements[0].scope_record_index = Some(50);
+        let stated = document.stated();
+        assert_eq!(reversed(&stated), Some(expected));
+        assert_eq!(stated.noted(ASSUMED), !shared);
+    }
 }
 
 /// Two targets keep the stored direction reversal. It is charged unless the

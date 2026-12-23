@@ -1649,9 +1649,9 @@ The current face-target payload starts at the first-side extent. It stores the f
 
 A one-sided Extrude with direction reversal `0` whose start and target are distinct planes parallel to the profile plane travels from the start plane to the target plane. It travels against the profile normal to a target behind the start plane. The start plane includes its stored offset. In the following cases the direction is open ([DR-461](f3d-open-items.md#dr-461-one-sided-face-target-extrude-direction-and-offset-reference)), and the decoder reports `feature.extrude-target-direction-assumed`:
 
-- Direction reversal `1` with a parallel target ahead of the start plane: the decoder travels to the target.
-- A target offset that moves the target plane across the start plane, or off it: the decoder travels to the moved plane.
-- A start or a target that is not read as one plane parallel to the profile plane, such as an inclined plane, a curved face, a body, a vertex, several faces, a plane of another component, or a target in the start plane: the decoder takes the direction-reversal byte.
+- Direction reversal `1` with a target plane, moved by its offset, that is read ahead of the start plane: the decoder takes the direction-reversal byte.
+- Direction reversal `0` with a target offset that moves the target plane across the start plane, or off it: the decoder travels to the moved plane.
+- A start or a target that is not read as one plane parallel to the profile plane, such as an inclined plane, a curved face, a body, a vertex, several faces, a plane of another component, a face where the profile sketch belongs to another component than the Extrude, or a target in the start plane: the decoder takes the direction-reversal byte.
 - A profile that is not a sketch and not one planar body face whose outward normal is the profile normal: the decoder takes the direction-reversal byte.
 - A two-sided Extrude with a target on one side or on both: with a distance on the first side and a target on the second, the sign of a signed `AlongDistance` gives the direction, and the direction-reversal byte gives it for a distance that is a magnitude. In the other forms (two targets, a target with a distance on the second side, through all with a target on the second side) the decoder takes the direction-reversal byte. The first side runs in that direction and the second side against it. The decoder reports no loss where each target is read as a parallel plane on its own side of the start plane, with and without its offset.
 

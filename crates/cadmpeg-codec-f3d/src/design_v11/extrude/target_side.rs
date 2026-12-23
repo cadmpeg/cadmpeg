@@ -170,7 +170,7 @@ fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) ->
 
 /// A point and the normal of the construction plane that `group` selects in the
 /// component of the profile, or a point and the outward normal of the
-/// plane face that it selects.
+/// plane face that it selects in the bodies of that component.
 fn limit_plane(group: &Group, source: &Source<'_>) -> Option<(Point3, Vector3)> {
     let [member] = group.members() else {
         return None;
@@ -185,6 +185,10 @@ fn limit_plane(group: &Group, source: &Source<'_>) -> Option<(Point3, Vector3)> 
             read.shares_profile_component(source.scope, owner)
                 .then(|| (plane.origin.get(), Vector3::from(plane.normal)))
         }
-        None => read.plane_face(source.scope, group),
+        // The input state holds the bodies of the component of the extrusion.
+        None if read.shares_profile_component(source.scope, source.scope) => {
+            read.plane_face(source.scope, group)
+        }
+        None => None,
     }
 }
