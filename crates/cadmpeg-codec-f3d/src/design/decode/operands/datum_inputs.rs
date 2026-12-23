@@ -218,15 +218,21 @@ impl Reader<'_, '_> {
             _ => return Ok(Vec::new()),
         };
         let line = || {
-            let [x, y, z] = candidate
-                .origin
-                .each_ref()
-                .map(|field| field.value().copied());
-            let [i, j, k] = candidate
-                .displacement
-                .each_ref()
-                .map(|field| field.value().copied());
-            Some((point([x?, y?, z?]), vector([i?, j?, k?])))
+            let origin = {
+                let [x, y, z] = candidate
+                    .origin
+                    .each_ref()
+                    .map(|field| field.value().copied());
+                point([x?, y?, z?])
+            };
+            let direction = {
+                let [x, y, z] = candidate
+                    .displacement
+                    .each_ref()
+                    .map(|field| field.value().copied());
+                vector([x?, y?, z?])
+            };
+            Some((origin, direction))
         };
         let mut names = Vec::new();
         for (ordinal, reference) in run.references.iter().enumerate() {

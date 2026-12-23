@@ -192,21 +192,21 @@ fn datum_referenced_candidate_binds_only_in_the_entering_state() {
     assert!(missing.resolved.is_none());
 }
 
-fn checked_face(slot: i64, ranked: bool) -> Option<DesignDatumEntity> {
-    Some(DesignDatumEntity {
+fn checked_face(slot: i64, ranked: bool) -> DesignDatumEntity {
+    DesignDatumEntity {
         state_id: 4,
         kind: DesignDatumEntityKind::Face,
         slot,
         brep_source: None,
         ranked,
-    })
+    }
 }
 
 #[test]
 fn a_datum_input_that_agrees_with_the_stored_geometry_binds_an_unresolved_recipe() {
     for ranked in [false, true] {
         let (pick, losses) =
-            bind_input_in_states(Vec::new(), false, false, checked_face(7, ranked));
+            bind_input_in_states(Vec::new(), false, false, Some(checked_face(7, ranked)));
         assert_binds(
             &pick,
             &losses,
@@ -218,14 +218,15 @@ fn a_datum_input_that_agrees_with_the_stored_geometry_binds_an_unresolved_recipe
                 && loss.message.contains("several entities") == ranked
         }));
     }
-    let (missing, losses) = bind_input_in_states(Vec::new(), false, false, checked_face(9, false));
+    let (missing, losses) =
+        bind_input_in_states(Vec::new(), false, false, Some(checked_face(9, false)));
     assert_element_unresolved(&missing, &losses);
 }
 
 #[test]
 fn a_sole_agreeing_entity_stands_before_the_recipe_slot_and_a_ranked_one_after_it() {
     for (ranked, slot) in [(false, 7), (true, 8)] {
-        let (pick, _) = bind_input_in_states(vec![8], false, false, checked_face(7, ranked));
+        let (pick, _) = bind_input_in_states(vec![8], false, false, Some(checked_face(7, ranked)));
         assert_eq!(
             pick.resolved,
             Some(vec![EntityRef::Face(
