@@ -1403,7 +1403,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065. Sketch derivation records with unresolved model sources or unbound results
 
-**Question.** How does a sketch derivation record bind its source selection record to model geometry, and which relation joins a derivation result entry to a stored record that does not decode as a sketch point or curve?
+**Question.** How does a sketch derivation record bind its source selection record to model geometry, which relation joins a derivation result entry to a stored record that does not decode as a sketch point or curve, and what do the two bytes after the item-tail separator byte `01` mean?
 
 **Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, and decoded derived entities leave their source selection record native without resolving the picked model entities.
 

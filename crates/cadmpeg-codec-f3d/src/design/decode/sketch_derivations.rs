@@ -135,7 +135,7 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
     any_reference(payload, &mut cursor)?;
     match payload.get(cursor..cursor + 3)? {
         [0, 0, _] => cursor += 2,
-        [1, 0, 0] => cursor += 3,
+        [1, 0, 0] | [1, 1, 0 | 1] => cursor += 3,
         _ => return None,
     }
     any_reference(payload, &mut cursor)?;
