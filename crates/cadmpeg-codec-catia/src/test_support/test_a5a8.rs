@@ -161,7 +161,7 @@ pub(crate) fn a8_rational_surface_stream() -> Vec<u8> {
 }
 
 pub(crate) fn a8_pcurve_stream() -> Vec<u8> {
-    let mut payload = vec![0, 0x18, 0x34, 0x12, 21, 0, 0, 9, 0x0c];
+    let mut payload = vec![0, 0x18, 0x34, 0x12, 21, 0, 0, 9, 0x01];
     for value in [0.0f64, 1.0] {
         payload.extend_from_slice(&le_f64(value));
     }
@@ -191,8 +191,10 @@ pub(crate) fn a8_pcurve_stream_with_count(count: u32) -> Vec<u8> {
     assert!(count >= 2);
     let mut payload = vec![0, 0x18, 0x34, 0x12, 21, 0, 0];
     payload.extend_from_slice(&compact_uint_bytes(count));
-    payload.push(0x0c);
-    push_ordinal_knots(&mut payload, count);
+    payload.push(0x01);
+    for site in 0..count {
+        payload.extend_from_slice(&le_f64(f64::from(site)));
+    }
     for site in 0..count {
         let multiplicity = if site == 0 || site + 1 == count { 6 } else { 3 };
         payload.extend_from_slice(&compact_uint_bytes(multiplicity));

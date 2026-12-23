@@ -3,7 +3,7 @@
 
 use super::allocation::AllocationJournal;
 use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
-use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
+use crate::wire::records::ConsolidatedFamily;
 
 pub(crate) fn source_tag(
     source: Option<&cadmpeg_ir::SourceObjectAssociation>,
@@ -20,16 +20,7 @@ pub(crate) fn endpoint_address(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<u64> {
-    let record = journal
-        .resolve_reference_with_tagged_child(origin, AllocationReference { value, encoding })?;
-    vertex_address(journal, record)
-}
-
-/// The absolute allocation address of a `b2 03 5d` vertex record.
-pub(crate) fn vertex_address(
-    journal: &AllocationJournal<'_>,
-    record: &ConsolidatedRecord,
-) -> Option<u64> {
+    let record = journal.resolve_reference(origin, AllocationReference { value, encoding })?;
     if record.family() != ConsolidatedFamily::B || record.class() != 0x5d {
         return None;
     }
