@@ -84,16 +84,69 @@ const TWO_FACES: [i32; 17] = [0, -1, 2, 1, -1, 2, -1, 1, -1, 2, 1, -1, 2, -1, 0,
 /// The edge that a `Loft` recipe `program` selects where `named` carry the
 /// name of its reference to the edge.
 fn selected(program: &[i32], named: &[i64]) -> Option<i64> {
+    let (edge, notes) = selected_in(program, &REFERENCES, sheet(named));
+    assert!(notes.is_empty(), "{notes:?}");
+    edge
+}
+
+fn selected_in(
+    program: &[i32],
+    references: &[Names<'_>],
+    before: AsmHistoricalTopology,
+) -> (Option<i64>, Vec<String>) {
     let (operand, notes) = bind_recipe(
         DesignFeatureKind::Loft,
         program,
-        &REFERENCES,
-        sheet(named),
+        references,
+        before,
         sheet(&[]),
     );
     assert!(operand.recipe_structure.is_some());
-    assert!(notes.is_empty(), "{notes:?}");
-    operand.resolved_edge_slot
+    (operand.resolved_edge_slot, notes)
+}
+
+/// The sheet whose first free edge carries the name `edge`, and whose second
+/// face and its free edge carry the names of the first ones under `reference`.
+fn sheet_with_second_names(reference: i64) -> AsmHistoricalTopology {
+    let mut topology = sheet(&[FREE[0]]);
+    let second = topology
+        .persistent_subentity_tags
+        .iter()
+        .filter(|tag| tag.token != "second")
+        .cloned()
+        .map(|mut tag| {
+            tag.entity_ref = match tag.entity_kind {
+                AsmHistoricalEntityKind::Face => FACES[1],
+                _ => FREE[1],
+            };
+            tag.design_references = vec![reference];
+            tag
+        })
+        .collect::<Vec<_>>();
+    topology.persistent_subentity_tags.extend(second);
+    topology
+}
+
+#[test]
+fn a_negative_design_reference_names_no_edge_and_no_face() {
+    let references: [Names<'_>; 3] = [
+        &[("edge", &[50, -60])],
+        &[("first", &[50, -60])],
+        &[("second", &[50])],
+    ];
+    let (edge, _) = selected_in(&FREE_EDGE, &references, sheet_with_second_names(-60));
+    assert_eq!(edge, Some(FREE[0]));
+}
+
+#[test]
+fn two_edges_with_the_names_select_none_of_the_two() {
+    let references: [Names<'_>; 3] = [
+        &[("edge", &[50, 60])],
+        &[("first", &[50, 60])],
+        &[("second", &[50])],
+    ];
+    let (edge, _) = selected_in(&FREE_EDGE, &references, sheet_with_second_names(60));
+    assert!(edge.is_none_or(|edge| !FREE.contains(&edge)));
 }
 
 #[test]

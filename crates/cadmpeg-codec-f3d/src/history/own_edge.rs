@@ -25,10 +25,16 @@ pub(super) fn own_edge(
         return None;
     };
     let lanes = reference_lanes(&operand.recipe_references);
-    let lane = |ordinal: i32| lanes.get(usize::try_from(ordinal).ok()?).copied();
+    // A negative Design reference marks what a feature changed and names nothing.
+    let names = |ordinal: i32| {
+        let lane = lanes.get(usize::try_from(ordinal).ok()?).copied()?;
+        Some(
+            lane.iter()
+                .filter(|reference| reference.design_reference >= 0),
+        )
+    };
     let named_faces = |ordinal: i32| {
-        let faces = lane(ordinal)?
-            .iter()
+        let faces = names(ordinal)?
             .flat_map(effective_faces)
             .filter_map(|face| stable_ref(face.as_str()))
             .collect::<BTreeSet<_>>();
@@ -56,8 +62,7 @@ pub(super) fn own_edge(
             _ => false,
         }
     };
-    let named = lane(*own)?
-        .iter()
+    let named = names(*own)?
         .flat_map(|reference| &reference.candidate_edges)
         .filter_map(|edge| stable_ref(edge.as_str()))
         .collect::<BTreeSet<_>>();
