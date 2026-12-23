@@ -66,28 +66,30 @@ impl Store {
         let Some(limit) = MAX_SHARED_PROJECTION_BYTES.checked_sub(bytes) else {
             return false;
         };
+        if self.bytes <= limit {
+            return true;
+        }
+        if self.exhausted == Some(self.generation) {
+            return false;
+        }
+        let mut evictable = self
+            .surfaces
+            .iter()
+            .filter(|(_, surface)| surface.running.is_empty() && surface.used < self.generation)
+            .map(|(key, surface)| (surface.used, Arc::clone(key)))
+            .collect::<Vec<_>>();
+        evictable.sort_unstable_by_key(|(used, _)| *used);
+        let mut evictable = evictable.into_iter().peekable();
         while self.bytes > limit {
-            if self.exhausted == Some(self.generation) {
-                return false;
-            }
-            let oldest = self
-                .surfaces
-                .values()
-                .filter(|surface| surface.running.is_empty() && surface.used < self.generation)
-                .map(|surface| surface.used)
-                .min();
-            let Some(oldest) = oldest else {
+            let Some(&(oldest, _)) = evictable.peek() else {
                 self.exhausted = Some(self.generation);
                 return false;
             };
-            self.surfaces.retain(|_, surface| {
-                if surface.used == oldest && surface.running.is_empty() {
+            while let Some((_, key)) = evictable.next_if(|(used, _)| *used == oldest) {
+                if let Some(surface) = self.surfaces.remove(&key) {
                     self.bytes -= surface.bytes;
-                    false
-                } else {
-                    true
                 }
-            });
+            }
         }
         true
     }

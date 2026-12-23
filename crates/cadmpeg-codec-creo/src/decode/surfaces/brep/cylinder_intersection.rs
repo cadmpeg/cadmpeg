@@ -385,14 +385,29 @@ pub(super) fn projected_pcurve(
             return None;
         }
     }
-    for lower in poles.iter().filter(|pole| pole.radial.v < 0.0) {
-        for upper in poles.iter().filter(|pole| pole.radial.v > 0.0) {
+    let crosses_negative_radial_axis =
+        |first: &PolarNurbsPole<Point2, f64>, second: &PolarNurbsPole<Point2, f64>| {
+            let (lower, upper) = if first.radial.v < 0.0 && second.radial.v > 0.0 {
+                (first, second)
+            } else if second.radial.v < 0.0 && first.radial.v > 0.0 {
+                (second, first)
+            } else {
+                return false;
+            };
             let denominator = upper.radial.v - lower.radial.v;
             let fraction = -lower.radial.v / denominator;
             let crossing = (upper.radial.u - lower.radial.u).mul_add(fraction, lower.radial.u);
-            if !denominator.is_finite() || !crossing.is_finite() || crossing <= 0.0 {
-                return None;
-            }
+            !denominator.is_finite() || !crossing.is_finite() || crossing <= 0.0
+        };
+    let mut adjacent = poles.windows(2).peekable();
+    if adjacent.any(|pair| crosses_negative_radial_axis(&pair[0], &pair[1])) {
+        return None;
+    }
+    if curve.periodic() && poles.len() > 1 {
+        let first = &poles[0];
+        let last = &poles[poles.len() - 1];
+        if crosses_negative_radial_axis(last, first) {
+            return None;
         }
     }
     // A pole on the negative radial axis keeps the angle branch of the
@@ -711,7 +726,7 @@ fn general_cylinder_curve_on(
                 break;
             };
             let point = point.get();
-            if !agrees([point.x, point.y, point.z], *sample) {
+            if !points_agree_within([point.x, point.y, point.z], *sample, EPS_STORED_SAMPLE) {
                 accepted = false;
                 break;
             }
@@ -1031,7 +1046,7 @@ fn parallel_axis_cone_carrier(
                 break;
             };
             let point = point.get();
-            if !agrees([point.x, point.y, point.z], *sample) {
+            if !points_agree_within([point.x, point.y, point.z], *sample, EPS_STORED_SAMPLE) {
                 accepted = false;
                 break;
             }
@@ -1292,6 +1307,35 @@ mod tests {
         .expect("seam-crossing curve");
         let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(seam_crossing));
         assert!(projected_pcurve(&surface, &geometry).is_none());
+    }
+
+    #[test]
+    fn projected_cylinder_pcurve_allows_long_spans_that_do_not_cross_the_seam() {
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .expect("cylinder"),
+        ));
+        let curve = NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0],
+            vec![
+                Point3::new(-5.0, 1.0, 0.0),
+                Point3::new(-4.0, 1.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+                Point3::new(1.0, -1.0, 0.0),
+                Point3::new(0.0, -1.0, 0.0),
+            ],
+            Some(vec![1.0; 5]),
+            false,
+        )
+        .expect("long-span curve");
+        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+        assert!(projected_pcurve(&surface, &geometry).is_some());
     }
 
     #[test]

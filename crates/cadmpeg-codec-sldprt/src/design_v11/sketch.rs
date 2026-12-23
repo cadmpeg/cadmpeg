@@ -146,7 +146,7 @@ pub(super) struct Sketches {
     pub(super) outside: Vec<Feature>,
     /// The entities with no planar curve, stated by their native kind.
     pub(super) native_entities: Vec<SketchEntityId>,
-    /// The texts, each of which drops the glyph outlines it stores.
+    /// The texts that drop the glyph outlines they store.
     pub(super) texts: Vec<SketchEntityId>,
     /// The texts with no anchor, stated by their native kind.
     pub(super) unplaced_texts: Vec<SketchEntityId>,

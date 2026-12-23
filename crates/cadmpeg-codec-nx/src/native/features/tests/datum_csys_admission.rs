@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::features::feature_datum_csys_constructions;
+use crate::native::features::feature_input_blocks;
+use crate::native::features::OperationStores;
 use crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch;
 use crate::test_support::test_prt::ug_part_container;
 
@@ -19,8 +21,9 @@ fn datum_csys_admits_fixture() {
         &store,
     );
     let container = ug_part_container(payload);
-    let admitted =
-        feature_datum_csys_constructions(&container).expect("admitted datum CSYS constructions");
+    let inputs = feature_input_blocks(&container).expect("datum CSYS input blocks");
+    let admitted = feature_datum_csys_constructions(&container, &OperationStores::new(&inputs))
+        .expect("admitted datum CSYS constructions");
     assert_eq!(admitted.len(), 1);
     assert_eq!(admitted[0].frame.members().len(), 8);
 }

@@ -379,6 +379,12 @@ fn band_area(lo: f64, hi: f64) -> f64 {
 /// The area of the patch that `ir`'s one face is written on.
 fn written_patch_area(label: &str, ir: &CadIr) -> f64 {
     let (decoded, losses) = written(ir);
+    decoded_patch_area(label, &decoded, &losses)
+}
+
+/// The area of the patch of the one face of `decoded`, a written file read
+/// back, whose writer states `losses`.
+fn decoded_patch_area(label: &str, decoded: &CadIr, losses: &[String]) -> f64 {
     assert_eq!(decoded.geometry.faces.len(), 1, "{label}: {losses:#?}");
     let face = &decoded.geometry.faces[0];
     let surface = decoded
@@ -412,7 +418,7 @@ fn one_decided_ring_decides_the_band() {
         ],
         [Some([0.0, TAU]), None],
     );
-    let (_, losses) = written(&ir);
+    let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
         !losses.iter().any(|loss| loss.starts_with(&code)),
@@ -420,7 +426,7 @@ fn one_decided_ring_decides_the_band() {
     );
     assert_area(
         "one decided ring",
-        written_patch_area("one decided ring", &ir),
+        decoded_patch_area("one decided ring", &decoded, &losses),
         band_area(0.0, FRAC_PI_2),
     );
 }
@@ -451,13 +457,18 @@ fn two_undecided_rings_at_one_latitude_bound_the_whole_tube() {
         [Point2::new(-PI / 4.0, 0.0), Point2::new(-PI / 4.0, 0.0)],
         [None, None],
     );
-    let (_, losses) = written(&ir);
+    let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
         !losses.iter().any(|loss| loss.starts_with(&code)),
         "{losses:#?}"
     );
-    assert_whole_tube("undecided rings at one latitude", &ir);
+    let label = "undecided rings at one latitude";
+    assert_area(
+        label,
+        decoded_patch_area(label, &decoded, &losses),
+        whole_tube_area(),
+    );
 }
 
 /// The area of the whole test torus, `4π²Rr`.

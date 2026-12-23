@@ -164,7 +164,11 @@ fn duplicate_owner(record: &Record, fields: &[&Token], schema: u32) -> Option<i6
 fn generated_candidate(record: &Record) -> bool {
     if custom(record) {
         return matches!(record.chunk(5), Some(Token::Str(family))
-            if family.starts_with("INV_NMX_") && family != "INV_NMX_MATCHED_ATTRIB");
+        if family.starts_with("INV_NMX_")
+            && !matches!(
+                family.as_str(),
+                "INV_NMX_MATCHED_ATTRIB" | "INV_NMX_FEATURE_DEPENDENCY_ATTRIB"
+            ));
     }
     record.name.contains("NMx_Brep_Name_tag")
         || record
@@ -214,7 +218,7 @@ pub(super) fn source_names(
         if !matches!(schema, 41 | 44) {
             return None;
         }
-        let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), ..] =
+        let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(count), values @ ..] =
             rest
         else {
             return None;
@@ -226,10 +230,15 @@ pub(super) fn source_names(
                 | "INV_NMX_BLEND_TAG"
                 | "INV_NMX_FLANGE_TAG"
                 | "INV_NMX_BEND_TAG"
+                | "INV_NMX_FEATURE_TAG"
+                | "INV_NMX_SPLIT_VERTEX_TAG"
+                | "INV_NMX_SPLIT_EDGE_TAG"
+                | "INV_NMX_SPLIT_FACE_TAG"
         ) {
             return None;
         }
-        return Some((*owner, HashSet::from([u32::try_from(*source).ok()?])));
+        let end = pair_vector_end(*count)?;
+        return Some((*owner, pair_sources(values.get(..end)?)?));
     }
     let family = legacy_family(record)?;
     let tail_len = match family {
@@ -246,22 +255,32 @@ pub(super) fn source_names(
     if !class_chain_matched_schema(schema) || *stored_schema != i64::from(schema) {
         return None;
     }
-    let count = usize::try_from(*count).ok()?;
-    let end = count.checked_mul(2)?;
-    if count == 0
-        || values.len() != end.checked_add(tail_len)?
+    let end = pair_vector_end(*count)?;
+    if values.len() != end.checked_add(tail_len)?
         || !values.iter().all(|value| matches!(value, Token::Long(_)))
     {
         return None;
     }
-    let mut sources = HashSet::new();
-    for pair in values.get(..end)?.chunks_exact(2) {
-        let Token::Long(source) = pair[0] else {
-            return None;
-        };
-        sources.insert(u32::try_from(*source).ok()?);
-    }
-    Some((*owner, sources))
+    Some((*owner, pair_sources(values.get(..end)?)?))
+}
+
+/// The number of values in the pair vector of a positive source-name count.
+fn pair_vector_end(count: i64) -> Option<usize> {
+    usize::try_from(count)
+        .ok()
+        .filter(|count| *count > 0)?
+        .checked_mul(2)
+}
+
+/// The feature sources of `(feature_source_index, name_value)` integer pairs.
+fn pair_sources(pairs: &[&Token]) -> Option<HashSet<u32>> {
+    pairs
+        .chunks_exact(2)
+        .map(|pair| match pair {
+            [Token::Long(source), Token::Long(_)] => u32::try_from(*source).ok(),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The family of a generated-name attribute that `source_names` admits.

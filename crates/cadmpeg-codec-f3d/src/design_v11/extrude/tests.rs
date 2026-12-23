@@ -218,6 +218,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
             ..Witness::default()
         },
         reversed,
+        plain_edge: false,
     };
     document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![face])];
     document
@@ -787,27 +788,6 @@ fn the_taper_of_added_material_is_its_negated_angle() {
             ..draft
         })
     );
-}
-
-#[test]
-fn the_taper_of_a_cut_is_an_option_and_a_zero_taper_is_none() {
-    let cut = Form {
-        operation: DesignExtrudeOperation::Cut,
-        ..DISTANCE
-    };
-    let key = cadmpeg_ir::codec_name!("f3d:TaperAngle");
-    let stated = |value| {
-        let document = length(document(cut), "AlongDistance", 8.0);
-        angle(document, "TaperAngle", value).stated()
-    };
-    let tapered = stated(0.1);
-    assert!(!tapered.marked);
-    assert_eq!(extrude(&tapered).draft, None);
-    assert_eq!(
-        extrude(&tapered).native_options[&key],
-        NativeOption::Angle(parameter(1))
-    );
-    assert!(!extrude(&stated(0.0)).native_options.contains_key(&key));
 }
 
 /// A wall-thickness parameter whose owner record is `owner`.
@@ -1812,5 +1792,8 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
     );
 }
 
+mod cut_taper;
+mod opaque_walls;
+mod plane_targets;
 mod side_controls;
 mod symmetric_measure;

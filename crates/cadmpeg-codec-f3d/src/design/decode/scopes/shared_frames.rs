@@ -195,7 +195,7 @@ pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
 }
 
 /// Take `count` bytes that are all zero.
-pub(super) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
+pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
     view.take(count)?
         .iter()
         .all(|byte| *byte == 0)

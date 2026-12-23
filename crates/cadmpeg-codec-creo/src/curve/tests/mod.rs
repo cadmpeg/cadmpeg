@@ -15,11 +15,13 @@ mod cross_section_terminal;
 mod dimensions;
 mod dump;
 mod expression_programs;
+mod packed;
 mod relation_solving;
 mod relation_text_functions;
 mod relations;
 mod rows;
 mod scan;
+mod seam;
 
 /// One equation that solves for `x`.
 fn single_unknown_block(left: &str, right: &str, dependency: &str) -> CurveExpressionSolveBlock {

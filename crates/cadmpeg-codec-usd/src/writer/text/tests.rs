@@ -191,6 +191,23 @@ fn a_prim_composing_a_prim_left_out_is_left_out() {
     assert_eq!(cut.links, ["/Binder.material:binding </Occurrence/Child>"]);
 }
 
+/// A cut prim is named once, at its outermost cut ancestor, in text order.
+#[test]
+fn needing_prims_are_named_at_their_outermost_cut_prim() {
+    let text = "def Xform \"A\" (\n    inherits = </B>\n)\n{\n}\n\
+                def Xform \"B\" (\n    inherits = </C/Child>\n)\n{\n}\n\
+                def Xform \"C\" (\n    inherits = </Gone>\n)\n{\n    \
+                def Xform \"Child\" (\n        inherits = </Gone>\n    )\n    {\n    }\n}\n\
+                def Xform \"D\" (\n    inherits = </C>\n)\n{\n}\n\
+                def Xform \"E\" (\n    inherits = </Gone-by>\n)\n{\n}\n";
+    let cut = cut_links(text.to_owned(), &["/Gone".to_owned()]);
+    assert_eq!(cut.needing, ["/A", "/B", "/C", "/D"]);
+    assert_eq!(
+        cut.text,
+        "def Xform \"E\" (\n    inherits = </Gone-by>\n)\n{\n}\n"
+    );
+}
+
 /// With no prim left out, every link, joint and composition arc stays.
 #[test]
 fn with_no_prim_left_out_the_text_stays() {
@@ -459,4 +476,140 @@ fn chunked_depth_aware_emitter_byte_identical() {
     assert_eq!(big_finished.prims, ["/BadPrim"]);
     assert!(!big_finished.text.contains("BadPrim"));
     assert_eq!(big_finished.text.matches(&big_line).count(), 140);
+}
+
+#[derive(Debug, Default)]
+struct MemorySpool {
+    bytes: std::cell::RefCell<Vec<u8>>,
+    restarts: std::cell::Cell<usize>,
+}
+
+impl cadmpeg_core::decode::Spool for MemorySpool {
+    fn restart(&self) {
+        self.bytes.borrow_mut().clear();
+        self.restarts.set(self.restarts.get() + 1);
+    }
+
+    fn append(&self, bytes: &[u8]) {
+        self.bytes.borrow_mut().extend_from_slice(bytes);
+    }
+}
+
+#[test]
+fn live_stream_matches_contiguous_output_and_tracks_holds_prims() {
+    use cadmpeg_ir::hash::digest::Sha256Digest;
+
+    let header = "#usda 1.0\n(\n    defaultPrim = \"Root\"\n)\n\n";
+    let line = "a".repeat(64 * 1024);
+
+    let mut direct = Emitter::default();
+    direct.begin_layer(header);
+    direct.name_next("Root");
+    direct.line("def Xform \"Root\"");
+    direct.open();
+    for _ in 0..160 {
+        direct.line(&line);
+    }
+    direct.close();
+    let expected = direct.finish();
+
+    let spool = MemorySpool::default();
+    let mut streamed = Emitter::default();
+    let mut state = super::StreamState::new(&spool, header.len());
+    streamed.begin_layer(header);
+    streamed.name_next("Root");
+    streamed.line("def Xform \"Root\"");
+    streamed.open();
+    for i in 0..160 {
+        streamed.line(&line);
+        if i == 135 {
+            streamed.drain_to_stream(&mut state, true);
+        }
+    }
+    streamed.close();
+    streamed.drain_to_stream(&mut state, true);
+    let chunked = streamed.into_chunks();
+    assert!(!chunked.stream_rollback);
+    assert!(!state.is_aborted());
+    for chunk in chunked.chunks {
+        state.flush_chunk(chunk);
+    }
+    let (digest, holds_prims) = state.finish();
+    assert!(holds_prims);
+    let got = String::from_utf8(spool.bytes.borrow().clone()).expect("utf8");
+    assert_eq!(got, expected.text);
+    assert_eq!(digest, Sha256Digest::digest(got.as_bytes()));
+
+    // Header-only stream reports `holds_prims == false`.
+    let empty_spool = MemorySpool::default();
+    let mut empty = Emitter::default();
+    let mut empty_state = super::StreamState::new(&empty_spool, header.len());
+    empty.begin_layer(header);
+    empty.drain_to_stream(&mut empty_state, true);
+    empty.line("   ");
+    let empty_chunks = empty.into_chunks();
+    for chunk in empty_chunks.chunks {
+        empty_state.flush_chunk(chunk);
+    }
+    let (_, empty_holds) = empty_state.finish();
+    assert!(!empty_holds);
+}
+
+#[test]
+fn live_stream_aborts_on_rollback_past_drained_bytes_and_on_physx_marker() {
+    let header = "#usda 1.0\n\n";
+    let line = "b".repeat(64 * 1024);
+
+    // A prim whose earlier chunk is already drained latches rollback and abort.
+    let spool = MemorySpool::default();
+    let mut em = Emitter::default();
+    let mut state = super::StreamState::new(&spool, header.len());
+    em.begin_layer(header);
+    em.name_next("BigBad");
+    em.line("def Mesh \"BigBad\"");
+    em.open();
+    for _ in 0..140 {
+        em.line(&line);
+    }
+    em.drain_to_stream(&mut state, true);
+    assert!(em.drained_len > 0);
+    em.values("point3f[] points", &[[0.0, 0.0, f64::MAX]], "", &POINTS);
+    em.close();
+    em.drain_to_stream(&mut state, true);
+    let chunked = em.into_chunks();
+    assert!(chunked.stream_rollback);
+    assert!(state.is_aborted());
+    assert_eq!(chunked.meta.prims, ["/BigBad"]);
+
+    // A prim already marked past-range is held back until close, then aborts cleanly.
+    let spool2 = MemorySpool::default();
+    let mut em2 = Emitter::default();
+    let mut state2 = super::StreamState::new(&spool2, header.len());
+    em2.begin_layer(header);
+    em2.name_next("EarlyBad");
+    em2.line("def Mesh \"EarlyBad\"");
+    em2.open();
+    em2.values("point3f[] points", &[[0.0, 0.0, f64::MAX]], "", &POINTS);
+    for _ in 0..140 {
+        em2.line(&line);
+    }
+    em2.drain_to_stream(&mut state2, true);
+    assert_eq!(em2.drained_len, 0);
+    em2.close();
+    em2.drain_to_stream(&mut state2, true);
+    assert!(state2.is_aborted());
+    assert!(!em2.stream_rollback);
+
+    // Any PhysX placeholder aborts live streaming immediately.
+    let spool3 = MemorySpool::default();
+    let mut em3 = Emitter::default();
+    let mut state3 = super::StreamState::new(&spool3, header.len());
+    em3.begin_layer(header);
+    em3.line(&format!(
+        "rel target = <{}occurrence:o{}>",
+        super::super::physx::MARK,
+        super::super::physx::MARK
+    ));
+    em3.drain_to_stream(&mut state3, true);
+    assert!(state3.is_aborted());
 }

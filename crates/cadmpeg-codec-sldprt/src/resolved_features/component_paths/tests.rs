@@ -6,6 +6,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputName,
     FeatureSource, ObjectId,
 };
+use crate::resolved_features::feature_sources::FeatureIndex;
 use crate::test_support::history::bare_feature;
 use std::collections::BTreeMap;
 
@@ -36,13 +37,14 @@ fn component(source: u32) -> FeatureInputComponentPathEntry {
 #[test]
 fn component_indexes_resolve_referenced_sources() {
     let features = (1..=3).map(feature).collect::<Vec<_>>();
+    let index = FeatureIndex::new(&features);
     let components = [component(2)];
     assert_eq!(
-        component_path_features(&components, &features),
+        component_path_features(&components, &index),
         ["synthetic:feature#2"]
     );
     assert_eq!(
-        component_path_terminal_feature(&components, &features),
+        component_path_terminal_feature(&components, &index),
         Some("synthetic:feature#2".into())
     );
 }
@@ -52,12 +54,10 @@ fn component_indexes_preserve_ambiguous_source_identity() {
     let mut second = feature(500);
     second.id = "synthetic:feature#duplicate".into();
     let features = [feature(500), second];
+    let index = FeatureIndex::new(&features);
     let components = [component(500)];
-    assert!(component_path_features(&components, &features).is_empty());
-    assert_eq!(
-        component_path_terminal_feature(&components, &features),
-        None
-    );
+    assert!(component_path_features(&components, &index).is_empty());
+    assert_eq!(component_path_terminal_feature(&components, &index), None);
 }
 
 #[test]

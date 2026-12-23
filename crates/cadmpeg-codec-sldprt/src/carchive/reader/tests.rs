@@ -331,3 +331,42 @@ fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
         panic!("the object must exceed the depth limit");
     }
 }
+
+/// An entry of a face or edge vector can refer back to a hop that an earlier object wrote. The
+/// list keeps that hop at the place of the entry.
+#[test]
+fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let class = "moFromSktEntSurfIdRep_c";
+    let own = || {
+        [3_u32, 1, 1, 0]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let own = |words: usize| own()[..words * 4].to_vec();
+    let words = crate::resolved_features::hops::own_words(class).expect("a listed class");
+    let write = |reader: &mut Reader<'_>, at: usize, index: u32, fid: u32| {
+        reader.open.push((class.into(), at));
+        reader.positions.insert(index, at);
+        reader.p = at + 4;
+        reader.note_id_rep(class, fid, 7, own(words));
+        reader.open.pop();
+    };
+    write(&mut reader, 8, 10, 42);
+    // The vector starts at 20: entry 1 refers back, and entry 2 stands in place.
+    let start = 20;
+    let snapshot = reader.snapshot();
+    reader.p = 24;
+    reader.note_ref_pointer(10);
+    write(&mut reader, 26, 11, 43);
+    let producers = |lists: Option<Vec<Vec<u32>>>| {
+        let lists = lists.expect("every hop has a list");
+        lists.iter().map(|list| list[1]).collect::<Vec<_>>()
+    };
+    assert_eq!(producers(reader.lists_from(start)), [42, 43]);
+    reader.restore(snapshot);
+    assert_eq!(reader.lists_from(start), Some(Vec::new()));
+}

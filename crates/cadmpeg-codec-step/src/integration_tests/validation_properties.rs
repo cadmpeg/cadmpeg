@@ -3,8 +3,6 @@
 //! back: the NIST MBE PMI STEP specimens in `corpus/nist-pmi/step`, and
 //! synthetic measures without a validation property form.
 
-use std::path::Path;
-
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
@@ -122,11 +120,8 @@ fn same_measure(
 fn the_validation_properties_of_each_specimen_read_back() {
     let mut written_bodies = 0;
     for name in SPECIMENS {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../corpus/nist-pmi/step")
-            .join(name);
-        let source = read(std::fs::read(&path).expect("read specimen"));
-        let (bytes, losses) = written_with_losses(&source, StepSchema::Ap242Edition3);
+        let source = super::nist_pmi_conformance::decode_specimen(name).ir();
+        let (bytes, losses) = written_with_losses(source, StepSchema::Ap242Edition3);
         let not_written: Vec<&LossNote> = losses
             .iter()
             .filter(|loss| loss.code == StepLossCode::DeclaredMeasureNotWritten.kind())
@@ -158,7 +153,7 @@ fn the_validation_properties_of_each_specimen_read_back() {
             }
             let found = reread
                 .iter()
-                .position(|candidate| same_measure(&source, measure, &reread_ir, candidate))
+                .position(|candidate| same_measure(source, measure, &reread_ir, candidate))
                 .unwrap_or_else(|| panic!("{name}: {} is not read back", measure.id));
             reread.remove(found);
         }

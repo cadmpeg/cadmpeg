@@ -52,8 +52,9 @@ impl VisibleModelCurves {
     pub(super) fn new(curves: &[Curve]) -> Self {
         let mut indices = BTreeMap::new();
         for (index, curve) in curves.iter().enumerate() {
-            let Some(curve_id) =
-                crate::identity::numbered_identity(curve.id.as_str(), "creo:visibgeom:curve#")
+            let Some(curve_id) = ["creo:visibgeom:curve#", "creo:novisgeom:curve#"]
+                .into_iter()
+                .find_map(|prefix| crate::identity::numbered_identity(curve.id.as_str(), prefix))
             else {
                 continue;
             };
@@ -101,9 +102,7 @@ fn pcurve_candidate_agrees_with_fixed_points(
         fixed_points.get(&vertex).is_none_or(|known| {
             finite_model_point(*known)
                 .zip(finite_model_point(point))
-                .is_some_and(|(known, point)| {
-                    model_points_agree_within(known, point, EPS_CURVE_SAMPLE)
-                })
+                .is_some_and(|(known, point)| model_points_agree(known, point))
         })
     })
 }
@@ -115,9 +114,7 @@ fn pcurve_endpoint_is_ambiguous(candidates: &[[f64; 3]]) -> bool {
         candidates.iter().skip(1).any(|candidate| {
             !finite_model_point(*first)
                 .zip(finite_model_point(*candidate))
-                .is_some_and(|(first, candidate)| {
-                    model_points_agree_within(first, candidate, EPS_CURVE_SAMPLE)
-                })
+                .is_some_and(|(first, candidate)| model_points_agree(first, candidate))
         })
     })
 }
@@ -454,9 +451,7 @@ fn incident_analytic_vertex_domain(
         if !unique.iter().any(|candidate| {
             finite_model_point(*candidate)
                 .zip(finite_model_point(point))
-                .is_some_and(|(candidate, point)| {
-                    model_points_agree_within(candidate, point, EPS_CURVE_SAMPLE)
-                })
+                .is_some_and(|(candidate, point)| model_points_agree(candidate, point))
         }) {
             unique.push(point);
         }
@@ -604,8 +599,9 @@ pub(in crate::decode) fn solve_topological_vertices(
             (evidence.points, evidence.complete, evidence.authoritative),
         );
     }
+    let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
     let topology_rows =
-        crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id);
+        crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id);
     let model_curves = VisibleModelCurves::new(&ir.geometry.curves);
     let mut pcurve_constraints = Vec::new();
     let mut pcurve_endpoint_candidates = BTreeMap::<u32, Vec<[f64; 3]>>::new();
@@ -728,8 +724,8 @@ pub(in crate::decode) fn solve_topological_vertices(
         else {
             continue;
         };
-        let id =
-            crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
+        let (curve_namespace, _) = scan.curves.curve_namespace(row.id);
+        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
         if !nurbs_endpoint_witnesses.contains(&id) {
             continue;
         }
@@ -1191,13 +1187,21 @@ mod tests {
                 .position(|candidate| std::ptr::eq(candidate, curve))
         };
         for curve_id in [0, 1, 2, 3, 4, 5, 6, u32::MAX] {
-            let id = crate::identity::compose_checked::<CurveId>(
+            let visible = crate::identity::compose_checked::<CurveId>(
                 &crate::identity::VISIBGEOM_CURVE,
                 curve_id,
             )
-            .expect("compose the identity");
+            .expect("compose the visible identity");
+            let nonvisible = crate::identity::compose_checked::<CurveId>(
+                &crate::identity::NOVISGEOM_CURVE,
+                curve_id,
+            )
+            .expect("compose the non-visible identity");
             let scanned = crate::decode::uniqueness::exactly_one(
-                ir.geometry.curves.iter().filter(|curve| curve.id == id),
+                ir.geometry
+                    .curves
+                    .iter()
+                    .filter(|curve| curve.id == visible || curve.id == nonvisible),
             );
             assert_eq!(
                 index

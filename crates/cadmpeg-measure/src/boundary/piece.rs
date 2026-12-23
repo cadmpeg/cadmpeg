@@ -815,7 +815,8 @@ impl<'ir> Piece<'ir> {
             nurbs.u_breaks()
         } else {
             nurbs.v_breaks()
-        };
+        }
+        .to_vec();
         knots.retain(|knot| (low < *knot || (period.is_some() && low == *knot)) && *knot < high);
         knots.dedup();
         let crossings = self.crossings(eval, chart, axis, &knots, period)?;

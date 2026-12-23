@@ -119,6 +119,10 @@ fn list_id_value(payload: &[u8], at: usize) -> Option<(Option<u32>, usize)> {
                 at + 3,
             ))
         }
+        0xc0..=0xdf => {
+            let (value, end) = crate::psb::packed_compact_int(payload, at)?;
+            (value >= 0x4000).then_some((Some(value), end))
+        }
         0x00..=0xbf => {
             let (value, after) = crate::psb::complete_compact_int(payload, at)?;
             Some((Some(value), after))
@@ -164,6 +168,11 @@ mod tests {
             row(&[0xe1, 0x83, 0x28, 0x39]),
             Some(SurfaceOwner::Quilt(808))
         );
+        assert_eq!(
+            row(&[0xe1, 0xc0, 0x49, 0xcd, 0x39]),
+            Some(SurfaceOwner::Quilt(0x49cd))
+        );
+        assert_eq!(row(&[0xe1, 0xc0, 0x3f, 0xff, 0x39]), None);
         assert_eq!(row(&[0xe1, 0xf6, 0xf6]), Some(SurfaceOwner::Unowned));
         assert_eq!(row(&[0x81, 0x70, 0x62]), None);
         assert_eq!(row(&[0xe1, 0x81, 0x70, 0x40]), None);

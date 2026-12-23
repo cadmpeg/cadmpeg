@@ -94,7 +94,7 @@ pub(in crate::design_v11) fn selection<O: MemberOrder>(
     })
 }
 
-pub(super) fn native<O: MemberOrder>(text: &str) -> Projected<Selection<O>> {
+pub(in crate::design_v11) fn native<O: MemberOrder>(text: &str) -> Projected<Selection<O>> {
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Unread,
@@ -174,7 +174,14 @@ pub(super) fn faces(value: &FaceRead) -> Projected<SetSelection> {
         } => {
             let mut picks = faces
                 .iter()
-                .map(|face| source_pick(face.selector))
+                .map(|face| {
+                    let mut pick = source_pick(face.selector);
+                    pick.witness = face.sample.clone().map(|surface| Witness {
+                        surface: Some(surface),
+                        ..Witness::default()
+                    });
+                    pick
+                })
                 .collect::<Vec<_>>();
             for name in unresolved {
                 picks.push(named(name, None)?);

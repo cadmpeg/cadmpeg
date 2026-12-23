@@ -25,6 +25,8 @@ pub mod emit;
 pub mod geometry;
 pub mod given_up;
 pub mod key_maps;
+mod line_pcurves;
+mod predecode;
 pub mod records;
 mod sheet_components;
 pub mod stats;
@@ -567,15 +569,39 @@ pub fn decode_with_purpose(
     format: IdFormat,
     purpose: DecodePurpose,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_with_purpose_workers(ctx, records, bytes, stream, format, purpose, 1)
+}
+
+/// [`decode_with_purpose`] with an inner worker budget for parallel NURBS
+/// carrier pre-decoding on large standalone graphs.
+pub fn decode_with_purpose_workers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    stream: &str,
+    format: IdFormat,
+    purpose: DecodePurpose,
+    workers: usize,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let header = asm_header::parse(bytes).map(|header| header.metadata);
-    decode_with_header(
+    let token_table = nurbs::toks::SubtypeTable::from_records(records).with_save_format_version(
+        header
+            .as_ref()
+            .and_then(|header| header.save_format_version),
+    );
+    let purpose = match purpose {
+        DecodePurpose::Model => Purpose::Model(bytes),
+        DecodePurpose::Neutral => Purpose::Neutral(bytes),
+        DecodePurpose::History => Purpose::History(bytes),
+    };
+    decode_graph_with_workers(
         ctx,
         records,
-        bytes,
-        header.as_ref(),
+        (header.as_ref(), &token_table),
         stream,
         format,
         purpose,
+        (None, workers),
     )
 }
 
@@ -850,6 +876,21 @@ fn decode_graph(
     purpose: Purpose<'_>,
     shared: Option<&carriers::StreamCarriers<'_>>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph_with_workers(ctx, records, tables, stream, format, purpose, (shared, 1))
+}
+
+fn decode_graph_with_workers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[impl AsRef<Record>],
+    tables: (
+        Option<&crate::kernel_header::KernelHeader>,
+        &nurbs::toks::SubtypeTable,
+    ),
+    stream: &str,
+    format: IdFormat,
+    purpose: Purpose<'_>,
+    (shared, workers): (Option<&carriers::StreamCarriers<'_>>, usize),
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
     let is_unit = matches!(purpose, Purpose::Unit(_));
     let mut out = AsmBrep {
@@ -900,6 +941,13 @@ fn decode_graph(
         Purpose::Inspect(bytes) => (DecodePurpose::Model, bytes, bytes, None),
         Purpose::History(bytes) => (DecodePurpose::History, Some(bytes), None, None),
     };
+    let predecoded = (shared.is_none()
+        && workers > 1
+        && topology == DecodePurpose::Model
+        && (view.faces.len() >= 256 || view.edges.len() >= 256))
+        .then(|| {
+            predecode::predecode_carriers(ctx, records, &view, token_table, &carriers, workers)
+        });
     let topology_context = TopologyContext {
         ctx,
         #[cfg(test)]
@@ -908,6 +956,7 @@ fn decode_graph(
         _marker: std::marker::PhantomData,
         token_table,
         shared,
+        predecoded: predecoded.as_ref(),
         purpose: topology,
         format,
     };
@@ -1036,6 +1085,26 @@ fn decode_graph(
             &mut dense,
         )?
     };
+    // A history decode states line placeholders, so it has no pcurve to restate.
+    if topology != DecodePurpose::History {
+        let mut tolerant_intervals = Vec::new();
+        for (pos, raw) in records.iter().enumerate() {
+            if view.kinds[pos] != dense::RecordKind::TCoedge {
+                continue;
+            }
+            let canon = view.canon_pos(pos);
+            if !reach_bits.has(canon, dense::R_COEDGE) {
+                continue;
+            }
+            if let Some(interval) = geometry::tolerant_coedge_interval(raw.as_ref()) {
+                let id =
+                    cadmpeg_ir::ids::CoedgeId::from(id_cache.for_pos(canon, view.indices[pos]));
+                tolerant_intervals.push((id, interval));
+            }
+        }
+        let resabs = header.and_then(|header| header.linear);
+        line_pcurves::restate_line_pcurves(ctx, &mut out, &tolerant_intervals, resabs)?;
+    }
     emit_attributes_dense(
         &mut out,
         records,

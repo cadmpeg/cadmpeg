@@ -24,9 +24,7 @@ fn every_fixture_states_at_most_one_scope_that_passes_the_design_rules() {
         .any(|path| path.ends_with("design_history.FCStd")));
     for path in paths {
         let bytes = std::fs::read(&path).expect("fixture bytes");
-        let decoded = FcstdCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode fixture");
+        let decoded = crate::test_support::cached_full_decode(&bytes).expect("decode fixture");
         let ir = decoded.ir();
         assert!(ir.design.scopes.len() <= 1, "{}", path.display());
         let findings = cadmpeg_ir::validate_neutral(ir)

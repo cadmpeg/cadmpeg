@@ -46,13 +46,53 @@ fn wide_expression_trailer_states_the_driven_and_favorite_flags() {
     // Reserved bytes, other flag values, and an owned parameter with the
     // document flag match no grammar.
     for refused in [
-        [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0],
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     ] {
         assert_eq!(read(refused), None, "{refused:?}");
+    }
+}
+
+#[test]
+fn the_first_and_the_fourth_flag_of_the_wide_trailer_stay_uninterpreted() {
+    for (trailer, uninterpreted) in [
+        ([0; 11], false),
+        ([0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0], false),
+        ([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], true),
+        ([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], true),
+    ] {
+        let parsed = super::super::parse_design_parameter(&wide_owned(trailer))
+            .expect("no decode error")
+            .expect("wide owned parameter");
+        assert_eq!(
+            parsed.trailer_flags.uninterpreted, uninterpreted,
+            "{trailer:?}"
+        );
+        assert!(!parsed.trailer_flags.assumed_driven, "{trailer:?}");
+        assert_eq!(parsed.flags.driven, trailer[6] == 1, "{trailer:?}");
+        assert_eq!(parsed.flags.favorite, trailer[8] == 1, "{trailer:?}");
+    }
+}
+
+#[test]
+fn a_wide_parameter_without_the_document_flag_can_have_the_null_owner() {
+    for (trailer, kind) in [
+        ([0; 11], DesignParameterKind::Feature),
+        (
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+            DesignParameterKind::Feature,
+        ),
+        ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], DesignParameterKind::User),
+    ] {
+        let parameter = parse_design_parameter_record(&wide_document(trailer))
+            .unwrap_or_else(|| panic!("null-owner parameter, {trailer:?}"));
+        assert_eq!(parameter.owner_record_index(), None, "{trailer:?}");
+        assert_eq!(parameter.kind(), kind, "{trailer:?}");
+        assert_eq!(parameter.name(), "uf", "{trailer:?}");
     }
 }
 
@@ -101,7 +141,7 @@ fn wide_frame_with_discriminator_2_reads_the_wide_trailer() {
     // Reserved bytes and the document flag of an owned parameter match no
     // grammar.
     for refused in [
-        [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     ] {

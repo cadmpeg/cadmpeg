@@ -14,12 +14,14 @@ pub(crate) mod operation_pose;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::Deserialize;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
@@ -608,6 +610,80 @@ pub(crate) fn is_assembly(
         return Ok(false);
     }
     Ok(docstruct(ctx, scan)?.is_none_or(|docstruct| docstruct.doc_type == "assembly-design"))
+}
+
+/// The last component of `path` that is not empty. A separator is `/` or `\`,
+/// or one of `/`, `\` and `:` in percent encoding.
+fn file_name(path: &str) -> Option<&str> {
+    let bytes = path.as_bytes();
+    let mut last = None;
+    let mut start = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        let width = match &bytes[at..] {
+            [b'/' | b'\\', ..] => 1,
+            [b'%', b'2', b'F' | b'f', ..]
+            | [b'%', b'5', b'C' | b'c', ..]
+            | [b'%', b'3', b'A' | b'a', ..] => 3,
+            _ => {
+                at += 1;
+                continue;
+            }
+        };
+        if at > start {
+            last = Some(&path[start..at]);
+        }
+        at += width;
+        start = at;
+    }
+    if start < path.len() {
+        Some(&path[start..])
+    } else {
+        last
+    }
+}
+
+/// The name that a message gives the stored document path `path`: its last
+/// component. The folders of a stored path can name a person, for example by
+/// an operating-system account, so no message states them.
+///
+/// `known` is the paths that the messages can name. Where another of them has
+/// the same file name, the name gets a tag: six hexadecimal digits of the
+/// SHA-256 of `path`. The tag of a path does not depend on `known`.
+pub(crate) fn message_name<'a, 'k>(
+    path: &'a str,
+    known: impl IntoIterator<Item = &'k str>,
+) -> Cow<'a, str> {
+    let component = file_name(path);
+    let name = component.unwrap_or("unnamed reference");
+    if known
+        .into_iter()
+        .any(|other| other != path && file_name(other) == component)
+    {
+        let digest = Sha256Digest::digest(path.as_bytes());
+        Cow::Owned(format!("{name} ({:.6})", digest.as_str()))
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
+impl XrefTable {
+    /// The target paths of the table's references.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.references
+            .iter()
+            .map(|reference| reference.relative_path.as_str())
+            .chain(
+                self.derived_references
+                    .iter()
+                    .map(|reference| reference.relative_path.as_str()),
+            )
+    }
+
+    /// The name that a message gives the path `path` of this table.
+    pub(crate) fn message_name<'a>(&self, path: &'a str) -> Cow<'a, str> {
+        message_name(path, self.paths())
+    }
 }
 
 /// The lineage/version design entry for one reference: the entry whose

@@ -3,8 +3,6 @@
 //! item names and read back: the NIST MBE PMI STEP specimens in
 //! `corpus/nist-pmi/step`, and a synthetic geometric set.
 
-use std::path::Path;
-
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::AttributeId;
@@ -94,13 +92,10 @@ fn contained(part: &[(&str, &str)], whole: &[(&str, &str)]) -> bool {
 fn the_item_names_of_each_specimen_read_back() {
     let mut written = 0;
     for name in SPECIMENS {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../corpus/nist-pmi/step")
-            .join(name);
-        let source = read(std::fs::read(&path).expect("read specimen"));
-        let (bytes, losses) = written_with_losses(&source, StepSchema::Ap242Edition3);
+        let source = super::nist_pmi_conformance::decode_specimen(name).ir();
+        let (bytes, losses) = written_with_losses(source, StepSchema::Ap242Edition3);
         let reread = read(bytes);
-        let stated = names(&source);
+        let stated = names(source);
         let read_back = names(&reread);
         assert!(
             contained(&read_back, &stated),

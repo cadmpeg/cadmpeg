@@ -29,6 +29,7 @@ use super::{
     geometry::{unchanged_unique_knot_count, writable_nurbs_degree},
     records::native_stream,
 };
+use crate::materials::appearance_index::AppearanceIndex;
 use crate::native::F3dNative;
 use crate::writer::generate::native_geometry::native_support_pcurve;
 use crate::writer::generate::pcurve_supports::PcurveSupports;
@@ -744,6 +745,8 @@ pub(super) fn validate_material_assignment_appearances(
         .as_ref()
         .map(|native| &native.design_material_assignments[..])
         .unwrap_or_default();
+    let baseline_index = AppearanceIndex::new(&baseline.model.appearances);
+    let target_index = AppearanceIndex::new(&target.model.appearances);
     let mut appearance_edits = BTreeMap::new();
     for (id, before, after) in pairs {
         let mut normalized = after.clone();
@@ -794,6 +797,11 @@ pub(super) fn validate_material_assignment_appearances(
             let guid = after.visual_guid.clone().ok_or_else(|| {
                 CodecError::NotImplemented(format!("F3D appearance {id} has no visual token"))
             })?;
+            if baseline_index.shares_token(&guid) {
+                return Err(CodecError::NotImplemented(format!(
+                    "F3D appearance {id} shares its visual token with another appearance"
+                )));
+            }
             appearance_edits.insert(guid, edit);
         }
         if after.physical_token == before.physical_token {
@@ -801,8 +809,9 @@ pub(super) fn validate_material_assignment_appearances(
         }
         let mut synchronized = false;
         for assignment in target_assignments {
-            let selected =
-                crate::materials::appearance_for_assignment(&target.model.appearances, assignment)?;
+            let selected = target_index
+                .assignment(&target.model.appearances, assignment)
+                .appearance();
             if selected.is_some_and(|appearance| appearance.id == after.id)
                 && after.physical_token.as_deref()
                     == assignment
@@ -827,8 +836,22 @@ pub(super) fn validate_material_assignment_appearances(
         else {
             continue;
         };
-        let selected =
-            crate::materials::appearance_for_assignment(&target.model.appearances, after)?;
+        let selected = target_index
+            .assignment(&target.model.appearances, after)
+            .appearance();
+        let baseline_selected = baseline_index
+            .assignment(&baseline.model.appearances, before)
+            .appearance();
+        if after.visual_guid == before.visual_guid
+            && after.visual_preset == before.visual_preset
+            && baseline_selected
+                .is_some_and(|before| selected.is_none_or(|appearance| appearance.id != before.id))
+        {
+            return Err(CodecError::NotImplemented(format!(
+                "F3D appearance edit changes the appearance that material assignment {} selects",
+                before.id
+            )));
+        }
         let before_token = before
             .physical_token
             .as_ref()
@@ -1548,11 +1571,41 @@ pub(super) fn validate_body_member_edits(
     Ok(edits)
 }
 
+/// The bytes that state whether one body is shown.
+pub(super) struct BodyVisibilityEdit {
+    /// Offset of the hidden flag of the browser node.
+    pub(super) hidden_flag: u64,
+    /// The display members of the body-presentation record before the edit.
+    pub(super) display: Option<crate::records::bodies::BodyDisplay>,
+    pub(super) visible: bool,
+}
+
+/// The loss of the edits that change the display flag of a record version
+/// without settled display members.
+pub(super) fn assumed_body_display_loss(
+    edits: &BTreeMap<String, Vec<BodyVisibilityEdit>>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let assumed = edits
+        .values()
+        .flatten()
+        .filter(|edit| {
+            edit.display
+                .is_some_and(|display| !display.is_settled() && display.shown != edit.visible)
+        })
+        .count();
+    (assumed != 0).then(|| {
+        crate::loss::F3dLossCode::WriterBodyDisplayAssumed.note(format!(
+            "F3D writes the visibility of {assumed} body or bodies to the browser node and to the display flag of a body-presentation record of a type version other than {}; the flag is assumed to mean what it means in that version (DR-4238).",
+            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+        ))
+    })
+}
+
 pub(super) fn validate_body_visibility_edits(
     native: PatchNatives<'_>,
     baseline: &CadIr,
     target: &CadIr,
-) -> Result<BTreeMap<String, Vec<(u64, bool)>>, CodecError> {
+) -> Result<BTreeMap<String, Vec<BodyVisibilityEdit>>, CodecError> {
     let pairs = paired_by_id(
         &baseline.geometry.bodies,
         &target.geometry.bodies,
@@ -1569,7 +1622,7 @@ pub(super) fn validate_body_visibility_edits(
                 .collect::<BTreeMap<_, _>>()
         })
         .unwrap_or_default();
-    let mut edits = BTreeMap::<String, Vec<(u64, bool)>>::new();
+    let mut edits = BTreeMap::<String, Vec<BodyVisibilityEdit>>::new();
     for (id, before, after) in pairs {
         if after.visible == before.visible {
             continue;
@@ -1585,7 +1638,11 @@ pub(super) fn validate_body_visibility_edits(
         edits
             .entry(record.stream().to_owned())
             .or_default()
-            .push((record.byte_offset, visible));
+            .push(BodyVisibilityEdit {
+                hidden_flag: record.byte_offset,
+                display: record.display,
+                visible,
+            });
     }
     Ok(edits)
 }
@@ -2388,7 +2445,7 @@ pub(super) fn validate_body_color_edits(
         let color = after.color.ok_or_else(|| {
             CodecError::NotImplemented(format!("cannot remove F3D body color: {id}"))
         })?;
-        if before.color.is_none() || color.a() != 1.0 {
+        if before.color.is_none_or(|before| before.a() != 1.0) || color.a() != 1.0 {
             return Err(CodecError::NotImplemented(format!(
                 "F3D body color {id} must replace an existing opaque finite RGB color"
             )));
@@ -2514,7 +2571,7 @@ pub(super) fn validate_face_color_edits(
         let color = after.color.ok_or_else(|| {
             CodecError::NotImplemented(format!("cannot remove F3D face color: {id}"))
         })?;
-        if before.color.is_none() || color.a() != 1.0 {
+        if before.color.is_none_or(|before| before.a() != 1.0) || color.a() != 1.0 {
             return Err(CodecError::NotImplemented(format!(
                 "F3D face color {id} must replace an existing opaque finite RGB color"
             )));

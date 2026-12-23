@@ -1563,6 +1563,14 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
             if matches!(transform.mode, Some(cadmpeg_ir::design::ops::body::TransformMode::Move))
     ));
     assert!(matches!(
+        &feature("Move").definition.operation,
+        FeatureOperation::TransformBodies(transform)
+            if matches!(&transform.mode, Some(cadmpeg_ir::design::ops::body::TransformMode::Copy {
+                count: Some(cadmpeg_ir::design::dimension::Dimension::Literal(2)),
+                divisions: None,
+            }))
+    ));
+    assert!(matches!(
         &feature("Draft").definition.operation,
         FeatureOperation::Draft(draft) if draft.sets[0].angle.is_none()
     ));
@@ -1584,7 +1592,10 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
     for (name, operand) in [
         ("Turn", "the second direction of a revolve"),
         ("Draft", "the outward direction of a draft"),
-        ("Move", "the copies of a body move"),
+        (
+            "Move",
+            "how the motion of a body move is divided over its copies",
+        ),
     ] {
         assert!(
             note.message.contains(feature(name).id.as_str()) && note.message.contains(operand),

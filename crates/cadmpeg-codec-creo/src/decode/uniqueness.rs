@@ -51,7 +51,7 @@ impl<'a, T> UniqueById<'a, T> {
 /// [`NumberedIdentityPositions::contains`] is what `any` returns. A pass that
 /// appends items keeps one and records each item it appends.
 pub(crate) struct NumberedIdentityPositions {
-    prefix: &'static str,
+    prefixes: Vec<&'static str>,
     /// `None` marks a number that two or more items carry.
     positions: BTreeMap<u32, Option<usize>>,
 }
@@ -61,8 +61,15 @@ impl NumberedIdentityPositions {
         ids: impl IntoIterator<Item = impl AsRef<str>>,
         prefix: &'static str,
     ) -> Self {
+        Self::new_with_prefixes(ids, &[prefix])
+    }
+
+    pub(crate) fn new_with_prefixes(
+        ids: impl IntoIterator<Item = impl AsRef<str>>,
+        prefixes: &[&'static str],
+    ) -> Self {
         let mut indexed = Self {
-            prefix,
+            prefixes: prefixes.to_vec(),
             positions: BTreeMap::new(),
         };
         for (position, id) in ids.into_iter().enumerate() {
@@ -73,7 +80,11 @@ impl NumberedIdentityPositions {
 
     /// Index the item at `position`, which must not be indexed yet.
     pub(crate) fn admit(&mut self, id: &str, position: usize) {
-        let Some(number) = crate::identity::numbered_identity(id, self.prefix) else {
+        let Some(number) = self
+            .prefixes
+            .iter()
+            .find_map(|prefix| crate::identity::numbered_identity(id, prefix))
+        else {
             return;
         };
         crate::insert_unique(&mut self.positions, number, position);

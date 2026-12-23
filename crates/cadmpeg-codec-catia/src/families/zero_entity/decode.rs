@@ -827,21 +827,22 @@ pub(in crate::families) fn try_decode_zero_entity(
         };
     }
     let preamble = container::outer_preamble_range(&scan.data)?;
-    let surfaces = crate::families::zero_entity::records::zero_entity_surfaces_in_range(&scan.data, preamble.clone(), refusal);
+    let records = crate::families::zero_entity::records::zero_entity_records_in_range(&scan.data, preamble);
+    let surfaces = crate::families::zero_entity::records::zero_entity_surfaces_from_records(&scan.data, &records, refusal);
     if surfaces.is_empty() {
         return None;
     }
-    let support_runs = match crate::families::zero_entity::records::zero_entity_support_runs_in_range(
-        ctx, &scan.data, preamble.clone(), refusal,
+    let support_runs = match crate::families::zero_entity::records::zero_entity_support_runs_from_records(
+        ctx, &scan.data, &records, refusal,
     ) {
         Ok(runs) => runs,
         Err(error) => return Some(Err(error)),
     };
-    let allocation_topology = match super::allocation::parse(&scan.data, preamble.clone(), &support_runs) {
+    let allocation_topology = match super::allocation::parse(&scan.data, &records, &support_runs) {
         Ok(topology) => topology,
         Err(error) => return Some(Err(error)),
     };
-    let ownership_root = crate::families::zero_entity::records::zero_entity_ownership_root_in_range(&scan.data, preamble.clone());
+    let ownership_root = crate::families::zero_entity::records::zero_entity_ownership_root_from_records(&scan.data, &records);
 
     let mut ir = CadIr::empty();
     let mut admission = FamilyEntityAdmission::new(ctx);
@@ -1094,9 +1095,9 @@ pub(in crate::families) fn try_decode_zero_entity(
     let mut losses = vec![topology_loss.note(topology_message.to_string())];
     if topology_counts.is_none() {
         let face_records =
-            crate::families::zero_entity::records::zero_entity_face_ordinals_in_range(
+            crate::families::zero_entity::records::zero_entity_face_ordinals_from_records(
                 &scan.data,
-                preamble.clone(),
+                &records,
             )
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>();
@@ -1115,7 +1116,7 @@ pub(in crate::families) fn try_decode_zero_entity(
     }
     admitted!(crate::families::zero_entity::records::drop_supports_with_refused_carriers(
         &scan.data,
-        preamble,
+        &records,
         refusal,
         refused_carrier_support_records,
     ));

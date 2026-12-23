@@ -4,76 +4,12 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
 use crate::design::decode::scopes::base_feature::exact_base_feature_construction;
-use crate::design::decode::scopes::surfaces::{
-    exact_ruled_surface_operation, exact_surface_stitch_operation,
-};
+use crate::design::decode::scopes::surfaces::exact_surface_stitch_operation;
 use crate::design::test_support::{base_feature_result_body_frame, base_feature_scope};
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::{
-    DesignRuledSurfaceCorner, DesignRuledSurfaceMethod, DesignSurfaceStitchOperation,
-};
+use crate::records::feature::surface_ops::DesignSurfaceStitchOperation;
 use crate::test_support::indexed_header;
-
-fn ruled_surface_fixture() -> Vec<u8> {
-    let mut bytes = vec![0; 366];
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    let reference = |bytes: &mut [u8], at: usize, record_index: u32| {
-        bytes[at] = 1;
-        bytes[at + 1..at + 5].copy_from_slice(&record_index.to_le_bytes());
-    };
-    bytes[27] = 1;
-    reference(&mut bytes, 28, 12);
-    reference(&mut bytes, 39, 11);
-    bytes[54..58].copy_from_slice(&1u32.to_le_bytes());
-    reference(&mut bytes, 58, 13);
-    bytes[73..77].copy_from_slice(&1u32.to_le_bytes());
-    reference(&mut bytes, 77, 99);
-    bytes[92..96].copy_from_slice(&1u32.to_le_bytes());
-    reference(&mut bytes, 96, 15);
-    bytes[107..111].copy_from_slice(&36u32.to_le_bytes());
-    for (ordinal, byte) in b"00000000-0000-0000-0000-000000000000".iter().enumerate() {
-        bytes[111 + ordinal * 2] = *byte;
-    }
-    bytes[186..190].copy_from_slice(&6u32.to_le_bytes());
-    bytes
-}
-
-#[test]
-fn ruled_surface_operation_reads_mode_parameters_and_ordered_edge_groups() {
-    let mut bytes = ruled_surface_fixture();
-
-    let operation = exact_ruled_surface_operation(&bytes, 0, 366, 186, &[11, 12, 13, 14, 15, 16])
-        .unwrap()
-        .expect("exact SurfaceRuled operation");
-    assert_eq!(operation.method, DesignRuledSurfaceMethod::Normal);
-    assert_eq!(operation.method_offset, 20);
-    assert_eq!(operation.corner, DesignRuledSurfaceCorner::Rounded);
-    assert_eq!(operation.corner_offset, 50);
-    assert!(operation.alternate_face);
-    assert_eq!(operation.alternate_face_offset, 27);
-    assert_eq!(operation.angle_owner_record_index, 12);
-    assert_eq!(operation.distance_owner_record_index, 11);
-    assert_eq!(operation.edge_group_record_indices, [13, 15]);
-    assert_eq!(operation.auxiliary_record_indices, [99]);
-    assert_eq!(operation.direction_entity_id, None);
-
-    bytes[20..24].copy_from_slice(&2u32.to_le_bytes());
-    for (ordinal, byte) in b"01234567-89ab-cdef-0123-456789abcdef".iter().enumerate() {
-        bytes[111 + ordinal * 2] = *byte;
-    }
-    let operation = exact_ruled_surface_operation(&bytes, 0, 366, 186, &[11, 12, 13, 14, 15, 16])
-        .unwrap()
-        .expect("directed SurfaceRuled operation");
-    assert_eq!(operation.method, DesignRuledSurfaceMethod::Direction);
-    assert_eq!(
-        operation
-            .direction_entity_id
-            .as_ref()
-            .map(crate::records::mesh::DesignRelaxedGuidText::as_str),
-        Some("01234567-89ab-cdef-0123-456789abcdef")
-    );
-}
 
 #[test]
 fn surface_stitch_tolerance_uses_its_fixed_scope_owned_frame() {

@@ -31,6 +31,7 @@ const ASSUMED_SIDE: ExtentCase = ExtentCase {
     solid_input: SolidInput::None,
     plane_side_assumed: true,
     slot_count: 30,
+    closed_spline: false,
 };
 
 #[test]

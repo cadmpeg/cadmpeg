@@ -410,6 +410,39 @@ fn a_stated_section_reference_word_states_no_loss() {
     }
 }
 
+/// `docs/formats/sldprt.md` §2: an extended cross-section child whose complete
+/// source record follows a u32 header word names its sketch, and a record that
+/// is not complete there names none.
+#[test]
+fn a_section_source_after_a_header_word_states_the_sketch() {
+    for (stamp, profile) in [
+        (0x1234_5678u32, "section"),
+        (0, "sldprt:feature-input:general-curve-ref:7:146"),
+    ] {
+        let mut input = input(true, false, false);
+        let prefix = input.section_prefix;
+        assert_eq!(prefix, 146);
+        input
+            .lane
+            .native_payload
+            .copy_within(prefix + 81..prefix + 133, prefix + 85);
+        input.lane.native_payload[prefix + 81..prefix + 85]
+            .copy_from_slice(&17000u32.to_le_bytes());
+        input.lane.native_payload[prefix + 89..prefix + 93].copy_from_slice(&stamp.to_le_bytes());
+        enrich_history_sweep_profiles(
+            std::slice::from_mut(&mut input.history),
+            std::slice::from_ref(&input.lane),
+        );
+        assert_eq!(
+            input.history.features[2]
+                .properties
+                .get("Profile")
+                .map(String::as_str),
+            Some(profile)
+        );
+    }
+}
+
 /// A sweep object that declares a component profile and also stores a section
 /// candidate that states no class at another offset: `sldprt.md` §2 states that
 /// the declaration decides the cross-section, and no stored record states which

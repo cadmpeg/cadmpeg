@@ -7,6 +7,7 @@ use crate::test_support::indexed_header;
 use crate::test_support::optional_reference;
 use cadmpeg_core::decode::u64_from_index;
 
+mod end_conditions;
 mod stored_flags;
 
 fn loft_prefix(operation_offset: usize, standard: bool, three_flags: bool) -> Vec<u8> {
@@ -67,6 +68,9 @@ fn assert_loft_operation(bytes: &[u8], offset: u64) {
                 rail_groups: Vec::new(),
                 closed_flag: None,
                 solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
             }
         )
     );
@@ -115,6 +119,9 @@ fn standard_loft_reads_marked_group_reference() {
             rail_groups: Vec::new(),
             closed_flag: None,
             solid_flag: None,
+            merge_flag: None,
+            first_condition: None,
+            last_condition: None,
         }
     );
 
@@ -163,6 +170,9 @@ fn three_flag_standard_loft_with_zero_byte_33_reads_operation_at_28() {
                     rail_groups: Vec::new(),
                     closed_flag: None,
                     solid_flag: None,
+                    merge_flag: None,
+                    first_condition: None,
+                    last_condition: None,
                 }
             )
         );
