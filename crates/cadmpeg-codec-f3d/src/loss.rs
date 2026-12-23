@@ -91,6 +91,8 @@ pub(crate) enum F3dLossCode {
     UnfoldMaterialScalarFactorAssumed,
     UnfoldSettingsRuleReferenceAssumed,
     BendStationaryRoleAssumed,
+    /// The angle of each line of a Bend is taken from the order of the reference table.
+    BendLineOwnerOrderAssumed,
     /// A displayed path matches several neutral occurrences.
     SceneOverrideAmbiguous,
     /// A displayed path has no neutral occurrence.
@@ -1643,6 +1645,7 @@ impl F3dLossCode {
                 "feature.unfold-settings-rule-reference-assumed"
             }
             Self::BendStationaryRoleAssumed => "feature.bend-stationary-role-assumed",
+            Self::BendLineOwnerOrderAssumed => "feature.bend-line-owner-order-assumed",
             Self::FilletCachedParameterAssumed => "feature.fillet-cached-parameter-assumed",
             Self::FilletParameterUnitAssumed => "feature.fillet-parameter-unit-assumed",
             Self::UnfoldSelectionSlotsAssumed => "feature.unfold-selection-slots-assumed",
@@ -2644,6 +2647,7 @@ impl F3dLossCode {
             Self::SceneVisibilityNative => Severity::Warning,
             Self::SettingsUpAxisRecordZeroAssumed => Severity::Warning,
             Self::BendStationaryRoleAssumed
+            | Self::BendLineOwnerOrderAssumed
             | Self::MeshInlineFrameAssumed
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
@@ -3391,6 +3395,7 @@ impl F3dLossCode {
             Self::SceneVisibilityNative => LossTaxonomy::RecordNotTyped,
             Self::SettingsUpAxisRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::BendStationaryRoleAssumed
+            | Self::BendLineOwnerOrderAssumed
             | Self::MeshInlineFrameAssumed
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
@@ -4247,6 +4252,7 @@ mod tests {
                 "feature.unfold-material-scalar-factor-assumed",
                 "feature.unfold-settings-rule-reference-assumed",
                 "feature.bend-stationary-role-assumed",
+                "feature.bend-line-owner-order-assumed",
                 "scene.override-ambiguous",
                 "scene.override-unbound",
                 "assembly.operation-table-pose",
