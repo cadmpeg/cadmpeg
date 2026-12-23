@@ -705,3 +705,98 @@ fn a_work_plane_that_no_rule_reads_names_its_placement_ref_type() {
         );
     }
 }
+
+/// Add the `WorkAxis` scope at the record after `identity`, whose line runs
+/// along `displacement` from `origin` in centimeters, list `identity` as an
+/// axis entity, and return the pick of the scope.
+fn add_work_axis(
+    document: &mut Document,
+    identity: u32,
+    origin: [f64; 3],
+    displacement: [f64; 3],
+) -> PickTarget {
+    use crate::bytes::reference_fields::ReadField;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
+
+    let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
+    let mut scope = DesignParameterScope::empty(
+        &format!(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#{}",
+            identity + 1
+        ),
+        DesignFeatureKind::WorkAxis,
+        identity + 1,
+    );
+    let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
+        panic!("axis payload")
+    };
+    *slot = Some(DesignWorkAxisConstruction {
+        candidates: vec![DesignWorkAxisCandidate {
+            origin: origin.map(real),
+            displacement: displacement.map(real),
+            complete: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let feature = crate::record_ids::neutral_feature_id(&scope);
+    document.records.design_parameter_scopes.push(scope);
+    document.records.design_types.push(
+        SegmentType::try_new(
+            "f3d:Design/MetaStream.dat:design-type#400".to_owned(),
+            SegmentTypeData {
+                byte_offset: 400,
+                type_guid: "19031004-3AB6-4D13-ABBF-C51EE214688D"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                type_guid_offset: 0,
+                base_type_guid: BaseTypeGuid::Absent,
+                version: 0,
+                version_offset: 0,
+                module: "Geometry".into(),
+                entities: crate::records::identity::ReferenceRun::unlocated(vec![u64::from(
+                    identity,
+                )]),
+            },
+        )
+        .unwrap(),
+    );
+    PickTarget::Datum {
+        feature,
+        part: None,
+    }
+}
+
+#[test]
+fn a_line_angle_work_plane_names_the_construction_axis_that_its_solved_frame_holds() {
+    const AXIS: u32 = 900;
+    let native = PickTarget::Native { within: None };
+    // The solved plane is z = 40 mm; the axis origin is in centimeters.
+    for (label, identity, origin, held, note) in [
+        ("held", u64::from(AXIS), [1.0, 2.0, 4.0], true, HELD_NOTE),
+        ("apart", u64::from(AXIS), [1.0, 2.0, 5.0], false, APART_NOTE),
+        ("no scope", 950, [1.0, 2.0, 4.0], false, UNRESOLVED_NOTE),
+    ] {
+        let mut document = document(4, Selection::Entity, Table::PlacementFirst, Alter::Nothing);
+        set_frame(&mut document, 2, [2.0, 3.0, 4.0]);
+        add_origin_types(&mut document);
+        let axis = add_work_axis(&mut document, AXIS, origin, [1.0, 0.0, 0.0]);
+        record_inputs(
+            &mut document,
+            vec![DesignWorkPlaneInput::Entity(
+                DesignWorkPlaneInputSelection {
+                    record_index: SELECTION,
+                    primary_identity: identity,
+                    primary_identity_offset: 0,
+                },
+            )],
+        );
+        let (inputs, losses) = outcome(&document);
+        let expected = if held { &axis } else { &native };
+        assert_eq!(&target(&inputs[0]), expected, "{label}");
+        assert_eq!(named_record(&inputs[0]), Some(i64::from(SELECTION)));
+        assert_line_note(&losses, note);
+    }
+}

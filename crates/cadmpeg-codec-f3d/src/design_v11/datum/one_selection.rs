@@ -59,7 +59,8 @@ fn form(ref_type: u32) -> Option<Form> {
 
 /// The line that the selection of a `refType` 4 plane names.
 enum Line {
-    /// An origin axis or a planar sketch line that the solved plane holds.
+    /// An origin axis, a construction axis, or a planar sketch line that the
+    /// solved plane holds.
     Held(Picked),
     /// A line that does not lie in the solved plane.
     Apart,
@@ -69,6 +70,33 @@ enum Line {
 
 const LINE_HELD: &str = "the plane takes its angle relation from placement refType 4 and its RotateAngle owner; its solved frame holds the line that its entity selection names, but its table stores no reference plane, so the reference of the angle remains unread and the angle is not checked against the solved frame";
 const LINE_APART: &str = "the plane takes its angle relation from placement refType 4 and its RotateAngle owner; the line that its entity selection names does not lie in its solved frame, so the selection stays native, and the reference of the angle remains unread";
+
+/// The pick and two points of the origin axis or construction axis whose
+/// entity identity is `identity`, for the selection `record`.
+fn entity_line(source: &Source<'_>, record: u32, identity: u64) -> Option<(Picked, [Point3; 2])> {
+    if let Some(entity) = source.read.origin_entity(source.scope, identity) {
+        let OriginEntity::Axis(axis) = entity else {
+            return None;
+        };
+        let mut end = [0.0; 3];
+        *end.get_mut(axis)? = 1.0;
+        let ends = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(end[0], end[1], end[2]),
+        ];
+        return Some((read::origin_pick(record, entity), ends));
+    }
+    let axis = source.read.work_axis(source.scope, identity)?;
+    let line = crate::design::datum::axis::solved_line(axis)?;
+    let (start, direction) = (line.origin.get(), line.direction.as_raw());
+    let end = Point3::new(
+        start.x + direction.x,
+        start.y + direction.y,
+        start.z + direction.z,
+    );
+    let target = source.read.datum(axis)?.target;
+    Some((read::named(target, record), [start, end]))
+}
 
 /// The line that the plane's frame records for the selection `record`, checked
 /// against the solved plane within the document tolerances.
@@ -86,19 +114,7 @@ fn line(source: &Source<'_>, record: u32) -> Line {
         };
         match recorded {
             DesignWorkPlaneInput::Entity(selection) => {
-                let entity = source
-                    .read
-                    .origin_entity(source.scope, selection.primary_identity)?;
-                let OriginEntity::Axis(axis) = entity else {
-                    return None;
-                };
-                let mut end = [0.0; 3];
-                *end.get_mut(axis)? = 1.0;
-                let ends = [
-                    Point3::new(0.0, 0.0, 0.0),
-                    Point3::new(end[0], end[1], end[2]),
-                ];
-                Some((read::origin_pick(record, entity), ends))
+                entity_line(source, record, selection.primary_identity)
             }
             DesignWorkPlaneInput::SketchCurve(curve) => {
                 let target = source.read.sketch_curve_target(

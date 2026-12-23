@@ -43,8 +43,8 @@ use super::records::Records;
 use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::decode::meta::{
-    classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
-    OriginClassification, OriginEntity,
+    classify_origin_entity, component_origins, is_construction_axis_entity,
+    is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
 };
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
@@ -1978,6 +1978,26 @@ impl<'a> Read<'a> {
             .scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
         self.datum(plane)
+    }
+
+    /// The `WorkAxis` scope whose axis entity `identity` is: the scope at the
+    /// record after it, where the type table lists `identity` as an axis and as
+    /// no origin entity.
+    pub(super) fn work_axis(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+    ) -> Option<&'a DesignParameterScope> {
+        let stream = native_stream(&scope.id)?;
+        if classify_origin_entity(self.index.design_types, stream, identity)
+            != OriginClassification::NotOrigin
+            || !is_construction_axis_entity(self.index.design_types, stream, identity)
+        {
+            return None;
+        }
+        let record = u32::try_from(identity).ok()?.checked_add(1)?;
+        self.scope(scope, record)
+            .filter(|axis| axis.kind() == DesignFeatureKind::WorkAxis)
     }
 
     /// The sketch id, feature id, and resolved frame of the planar sketch
