@@ -167,6 +167,7 @@ fn generated_source_less_charges_the_second_visibility_of_a_body() {
                     entity_suffix,
                     browser_node_entity: entity_suffix + 1,
                     visible: false,
+                    display: None,
                 },
             )
             .unwrap()

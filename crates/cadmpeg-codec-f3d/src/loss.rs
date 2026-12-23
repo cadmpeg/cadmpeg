@@ -459,6 +459,10 @@ pub(crate) enum F3dLossCode {
     DecalPlacementOrientationAssumed,
     DecalImageUnresolved,
     DecalDefinitionUnresolved,
+    /// Translucent bodies without a display colour keep their opacity natively.
+    BodyOpacityNative,
+    /// Body display members of a record version without a settled meaning, or the opacity of painted faces or transparent colours, are assumed.
+    BodyDisplayAssumed,
     /// A body-override appearance replaced a different appearance that the body's material assignment names; the override is assumed to take precedence.
     BodyOverridePrecedenceAssumed,
     /// Appearances set on components or occurrences without a neutral binding.
@@ -1536,6 +1540,9 @@ pub(crate) enum F3dLossCode {
     /// built through its end, with the current geometry as the state after
     /// its last feature.
     WriterRollbackAssumed,
+    /// A visibility edit wrote the display flag of a body-presentation record
+    /// whose type version has no settled display members.
+    WriterBodyDisplayAssumed,
     /// An appearance was not written.
     WriterAppearanceOmitted,
     /// An appearance's Protein asset was written under a GUID the writer
@@ -1851,6 +1858,8 @@ impl F3dLossCode {
             }
             Self::DecalImageUnresolved => "appearance.decal-image-unresolved",
             Self::DecalDefinitionUnresolved => "appearance.decal-definition-unresolved",
+            Self::BodyOpacityNative => "appearance.body-opacity-native",
+            Self::BodyDisplayAssumed => "appearance.body-display-assumed",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
             Self::OccurrenceAppearanceNative => "appearance.occurrence-appearance-native",
             Self::OccurrenceAppearanceAssumed => "appearance.occurrence-appearance-assumed",
@@ -2594,6 +2603,7 @@ impl F3dLossCode {
             Self::WriterGeometryOmitted => "writer.geometry-omitted",
             Self::WriterEdgeRangeAssumed => "writer.edge-range-assumed",
             Self::WriterRollbackAssumed => "writer.rollback-assumed",
+            Self::WriterBodyDisplayAssumed => "writer.body-display-assumed",
             Self::WriterAppearanceOmitted => "writer.appearance-omitted",
             Self::WriterIntegerAsReal => "writer.integer-as-real",
             Self::WriterDesignRecordOmitted => "writer.design-record-omitted",
@@ -2707,6 +2717,7 @@ impl F3dLossCode {
             Self::WriterGeometryOmitted => Severity::Warning,
             Self::WriterEdgeRangeAssumed => Severity::Warning,
             Self::WriterRollbackAssumed => Severity::Warning,
+            Self::WriterBodyDisplayAssumed => Severity::Warning,
             Self::WriterAppearanceOmitted => Severity::Warning,
             Self::WriterIntegerAsReal => Severity::Info,
             Self::WriterDesignRecordOmitted => Severity::Warning,
@@ -2996,6 +3007,8 @@ impl F3dLossCode {
             | Self::ParameterUnitUntyped
             | Self::MaterialDistanceUnitUntyped
             | Self::FaceAppearanceAmbiguous
+            | Self::BodyOpacityNative
+            | Self::BodyDisplayAssumed
             | Self::FaceAppearanceUnresolved
             | Self::FaceAppearanceUnread
             | Self::BodyAppearanceUnread
@@ -3446,6 +3459,7 @@ impl F3dLossCode {
             Self::WriterGeometryOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterEdgeRangeAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::WriterRollbackAssumed => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterBodyDisplayAssumed => LossTaxonomy::AppearanceReduced,
             Self::WriterAppearanceOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::WriterIntegerAsReal => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterDesignRecordOmitted => LossTaxonomy::ParametricRecordOmitted,
@@ -3989,6 +4003,8 @@ impl F3dLossCode {
             | Self::HistoryOnlyBodyOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
+            | Self::BodyOpacityNative
+            | Self::BodyDisplayAssumed
             | Self::FaceAppearanceUnresolved
             | Self::FaceAppearanceUnread
             | Self::BodyAppearanceUnread
@@ -4414,6 +4430,8 @@ mod tests {
                 "appearance.decal-placement-orientation-assumed",
                 "appearance.decal-image-unresolved",
                 "appearance.decal-definition-unresolved",
+                "appearance.body-opacity-native",
+                "appearance.body-display-assumed",
                 "appearance.body-override-precedence-assumed",
                 "appearance.occurrence-appearance-native",
                 "appearance.occurrence-appearance-assumed",
@@ -4929,6 +4947,7 @@ mod tests {
                 "writer.geometry-omitted",
                 "writer.edge-range-assumed",
                 "writer.rollback-assumed",
+                "writer.body-display-assumed",
                 "writer.appearance-omitted",
                 "writer.appearance-guid-allocated",
                 "source.kernel-dialect-unverified",
