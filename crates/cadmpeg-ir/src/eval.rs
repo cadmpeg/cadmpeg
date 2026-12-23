@@ -38,7 +38,7 @@ use crate::scalar::{
     NonZeroReal, PositiveReal, SegmentPosition, UnitCosine,
 };
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
-use crate::transform::Transform;
+use crate::transform::{Transform, Turn};
 use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
@@ -4236,35 +4236,6 @@ fn subset_source_parameter(
     })
 }
 
-/// The admitted revolution axis scaled by the reciprocal of its length. The
-/// admission holds the length within `1e-9` of one without rescaling, and the
-/// rotation needs unit length to rounding.
-fn unit_length_axis(direction: UnitVector3) -> Vector3 {
-    let direction = *direction.as_raw();
-    scale_vector(direction, 1.0 / direction.norm())
-}
-
-fn rotate_vector_about_axis(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.portable_cos();
-    let sine = angle.portable_sin();
-    vector_sum(&[
-        (cosine, vector),
-        (sine, axis.cross(vector)),
-        (axis.dot(vector) * (1.0 - cosine), axis),
-    ])
-}
-
-/// `point` rotated by `angle` about the unit `axis` through `axis_origin`.
-fn revolved_point(point: Point3, axis_origin: Point3, axis: Vector3, angle: f64) -> Point3 {
-    offset(
-        axis_origin,
-        &[(
-            1.0,
-            rotate_vector_about_axis(point_displacement(point, axis_origin), axis, angle),
-        )],
-    )
-}
-
 /// The point of a directrix revolved about an axis, or why it has none. A
 /// directrix point outside the finite range leaves the surface there, at the
 /// point its revolution reaches.
@@ -4280,10 +4251,10 @@ fn model_axis_revolution_point(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
     let point = model_curve_point_by_id(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a directrix revolved about an axis, or why its point has none.
@@ -4302,22 +4273,19 @@ fn model_axis_revolution_jet(
     if !angle.is_finite() {
         return Err(EvaluationFailure::NoValue);
     }
-    let axis = unit_length_axis(axis_direction);
+    let turn = Turn::new(axis_direction, angle);
+    let axis = turn.axis();
     let differential = model_curve_differential_by_id_inner(admission, index, directrix, parameter)
-        .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    let rotated = rotate_vector_about_axis(
-        point_displacement(differential.point.get(), axis_origin),
-        axis,
-        angle,
-    );
+        .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    let rotated = turn.vector(differential.point.get().vector_from(axis_origin));
     let point = admit_point(offset(axis_origin, &[(1.0, rotated)]))?;
     let du = axis.cross(rotated);
     let rotated_tangent = differential
         .tangent
-        .map(|tangent| rotate_vector_about_axis(tangent.get(), axis, angle));
+        .map(|tangent| turn.vector(tangent.get()));
     let rotated_acceleration = differential
         .acceleration
-        .map(|acceleration| rotate_vector_about_axis(acceleration.get(), axis, angle));
+        .map(|acceleration| turn.vector(acceleration.get()));
     Ok(SurfaceJet::formed(
         point,
         rotated_tangent.map(|tangent| [du, tangent]),
@@ -4802,15 +4770,15 @@ fn model_native_revolution_point(
     )?;
     let (angle, _) = native_revolution_angle(construction, angular_parameter)?;
     let axis_origin = construction.axis_origin().get();
-    let axis = unit_length_axis(construction.axis_direction());
+    let turn = Turn::new(construction.axis_direction(), angle);
     let point = model_curve_differential_point_by_id_inner(
         admission,
         index,
         construction.directrix(),
         carrier.parameter.get(),
     )
-    .map_err(|failure| failure.map(|point| revolved_point(point, axis_origin, axis, angle)))?;
-    admit_point(revolved_point(point.get(), axis_origin, axis, angle))
+    .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
+    admit_point(turn.point(axis_origin, point.get()))
 }
 
 /// The jet of a native revolution, or why its point has none. Each partial

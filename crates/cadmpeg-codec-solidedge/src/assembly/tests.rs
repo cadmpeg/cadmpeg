@@ -189,6 +189,18 @@ fn state_word_states_no_suppression() {
 }
 
 #[test]
+fn a_rotation_rounded_in_the_source_gives_a_rigid_placement() {
+    // Three, four and five, rounded to eight digits.
+    let result = single(|spec| {
+        spec.rotation = [0.6, 0.8, 0.0, -0.800_000_04, 0.6, 0.0, 0.0, 0.0, 1.0];
+    });
+    let occurrence = &occurrences(&result)[0];
+    assert!(occurrence.transform.unwrap().is_proper_rigid());
+    let [x, y, z] = place(occurrence, [10.0, 0.0, 0.0]);
+    assert!((x - 6.0).abs() < 1e-6 && (y - 8.0).abs() < 1e-6 && z.abs() < 1e-6);
+}
+
+#[test]
 fn rotation_that_is_not_orthonormal_states_no_transform() {
     let result = single(|spec| spec.rotation = [2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
     let [occurrence] = occurrences(&result) else {
