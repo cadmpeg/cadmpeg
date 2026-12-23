@@ -3302,6 +3302,16 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** None.
 
+### DR-4613. Two Sides Revolve angles without a positive sum
+
+**Question.** Which span does a Two Sides `Revolve` scope store when the travel of side one is negative, or when the sum of the two travels is zero or negative?
+
+**Known.** `f3d.md` §3.1 "A Symmetric or Two Sides fixed-angle `Revolve` scope" gives the two angle owners and a negative opposite travel. The decoder reads a scope whose side-one travel and sum are positive, and records `feature.revolve-frame-unmatched` for the other scopes.
+
+**Need.** A Two Sides `Revolve` with a negative side-one angle, and one whose negative side-two angle is larger in magnitude than the side-one angle, each with the resulting body geometry.
+
+**Note.** None.
+
 ### DR-657. Referenced-angle Revolve direction kind 1 and second tail reference
 
 **Question.** What does direction kind `1` at offset 33 of a referenced-angle `Revolve` scope select? What does the second marked reference of the 88-byte tail of a 361-, 379-, or 383-byte referenced-angle frame name?
