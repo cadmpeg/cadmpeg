@@ -1191,8 +1191,10 @@ impl<'a> StateTailsIndex<'a> {
 
 /// Add the history states of the timeline items without a parameter scope. An
 /// item with no state id takes the tail of the one scope that it owns and
-/// that stores a state id. It has no tail where it owns several, one that
-/// another item also associates, or a scope that the decoder does not read.
+/// that stores a state id. It has no tail where it owns several, a scope that
+/// the decoder does not read, or one that the record of another item
+/// associates or the linked-scope table joins to an item, or where its record
+/// sets the no-result flag.
 fn add_item_tails<'a>(
     tails: &mut states::Tails<'a>,
     timelines: &'a [DesignFeatureTimeline],
@@ -1216,6 +1218,14 @@ fn add_item_tails<'a>(
             *associations.entry(scope).or_default() += 1;
         }
     }
+    let linked = tails
+        .iter()
+        .flat_map(|((stream, _), tail)| {
+            tail.linked
+                .iter()
+                .map(move |scope| (*stream, u64::from(*scope)))
+        })
+        .collect::<HashSet<_>>();
     for timeline in timelines {
         let Some(stream) = crate::ids::native_stream(timeline.id()) else {
             continue;
@@ -1243,7 +1253,12 @@ fn add_item_tails<'a>(
                 .map(|key| {
                     tails
                         .get(&key)
-                        .filter(|tail| tail.state.is_none() || associations.get(&key) == Some(&1))
+                        .filter(|tail| {
+                            tail.state.is_none()
+                                || associations.get(&key) == Some(&1)
+                                    && !linked.contains(&key)
+                                    && !item.flags.no_result
+                        })
                         .copied()
                 })
                 .collect::<Option<Vec<_>>>();

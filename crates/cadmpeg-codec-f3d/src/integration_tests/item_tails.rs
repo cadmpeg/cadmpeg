@@ -23,7 +23,7 @@ const RECORD: u32 = 700;
 const UNREAD: u32 = 650;
 
 /// The members of an item that stores no history state and associates the
-/// records `associated`, for the versions 4, 3 and 2 of its base types.
+/// records `associated`, for the versions 3 or 4, 3 and 2 of its base types.
 fn item(kind: &str, associated: &[u32]) -> Vec<u8> {
     stateful_item(kind, u32::MAX, associated)
 }
@@ -64,13 +64,27 @@ fn stateful_item(kind: &str, state: u32, associated: &[u32]) -> Vec<u8> {
 /// decode of a design whose one timeline item has the type `class` and the
 /// members `record`.
 fn state_losses(class: &'static str, record: &[u8]) -> [Vec<String>; 2] {
+    let codes = [
+        F3dLossCode::HistoryStateUnread,
+        F3dLossCode::HistoryStateHeld,
+    ];
+    losses_of(4, (class, record), codes)
+}
+
+/// The messages of each of `codes` in the decode of that design, where the
+/// scope base type has the version `version`.
+fn losses_of<const N: usize>(
+    version: u32,
+    (class, record): (&'static str, &[u8]),
+    codes: [F3dLossCode; N],
+) -> [Vec<String>; N] {
     let mut archive = RecordArchive::new();
     archive.append((BASE_FEATURE, 1), UNREAD, &[0; 4], &[]);
     archive.append((RESULTS, 2), 40, &[0; 4], &[]);
     archive.append((COMPANION, 1), 41, &[0; 4], &[]);
     archive.append((TIMESTAMPS, 1), 42, &[0; 4], &[]);
     archive.append((class, 3), RECORD, record, &[]);
-    for (guid, version) in [(SCOPE, 4), (EVALUATION, 3), (ITEM, 2)] {
+    for (guid, version) in [(SCOPE, version), (EVALUATION, 3), (ITEM, 2)] {
         archive.class(guid, version, &[]);
     }
     for (guid, base) in [
@@ -82,11 +96,7 @@ fn state_losses(class: &'static str, record: &[u8]) -> [Vec<String>; 2] {
         archive.derive(guid, base);
     }
     let decoded = super::decode(archive.finish(&synthetic_geometry_smbh(), RECORD));
-    [
-        F3dLossCode::HistoryStateUnread,
-        F3dLossCode::HistoryStateHeld,
-    ]
-    .map(|code| {
+    codes.map(|code| {
         decoded
             .report()
             .losses
@@ -123,8 +133,34 @@ fn a_removal_or_an_external_derive_with_a_null_state_holds_every_history() {
 
 #[test]
 fn an_assembly_item_whose_state_no_history_stores_holds_every_history() {
-    let [unread, held] = state_losses(PASTE, &stateful_item("Paste", 900, &[]));
+    let record = stateful_item("Paste", 900, &[]);
+    let [unread, held] = state_losses(PASTE, &record);
     assert_eq!((unread.len(), held.len()), (0, 1), "{unread:?}");
+    let [inferred] = losses_of(4, (PASTE, &record), [F3dLossCode::HistoryStateInferred]);
+    let [message] = &inferred[..] else {
+        panic!("one loss: {inferred:?}")
+    };
+    assert!(message.contains("gives the history state 900"), "{message}");
+}
+
+#[test]
+fn a_block_of_an_earlier_version_names_the_assumed_layout() {
+    let record = item("RemoveInstance", &[]);
+    for (version, assumed) in [(4, false), (3, true)] {
+        let [held, inferred] = losses_of(
+            version,
+            (REMOVE_INSTANCE, &record),
+            [
+                F3dLossCode::HistoryStateHeld,
+                F3dLossCode::HistoryStateInferred,
+            ],
+        );
+        assert_eq!(held.len(), 1, "{version}");
+        let named = inferred
+            .iter()
+            .filter(|message| message.contains("of version 3, is assumed"));
+        assert_eq!(named.count(), usize::from(assumed), "{inferred:?}");
+    }
 }
 
 #[test]

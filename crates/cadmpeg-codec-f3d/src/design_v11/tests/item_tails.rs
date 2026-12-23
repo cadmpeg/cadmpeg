@@ -109,19 +109,32 @@ fn a_scope_that_two_items_associate_gives_neither_a_state() {
             previous_state: None,
         }),
     };
-    let state = |items: Vec<DesignTimelineItemTail>| {
+    let state_beside = |items: Vec<DesignTimelineItemTail>, linking: Option<u32>| {
+        let mut scopes = vec![base_feature(20, Some(7))];
+        scopes.extend(linking.map(|record| {
+            let mut scope = base_feature(30, None);
+            scope.linked_scopes = vec![record];
+            scope
+        }));
         let records = Records {
             design_feature_timelines: vec![timeline(STREAM, 0, &[ITEM, 11])
                 .with_item_tails(items)
                 .unwrap()],
-            design_parameter_scopes: vec![base_feature(20, Some(7))],
+            design_parameter_scopes: scopes,
             ..Records::default()
         };
         let histories = HashMap::new();
         let tails = crate::design_v11::StateTailsIndex::new(&records).tails(&histories);
         [ITEM, 11].map(|item| tails.get(&(STREAM, item)).map(|tail| tail.state))
     };
+    let state = |items| state_beside(items, None);
     assert_eq!(state(vec![associating(ITEM, None)]), [Some(Some(7)), None]);
+    let own = || vec![associating(ITEM, None)];
+    assert_eq!(state_beside(own(), Some(21)), [Some(Some(7)), None]);
+    assert_eq!(state_beside(own(), Some(20)), [None, None]);
+    let mut flagged = associating(ITEM, None);
+    flagged.flags.no_result = true;
+    assert_eq!(state(vec![flagged]), [None, None]);
     assert_eq!(
         state(vec![associating(ITEM, None), associating(11, None)]),
         [None, None]

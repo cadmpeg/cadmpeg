@@ -196,7 +196,7 @@ impl ItemTail {
             )
         });
         let owner = self.associated.then(|| {
-            "the one scope with a history state that its record associates with it is assumed to commit the state of the item".to_owned()
+            "the one scope with a history state that its record associates with it, and that no other item record that the decoder reads associates, is assumed to commit the state of the item".to_owned()
         });
         let assumed = layout.into_iter().chain(owner).collect::<Vec<_>>();
         (!assumed.is_empty()).then(|| assumed.join(", and "))
@@ -227,14 +227,52 @@ fn usable<'t>(
     usable.then_some(tail)
 }
 
-/// The timeline positions of the `entries` that the walk places in no
-/// history by the state that the record of an item without a parameter scope
-/// gives.
-fn unplaced_items(entries: &[Entry<'_>]) -> impl Iterator<Item = usize> + '_ {
-    entries
-        .iter()
-        .filter(|entry| entry.item.is_some() && matches!(entry.kind, Kind::Ambiguous { .. }))
-        .map(|entry| entry.position)
+/// The timeline positions of the `entries` whose state the record of an item
+/// without a parameter scope gives, and that the walk places in no history or
+/// that does not follow or precede the bound states of its history.
+fn unplaced_items(entries: &[Entry<'_>]) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    let mut last = HashMap::<usize, (usize, i64)>::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let mut refuse = |entry: &Entry<'_>| {
+            if entry.item.is_some() {
+                out.insert(entry.position);
+            }
+        };
+        match entry.kind {
+            Kind::Ambiguous { .. } => refuse(entry),
+            Kind::Bound {
+                history,
+                state,
+                previous,
+            } => {
+                if let Some((earlier, reached)) = last.insert(history, (index, state)) {
+                    if previous.is_none_or(|previous| previous < reached) {
+                        refuse(entry);
+                        refuse(&entries[earlier]);
+                    }
+                }
+            }
+            Kind::NoState | Kind::Tailless | Kind::Unresolved(_) => {}
+        }
+    }
+    out
+}
+
+/// What `read` gives when it is told the timeline positions of the items
+/// whose record gives a state that the walk does not place.
+fn without_unplaced<'e, T>(
+    mut read: impl FnMut(&BTreeSet<usize>) -> Result<(Vec<Entry<'e>>, T), CodecError>,
+) -> Result<(Vec<Entry<'e>>, T), CodecError> {
+    let mut refused = BTreeSet::new();
+    loop {
+        let (entries, rest) = read(&refused)?;
+        let known = refused.len();
+        refused.extend(unplaced_items(&entries));
+        if refused.len() == known {
+            return Ok((entries, rest));
+        }
+    }
 }
 
 /// The scope tails of the timeline items, keyed by stream and record index.
@@ -642,7 +680,6 @@ impl Role {
             Role::Frame if stored == Some(true) => Role::Geometry,
             Role::Frame => Role::Inert,
             Role::Existence if stored == Some(false) => Role::Assembly,
-            Role::Existence => Role::Geometry,
             _ => self,
         }
     }
@@ -650,7 +687,8 @@ impl Role {
     /// An item of this role whose state lies at `kind` moves, creates, removes, or
     /// re-owns occurrences, and stores no history state of that change.
     fn moves(self, kind: &Kind) -> bool {
-        self == Role::Assembly || self == Role::Move && *kind == Kind::NoState
+        matches!(self, Role::Assembly | Role::Existence)
+            || self == Role::Move && *kind == Kind::NoState
     }
 }
 
@@ -789,6 +827,9 @@ struct Entry<'a> {
     creates: bool,
     /// Where the item stores its state when it has no parameter scope.
     item: Option<ItemTail>,
+    /// The state that the record of an item without a parameter scope gives
+    /// and that the walk does not use.
+    unused: Option<i64>,
 }
 
 /// Whose state an entry holds.
@@ -867,6 +908,7 @@ fn linked(
     let mut out = Vec::new();
     for &record in tails
         .get(&(entry.stream, entry.record))
+        .filter(|tail| tail.item == entry.item)
         .map_or(&[][..], |tail| tail.linked)
     {
         let key = (entry.stream, u64::from(record));
@@ -1848,17 +1890,28 @@ fn placed(
 }
 
 /// One loss for each item of `entries` without a parameter scope whose
-/// history state the decoder reads on an assumption.
+/// history state the decoder reads on an assumption, or whose stored state it
+/// does not use.
 fn item_states_assumed(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Vec<LossNote> {
     entries
         .iter()
-        .filter(|entry| !entry.stateless && !entry.current)
+        .filter(|entry| !entry.stateless && entry.state_of == StateOf::Item)
         .filter_map(|entry| {
-            let assumed = entry.item?.assumed()?;
-            Some(F3dLossCode::HistoryStateInferred.note(format!(
-                "scope {definition}: the history state of feature {} is that of its timeline item record: {assumed} (open item DR-4533).",
-                entry.feature
-            )))
+            let text = match entry.unused {
+                Some(state) => format!(
+                    "the timeline item record of feature {} gives the history state {state}, which no history stores as a current result in the order of the timeline items; the item is assumed to be one without a scope tail",
+                    entry.feature
+                ),
+                None => format!(
+                    "the history state of feature {} is that of its timeline item record: {}",
+                    entry.feature,
+                    entry.item?.assumed()?
+                ),
+            };
+            Some(
+                F3dLossCode::HistoryStateInferred
+                    .note(format!("scope {definition}: {text} (open item DR-4533).")),
+            )
         })
         .collect()
 }
@@ -2502,8 +2555,7 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|history| history.blob.stream)
             .collect::<Vec<_>>();
-        let mut refused = HashSet::new();
-        let (mut entries, others, inferred) = loop {
+        let (mut entries, (others, inferred)) = without_unplaced(|refused| {
             let mut entries = Vec::new();
             let mut others = Vec::new();
             let mut placed_by = HashSet::new();
@@ -2522,12 +2574,8 @@ impl<'r> Reader<'r, '_> {
             }
             contest(&mut entries, &histories);
             let inferred = resolve(&mut entries, &heads, &histories);
-            let known = refused.len();
-            refused.extend(unplaced_items(&entries));
-            if refused.len() == known {
-                break (entries, others, inferred);
-            }
-        };
+            Ok((entries, (others, inferred)))
+        })?;
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
@@ -2707,12 +2755,12 @@ impl<'r> Reader<'r, '_> {
             return Ok(None);
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
-        let tail = usable(
-            self.tails.get(&(stream.as_str(), *record)),
-            role,
-            histories,
-            refused,
-        );
+        let stored = self.tails.get(&(stream.as_str(), *record));
+        let tail = usable(stored, role, histories, refused);
+        let unused = match tail {
+            Some(_) => None,
+            None => stored.and_then(|tail| tail.state),
+        };
         let role = role.settled(tail.map(|tail| tail.state.is_some()));
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
@@ -2746,6 +2794,7 @@ impl<'r> Reader<'r, '_> {
             state_of: StateOf::Item,
             creates: false,
             item: tail.and_then(|tail| tail.item),
+            unused,
         }))
     }
 
