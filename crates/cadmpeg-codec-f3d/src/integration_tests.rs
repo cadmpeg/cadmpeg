@@ -7,6 +7,7 @@ mod archive_session;
 mod archive_states;
 mod attribute_colors;
 mod body_appearances;
+mod body_display;
 mod body_map_selectors;
 mod body_reference_tails;
 mod cam;
