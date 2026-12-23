@@ -325,6 +325,9 @@ pub(crate) enum F3dLossCode {
     /// Rigid-group members whose stored pose disagrees with the frame that the
     /// other members share, placed in the shared frame.
     AssemblyRigidGroupMajorityAssumed,
+    /// An `As-built` scope of two members stated as a rigid joint, whose joint
+    /// record has version 3.
+    AssemblyRigidJointAssumed,
     /// An `As-built` scope stated as a rigid group, whose joint record holds no
     /// kind code of a rigid group.
     AssemblyRigidGroupAssumed,
@@ -1807,6 +1810,7 @@ impl F3dLossCode {
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
             Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
+            Self::AssemblyRigidJointAssumed => "assembly.rigid-joint-assumed",
             Self::AssemblyRigidGroupAssumed => "assembly.rigid-group-assumed",
             Self::AssemblyJointOwnerUnread => "assembly.joint-owner-unread",
             Self::AssemblyRigidGroupComponentOmitted => "assembly.rigid-group-component-omitted",
@@ -2905,6 +2909,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidJointAssumed
             | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointOwnerUnread
             | Self::AssemblyRigidGroupComponentOmitted
@@ -4023,6 +4028,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidJointAssumed
             | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointOwnerUnread
             | Self::AssemblyRigidGroupComponentOmitted
@@ -4422,6 +4428,7 @@ mod tests {
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
                 "assembly.rigid-group-majority-assumed",
+                "assembly.rigid-joint-assumed",
                 "assembly.rigid-group-assumed",
                 "assembly.joint-owner-unread",
                 "assembly.rigid-group-component-omitted",

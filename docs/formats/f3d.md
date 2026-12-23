@@ -3068,14 +3068,18 @@ matrix is at offset 68, zero separator at 196, scope backlink at 197, wrapper
 reference at 208, discriminator at 219, and two zero tail bytes at 223.
 
 An `As-built` joint of two members without freedoms has the scope layout of a
-two-member rigid group. The kind code of a version-5 or version-6 joint record
-tells them apart. A joint record of type version 5 or 6 stores, after its
-indexed header, eight zero bytes, a parent-run presence byte, the u32 parent
-count and that many parents, each a reference and a u32, when the presence byte
-is `1`, a property-block presence byte, u32 zero when that byte is `1`, and six
-u32 freedom slots. When the six slots are zero, the u32 kind code follows them.
-The code `0` is a joint and the code `11` is a rigid group. A joint record of
-type version 4 stores no kind code after its freedom slots. A scope with more
+two-member rigid group. The kind code of the joint record tells them
+apart: `11` is a rigid group, and `0` is a joint in type versions 4 to 6. A
+joint record stores, after its indexed header, eight zero bytes and the parent
+run, the property block, the version fields, and the six freedom slots of
+"**Joint freedoms.**". In type
+versions 5 and 6 the u32 kind code follows six zero slots. In type versions 3
+and 4 the u32 connector count follows the slots. Each connector is an identity
+flag byte, a 128-byte row-major matrix where that flag is `0`, a u32 path count,
+that many references to occurrences, and a reference to the component where the
+path starts. The u32 kind code follows the last connector. An LP-UTF16 name, a
+zero byte, and a reference to the joint list of the component, or a null
+reference, end the version-3 or version-4 record. A scope with more
 than two members is a rigid group.
 
 A rigid-group scope has no parameter owners and stores the kind `As-built`.
