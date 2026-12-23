@@ -49,8 +49,19 @@ fn group(role: u64, members: &[u32]) -> DesignConstructionOperandGroup {
 fn bind(
     kind: DesignFeatureKind,
     group: &DesignConstructionOperandGroup,
+    operands: Vec<DesignFaceOperand>,
+    states: &[&[(i64, i64)]],
+) -> (Vec<Vec<i64>>, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    bind_after(kind, group, operands, states, Withdrawals::default())
+}
+
+/// [`bind`] after operand rules that left `withdrawals`.
+fn bind_after(
+    kind: DesignFeatureKind,
+    group: &DesignConstructionOperandGroup,
     mut operands: Vec<DesignFaceOperand>,
     states: &[&[(i64, i64)]],
+    mut withdrawals: Withdrawals,
 ) -> (Vec<Vec<i64>>, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let mut rows = Vec::new();
     for (faces, state_id) in states.iter().zip(1i64..) {
@@ -76,7 +87,6 @@ fn bind(
         i64::try_from(states.len()).ok(),
         Some(1),
     );
-    let mut withdrawals = Withdrawals::default();
     bind_delete_face_groups(
         &mut operands,
         std::slice::from_ref(&scope),
@@ -116,6 +126,32 @@ fn delete(
         &group(ROLE_0X10, &members),
         operands,
         states,
+    )
+}
+
+/// A `DeleteFace` that deletes faces 100, 101 and 102, whose members 21, 22
+/// and 23 hold `held` and have the deleted candidates `candidates`.
+fn delete_three(
+    held: [&[i64]; 3],
+    candidates: [&[i64]; 3],
+) -> (Vec<Vec<i64>>, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let mut withdrawals = Withdrawals::default();
+    let mut operands = Vec::new();
+    for (ordinal, (held, candidates)) in held.into_iter().zip(candidates).enumerate() {
+        let operand = operand(21 + u32::try_from(ordinal).unwrap(), ordinal, held);
+        if !candidates.is_empty() {
+            withdrawals
+                .deleted_candidates
+                .insert(operand.id.clone(), candidates.iter().copied().collect());
+        }
+        operands.push(operand);
+    }
+    bind_after(
+        DesignFeatureKind::DeleteFace,
+        &group(ROLE_0X10, &[21, 22, 23]),
+        operands,
+        &[BEFORE, &BEFORE[3..]],
+        withdrawals,
     )
 }
 
@@ -227,5 +263,30 @@ fn only_a_complete_face_group_of_a_healed_delete_face_takes_the_deleted_faces() 
             &[BEFORE, &BEFORE[2..]],
         ),
         none
+    );
+}
+
+#[test]
+fn a_member_takes_one_of_its_deleted_candidates() {
+    assert_eq!(
+        delete_three([&[], &[], &[]], [&[102], &[], &[]]),
+        (vec![vec![102], vec![100], vec![101]], assumed())
+    );
+    // Member 22 leaves face 100 to member 23.
+    assert_eq!(
+        delete_three([&[], &[], &[]], [&[], &[100, 101], &[100]]),
+        (vec![vec![102], vec![101], vec![100]], assumed())
+    );
+}
+
+#[test]
+fn candidates_that_no_assignment_respects_select_no_face() {
+    assert_eq!(
+        delete_three([&[], &[], &[]], [&[], &[100], &[100]]),
+        (vec![vec![], vec![], vec![]], vec![])
+    );
+    assert_eq!(
+        delete_three([&[100], &[], &[]], [&[], &[100], &[]]),
+        (vec![vec![100], vec![], vec![]], vec![])
     );
 }

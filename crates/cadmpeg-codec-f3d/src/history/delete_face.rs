@@ -3,6 +3,8 @@
 //! deletes.
 
 use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
+use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
+use super::fallback_face::Withdrawals;
 use crate::history_records::states::{
     bound_history_state_pair, bound_scope_history, effective_scope_previous_history_state_id,
     unique_history_state_pair,
@@ -12,25 +14,29 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-/// One distinct member of a group: its record index, its operands, and the
-/// face that they select.
+/// One distinct member of a group: its record index, its operands, the face
+/// that they select, and the deleted faces that its recipe leaves as
+/// candidates.
 struct Member {
     record_index: u32,
     operands: Vec<usize>,
     face: Option<i64>,
+    candidates: Option<BTreeSet<i64>>,
 }
 
 /// Select the deleted faces for the members of each `DeleteFace` group that
-/// the operand rules leave without a face, under a loss.
+/// the operand rules leave without a face, under a loss. A recipe that names a
+/// kept face contradicts the count of its group, which then stays native.
 pub(super) fn bind_delete_face_groups(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
     operand_groups: &[DesignConstructionOperandGroup],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-    withdrawals: &mut super::fallback_face::Withdrawals,
+    withdrawals: &mut Withdrawals,
 ) {
     for scope in scopes
         .iter()
@@ -39,7 +45,7 @@ pub(super) fn bind_delete_face_groups(
         let Some(group) = face_group(scope, operand_groups) else {
             continue;
         };
-        let Some(members) = members(group, operands) else {
+        let Some(members) = members(group, operands, withdrawals) else {
             continue;
         };
         if members.iter().all(|member| member.face.is_some()) {
@@ -48,8 +54,26 @@ pub(super) fn bind_delete_face_groups(
         let Some(faces) = remaining_faces(scope, &members, histories, scope_histories) else {
             continue;
         };
-        let open = members.iter().filter(|member| member.face.is_none());
+        let open = members
+            .iter()
+            .filter(|member| member.face.is_none())
+            .collect::<Vec<_>>();
+        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        let faces = match assign(&open, &faces, &work) {
+            Ok(Some(faces)) => faces,
+            Ok(None) => continue,
+            Err(BudgetExhausted) => {
+                withdrawals.losses.push(
+                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                        "Delete Face group {} exhausted MAX_FACE_RECIPE_MATCH_WORK while assigning the deleted faces to its members; its source recipes are retained.",
+                        group.id
+                    )),
+                );
+                continue;
+            }
+        };
         let selected = open
+            .into_iter()
             .zip(faces)
             .map(|(member, face)| {
                 for &index in &member.operands {
@@ -61,11 +85,67 @@ pub(super) fn bind_delete_face_groups(
             .collect::<Vec<_>>();
         withdrawals.losses.push(
             crate::loss::F3dLossCode::FeatureDeleteFaceTransitionFacesAssumed.note(format!(
-                "Delete Face group {} selects deleted faces for the members that no recipe binds, as (member, face) {selected:?}: the operation deletes as many faces as the group has members, and each member is assumed to select one of them, in increasing face-slot order.",
+                "Delete Face group {} selects deleted faces for the members that have no face from their recipes, as (member, face) {selected:?}: the operation deletes as many faces as the group has members, and each member is assumed to select one of them. A member takes one of its deleted candidates, and any other member the next face in slot order.",
                 group.id
             )),
         );
     }
+}
+
+/// One face of `faces` for each of `members`, which are as many. The members
+/// with candidates each take one of them, and the others take what is left in
+/// increasing slot order. `None` where the candidates allow no such assignment.
+fn assign(
+    members: &[&Member],
+    faces: &BTreeSet<i64>,
+    work: &WorkBudget,
+) -> Result<Option<Vec<i64>>, BudgetExhausted> {
+    let mut chosen = vec![None; members.len()];
+    let mut owners = BTreeMap::<i64, usize>::new();
+    for (start, member) in members.iter().enumerate() {
+        if member.candidates.is_none() {
+            continue;
+        }
+        // Search a free face through the faces that earlier members can swap.
+        let mut found_by = BTreeMap::<i64, usize>::new();
+        let mut queue = VecDeque::from([start]);
+        let mut free = None;
+        'search: while let Some(at) = queue.pop_front() {
+            for &face in members[at].candidates.iter().flatten() {
+                if !work.charge_by(1) {
+                    return Err(BudgetExhausted);
+                }
+                if !faces.contains(&face) || found_by.contains_key(&face) {
+                    continue;
+                }
+                found_by.insert(face, at);
+                if let Some(&owner) = owners.get(&face) {
+                    queue.push_back(owner);
+                } else {
+                    free = Some(face);
+                    break 'search;
+                }
+            }
+        }
+        let Some(mut face) = free else {
+            return Ok(None);
+        };
+        while let Some(&at) = found_by.get(&face) {
+            owners.insert(face, at);
+            let Some(previous) = chosen[at].replace(face) else {
+                break;
+            };
+            face = previous;
+        }
+    }
+    let mut left = faces
+        .iter()
+        .copied()
+        .filter(|face| !owners.contains_key(face));
+    Ok(chosen
+        .into_iter()
+        .map(|face| face.or_else(|| left.next()))
+        .collect())
 }
 
 /// The sole operand group of `scope`, where it is a face group.
@@ -79,14 +159,18 @@ fn face_group<'a>(
             && crate::ids::native_stream(&group.id) == Some(stream)
     });
     let group = groups.next()?;
-    (groups.next().is_none() && group.role() == DesignOperandRole::ROLE_0X10).then_some(group)
+    (groups.next().is_none()
+        && group.scope_reference_ordinal == 0
+        && group.role() == DesignOperandRole::ROLE_0X10)
+        .then_some(group)
 }
 
 /// The distinct members of `group` in stored order. `None` where a member has
-/// no operand or selects several faces.
+/// no operand, selects several faces, or has a recipe that names a kept face.
 fn members(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
+    withdrawals: &Withdrawals,
 ) -> Option<Vec<Member>> {
     let stream = crate::ids::native_stream(&group.id)?;
     let mut by_record = HashMap::<u32, Vec<usize>>::new();
@@ -113,10 +197,20 @@ fn members(
                 .iter()
                 .flat_map(|&index| operands[index].resolved_face_slots.iter().copied())
                 .collect::<BTreeSet<_>>();
-            (faces.len() <= 1).then(|| Member {
+            let kept = held
+                .iter()
+                .any(|&index| withdrawals.kept_readings.contains(&operands[index].id));
+            let candidates = held.iter().find_map(|&index| {
+                withdrawals
+                    .deleted_candidates
+                    .get(&operands[index].id)
+                    .cloned()
+            });
+            (faces.len() <= 1 && !kept).then(|| Member {
                 record_index,
                 operands: held,
                 face: faces.first().copied(),
+                candidates,
             })
         })
         .collect()

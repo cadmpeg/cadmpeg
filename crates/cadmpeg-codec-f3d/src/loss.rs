@@ -430,9 +430,9 @@ pub(crate) enum F3dLossCode {
     /// No complete transition interval shows that a `DeleteFace` deletes the
     /// faces that its member selects.
     FeatureDeleteFaceUnconfirmed,
-    /// The members of a `DeleteFace` group that no recipe binds select the
-    /// remaining deleted faces, because the operation deletes as many faces as
-    /// the group has members.
+    /// The members of a `DeleteFace` group that have no face from their recipes
+    /// select the remaining deleted faces, because the operation deletes as
+    /// many faces as the group has members.
     FeatureDeleteFaceTransitionFacesAssumed,
     /// A complete Extrude profile boundary binds untagged prefix operands to the faces of the feature they name.
     FeatureFaceRecipeFeatureSideAssumed,
