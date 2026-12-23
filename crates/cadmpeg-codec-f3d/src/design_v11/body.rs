@@ -1340,34 +1340,44 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
             });
         // A complete input run gives the selections of the direction. Otherwise
         // the carrier of the vector stands beside the inputs that are read.
-        let selected = stored.inputs_complete
-            && stored
-                .inputs
-                .iter()
-                .any(|input| !matches!(input.value, DesignSplitFaceDirectionReference::Null));
+        let count = stored
+            .inputs
+            .iter()
+            .filter(|input| !matches!(input.value, DesignSplitFaceDirectionReference::Null))
+            .count();
+        let selected = stored.inputs_complete && count != 0;
         let references = std::iter::once(&stored.direction_reference)
             .filter(|_| !selected)
             .chain(stored.inputs.iter().map(|input| &input.value))
             .filter(|reference| !matches!(reference, DesignSplitFaceDirectionReference::Null));
-        let role = selected.then_some((Subject::Whole, Relation::Parallel));
+        // One input is parallel to the direction. Several inputs, such as two
+        // points, give it together.
+        let sole = selected && count == 1;
+        let role = sole.then_some((Subject::Whole, Relation::Parallel));
         let inputs = references
             .map(|reference| {
+                let mut reversed = None;
                 let selection = match reference.local_record_index() {
-                    Some(record) if selected => {
+                    Some(record) if sole => {
                         let selection = stored
                             .input_selections
                             .iter()
                             .find(|selection| selection.record_index == record);
-                        let pick =
+                        let (pick, against) =
                             source
                                 .read
                                 .direction_pick(source.scope, record, selection, resolved);
+                        reversed = against;
                         source.selection(vec![pick], "the split direction")
                     }
+                    Some(record) if selected => source.records([record], "the split direction"),
                     Some(record) => read::record(record),
                     None => source.unread("a reference of the split direction"),
                 };
-                input(selection, role.clone())
+                ConstructionInput {
+                    reversed,
+                    ..input(selection, role.clone())
+                }
             })
             .collect();
         Some(SplitMethod::Project(Box::new(ProjectionDirection::Along(

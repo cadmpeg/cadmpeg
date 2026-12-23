@@ -246,6 +246,15 @@ pub(crate) struct Axis {
     pub(crate) native_options: NativeOptions,
 }
 
+/// The direction of the axis that `scope` stores in its one reading.
+pub(crate) fn direction(scope: &DesignParameterScope) -> Option<UnitVector3> {
+    let [candidate] = scope.work_axis_construction()?.candidates.as_slice() else {
+        return None;
+    };
+    let [x, y, z] = values(&candidate.displacement)?;
+    UnitVector3::normalized(Vector3::new(x, y, z))
+}
+
 /// The axis that `scope` stores, empty where it stores no one reading.
 pub(crate) fn read(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,

@@ -635,33 +635,56 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
     assert!(ruled_surface(stored, true).lost("the direction"));
 }
 
-/// The target of the direction pick of a ruled surface along Y whose selector
-/// stores the persistent identity `identity`. The origin has its axes at the
-/// identities 40 to 42 and its planes at 43 to 45.
-fn direction_target(identity: u64) -> PickTarget {
-    use crate::records::feature::scope::DesignWorkPlaneInputSelection;
-    use crate::test_support::origin_types::{component_row, origin_design_types};
+/// The target of the direction pick of a ruled surface along `vector` whose
+/// selector stores the persistent identity `identity`, and the stated sense.
+/// The origin has its axes at the identities 40 to 42 and its planes at 43 to
+/// 45. The Work Plane of identity 899 has the normal Z, and the Work Axis of
+/// identity 949 has the direction Z.
+fn direction_target(identity: u64, vector: [f64; 3]) -> (PickTarget, Option<bool>) {
+    use crate::bytes::reference_fields::ReadField;
+    use crate::design_v11::body::tests::{scope_at, work_plane};
+    use crate::records::feature::work_axes::{DesignWorkAxisCandidate, DesignWorkAxisConstruction};
+    use crate::test_support::origin_types::{
+        axis_row, component_row, origin_design_types, plane_row,
+    };
     let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
-    stored.direction.as_mut().unwrap().selection = Some(DesignWorkPlaneInputSelection {
+    let direction = stored.direction.as_mut().unwrap();
+    direction.vector = vector.map(real);
+    direction.selection = Some(DesignWorkPlaneInputSelection {
         record_index: 131,
         primary_identity: identity,
         primary_identity_offset: 0,
     });
-    let mut document = Document::new([scope(DesignScopePayload::SurfaceRuled(stored))]);
+    let axis = DesignScopePayload::WorkAxis(Some(DesignWorkAxisConstruction {
+        candidates: vec![DesignWorkAxisCandidate {
+            displacement: [0.0, 0.0, 3.0].map(|value| ReadField::Value(real(value))),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    let mut document = Document::new([
+        scope(DesignScopePayload::SurfaceRuled(stored)),
+        work_plane(900),
+        scope_at(axis, 950),
+    ]);
     let meta_stream = "f3d:Design/MetaStream.dat";
     document.records.design_types = origin_design_types(meta_stream, 40);
-    document
-        .records
-        .design_types
-        .push(component_row(meta_stream, [1]));
+    document.records.design_types.extend([
+        component_row(meta_stream, [1]),
+        plane_row(meta_stream, 899),
+        axis_row(meta_stream, 949),
+    ]);
     let stated = document.stated();
     let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
         panic!("expected a direction")
     };
-    let [pick] = picks(reference(&direction.inputs[0])) else {
+    let [input] = direction.inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    let [pick] = picks(reference(input)) else {
         panic!("expected one pick")
     };
-    pick.target.clone()
+    (pick.target.clone(), input.reversed)
 }
 
 #[test]
@@ -671,12 +694,34 @@ fn a_direction_selector_names_an_origin_entity_that_agrees_with_the_vector() {
         entity,
         container: None,
     };
-    assert_eq!(direction_target(41), principal(PrincipalEntity::YAxis));
-    assert_eq!(direction_target(44), principal(PrincipalEntity::XzPlane));
-    for across in [40, 43] {
+    for (y, reversed) in [(2.0, None), (-2.0, Some(true))] {
+        let target = |identity| direction_target(identity, [0.0, y, 0.0]);
+        assert_eq!(target(41), (principal(PrincipalEntity::YAxis), reversed));
+        assert_eq!(target(44), (principal(PrincipalEntity::XzPlane), reversed));
+        for across in [40, 43] {
+            assert_eq!(target(across), (PickTarget::Native { within: None }, None));
+        }
+    }
+}
+
+#[test]
+fn a_direction_selector_names_a_construction_plane_or_axis_that_agrees_with_the_vector() {
+    use crate::design_v11::body::tests::scope_at;
+    for (identity, kind) in [
+        (899, DesignFeatureKind::WorkPlane),
+        (949, DesignFeatureKind::WorkAxis),
+    ] {
+        let record = u32::try_from(identity).unwrap() + 1;
+        let datum = PickTarget::Datum {
+            feature: crate::record_ids::neutral_feature_id(&scope_at(kind, record)),
+            part: None,
+        };
+        let target = |vector| direction_target(identity, vector);
+        assert_eq!(target([0.0, 0.0, 1.0]), (datum.clone(), None));
+        assert_eq!(target([0.0, 0.0, -1.0]), (datum, Some(true)));
         assert_eq!(
-            direction_target(across),
-            PickTarget::Native { within: None }
+            target([0.0, 1.0, 0.0]),
+            (PickTarget::Native { within: None }, None)
         );
     }
 }

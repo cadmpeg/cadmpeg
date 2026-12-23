@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NameKind;
@@ -34,6 +34,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::body_ops::{
     DesignCopyPasteBodiesOperation, DesignReverseNormalOperation,
 };
+use crate::records::feature::scope::DesignWorkPlaneInputSelection;
 use crate::records::feature::silhouette_split::DesignSilhouetteSplit;
 use crate::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceMethod, DesignRuledSurfaceOperation,
@@ -435,25 +436,40 @@ fn direction(
         let [x, y, z] = direction.vector.map(FiniteReal::get);
         UnitVector3::normalized(Vector3::new(x, y, z))
     });
-    let picks = direction
-        .map(|direction| {
-            source.read.direction_pick(
-                source.scope,
-                direction.selector_record_index,
-                direction.selection.as_ref(),
-                resolved,
-            )
-        })
-        .into_iter()
-        .collect();
-    let selector = source.selection(picks, "the direction");
+    let selector = selected_direction(
+        direction.map(|direction| direction.selector_record_index),
+        direction.and_then(|direction| direction.selection.as_ref()),
+        resolved,
+        source,
+    );
     if resolved.is_none() {
         source.unstated("the vector of the direction");
     }
-    Construction::new(
-        vec![input(selector, Some((Subject::Whole, Relation::Parallel)))],
-        resolved,
-    )
+    Construction::new(vec![selector], resolved)
+}
+
+/// The entity that gives a direction whose solved vector is `vector`: the
+/// selector at `record`, with its one persistent identity `selection`.
+fn selected_direction(
+    record: Option<u32>,
+    selection: Option<&DesignWorkPlaneInputSelection>,
+    vector: Option<UnitVector3>,
+    source: &mut Source<'_>,
+) -> ConstructionInput {
+    let (picks, reversed) = record
+        .map(|record| {
+            source
+                .read
+                .direction_pick(source.scope, record, selection, vector)
+        })
+        .map_or((Vec::new(), None), |(pick, reversed)| {
+            (vec![pick], reversed)
+        });
+    let selector = source.selection(picks, "the direction");
+    ConstructionInput {
+        reversed,
+        ..input(selector, Some((Subject::Whole, Relation::Parallel)))
+    }
 }
 
 /// A trim of the bodies of the first group by the members of the second. The
@@ -561,15 +577,7 @@ pub(super) fn silhouette(
         .carrier
         .as_ref()
         .and_then(|carrier| carrier.selection.as_ref());
-    let picks = selector
-        .map(|record| {
-            source
-                .read
-                .direction_pick(source.scope, record, selection, resolved)
-        })
-        .into_iter()
-        .collect();
-    let selector = source.selection(picks, "the direction");
+    let selector = selected_direction(selector, selection, resolved, source);
     let kept = match stored.mode_word {
         0 => Some(Kept::All {
             form: Some(PieceForm::Faces),
@@ -591,10 +599,7 @@ pub(super) fn silhouette(
     FeatureOperation::Split(Box::new(Split {
         mode: SplitMode::ByTools {
             targets: Some(targets),
-            tools: SplitTool::Silhouette(Box::new(Construction::new(
-                vec![input(selector, Some((Subject::Whole, Relation::Parallel)))],
-                resolved,
-            ))),
+            tools: SplitTool::Silhouette(Box::new(Construction::new(vec![selector], resolved))),
             method: None,
             kept,
         },

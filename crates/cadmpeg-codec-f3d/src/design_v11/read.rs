@@ -43,8 +43,8 @@ use super::records::Records;
 use super::unresolved_reason;
 use super::{selections, sketch};
 use crate::design::decode::meta::{
-    classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
-    OriginClassification, OriginEntity,
+    classify_origin_entity, component_origins, is_construction_axis_entity,
+    is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
 };
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
@@ -1639,7 +1639,7 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The pick of the construction plane whose scope is `plane`.
+    /// The pick of the construction plane or axis whose scope is `plane`.
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
         let feature = crate::record_ids::neutral_feature_id(plane);
         self.features.contains(&feature).then(|| {
@@ -1957,37 +1957,80 @@ impl<'a> Read<'a> {
     }
 
     /// The pick of the selector at `record` of a direction whose solved vector
-    /// is `vector`. `selection` is its one persistent identity: an origin axis
-    /// along the vector, an origin plane normal to it, or a Work Plane. Another
-    /// selector is a pick of its record.
+    /// is `vector`, and whether the vector points against the picked entity.
+    /// `selection` is the one persistent identity of the selector: an origin
+    /// entity, a Work Plane, or a Work Axis, which lies along the vector.
+    /// Another selector is a pick of its record.
     pub(super) fn direction_pick(
         &self,
         scope: &'a DesignParameterScope,
         record: u32,
         selection: Option<&DesignWorkPlaneInputSelection>,
         vector: Option<UnitVector3>,
-    ) -> Picked {
-        let target = selection.and_then(|selection| {
-            let identity = selection.primary_identity;
-            if let Some(entity) = self.origin_entity(scope, identity) {
-                let axis = match entity {
-                    OriginEntity::Axis(axis) => axis,
-                    // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
-                    OriginEntity::Plane(plane) => 2_usize.checked_sub(plane)?,
-                };
-                let vector = Vector3::from(vector?);
-                let mut unit = [0.0; 3];
-                *unit.get_mut(axis)? = 1.0;
-                let across = vector.cross(Vector3::new(unit[0], unit[1], unit[2]));
-                return (across.norm() <= self.tolerances.angular.get()).then(|| principal(entity));
+    ) -> (Picked, Option<bool>) {
+        let entity = selection.zip(vector).and_then(|(selection, vector)| {
+            let (target, along) = self.directed_entity(scope, selection.primary_identity)?;
+            let (vector, along) = (Vector3::from(vector), Vector3::from(along));
+            if vector.cross(along).norm() > self.tolerances.angular.get() {
+                return None;
             }
-            let plane = self.work_plane_for_identity(scope, identity)?;
-            self.datum(plane).map(|pick| pick.target)
+            // The placement of a component can turn its entities against the
+            // vector, so only the sole component states the opposite sense.
+            let against = vector.dot(along) < 0.0;
+            (!against || self.has_sole_origin(scope)).then_some((target, against.then_some(true)))
         });
-        match target {
-            Some(target) => named(target, record),
-            None => self.pick(scope, record),
+        match entity {
+            Some((target, reversed)) => (named(target, record), reversed),
+            None => (self.pick(scope, record), None),
         }
+    }
+
+    /// Whether the stream of `scope` has one component, whose origin is read.
+    fn has_sole_origin(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id)
+            .and_then(|stream| self.index.origins.get(stream))
+            .is_some_and(|origin| !origin.is_empty())
+    }
+
+    /// The origin entity, Work Plane, or Work Axis whose persistent identity is
+    /// `identity`, and its direction: that of the axis or the normal of the
+    /// plane.
+    fn directed_entity(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+    ) -> Option<(PickTarget, UnitVector3)> {
+        if let Some(entity) = self.origin_entity(scope, identity) {
+            let axis = match entity {
+                OriginEntity::Axis(axis) => axis,
+                // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
+                OriginEntity::Plane(plane) => 2_usize.checked_sub(plane)?,
+            };
+            let axes = [
+                UnitVector3::X_AXIS,
+                UnitVector3::Y_AXIS,
+                UnitVector3::Z_AXIS,
+            ];
+            return Some((principal(entity), *axes.get(axis)?));
+        }
+        let stream = native_stream(&scope.id)?;
+        let types = self.index.design_types;
+        if classify_origin_entity(types, stream, identity) != OriginClassification::NotOrigin {
+            return None;
+        }
+        let datum = self.scope(scope, u32::try_from(identity).ok()?.checked_add(1)?)?;
+        let along = match datum.kind() {
+            DesignFeatureKind::WorkPlane
+                if is_construction_plane_entity(types, stream, identity) =>
+            {
+                super::datum::work_plane(datum)?.normal
+            }
+            DesignFeatureKind::WorkAxis if is_construction_axis_entity(types, stream, identity) => {
+                crate::design::datum::axis::direction(datum)?
+            }
+            _ => return None,
+        };
+        Some((self.datum(datum)?.target, along))
     }
 
     /// The sketch id, feature id, and resolved frame of the planar sketch
