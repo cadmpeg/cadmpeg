@@ -3044,7 +3044,20 @@ impl F3dNative {
     /// matching a document compacted against a retained `source_image`.
     pub(crate) fn is_namespace_compacted(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
         !namespace.arenas().iter().any(|(name, records)| {
-            !records.is_empty() && Self::is_never_linked_source_backed(name.as_str())
+            let arena_name = name.as_str();
+            if records.is_empty() || !Self::is_never_linked_source_backed(arena_name) {
+                return false;
+            }
+            if Self::is_standalone_only_source_backed(arena_name) {
+                records.iter().any(|record| {
+                    record
+                        .id()
+                        .strip_prefix("f3d:")
+                        .is_some_and(|rest| !rest.contains('@'))
+                })
+            } else {
+                true
+            }
         })
     }
 
