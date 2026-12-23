@@ -648,12 +648,12 @@ fn a_body_sketch_attached_to_an_earlier_solid_feature_reads_the_state_after_it()
 fn a_body_sketch_reads_each_stateless_member_at_its_input() {
     // A sketch has no state of its own (§5.4). The Body lists `Later` after
     // the sketch, and `FreeCAD` computes it first, so the container holds it
-    // before the sketch.
+    // before the sketch. The `Tip` is the pad: a `Tip` keeps its place.
     let ir = decode(&document(&[
         (
             "PartDesign::Body",
             "Body",
-            body(&["Base", "Sketch", "Later"]),
+            body(&["Base", "Sketch", "Later", "Pad"]),
         ),
         ("Sketcher::SketchObject", "Base", sketch_on("", 0, &[])),
         (
@@ -662,6 +662,7 @@ fn a_body_sketch_reads_each_stateless_member_at_its_input() {
             sketch_on(&link("Later", ""), 5, &[("Base", "Edge1")]),
         ),
         ("Sketcher::SketchObject", "Later", sketch_on("", 0, &[])),
+        ("PartDesign::Pad", "Pad", String::new()),
     ]));
     let Picks::Named(members) = &support_selection(&ir, "Sketch").picks else {
         panic!("{:?}", support_selection(&ir, "Sketch"));

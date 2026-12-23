@@ -21,6 +21,11 @@ fn document(objects: &[(&str, &str, &str)]) -> CadIr {
 
 /// A document with side entries.
 fn document_with(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> CadIr {
+    decode(&document_archive(objects, lists), DecodeDepth::Design)
+}
+
+/// The archive of a document of `objects` with the side entries `lists`.
+fn document_archive(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> Vec<u8> {
     let declared = objects
         .iter()
         .map(|(name, kind, _)| format!("<Object type=\"{kind}\" name=\"{name}\"/>"))
@@ -41,7 +46,7 @@ fn document_with(objects: &[(&str, &str, &str)], lists: &[(&str, &[u8])]) -> Cad
         "<Document SchemaVersion=\"4\" FileVersion=\"1\"><Objects Count=\"{count}\">{declared}</Objects><ObjectData Count=\"{count}\">{stored}</ObjectData></Document>"
     );
     let entries = [&[("Document.xml", document.as_bytes())], lists].concat();
-    decode(&archive_entries(&entries), DecodeDepth::Design)
+    archive_entries(&entries)
 }
 
 /// The entry of a list of `count` members.

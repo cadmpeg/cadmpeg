@@ -1265,6 +1265,10 @@ Index `4` is the deprecated two-length marker and is not a current termination f
 `SideType` is present. A selected present carrier with another runtime type, without exactly one
 direct `Integer`, or with a non-integer, negative, duplicate, nested, or unsupported index does
 not select a neutral operation; the affected operation remains native.
+An `UpToFace`, `UpToShape`, or revolution `UpToFace` link that picks one whole plane (a datum, datum-frame, or
+origin plane) is an end at that plane (`ToPlane`); any other link is an end at geometry. A non-zero
+`Offset` or `Offset2` moves the end along the direction of its side, so at a plane it is an `Offset` from the plane
+where the plane faces along or against that direction, and elsewhere it is not stated and a loss names it.
 Pad and Pocket also persist the boolean carriers `Midplane`, `UseCustomVector`, `AlongSketchNormal`, `Reversed`, and
 `AllowMultiFace`. Their direct values are `Bool` `false` and `true`, and their absent defaults are respectively
 `false`, `false`, `true`, `false`, and `false`. `Midplane=true` selects a symmetric extent and takes precedence over

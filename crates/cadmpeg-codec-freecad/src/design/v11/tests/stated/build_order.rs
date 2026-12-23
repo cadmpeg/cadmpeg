@@ -8,9 +8,10 @@ use cadmpeg_ir::document::CadIr;
 use serde_json::Value;
 
 use super::{
-    attached, document, faces, float, integer, link, linked_list, operation, placed, vector,
-    FLAT_FACE, SKETCH,
+    attached, document, document_archive, faces, float, integer, link, linked_list, operation,
+    placed, property, vector, FLAT_FACE, SKETCH,
 };
+use crate::test_support::decode_without_native;
 
 /// A Body whose `Group` lists `members` in order and whose `Tip` is `tip`.
 fn body(tip: &str, members: &[(&str, &str, &str)]) -> CadIr {
@@ -73,6 +74,39 @@ fn end_picks(ir: &CadIr, name: &str) -> Value {
     limit["value"]["target"]["picks"].clone()
 }
 
+/// The plane construction that the end of `name` states.
+fn end_plane(ir: &CadIr, name: &str) -> Value {
+    let operation = operation(ir, name);
+    let limit = &operation["value"]["span"]["end"];
+    assert_eq!(limit["kind"], json!("to_plane"), "{limit}");
+    limit["value"].clone()
+}
+
+/// The target of the one pick of the one input of `plane`.
+fn picked_plane(plane: &Value) -> Value {
+    plane["inputs"][0]["reference"]["value"]["picks"]["value"][0]["target"].clone()
+}
+
+fn datum(name: &str) -> Value {
+    json!({"kind": "datum", "value": {"feature": format!("fcstd:design:feature#{name}")}})
+}
+
+/// A placement at height 12, turned about X by the quaternion `(x, w)`.
+fn turned(x: f64, w: f64) -> String {
+    property(
+        "Placement",
+        "Placement",
+        &format!(
+            "<PropertyPlacement Px=\"0\" Py=\"0\" Pz=\"12\" Q0=\"{x}\" Q1=\"0\" Q2=\"0\" Q3=\"{w}\"/>"
+        ),
+    )
+}
+
+/// A pad up to the datum plane `Plane`, offset by 2.
+fn offset_pad() -> String {
+    [pad("Sketch", "Plane"), float("Offset", "Length", 2.0)].concat()
+}
+
 #[test]
 fn a_pad_ends_at_a_datum_plane_listed_after_it() {
     let plane = placed("Placement", [0.0, 0.0, 12.0]);
@@ -85,12 +119,101 @@ fn a_pad_ends_at_a_datum_plane_listed_after_it() {
         ],
     );
     assert_eq!(members(&ir), (vec!["Sketch", "Plane", "Pad"], None));
-    let picks = end_picks(&ir, "Pad");
-    assert_eq!(picks["kind"], json!("named"));
+    let end = end_plane(&ir, "Pad");
+    assert_eq!(picked_plane(&end), datum("Plane"));
     assert_eq!(
-        picks["value"][0]["target"],
-        json!({"kind": "datum", "value": {"feature": "fcstd:design:feature#Plane"}})
+        end["inputs"][0]["role"]["relation"]["kind"],
+        json!("coincident")
     );
+    assert_eq!(
+        end["resolved"]["origin"],
+        json!({"x": 0.0, "y": 0.0, "z": 12.0})
+    );
+}
+
+#[test]
+fn a_pad_ends_at_a_datum_plane_listed_before_it() {
+    let plane = placed("Placement", [0.0, 0.0, 12.0]);
+    let ir = body(
+        "Pad",
+        &[
+            SKETCH,
+            ("Plane", "PartDesign::Plane", &plane),
+            ("Pad", "PartDesign::Pad", &pad("Sketch", "Plane")),
+        ],
+    );
+    assert_eq!(picked_plane(&end_plane(&ir, "Pad")), datum("Plane"));
+}
+
+#[test]
+fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
+    // The pad runs along +Z. A half turn about X faces the plane against it.
+    for (placement, distance) in [(turned(0.0, 1.0), 2.0), (turned(1.0, 0.0), -2.0)] {
+        let ir = body(
+            "Pad",
+            &[
+                SKETCH,
+                ("Pad", "PartDesign::Pad", &offset_pad()),
+                ("Plane", "PartDesign::Plane", &placement),
+            ],
+        );
+        let end = end_plane(&ir, "Pad");
+        let input = &end["inputs"][0];
+        assert_eq!(input["role"]["relation"]["kind"], json!("offset"));
+        assert_eq!(input["value"]["value"]["value"], json!(distance));
+        assert_eq!(end["resolved"]["origin"]["z"], json!(14.0));
+    }
+}
+
+#[test]
+fn an_offset_from_a_tilted_datum_plane_is_not_stated() {
+    // An eighth of a turn about X.
+    let plane = turned(0.382_683_432_365_089_8, 0.923_879_532_511_286_7);
+    let pad = offset_pad();
+    let objects = [
+        SKETCH,
+        ("Pad", "PartDesign::Pad", pad.as_str()),
+        ("Plane", "PartDesign::Plane", plane.as_str()),
+    ];
+    let ir = document(&objects);
+    let end = end_plane(&ir, "Pad");
+    assert_eq!(
+        end["inputs"][0]["role"]["relation"]["kind"],
+        json!("coincident")
+    );
+    assert_eq!(end["resolved"]["origin"]["z"], json!(12.0));
+    let decoded = decode_without_native(&document_archive(&objects, &[]));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("termination offset")));
+}
+
+#[test]
+fn a_revolution_ends_at_a_datum_plane() {
+    let turned_to = [
+        link("Profile", "Sketch"),
+        vector("Base", [0.0; 3]),
+        vector("Axis", [0.0, 1.0, 0.0]),
+        integer("Type", "Enumeration", 3),
+        float("Angle", "Angle", 90.0),
+        faces("UpToFace", "Plane", &[""]),
+    ]
+    .concat();
+    let ir = body(
+        "Turned",
+        &[
+            SKETCH,
+            ("Turned", "PartDesign::Revolution", &turned_to),
+            (
+                "Plane",
+                "PartDesign::Plane",
+                &placed("Placement", [0.0, 0.0, 12.0]),
+            ),
+        ],
+    );
+    assert_eq!(picked_plane(&end_plane(&ir, "Turned")), datum("Plane"));
 }
 
 #[test]
@@ -161,7 +284,7 @@ fn a_datum_plane_moves_with_the_plane_it_lies_on() {
             Some("Unused")
         )
     );
-    assert_eq!(end_picks(&ir, "Pad")["kind"], json!("named"));
+    assert_eq!(picked_plane(&end_plane(&ir, "Pad")), datum("Above"));
 }
 
 #[test]

@@ -630,8 +630,14 @@ impl StatePickContext<'_> {
                 }
                 if let Some(Span::Between { start, end }) = &mut extrude.span {
                     for limit in [start.as_mut(), end.as_mut()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            self.resolve_selection(target, entering)?;
+                        match limit {
+                            Limit::ToGeometry { target, .. } => {
+                                self.resolve_selection(target, entering)?;
+                            }
+                            Limit::ToPlane(plane) => {
+                                self.resolve_inputs(&mut plane.inputs, entering)?;
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -643,8 +649,14 @@ impl StatePickContext<'_> {
                 }
                 if let Some(Span::Between { start, end }) = &mut revolve.span {
                     for limit in [start.as_mut(), end.as_mut()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            self.resolve_selection(target, entering)?;
+                        match limit {
+                            Limit::ToGeometry { target, .. } => {
+                                self.resolve_selection(target, entering)?;
+                            }
+                            Limit::ToPlane(plane) => {
+                                self.resolve_inputs(&mut plane.inputs, entering)?;
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -1042,8 +1054,10 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
                 }
                 if let Some(Span::Between { start, end }) = &extrude.span {
                     for limit in [start.as_ref(), end.as_ref()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            visit_selection(target, &mut f);
+                        match limit {
+                            Limit::ToGeometry { target, .. } => visit_selection(target, &mut f),
+                            Limit::ToPlane(plane) => visit_inputs(&plane.inputs, &mut f),
+                            _ => {}
                         }
                     }
                 }
@@ -1055,8 +1069,10 @@ fn visit_design_picks_ref(ir: &CadIr, mut f: impl FnMut(&cadmpeg_ir::design::sel
                 }
                 if let Some(Span::Between { start, end }) = &revolve.span {
                     for limit in [start.as_ref(), end.as_ref()] {
-                        if let Limit::ToGeometry { target, .. } = limit {
-                            visit_selection(target, &mut f);
+                        match limit {
+                            Limit::ToGeometry { target, .. } => visit_selection(target, &mut f),
+                            Limit::ToPlane(plane) => visit_inputs(&plane.inputs, &mut f),
+                            _ => {}
                         }
                     }
                 }
