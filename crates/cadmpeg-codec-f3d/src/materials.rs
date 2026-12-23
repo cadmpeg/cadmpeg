@@ -2165,14 +2165,6 @@ fn collect_body_appearances(
                     out.owner_assumed.push(given.clone());
                 }
             }
-            // A record that is no browser node can have the members of one, and
-            // the body that it names then takes no appearance from this record.
-            out.stored.extend(
-                body_record_appearances(&record, &scanned)
-                    .into_iter()
-                    .filter(|given| !set.contains(given))
-                    .map(|(entity, _)| entity),
-            );
             let names_body = set.iter().any(|(entity, _)| *entity == frame.entity_id);
             out.set.extend(set);
             out.own

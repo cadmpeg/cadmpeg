@@ -145,13 +145,13 @@ impl Design {
     }
 
     /// Add a record of type `of`, which stores `visual` after the browser-node
-    /// GUID `guid`.
-    fn add_appearance_record(&mut self, of: RecordType, guid: &str, visual: &str) {
+    /// GUID of the body.
+    fn add_appearance_record(&mut self, of: RecordType, visual: &str) {
         let start = u64::try_from(self.bulk.len()).expect("record offset");
         let mut record = self.register(of, APPEARANCE_RECORD, &[APPEARANCE_RECORD]);
         for value in [
             "e966e81d-2581-4d41-821d-839938974425",
-            guid,
+            NODE_GUID,
             "DE897CF7-F483-4D31-A2D8-41671FE36D3D",
             PHYSICAL_MATERIAL_LIBRARY_ID,
             "PrismMaterial-018",
@@ -428,7 +428,7 @@ pub(crate) fn f3d_with_appearance_record_and_assets(
     assets: &[Asset<'_>],
 ) -> Vec<u8> {
     let mut design = Design::generated();
-    design.add_appearance_record(of, NODE_GUID, visual);
+    design.add_appearance_record(of, visual);
     design.archive_with_assets(smbh, assets)
 }
 
@@ -460,7 +460,7 @@ pub(crate) fn f3d_with_unnamed_body(smbh: &[u8], stated: UnnamedBody<'_>) -> Vec
     }
     let mut visuals = vec![BODY_VISUAL];
     if let Some((visual, asset)) = stated.other {
-        design.add_appearance_record(EARLIER_BODY_PRESENTATION, NODE_GUID, visual);
+        design.add_appearance_record(EARLIER_BODY_PRESENTATION, visual);
         if asset {
             visuals.push(visual);
         }
@@ -471,20 +471,15 @@ pub(crate) fn f3d_with_unnamed_body(smbh: &[u8], stated: UnnamedBody<'_>) -> Vec
 
 /// An archive whose body-presentation record stores a GUID after the token of
 /// its physical material and no visual token. The records `nodes` of type
-/// `node_type` store that GUID. With `second`, the record of an entity that is
-/// no body stores the GUID and that visual token.
+/// `node_type` store that GUID.
 pub(crate) fn f3d_with_a_node_guid_after_the_material(
     smbh: &[u8],
     node_type: RecordType,
     nodes: &[(u8, u64)],
-    second: Option<&str>,
 ) -> Vec<u8> {
     let mut design = Design::generated();
     design.replace_in_body(APPEARANCE_LIBRARY_ID, "");
     design.replace_in_body(BODY_VISUAL, UNNAMED_GUID);
     design.add_browser_nodes(node_type, UNNAMED_GUID, nodes);
-    if let Some(visual) = second {
-        design.add_appearance_record(EARLIER_BODY_PRESENTATION, UNNAMED_GUID, visual);
-    }
-    design.archive(smbh, second.as_slice())
+    design.archive(smbh, &[])
 }

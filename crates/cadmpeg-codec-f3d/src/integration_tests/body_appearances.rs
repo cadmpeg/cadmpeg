@@ -521,8 +521,8 @@ fn an_appearance_from_the_record_of_another_body_charges_the_assumption() {
     }
 }
 
-/// A GUID that a browser node, or a record with the members of one, stores is
-/// no visual token.
+/// The GUID of each of these nodes, and of a record of another type with the
+/// members of a node, is no visual token.
 #[test]
 fn a_node_guid_after_the_material_is_no_unread_token() {
     for (node_type, nodes, unread) in [
@@ -532,22 +532,8 @@ fn a_node_guid_after_the_material_is_no_unread_token() {
         (FEATURE_APPEARANCE, &[(1, 985)], 0),
     ] {
         let smbh = synthetic_geometry_smbh();
-        let bytes = f3d_with_a_node_guid_after_the_material(&smbh, node_type, nodes, None);
+        let bytes = f3d_with_a_node_guid_after_the_material(&smbh, node_type, nodes);
         let (bound, charged, _) = body_appearance(bytes);
         assert_eq!((bound, charged), (Vec::new(), unread), "{nodes:?}");
     }
-}
-
-/// The GUID of the second record is that of a record that is no browser node,
-/// so the body that this record names takes no appearance.
-#[test]
-fn a_body_that_only_a_record_of_another_type_names_charges_an_unread_appearance() {
-    let bytes = f3d_with_a_node_guid_after_the_material(
-        &synthetic_geometry_smbh(),
-        FEATURE_APPEARANCE,
-        &[(1, 985)],
-        Some(OTHER_VISUAL),
-    );
-    let (bound, unread, _) = body_appearance(bytes);
-    assert_eq!((bound, unread), (Vec::new(), 1));
 }

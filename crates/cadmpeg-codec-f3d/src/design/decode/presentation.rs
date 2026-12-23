@@ -1412,7 +1412,7 @@ mod tests {
     }
 
     #[test]
-    fn a_browser_node_without_a_guid_of_the_usual_length_names_nothing() {
+    fn a_browser_node_without_a_guid_names_nothing() {
         let mut bytes = Vec::new();
         push_browser_node(
             &mut bytes,

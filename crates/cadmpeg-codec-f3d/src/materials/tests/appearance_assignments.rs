@@ -336,10 +336,22 @@ fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
         .map(|value| (0, value.to_owned()))
         .collect::<Vec<_>>();
         assert_eq!(
-            super::super::own_appearances(&strings, &nodes, entity),
+            super::super::own_appearances(&strings, &nodes, |guid| guid == NODE, entity),
             expected,
             "{library} {entity}"
         );
+    }
+    // A GUID after the material that a node stores is no visual token.
+    let strings = [
+        PHYSICAL_MATERIAL_LIBRARY_ID,
+        "PrismMaterial-018",
+        "1B5E92D0-EADE-40D5-AB4D-35AF2EB411B4",
+    ]
+    .map(|value| (0, value.to_owned()));
+    let none = std::collections::HashMap::new();
+    for (is_node, expected) in [(true, vec![]), (false, vec![(985, Assumed)])] {
+        let own = super::super::own_appearances(&strings, &none, |_| is_node, 985);
+        assert_eq!(own, expected, "{is_node}");
     }
 }
 
