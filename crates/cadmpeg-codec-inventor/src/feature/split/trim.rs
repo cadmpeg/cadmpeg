@@ -15,8 +15,7 @@ pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<super::super::operation::Operation> {
-    if source.save_version_major != 19
-        || source.properties.marker() != 2
+    if source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
     {
         return None;
@@ -55,20 +54,27 @@ pub(super) fn definition<'a>(
             }) if *type_value == expected_type && *value == expected_value
         )
     };
-    let boolean = |reference, record_type| {
-        matches!(
-            typed(reference, record_type).map(|p| &p.kind),
+    if !enumeration(*mode, super::SPLIT_ENUM_TYPE, 3, 1)
+        || !enumeration(*tool_kind, super::TOOL_ENUM_TYPE, 4, 3)
+        || !matches!(
+            typed(*control, BOOLEAN_TYPE).map(|p| &p.kind),
             Some(PmDcFeaturePropertyKind::Boolean { name, name_value: 0, value: false })
                 if name.is_empty()
         )
-    };
-    if !enumeration(*mode, super::SPLIT_ENUM_TYPE, 3, 1)
-        || !enumeration(*tool_kind, super::TOOL_ENUM_TYPE, 4, 3)
-        || !boolean(*control, BOOLEAN_TYPE)
-        || !boolean(*side_control, super::SPLIT_BOOLEAN_TYPE)
     {
         return None;
     }
+    let keep = match typed(*side_control, super::SPLIT_BOOLEAN_TYPE).map(|p| &p.kind) {
+        Some(PmDcFeaturePropertyKind::Boolean {
+            name,
+            name_value: 0,
+            value,
+        }) if name.is_empty() => match value {
+            true => super::super::operation::TrimSide::Forward,
+            false => super::super::operation::TrimSide::Reverse,
+        },
+        _ => return None,
+    };
     let references =
         |reference: PmDcReference, type_id, expected| match &typed(reference, type_id)?.kind {
             PmDcFeaturePropertyKind::References { family, items }
@@ -114,9 +120,13 @@ pub(super) fn definition<'a>(
     let operation = super::super::operation::Operation::Trim {
         targets: super::super::maps::BodyOperand::one(target),
         tools: super::super::maps::BodyOperand::one(surface),
-        keep: super::super::operation::TrimSide::Unread,
+        keep,
     };
     Some(operation)
+}
+
+pub(super) fn version_assumed(source: &PmDcFeature) -> bool {
+    source.save_version_major != 19
 }
 
 #[cfg(test)]
