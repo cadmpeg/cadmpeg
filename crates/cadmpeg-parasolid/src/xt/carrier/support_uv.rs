@@ -963,7 +963,7 @@ fn unseeded_nurbs_surface_parameters_with_index_and_budget(
         }
     }
     fit_nurbs_surface_parameter(
-        geometry_budget.ctx,
+        surface_id,
         nurbs,
         point,
         coarse,
