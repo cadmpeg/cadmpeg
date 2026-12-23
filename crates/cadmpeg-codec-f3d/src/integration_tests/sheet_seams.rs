@@ -125,9 +125,9 @@ fn a_corner_closure_states_its_edges_its_gap_and_its_rule() {
         (false, Some(0.4), 2),
     ] {
         let (ir, sheet, losses) = corner(CornerFrame {
-            extended,
-            gap,
             bend_transition,
+            gap,
+            extended,
             ..CornerFrame::PLAIN
         });
         let sheet = sheet.expect("a corner closure");
