@@ -5491,12 +5491,22 @@ pub(crate) fn compact_source_backed_native(
     let mut dropped_ids: Vec<String> = Vec::new();
     if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
-            if !F3dNative::is_source_backed_arena(name.as_str()) {
+            let arena_name = name.as_str();
+            if !F3dNative::is_source_backed_arena(arena_name) {
                 return true;
             }
+            let standalone_only = F3dNative::is_standalone_only_source_backed(arena_name);
             records.retain(|record| {
                 let id = record.id();
-                if is_retained(id) && !linked.contains(id) {
+                let is_root = id
+                    .strip_prefix("f3d:")
+                    .is_some_and(|rest| !rest.contains('@'));
+                let can_omit = if standalone_only {
+                    is_root && root_retained
+                } else {
+                    is_retained(id)
+                };
+                if can_omit && !linked.contains(id) {
                     dropped_ids.push(id.to_owned());
                     false
                 } else {
