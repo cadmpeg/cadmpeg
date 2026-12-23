@@ -19,6 +19,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::{ShadedVertex, Tessellation, TessellationId, TessellationMesh};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use super::linked;
 use crate::records::primary::Node;
 use crate::records::PrimaryRecords;
 
@@ -382,21 +383,6 @@ fn triangles(indices: &[u32], vertex_count: u32) -> Result<Vec<[u32; 3]>, &'stat
         triangles.push(corners);
     }
     Ok(triangles)
-}
-
-/// Resolves a pointer field to a node of `kind`.
-fn linked<'a>(
-    nodes: &BTreeMap<u32, Node<'a>>,
-    pointer: Option<u32>,
-    kind: u16,
-    cause: &'static str,
-) -> Result<Node<'a>, &'static str> {
-    let node = pointer
-        .and_then(|index| nodes.get(&index).copied())
-        .ok_or(cause)?;
-    (node.kind() == kind)
-        .then_some(node)
-        .ok_or("names a node of another kind")
 }
 
 /// The vector components of one `VECTOR_COMB`.

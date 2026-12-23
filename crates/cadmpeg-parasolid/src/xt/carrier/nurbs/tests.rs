@@ -165,7 +165,7 @@ fn curves(bytes: &[u8]) -> (Vec<Curve>, Vec<CarrierRefusal>) {
     let graph = Graph::parse(bytes, &FixtureLayout);
     let lanes = super::scanned_lanes(&FixtureLayout.nurbs(), bytes, &graph);
     let mut refusals = Vec::new();
-    let curves = super::decode_curves(
+    let curves = super::decode_b_curves(
         &graph,
         &lanes.arrays,
         &lanes.curve_payloads,
@@ -179,7 +179,7 @@ fn pcurves(bytes: &[u8]) -> (Vec<Pcurve>, Vec<CarrierRefusal>) {
     let graph = Graph::parse(bytes, &FixtureLayout);
     let lanes = super::scanned_lanes(&FixtureLayout.nurbs(), bytes, &graph);
     let mut refusals = Vec::new();
-    let pcurves = super::decode_pcurves(
+    let pcurves = super::decode_b_curves(
         &graph,
         &lanes.arrays,
         &lanes.curve_payloads,

@@ -10,6 +10,7 @@
 
 use super::geometry_work::GeometryWorkBudget;
 use super::offset::refine_offset_surface_parameters_with_index_and_budget;
+use super::offset_basis;
 use super::revolution::refine_surface_parameters;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -17,9 +18,7 @@ use cadmpeg_ir::eval::{
     finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
     nurbs_curve_parameter_domain,
 };
-use cadmpeg_ir::geometry::{
-    procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -62,29 +61,15 @@ impl SweepFrame<'_> {
 }
 
 fn sweep_frame<'a>(index: &'a ModelIndex<'_>, surface: &SurfaceId) -> Option<SweepFrame<'a>> {
-    let mut current = index.surfaces(surface.as_str(), StandardIndex)?;
-    let mut offset = false;
-    for _ in 0..MAX_SWEEP_OFFSET_DEPTH {
-        let SurfaceGeometry::Procedural { construction, .. } = &current.geometry else {
-            return None;
-        };
-        let procedural = index.procedural_surfaces(construction.as_str(), StandardIndex)?;
-        match procedural.definition() {
-            ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-                return Some(SweepFrame {
-                    directrix: sweep.directrix(),
-                    direction: sweep.direction().get(),
-                    offset,
-                });
-            }
-            ProceduralSurfaceDefinition::Offset(definition) => {
-                offset = true;
-                current = index.surfaces(definition.support().as_str(), StandardIndex)?;
-            }
-            _ => return None,
-        }
-    }
-    None
+    let (definition, offset) = offset_basis(index, surface, MAX_SWEEP_OFFSET_DEPTH)?;
+    let ProceduralSurfaceDefinition::LinearSweep(sweep) = definition else {
+        return None;
+    };
+    Some(SweepFrame {
+        directrix: sweep.directrix(),
+        direction: sweep.direction().get(),
+        offset,
+    })
 }
 
 /// The directrix parameters the unseeded search samples: evenly spaced over
