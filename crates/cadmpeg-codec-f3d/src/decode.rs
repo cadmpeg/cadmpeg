@@ -2579,7 +2579,11 @@ impl<'a> F3dDecodeSession<'a> {
                 prereqs
                     .xref_table()
                     .map_or(&[], |table| table.references.as_slice()),
-                crate::design::decode::removed_occurrences::decode_removals(self.ctx, self.scan)?,
+                crate::design::decode::removed_occurrences::decode_removals(
+                    self.ctx,
+                    self.scan,
+                    &prereqs.design_parameter_scopes,
+                )?,
                 &local_components,
             ));
         self.report.losses.extend(local.losses);

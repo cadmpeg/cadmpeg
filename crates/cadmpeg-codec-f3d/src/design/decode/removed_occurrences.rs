@@ -10,7 +10,7 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::hidden_occurrences::{occurrences_of_paths, CarrierPath};
+use super::hidden_occurrences::{occurrences_of_paths, stream_roots, CarrierPath};
 use super::new_component::{
     supported, GROUP_BASE as TIMELINE_ITEM_BASE, STEP_BASE as RELATION_BASE,
 };
@@ -28,7 +28,8 @@ use crate::metastream::{
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-use crate::records::feature::scope::DesignScopeTailFlags;
+use crate::records::feature::occurrence_transfer::{DesignOccurrenceTransferSource, OWNER_TYPE};
+use crate::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
 use crate::records::xref::XrefReference;
 
 /// Registered type of a `RemoveInstance` record.
@@ -55,18 +56,28 @@ pub(crate) struct RemovedOccurrence {
 pub(crate) struct Removals {
     /// The occurrences that the applied Removes take out.
     applied: BTreeSet<RemovedOccurrence>,
-    /// `RemoveInstance` records without the specified form.
+    /// `RemoveInstance` records without the specified form, and those with a
+    /// nonnull key that belong to no `CutPaste`.
     unread: usize,
-    /// The assumptions under which an item tail is read as applied.
+    /// The assumptions under which an item tail is read.
     notes: Vec<LossNote>,
+    /// The design stores a configuration table.
+    configured: bool,
 }
 
 /// Read each standalone Remove of the Design streams.
 pub(crate) fn decode_removals(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
+    scopes: &[DesignParameterScope],
 ) -> Result<Removals, CodecError> {
-    let mut out = Removals::default();
+    let mut out = Removals {
+        configured: scan
+            .entries
+            .iter()
+            .any(|entry| scan.is_design_asset_entry(entry, ContainerRole::DesignConfig)),
+        ..Removals::default()
+    };
     for entry in scan
         .entries
         .iter()
@@ -77,16 +88,46 @@ pub(crate) fn decode_removals(
         };
         let meta_name = super::components::meta_stream_name(&entry.name);
         let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
+        let scope = crate::ids::native_scope(&entry.name);
         let stream = StreamRemovals {
             ctx,
             bytes: scan.entry_bytes(&entry.name)?,
             meta: &meta,
-            scope: &crate::ids::native_scope(&entry.name),
+            scope: &scope,
+            cuts: CutRemovals::of(scopes, &scope),
             path_unread: magic != MODERN_SERIALIZER_MAGIC,
         };
         stream.read(&mut out)?;
     }
     Ok(out)
+}
+
+/// The `RemoveInstance` records of a stream that a `CutPaste` states.
+#[derive(Default)]
+struct CutRemovals {
+    named: BTreeSet<u64>,
+    /// A `CutPaste` of the stream does not state its removal.
+    partial: bool,
+}
+
+impl CutRemovals {
+    fn of(scopes: &[DesignParameterScope], stream: &str) -> Self {
+        let mut out = Self::default();
+        for scope in scopes.iter().filter(|scope| {
+            scope.kind_name() == "CutPaste" && crate::ids::native_stream(&scope.id) == Some(stream)
+        }) {
+            match scope.occurrence_transfer.as_ref().map(|cut| &cut.source) {
+                Some(DesignOccurrenceTransferSource::Cut {
+                    removal_record_index,
+                    ..
+                }) => {
+                    out.named.insert(u64::from(*removal_record_index));
+                }
+                _ => out.partial = true,
+            }
+        }
+        out
+    }
 }
 
 /// One Design stream whose standalone Removes are read.
@@ -95,6 +136,7 @@ struct StreamRemovals<'a, 'ctx> {
     bytes: &'a [u8],
     meta: &'a MetaStream,
     scope: &'a str,
+    cuts: CutRemovals,
     path_unread: bool,
 }
 
@@ -123,7 +165,7 @@ impl StreamRemovals<'_, '_> {
             return Ok(());
         }
         let records = self.records()?;
-        for entity in removals {
+        for entity in removals.difference(&self.cuts.named).copied() {
             let removal = records
                 .get(&entity)
                 .and_then(|record| Some((read_removal(record.members)?, record.owner)));
@@ -131,16 +173,26 @@ impl StreamRemovals<'_, '_> {
                 out.unread += 1;
                 continue;
             };
-            let Removal::Applied { relation, state } = removal else {
-                continue;
-            };
-            let Some(target) = self.carrier(&records, relation, owner)? else {
-                out.unread += 1;
-                continue;
+            let (state, target) = match removal {
+                Removal::Moved => {
+                    out.unread += usize::from(!self.cuts.partial);
+                    continue;
+                }
+                Removal::Inactive(state) => (state, None),
+                Removal::Applied { relation, state } => {
+                    let Some(target) = self.carrier(&records, relation, owner)? else {
+                        out.unread += 1;
+                        continue;
+                    };
+                    (state, Some(target))
+                }
             };
             out.notes.extend(
                 state.assumption_notes(&format!("Remove record {entity} of {}", self.scope)),
             );
+            let Some(target) = target else {
+                continue;
+            };
             out.applied.insert(RemovedOccurrence {
                 stream: self.scope.to_owned(),
                 target,
@@ -151,7 +203,8 @@ impl StreamRemovals<'_, '_> {
     }
 
     /// The Remove and relation records of the stream by entity id. A record
-    /// that two rows register, or whose header selects another row, is absent.
+    /// that two rows register, whose header selects another row, or whose
+    /// paired header names no owner collection, is absent.
     fn records(&self) -> Result<HashMap<u64, RegisteredRecord<'_>>, CodecError> {
         let mut row_of = HashMap::new();
         for (ordinal, row) in self.meta.types.iter().enumerate() {
@@ -184,7 +237,12 @@ impl StreamRemovals<'_, '_> {
                         frame.member_end,
                         u32::try_from(frame.entity_id).ok()?,
                     )?;
-                    Some(RegisteredRecord { members, owner })
+                    let owner_row = row_of.get(&owner).copied().flatten()?;
+                    self.meta.types[owner_row]
+                        .type_guid
+                        .as_str()
+                        .eq_ignore_ascii_case(OWNER_TYPE)
+                        .then_some(RegisteredRecord { members, owner })
                 });
             if let Some(record) = record {
                 out.insert(frame.entity_id, record);
@@ -216,9 +274,10 @@ impl StreamRemovals<'_, '_> {
 /// The effect of a `RemoveInstance` record on the current design state.
 #[derive(Debug, PartialEq)]
 enum Removal {
-    /// The removal half of a `CutPaste`, or a Remove that is suppressed or
-    /// stands after the rollback marker.
-    None,
+    /// The removal half of a `CutPaste`: its occurrence key is not null.
+    Moved,
+    /// A Remove that is suppressed or stands after the rollback marker.
+    Inactive(DesignScopeTailFlags),
     /// A Remove of the occurrence that the relation names.
     Applied {
         relation: u64,
@@ -246,16 +305,19 @@ fn read_removal(record: &[u8]) -> Option<Removal> {
         return None;
     }
     if key != NULL_KEY {
-        return Some(Removal::None);
+        return Some(Removal::Moved);
     }
     let state = item_tail_flags(record, kind_end, record.len())?;
     if state.suppressed() || state.rolled_back {
-        return Some(Removal::None);
+        return Some(Removal::Inactive(state));
     }
     let ending_at_key = |width: usize| {
         let mut at = key_at.checked_sub(width)?;
-        let (relation, _) = take_reference(record, &mut at)?.into_local()?;
-        (at == key_at).then_some(relation)
+        let (relation, inline) = take_reference(record, &mut at)?.into_local()?;
+        (at == key_at
+            && inline
+                .is_none_or(|guid| guid.eq_ignore_ascii_case(DERIVED_INSTANCE_RELATION_TYPE_GUID)))
+        .then_some(relation)
     };
     let relation = ending_at_key(prefix::OCCURRENCE_KEY - prefix::SOURCE_RELATION_REFERENCE)
         .or_else(|| ending_at_key(TYPED_LOCAL_REFERENCE_LEN))?;
@@ -281,7 +343,7 @@ pub(crate) fn apply_removals(
             ancestors: &[],
         })
         .collect::<Vec<_>>();
-    let named = occurrences_of_paths(
+    let mut named = occurrences_of_paths(
         occurrences,
         parents_of,
         carriers,
@@ -289,11 +351,16 @@ pub(crate) fn apply_removals(
         &paths,
         components,
     );
+    let roots = stream_roots(occurrences, components);
+    named.retain(|(position, _)| !roots.contains_key(&occurrences[*position].id));
     let bound = named.iter().map(|(_, path)| *path).collect::<BTreeSet<_>>();
     let assumed = named
         .iter()
         .filter(|(position, path)| {
-            applied[*path].path_unread && parents_of.contains_key(&occurrences[*position].id)
+            applied[*path].path_unread
+                && parents_of
+                    .get(&occurrences[*position].id)
+                    .is_some_and(|parent| !roots.contains_key(parent))
         })
         .map(|(position, _)| *position)
         .collect::<BTreeSet<_>>()
@@ -314,8 +381,13 @@ pub(crate) fn apply_removals(
                 " {assumed} of them stand in a component of a stream that can store an occurrence path for the Remove; the Remove is read as acting on every placement of that component (open item DR-4344)."
             )
         };
+        let configured = if removals.configured {
+            " The design has configurations; the state of the Remove in the active one is stated for all of them."
+        } else {
+            ""
+        };
         losses.push(F3dLossCode::RemovedOccurrenceSuppressed.note(format!(
-            "{} occurrence(s) that a Remove takes out of the design are stated as suppressed; no neutral operation states the Remove.{assumption}",
+            "{} occurrence(s) that a Remove takes out of the design are stated as suppressed; no neutral operation states the Remove.{assumption}{configured}",
             removed.len()
         )));
     }
@@ -323,7 +395,7 @@ pub(crate) fn apply_removals(
     let unplaced = applied.len() - bound.len();
     if unread + unplaced != 0 {
         losses.push(F3dLossCode::RemovedOccurrenceNative.note(format!(
-            "{unread} Remove record(s) do not have the specified form, and {unplaced} Remove record(s) name an occurrence that the decoder does not place; the content that such a Remove takes out of the design is not stated as suppressed."
+            "{unread} Remove record(s) do not have the specified form, and {unplaced} occurrence(s) that a Remove names are not placed; the content that such a Remove takes out of the design is not stated as suppressed."
         )));
     }
     losses

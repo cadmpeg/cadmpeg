@@ -7,6 +7,7 @@ use cadmpeg_ir::products::Occurrence;
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
+use crate::records::xref::{XrefPlacementSource, XrefReference};
 
 /// Native scope of the Design stream that holds the carriers.
 pub(crate) const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -38,6 +39,32 @@ pub(crate) fn carrier(record_index: u32) -> DesignComponentOccurrence {
         owner_entity: 6,
     })
     .unwrap()
+}
+
+/// An external reference whose placement carrier is `carrier_record_index`.
+pub(crate) fn xref_reference(carrier_record_index: u64) -> XrefReference {
+    XrefReference {
+        id: "f3d:xref:reference#0-occurrence-0".into(),
+        ordinal: 0,
+        occurrence_ordinal: 0,
+        placement_source: Some(XrefPlacementSource {
+            frame_bytes: Vec::new().into(),
+            occurrence_guid: None,
+            stream: STREAM.into(),
+            carrier_record_index,
+            owner: None,
+        }),
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: "part.f3d".to_owned().try_into().unwrap(),
+        neutron_role: "role".to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    }
 }
 
 fn occurrence_id(name: &str) -> OccurrenceId {

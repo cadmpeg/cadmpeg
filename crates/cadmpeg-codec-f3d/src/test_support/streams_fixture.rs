@@ -32,10 +32,12 @@ pub(crate) fn design_metastream_with_records(
     )
 }
 
-/// Build one Design `MetaStream` segment holding `types`, as
-/// `design_metastream`, whose header stores the serializer magic `magic`.
+/// Build one Design `MetaStream` segment holding `types` and `records`, as
+/// `design_metastream_with_records`, whose header stores the serializer magic
+/// `magic`.
 pub(crate) fn design_metastream_with_magic(
     types: &[(&str, &str, u32, &str, &[u64])],
+    records: &[(u64, u64)],
     magic: u32,
 ) -> Vec<u8> {
     segment_metastream(
@@ -43,9 +45,25 @@ pub(crate) fn design_metastream_with_magic(
         "FusionDesignSegmentType",
         "Fusion",
         types,
-        &[],
+        records,
         magic,
     )
+}
+
+/// `metastream`, a generated segment without a secondary record index, with
+/// the index `records`.
+pub(crate) fn with_secondary_records(mut metastream: Vec<u8>, records: &[(u64, u64)]) -> Vec<u8> {
+    // The segment ends with the count of its secondary index and 16 bytes.
+    let count_at = metastream.len() - 20;
+    assert_eq!(metastream.split_off(count_at), [0; 20]);
+    let count = u32::try_from(records.len()).expect("secondary count");
+    metastream.extend_from_slice(&count.to_le_bytes());
+    for (record, offset) in records {
+        metastream.extend_from_slice(&record.to_le_bytes());
+        metastream.extend_from_slice(&offset.to_le_bytes());
+    }
+    metastream.extend_from_slice(&[0; 16]);
+    metastream
 }
 
 fn segment_metastream(

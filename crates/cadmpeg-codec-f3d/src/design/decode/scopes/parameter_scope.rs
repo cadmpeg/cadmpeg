@@ -2308,9 +2308,13 @@ fn tail_flags_at(
     })
 }
 
+/// Bytes of a plain item tail without the null reference slot and without the
+/// byte `1` before its flags.
+const UNSLOTTED_ITEM_TAIL_LEN: usize = 76;
+
 /// The timeline state of a feature item tail that starts at `kind_end` and
-/// ends at the paired header `paired_at`, in a plain, the typed or the
-/// end-anchored form.
+/// ends at the paired header `paired_at`, in a plain or the typed form, or in
+/// the end-anchored form of 76 bytes.
 pub(in crate::design::decode) fn item_tail_flags(
     bytes: &[u8],
     kind_end: usize,
@@ -2323,7 +2327,10 @@ pub(in crate::design::decode) fn item_tail_flags(
                 .map_or(0, |(label, _)| label.encode_utf16().count());
             typed_scope_tail(bytes, kind_end, paired_at, false, label)
         })
-        .or_else(|| end_anchored_scope_tail(bytes, kind_end, paired_at, false))?;
+        .or_else(|| {
+            (paired_at.checked_sub(kind_end)? == UNSLOTTED_ITEM_TAIL_LEN)
+                .then(|| end_anchored_scope_tail(bytes, kind_end, paired_at, false))?
+        })?;
     tail_flags_at(bytes, kind_end, at)
 }
 

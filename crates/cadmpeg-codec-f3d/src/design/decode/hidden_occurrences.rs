@@ -262,6 +262,37 @@ pub(super) struct CarrierPath<'a> {
     pub(super) ancestors: &'a [u32],
 }
 
+/// The occurrences that place the root component of a Design stream, each with
+/// the root instance records of that component.
+pub(super) fn stream_roots<'a>(
+    occurrences: &[cadmpeg_ir::products::Occurrence],
+    components: &'a std::collections::BTreeMap<String, super::components::StreamComponents>,
+) -> HashMap<cadmpeg_ir::ids::OccurrenceId, Vec<(&'a str, u32)>> {
+    let present: BTreeSet<_> = occurrences
+        .iter()
+        .map(|occurrence| &occurrence.id)
+        .collect();
+    components
+        .iter()
+        .filter_map(|(stream, entries)| {
+            let root = entries.roots.get(&entries.root_component?)?;
+            let id = crate::design::components::root_occurrence_id(components, stream, root);
+            if !present.contains(&id) {
+                return None;
+            }
+            Some((
+                id,
+                entries
+                    .root_instances
+                    .iter()
+                    .filter_map(|index| u32::try_from(*index).ok())
+                    .map(|index| (stream.as_str(), index))
+                    .collect(),
+            ))
+        })
+        .collect()
+}
+
 /// The occurrences that `paths` name, each with the position of its path. An
 /// occurrence is named when it instantiates the path's target carrier, a
 /// local occurrence carrier or the placement carrier of an external
@@ -305,29 +336,7 @@ pub(super) fn occurrences_of_paths(
             ))
         }))
         .collect();
-    let present: BTreeSet<_> = occurrences
-        .iter()
-        .map(|occurrence| &occurrence.id)
-        .collect();
-    let roots: HashMap<_, Vec<_>> = components
-        .iter()
-        .filter_map(|(stream, entries)| {
-            let root = entries.roots.get(&entries.root_component?)?;
-            let id = crate::design::components::root_occurrence_id(components, stream, root);
-            if !present.contains(&id) {
-                return None;
-            }
-            Some((
-                id,
-                entries
-                    .root_instances
-                    .iter()
-                    .filter_map(|index| u32::try_from(*index).ok())
-                    .map(|index| (stream.as_str(), index))
-                    .collect(),
-            ))
-        })
-        .collect();
+    let roots = stream_roots(occurrences, components);
     let carrier_of = |occurrence: &cadmpeg_ir::products::Occurrence| {
         occurrence
             .native_ref

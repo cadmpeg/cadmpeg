@@ -299,6 +299,7 @@ impl Frame {
                 (DIAMETER_FRAME, "", 0, "MSketch", registered(Kind::Diameter)),
                 (RADIAL_FRAME, "", 0, "MSketch", registered(Kind::Radial)),
             ],
+            &[],
             TYPED_MAGIC,
         )
     }
