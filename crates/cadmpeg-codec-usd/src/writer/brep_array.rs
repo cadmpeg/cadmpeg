@@ -66,10 +66,6 @@ fn loops_join(brep: &Brep) -> bool {
     })
 }
 
-fn tokens(values: impl Iterator<Item = &'static str>) -> Vec<String> {
-    values.map(quoted).collect()
-}
-
 /// The binary32 value nearest `value` that does not lie on the inner side
 /// of it: below for a lower bound, above for an upper bound.
 fn outward(value: f64, upper: bool) -> f32 {
@@ -504,6 +500,7 @@ impl<'ir> Writer<'ir> {
 }
 
 fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
+    use super::text::{BoolToken, ConstToken};
     out.values(
         "uniform double[] brep:intersectTol3d",
         &packed.intersect_tol,
@@ -523,18 +520,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] region:type",
-        &tokens(packed.region_solid.iter().map(
-            |solid| {
-                if *solid {
-                    "solidRegion"
-                } else {
-                    "voidRegion"
-                }
-            },
-        )),
+        &packed.region_solid,
         "",
+        &BoolToken("\"solidRegion\"", "\"voidRegion\""),
     );
     out.values(
         "uniform uint[] shell:faceuseCount",
@@ -548,15 +538,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] shell:pointType",
-        &tokens(
-            packed
-                .shell_point
-                .iter()
-                .map(|point| if *point { "BrepPointAPI" } else { "none" }),
-        ),
+        &packed.shell_point,
         "",
+        &BoolToken("\"BrepPointAPI\"", "\"none\""),
     );
     out.values(
         "uniform uint[] faceuse:faceIndex",
@@ -564,15 +550,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] faceuse:orientationType",
-        &tokens(
-            packed
-                .faceuse_same
-                .iter()
-                .map(|same| if *same { "same" } else { "opposite" }),
-        ),
+        &packed.faceuse_same,
         "",
+        &BoolToken("\"same\"", "\"opposite\""),
     );
     out.values(
         "uniform uint[] face:loopCount",
@@ -580,15 +562,17 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] face:surfaceType",
-        &tokens(packed.face_loop_count.iter().map(|_| SURFACE_API)),
+        &packed.face_loop_count,
         "",
+        &ConstToken("\"BrepSurfaceNurbAPI\""),
     );
-    out.array(
+    out.values(
         "uniform token[] face:trimType",
-        &tokens(packed.face_loop_count.iter().map(|_| "general")),
+        &packed.face_loop_count,
         "",
+        &ConstToken("\"general\""),
     );
     out.values(
         "uniform double2[] face:range",
@@ -614,15 +598,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] edgeuse:orientationType",
-        &tokens(
-            packed
-                .edgeuse_same
-                .iter()
-                .map(|same| if *same { "same" } else { "opposite" }),
-        ),
+        &packed.edgeuse_same,
         "",
+        &BoolToken("\"same\"", "\"opposite\""),
     );
     out.values(
         "uniform uint[] edgeuse:nextRadialEUIndex",
@@ -630,23 +610,17 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         "",
         &Integers,
     );
-    out.array(
+    out.values(
         "uniform token[] edgeuse:thisRadialEntryType",
-        &tokens(packed.edgeuse_top_entry.iter().map(
-            |top| {
-                if *top {
-                    "topEntry"
-                } else {
-                    "bottomEntry"
-                }
-            },
-        )),
+        &packed.edgeuse_top_entry,
         "",
+        &BoolToken("\"topEntry\"", "\"bottomEntry\""),
     );
-    out.array(
+    out.values(
         "uniform token[] edge:curveType",
-        &tokens(packed.edge_vertices.iter().map(|_| "BrepCurve3dNurbAPI")),
+        &packed.edge_vertices,
         "",
+        &ConstToken("\"BrepCurve3dNurbAPI\""),
     );
     out.values(
         "uniform double[] edge:range",
@@ -663,10 +637,11 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
     out.array("uniform token[] wireEdge:curveType", &[], "");
     out.array("uniform double[] wireEdge:range", &[], "");
     out.array("uniform int2[] wireEdge:vertexIndices", &[], "");
-    out.array(
+    out.values(
         "uniform token[] vertex:pointType",
-        &tokens(packed.vertices.iter().map(|_| "BrepPointAPI")),
+        &packed.vertices,
         "",
+        &ConstToken("\"BrepPointAPI\""),
     );
     out.values(
         "uniform point3d[] brep:vertexPoint:point:position",

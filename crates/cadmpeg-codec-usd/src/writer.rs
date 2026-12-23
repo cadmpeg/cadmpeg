@@ -445,11 +445,15 @@ fn extent(out: &mut Emitter, bounds: Option<([f32; 3], [f32; 3])>) {
 }
 
 fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
-    let mut points = Vec::new();
+    let mut points = Vec::with_capacity(tessellation.vertex_count());
+    let mut points_past_range = false;
     let mut bounds: Option<([f32; 3], [f32; 3])> = None;
     for vertex in tessellation.vertices() {
         let (scene, values) = scene_point(out, units, vertex.get());
-        points.push(scene);
+        if !points_past_range && scene.into_iter().any(past_binary32) {
+            points_past_range = true;
+        }
+        points.push(values);
         bounds = Some(grow(bounds, values));
     }
     extent(out, bounds);
@@ -490,12 +494,24 @@ fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
             let texts: Vec<String> = normals.iter().map(|normal| floats(normal)).collect();
             out.array("normal3f[] normals", &texts, " (");
         } else {
-            out.values("normal3f[] normals", &normals, " (", &text::FLOATS);
+            out.values("normal3f[] normals", &normals, " (", &text::FLOATS_CLEAN);
         }
         out.line(&format!("    interpolation = {}", quoted(interpolation)));
         out.line(")");
     }
-    out.values("point3f[] points", &points, "", &text::POINTS);
+    if points_past_range {
+        let points_f64: Vec<[f64; 3]> = tessellation
+            .vertices()
+            .iter()
+            .map(|vertex| {
+                let point = vertex.get();
+                [point.x, point.y, point.z].map(|value| value / units)
+            })
+            .collect();
+        out.values("point3f[] points", &points_f64, "", &text::POINTS);
+    } else {
+        out.values("point3f[] points", &points, "", &text::POINTS_F32);
+    }
 }
 
 struct Writer<'ir> {
