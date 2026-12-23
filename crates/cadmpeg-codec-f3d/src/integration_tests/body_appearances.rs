@@ -10,8 +10,8 @@ use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBR
 use crate::test_support::appearance_fixture::{
     f3d_with_appearance_record, f3d_with_appearance_record_and_assets, f3d_with_body_libraries,
     f3d_with_body_visual, f3d_with_body_visual_and_assets, f3d_with_material_appearance,
-    f3d_with_painted_face, f3d_with_unnamed_body, FaceEntry, MaterialAppearance, RecordType,
-    UnnamedBody, BODY_VISUAL, BROWSER_NODE, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
+    f3d_with_painted_face, f3d_with_unnamed_body, FaceEntry, MaterialAppearance, UnnamedBody,
+    BODY_VISUAL, BROWSER_NODE, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -194,6 +194,20 @@ fn a_current_body_record_without_a_guid_stays_unread() {
     }
 }
 
+/// The node of the body stores `0` in the byte after the hidden flag.
+#[test]
+fn a_current_body_record_with_a_node_of_the_other_form_stays_unread() {
+    for library in LIBRARIES {
+        let stated = UnnamedBody {
+            library,
+            version: 19,
+            nodes: &[(0, 985)],
+            ..UNNAMED
+        };
+        assert_eq!(unnamed_body(stated), (Vec::new(), 1, 0), "{library}");
+    }
+}
+
 #[test]
 fn the_material_record_of_a_body_confirms_the_equal_token_of_a_second_record() {
     for (visual, assumed) in [(OTHER_VISUAL, 1), (BODY_VISUAL, 0)] {
@@ -272,21 +286,15 @@ fn a_browser_node_of_the_body_or_of_no_body_agrees_with_the_body_map() {
 /// reference to a record that is no body.
 #[test]
 fn a_record_of_another_type_is_no_browser_node() {
-    let later = RecordType {
-        version: BROWSER_NODE.version + 1,
-        ..BROWSER_NODE
-    };
     for library in LIBRARIES {
-        for node_type in [FEATURE_APPEARANCE, later] {
-            let stated = UnnamedBody {
-                library,
-                nodes: &[(1, 1)],
-                node_type,
-                ..UNNAMED
-            };
-            let bound = vec![BODY_VISUAL.to_owned()];
-            assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library}");
-        }
+        let stated = UnnamedBody {
+            library,
+            nodes: &[(1, 1)],
+            node_type: FEATURE_APPEARANCE,
+            ..UNNAMED
+        };
+        let bound = vec![BODY_VISUAL.to_owned()];
+        assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library}");
     }
 }
 

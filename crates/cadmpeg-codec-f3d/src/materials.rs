@@ -3418,7 +3418,7 @@ fn bind_body_overrides(
         }
         if !current.is_empty() {
             losses.push(F3dLossCode::BodyOverridePrecedenceAssumed.note(format!(
-                "A body-override appearance {} replaced the appearance named by the body's material assignment; the override is assumed to take precedence.",
+                "A body-override appearance {} replaced an appearance from the material or the own record of the body; the override is assumed to take precedence.",
                 binding.appearance
             )));
             replaced.insert(entity.clone());

@@ -339,7 +339,7 @@ pub(crate) struct BrowserNodeGuids {
     /// that store one in the byte after the hidden flag.
     pub(crate) named: HashMap<String, u64>,
     /// The entity suffix of each GUID, from the nodes of both forms, and none
-    /// for a GUID that several entities have.
+    /// for a GUID that several entities have or whose reference is not read.
     pub(crate) every: HashMap<String, Option<u64>>,
 }
 
@@ -363,11 +363,9 @@ pub(crate) fn browser_node_guids(
         .types
         .iter()
         .filter(|row| {
-            row.version == BROWSER_NODE_TYPE_VERSION
-                && row
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(BROWSER_NODE_TYPE_GUID)
+            row.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(BROWSER_NODE_TYPE_GUID)
         })
         .flat_map(|row| row.entities.values())
         .collect::<HashSet<_>>();
@@ -381,15 +379,17 @@ pub(crate) fn browser_node_guids(
         let Some((guid, after)) = browser_node_guid(record) else {
             continue;
         };
-        let Some([0 | 1, flag @ (0 | 1), 1]) = record.get(after..after + 3) else {
-            continue;
-        };
-        // A marked reference has a nonzero target.
-        let Some(suffix) = View::u64_le_at(record, after + 3).filter(|suffix| *suffix != 0) else {
-            continue;
-        };
         let guid = guid.to_ascii_lowercase();
-        if *flag == 1 {
+        let tail = record.get(after..after + 3);
+        let (flag, suffix) = match (tail, View::u64_le_at(record, after + 3)) {
+            (Some([0 | 1, 0 | 1, 0]), _) | (Some([0 | 1, 0 | 1, 1]), Some(0)) => continue,
+            (Some([0 | 1, flag @ (0 | 1), 1]), Some(suffix)) => (*flag, suffix),
+            _ => {
+                every.insert(guid, None);
+                continue;
+            }
+        };
+        if flag == 1 {
             insert(&mut named, guid.clone(), suffix);
         }
         insert(&mut every, guid, suffix);
@@ -1262,10 +1262,13 @@ mod tests {
         };
         let node = BROWSER_NODE_TYPE_GUID;
         assert_eq!(guids(node, current, [1, 1, 1], 50), (None, None));
-        assert_eq!(guids(node, current, [0, 0, 1], 50), (Some(42), None));
+        assert_eq!(guids(node, current + 1, [0, 1, 1], 50), (None, None));
+        for tail in [[0, 0, 1], [2, 1, 1], [0, 2, 1], [0, 1, 2]] {
+            let read = guids(node, current, tail, 50);
+            assert_eq!(read, (Some(42), None), "{tail:?}");
+        }
         for (type_guid, version, tail, record_index) in [
             (OTHER_TYPE, current, [0, 1, 1], 50),
-            (node, current + 1, [0, 1, 1], 50),
             (node, current, [0, 1, 0], 50),
             (node, current, [0, 1, 1], 1),
         ] {
