@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The timeline item that creates the component of a scope.
 
+use super::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,25 @@ pub(crate) struct DesignComponentItem {
 }
 
 rewrite_native_record!(DesignComponentItem, []; {item, collection});
+
+/// Whether `scope` can change the bodies of its component: it stores another
+/// history state than the one before it, or it stores none and is of a kind
+/// that can make a body.
+pub(crate) fn can_change_bodies(scope: &DesignParameterScope) -> bool {
+    match scope.history_state_id() {
+        None => !matches!(
+            scope.kind(),
+            DesignFeatureKind::Sketch
+                | DesignFeatureKind::Canvas
+                | DesignFeatureKind::Decal
+                | DesignFeatureKind::JointOrigin
+                | DesignFeatureKind::WorkPlane
+                | DesignFeatureKind::WorkAxis
+                | DesignFeatureKind::WorkPoint
+        ),
+        state => state != scope.previous_history_state_id(),
+    }
+}
 
 /// Distance from the paired header of a scope to the marker of its owner
 /// collection reference.

@@ -810,10 +810,40 @@ fn an_item_that_can_own_an_unread_component_is_left_open() {
         open
     );
     assert_eq!(kind_of(vec![mirrored(), unread(derived())]), open);
-    assert_eq!(kind_of(vec![created(), unread(derived())]), whole);
+    assert_eq!(kind_of(vec![created(), unread(derived())]), open);
     assert_eq!(
         kind_of(vec![mirrored(), unread(DesignFeatureKind::Extrude)]),
         whole
+    );
+}
+
+#[test]
+fn a_derived_base_scope_that_names_no_item_belongs_to_the_item_of_its_component() {
+    let derived = |owner: Option<u64>| {
+        let mut scope = mirror(81, (3, 4), owner.unwrap_or(0), false);
+        if owner.is_none() {
+            scope.derived_base_source = None;
+        }
+        scope.component_item = component(81, (3, 4), 50, 40).component_item;
+        scope
+    };
+    let bindings = HashMap::new();
+    for (owner, item, own) in [
+        (None, 50, (Some(4), Some(3), true)),
+        (Some(60), 50, (Some(4), Some(3), true)),
+        (Some(51), 51, (Some(4), Some(3), false)),
+    ] {
+        let records = document(vec![derived(owner)], &[50, 51]);
+        let items = Items::new(&records, &bindings);
+        assert_eq!(states(&items, item), [own], "{owner:?}");
+    }
+    let records = document(
+        vec![component(80, (2, 3), 50, 40), stateless(derived(None))],
+        &[50],
+    );
+    assert_eq!(
+        states(&Items::new(&records, &bindings), 50),
+        [(None, None, true)]
     );
 }
 

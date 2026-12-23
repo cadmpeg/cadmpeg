@@ -72,6 +72,19 @@ pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> 
         })
 }
 
+/// The record that the frame of `scope` names as its owner, also where the
+/// scope stores no history state.
+pub(crate) fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
+    if let Some(owner) = &scope.derived_base_owner {
+        return Some(owner.record_index.value);
+    }
+    if let Some(run) = &scope.derived_base_run {
+        return Some(run.owner.value);
+    }
+    let source = scope.derived_base_source.as_ref()?;
+    u32::try_from(source.owner_record.value).ok()
+}
+
 /// Whether `scope` names its owner only in its source pair, and no history
 /// captures its result body.
 fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {

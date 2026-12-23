@@ -8,6 +8,7 @@ use cadmpeg_core::serde_erase::json;
 use super::{
     component_record, created, mark, Created, DesignComponentItem, Record, COLLECTION_REFERENCE,
 };
+use crate::records::feature::derived_base::DesignDerivedBaseRun;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 
@@ -147,17 +148,14 @@ fn a_record_that_does_not_read_and_names_a_pcb_item_is_unread() {
     assert!(!created_by(&[(true, &other, 0)], paired).unread);
 }
 
-#[test]
-fn a_scope_takes_the_item_of_its_owner_collection() {
-    let mut scope = DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#0"),
-        DesignFeatureKind::native("Board"),
-        322,
-    );
+/// A scope of `kind` that stores `state` after the history state 2.
+fn scope_of(kind: DesignFeatureKind, state: Option<i64>) -> DesignParameterScope {
+    let mut scope =
+        DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#0"), kind, 322);
     scope
         .try_edit(|draft| {
             draft.byte_offset = 100;
-            draft.history_state_id = Some(3);
+            draft.history_state_id = state;
             draft.previous_history_state_id = Some(2);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
@@ -167,28 +165,77 @@ fn a_scope_takes_the_item_of_its_owner_collection() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let paired = usize::try_from(scope.paired_byte_offset()).unwrap();
-    let mut bytes = vec![0; paired];
+    scope
+}
+
+/// The item of `scope`, and whether it is unread, where its paired record in
+/// `stream` names [`COLLECTION`].
+fn marks(
+    scope: &DesignParameterScope,
+    created: &Created,
+    stream: &str,
+) -> (Option<DesignComponentItem>, bool) {
+    let mut bytes = vec![0; usize::try_from(scope.paired_byte_offset()).unwrap()];
     header(&mut bytes, *b"258", 322);
     bytes.extend_from_slice(&[0; 8]);
     reference(&mut bytes, COLLECTION, None);
+    let mut scopes = [scope.clone()];
+    let arena = DecodeArena::new();
+    let (_, view) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+    mark(
+        view,
+        stream,
+        created,
+        &HashSet::from([u64::from(ITEM)]),
+        &mut scopes,
+    );
+    (scopes[0].component_item, scopes[0].component_unread)
+}
+
+#[test]
+fn a_scope_that_can_change_a_body_and_has_no_one_record_is_unread() {
+    let several = Created {
+        items: HashMap::from([(COLLECTION, None)]),
+        unread: false,
+    };
+    let refused = Created {
+        items: HashMap::new(),
+        unread: true,
+    };
+    let derived = || DesignFeatureKind::native("Derived Base Feature");
+    for created in [&several, &refused] {
+        for (kind, state, unread) in [
+            (DesignFeatureKind::Extrude, Some(3), true),
+            (DesignFeatureKind::Extrude, None, true),
+            (DesignFeatureKind::Extrude, Some(2), false),
+            (DesignFeatureKind::Sketch, None, false),
+            (derived(), Some(3), true),
+        ] {
+            let scope = scope_of(kind.clone(), state);
+            assert_eq!(
+                marks(&scope, created, STREAM),
+                (None, unread),
+                "{kind:?} {state:?}"
+            );
+        }
+        let mut owned = scope_of(derived(), Some(3));
+        let located = |value| Located { value, offset: 0 };
+        owned.derived_base_run = Some(DesignDerivedBaseRun {
+            owner: located(51),
+            results: vec![located(41)],
+        });
+        assert_eq!(marks(&owned, created, STREAM), (None, false));
+    }
+}
+
+#[test]
+fn a_scope_takes_the_item_of_its_owner_collection() {
+    let mut scope = scope_of(DesignFeatureKind::native("Board"), Some(3));
+    let paired = usize::try_from(scope.paired_byte_offset()).unwrap();
     let item = Located {
         value: ITEM,
         offset: 47,
-    };
-    let marks = |scope: &DesignParameterScope, created: &Created, stream: &str| {
-        let mut scopes = [scope.clone()];
-        let arena = DecodeArena::new();
-        let (_, view) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
-        mark(
-            view,
-            stream,
-            created,
-            &HashSet::from([u64::from(ITEM)]),
-            &mut scopes,
-        );
-        (scopes[0].component_item, scopes[0].component_unread)
     };
     let named = |item: Option<Located<u32>>| Created {
         items: HashMap::from([(COLLECTION, item)]),

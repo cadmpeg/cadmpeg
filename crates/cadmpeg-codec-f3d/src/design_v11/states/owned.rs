@@ -10,10 +10,11 @@ use cadmpeg_ir::design::ids::FeatureId;
 use super::{before, scope_history, History, Kind, Part, Tail};
 use crate::design_v11::records::Records;
 use crate::ids::{native_stream, DEFAULT_STREAM};
+use crate::records::feature::component_item::can_change_bodies;
 use crate::records::feature::derived_base::{
-    derived_base_groups, derived_base_owner, is_derived_base, timeline_items,
+    derived_base_groups, is_derived_base, named_owner, timeline_items,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::DesignParameterScope;
 
 /// The most readings of the stored states of one scope with owned states.
 /// Each reading after the first leaves out the histories that an earlier one
@@ -86,22 +87,18 @@ impl<'a> Items<'a> {
             if items.contains(&(stream, u64::from(scope.record_index))) {
                 continue;
             }
+            let derived = is_derived_base(scope);
             if scope.component_unread {
-                unread.insert((stream, is_derived_base(scope)));
+                // Either kind of item can own a derived base scope that names
+                // no item.
+                unread.insert((stream, false));
+                if derived {
+                    unread.insert((stream, true));
+                }
             }
-            let (item, component) = if is_derived_base(scope) {
-                // A source pair names its owner also where the scope stores no
-                // state.
-                let named = || {
-                    if let Some(run) = &scope.derived_base_run {
-                        return Some(run.owner.value);
-                    }
-                    let source = scope.derived_base_source.as_ref()?;
-                    u32::try_from(source.owner_record.value).ok()
-                };
-                let Some(owner) = derived_base_owner(scope).or_else(named) else {
-                    continue;
-                };
+            let named = named_owner(scope)
+                .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
+            let (item, component) = if let Some(owner) = named {
                 (owner, Component::Derived(scope.record_index))
             } else if let Some(created) = scope.component_item {
                 (
@@ -112,11 +109,7 @@ impl<'a> Items<'a> {
                 continue;
             };
             let key = (stream, u64::from(item));
-            let changes = match scope.history_state_id() {
-                None => makes_body(&scope.kind()),
-                state => state != scope.previous_history_state_id(),
-            };
-            if changes && items.contains(&key) && !recorded.contains(&key) {
+            if can_change_bodies(scope) && items.contains(&key) && !recorded.contains(&key) {
                 components
                     .entry(key)
                     .or_default()
@@ -296,20 +289,6 @@ impl<'a> Items<'a> {
 
 fn joined(reasons: BTreeSet<String>) -> String {
     reasons.into_iter().collect::<Vec<_>>().join("; ")
-}
-
-/// Whether a scope of `kind` can change the bodies of its component.
-fn makes_body(kind: &DesignFeatureKind) -> bool {
-    !matches!(
-        kind,
-        DesignFeatureKind::Sketch
-            | DesignFeatureKind::Canvas
-            | DesignFeatureKind::Decal
-            | DesignFeatureKind::JointOrigin
-            | DesignFeatureKind::WorkPlane
-            | DesignFeatureKind::WorkAxis
-            | DesignFeatureKind::WorkPoint
-    )
 }
 
 /// The states that `scopes`, the scopes of `component`, store. The last of

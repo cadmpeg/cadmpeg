@@ -12,8 +12,10 @@ use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::layout::component_record_with_item as layout;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
-use crate::records::feature::component_item::{DesignComponentItem, COLLECTION_REFERENCE};
-use crate::records::feature::derived_base::is_derived_base;
+use crate::records::feature::component_item::{
+    can_change_bodies, DesignComponentItem, COLLECTION_REFERENCE,
+};
+use crate::records::feature::derived_base::named_owner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
 
@@ -191,8 +193,8 @@ pub(crate) fn mark_component_items(
 /// Marks each of `scopes` in `stream`, whose bytes are `view`, with the item
 /// that `created` holds for its owner collection where that is one of `pcb`.
 /// A scope whose collection does not read, or whose component can be that of
-/// a PCB item and has no one record, is marked as unread. The frame of a
-/// derived base scope names its item.
+/// a PCB item and has no one record, is marked as unread, unless its frame
+/// names its owner.
 fn mark(
     view: View<'_>,
     stream: &str,
@@ -210,10 +212,7 @@ fn mark(
         else {
             continue;
         };
-        let state = scope.history_state_id();
-        let changes = !is_derived_base(scope)
-            && state.is_some()
-            && state != scope.previous_history_state_id();
+        let changes = named_owner(scope).is_none() && can_change_bodies(scope);
         let collection = local(view.window(), at)
             .zip(at.checked_add(1))
             .map(|((value, _), at)| Located {

@@ -7,6 +7,7 @@ use crate::layout::{
     derived_base_owner_reference as owner,
 };
 use crate::records::entity_header::DESIGN_MODULE_FUSION;
+use crate::records::feature::component_item::can_change_bodies;
 use crate::records::feature::derived_base::{
     is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
     REPEAT_FROM_END, TYPE_GUID,
@@ -153,10 +154,9 @@ pub(crate) fn mark_derived_base_runs(
 fn mark_run(scope: &mut DesignParameterScope, frame: &[u8], start: usize, mirrors: &HashSet<u64>) {
     scope.derived_base_run =
         derived_base_run(frame, start).filter(|run| mirrors.contains(&u64::from(run.owner.value)));
-    let state = scope.history_state_id();
     scope.component_unread = scope.derived_base_run.is_none()
         && scope.derived_base_owner.is_none()
-        && (state.is_none() || state != scope.previous_history_state_id())
+        && can_change_bodies(scope)
         && names_any(frame, mirrors);
 }
 
