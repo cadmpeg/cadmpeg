@@ -181,7 +181,10 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
                     loss.code,
                     crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()
                 );
-                assert!(loss.message.ends_with(&format!(": {}.", carriers[1].id)));
+                assert!(loss
+                    .message
+                    .contains(&format!("to be local occurrence {};", carriers[1].id)));
+                assert!(loss.message.ends_with(&format!(": {}.", carriers[2].id)));
             } else {
                 assert!(projection.losses.is_empty());
             }

@@ -2493,7 +2493,10 @@ mod tests {
                     (true, false) => 243,
                     (true, true) => 371,
                 };
-                assert_eq!(sourced.len(), length);
+                let mut paired_header = Vec::new();
+                indexed_header(&mut paired_header, *b"333", 21);
+                assert!(sourced.ends_with(&paired_header));
+                assert_eq!(sourced.len(), length + paired_header.len());
                 let record = exact_component_occurrence(&sourced, 0, STREAM).unwrap();
                 assert_eq!(record.source_record_index(), Some(90));
                 assert_eq!(
