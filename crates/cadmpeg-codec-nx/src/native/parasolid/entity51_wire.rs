@@ -94,17 +94,14 @@ impl TryFrom<Entity51Wire> for ParasolidEntity51Record {
 #[cfg(test)]
 mod tests {
     use super::ParasolidEntity51Record;
+    use crate::test_support::test_wire::assert_borrowed_wire;
+    use crate::test_support::test_wire::assert_wire_native_limit;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn entity51_wire_derives_count_and_rejects_mismatched_or_unbounded_counts() {
         let json = r#"{"id":"entity","stream_ordinal":0,"xmt":50,"flags":2,"sequence":7,"definition_xmt":34,"leading_references":[60,61,70,71,72],"trailing_references":[70,71],"byte_len":28,"inflated_offset":200}"#;
-        let record: ParasolidEntity51Record = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&record).unwrap(), json);
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&super::Entity51Wire::from(record.clone())).unwrap()
-        );
+        let record = assert_borrowed_wire::<ParasolidEntity51Record, super::Entity51Wire>(json);
         for (field, invalid) in [("xmt", 0), ("xmt", 1), ("sequence", 0)] {
             let mut wire = json::to_value(&record).unwrap();
             wire[field] = invalid.into();
@@ -139,10 +136,6 @@ mod tests {
     #[test]
     fn entity51_native_limit_refuses_before_trailing_reference_copy() {
         let json = r#"{"id":"nx:parasolid:entity-51#0","stream_ordinal":0,"xmt":50,"flags":2,"sequence":7,"definition_xmt":34,"leading_references":[60,61,70,71,72],"trailing_references":[70,71],"byte_len":28,"inflated_offset":200}"#;
-        let record: ParasolidEntity51Record = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<ParasolidEntity51Record>(json);
     }
 }

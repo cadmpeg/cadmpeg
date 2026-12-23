@@ -2,22 +2,23 @@
 #![allow(clippy::unwrap_used)]
 
 use std::f64::consts::{FRAC_PI_2, TAU};
-use std::io::Cursor;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
+use crate::test_support::decode;
+use crate::test_support::messages;
 use crate::test_support::pattern_profile::feature_document;
 use crate::test_support::standalone_profiles::protrusion_of_profiles;
 use crate::test_support::{
     profile_2d_body, profile_body, profile_group, second_member_table, sketch_document,
     sketch_document_with_classes, Member2d, ProfileFrame, SKETCH_CLASSES,
 };
-use crate::SolidEdgeCodec;
 
 mod elliptical_arc;
 
@@ -35,12 +36,6 @@ const XY: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
-
 fn with_members(frame: &ProfileFrame, members: &[Member2d]) -> DecodeResult {
     decode(sketch_document(
         EXTRUDE,
@@ -56,16 +51,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .losses
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
-        .collect()
-}
-
-fn messages(result: &DecodeResult, code: &str) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.clone())
         .collect()
 }
 

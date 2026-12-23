@@ -9,22 +9,9 @@ fn transfer(patches: Vec<Patch>) -> CadIr {
 }
 
 pub(super) fn transfer_with_notes(patches: Vec<Patch>) -> (CadIr, Vec<LossNote>) {
-    let mut ir = CadIr::empty();
-    let mut refusal = LaneRefusals::new();
-    crate::test_support::with_service_context(|ctx| {
-        append(
-            &mut ir,
-            &mut AnnotationBuilder::new(),
-            patches,
-            &mut refusal,
-            &mut FamilyEntityAdmission::new(ctx),
-            &BodyRoots::new(),
-            (0, 0),
-        )
-    })
-    .expect("transfer generated sheets");
+    let (mut ir, notes) = appended(patches, &BodyRoots::new());
     ir.finalize();
-    (ir, refusal.take_notes())
+    (ir, notes)
 }
 
 fn assert_reconciliation(notes: &[LossNote], expected: [usize; 4], max_gap_mm: f64) {

@@ -4,12 +4,16 @@
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{model_curve_point_by_id, model_surface_point_by_id};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::{FaceLoops, Sense};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::push_vertex;
 
+use super::face_records::{push_face, push_loop, push_side, push_surface};
 use crate::{DerivedPcurve, Options, Tessellator};
 
 /// Points checked on each span of a derived pcurve.
@@ -120,92 +124,33 @@ const POLE_CLEARANCE: f64 = 0.05;
 /// from `z`. The rim crosses no pole, and its parameter trace is no line of
 /// constant parameter.
 fn tilted_sphere_cap(tilt: f64) -> (CadIr, FaceId) {
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::{
-        CoedgeId, CurveId, EdgeId, LoopId, PointId, ShellId, SurfaceId, VertexId,
-    };
-    use cadmpeg_ir::topology::{
-        Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Vertex,
-    };
-
     let r = CAP_RADIUS;
     let axis = Vector3::new(tilt.sin(), 0.0, tilt.cos());
     let across = Vector3::new(0.0, 1.0, 0.0);
     let center = Point3::new(0.0, 0.0, 0.0).translated(axis, r * CAP_HALF_ANGLE.cos());
     let rim = r * CAP_HALF_ANGLE.sin();
     let mut ir = CadIr::empty();
-    let surface = SurfaceId::mint("test:model:surface#sphere").unwrap();
-    let face = FaceId::mint("test:model:face#cap").unwrap();
-    let loop_id = LoopId::mint("test:model:loop#cap").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            SphereSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r,
-            )
-            .unwrap(),
-        )),
-    });
-    let point = PointId::mint("test:model:point#rim").unwrap();
-    let vertex = VertexId::mint("test:model:vertex#rim").unwrap();
-    ir.geometry.points.push(Point::new(
-        point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(center.translated(across, rim)).unwrap(),
-        None,
-    ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
-    let curve = CurveId::mint("test:model:curve#rim").unwrap();
-    let edge = EdgeId::mint("test:model:edge#rim").unwrap();
-    let coedge = CoedgeId::mint("test:model:coedge#rim").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(center, axis, across, rim).unwrap(),
-        )),
-    });
-    ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::new(Some(curve), Some([0.0, std::f64::consts::TAU])).unwrap(),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
-    });
-    ir.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: loop_id.clone(),
-        edge,
-        radial_next: coedge.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
-    ir.geometry.loops.push(Loop {
-        id: loop_id.clone(),
-        face: face.clone(),
-        boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
-    });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint("test:model:shell#cap").unwrap(),
-        surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(loop_id, Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    let sphere = SphereSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        r,
+    )
+    .unwrap();
+    push_surface(&mut ir, "sphere", SolvedSurfaceGeometry::Sphere(sphere));
+    push_vertex(&mut ir, "rim", center.translated(across, rim));
+    let coedge = push_side(
+        &mut ir,
+        "rim",
+        "cap",
+        SolvedCurveGeometry::Circle(CircleCurve::try_new(center, axis, across, rim).unwrap()),
+        [0.0, std::f64::consts::TAU],
+        ["rim", "rim"],
+        Sense::Forward,
+    );
+    let loop_id = push_loop(&mut ir, "cap", "cap", vec![coedge]);
+    let loops = FaceLoops::classified(loop_id, Vec::new());
+    let face = push_face(&mut ir, "cap", "sphere", Sense::Forward, loops);
     (ir, face)
 }
 
@@ -215,7 +160,7 @@ fn tilted_sphere_cap(tilt: f64) -> (CadIr, FaceId) {
 /// trace bends.
 fn skewed_quad_on_graded_patch() -> (CadIr, FaceId) {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::geometry::SurfaceGeometry;
 
     let corner = |x: f64, y: f64| Point3::new(x, y, 0.0);
     let (mut ir, face) = super::quad_on_patch(

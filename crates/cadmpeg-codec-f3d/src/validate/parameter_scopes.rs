@@ -1147,6 +1147,7 @@ pub(super) fn validate_parameter_scopes(
                     rigid_group_members_link(scope, alignment, rigid_as_built, stream_types);
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
+                    && alignment.joint_reference.is_none()
                     && (alignment.additional_owner_run.is_none()
                         || design::assembly::placement_ordered_as_built_scope(scope)
                         || design::assembly::ownerless_as_built_scope(scope))

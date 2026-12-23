@@ -13,10 +13,10 @@ use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{
-    Feature as NativeFeature, FeatureHistory, FeatureInputClass, FeatureInputLane,
-    FeatureInputName, FeatureInputOperand, FeatureInputOperandKind, FeatureInputReference,
-    FeatureInputRelationFamily, FeatureInputRelationInstance, FeatureInputScalar,
-    FeatureInputScalarRole, SketchInputKind, SketchInputLink, SketchRelationKind,
+    Feature as NativeFeature, FeatureInputLane, FeatureInputName, FeatureInputOperand,
+    FeatureInputOperandKind, FeatureInputReference, FeatureInputRelationFamily,
+    FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole, SketchInputKind,
+    SketchInputLink, SketchRelationKind,
 };
 use crate::resolved_features::dimensions::project_dimensioned_sketch_geometry;
 use crate::resolved_features::profiles::bind_sketch_profiles;
@@ -36,6 +36,14 @@ use crate::resolved_features::transforms::Axes;
 use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::ProfileAxis;
 use crate::resolved_features::transforms::Sign;
+use crate::test_support::design::front_sketch;
+use crate::test_support::design::line_entity;
+use crate::test_support::design::point_entity;
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::history;
+use crate::test_support::records::feature_lane;
+use crate::test_support::records::input_class;
+use crate::test_support::records::input_name;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -80,27 +88,9 @@ fn circle_dimension_driver_supplies_the_center_operand() {
         vec![display_operand.clone(), operand(1, "center")],
     );
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: vec![FeatureInputName {
-            id: "dimension-name".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            value: "D1".into(),
-            object_id: None,
-        }],
+        names: vec![input_name("dimension-name", "lane", 0, "D1")],
         scalars: vec![display, driver],
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     let mut relations = vec![FeatureInputRelationInstance {
         id: "relation".into(),
@@ -133,15 +123,7 @@ fn circle_dimension_driver_supplies_the_center_operand() {
 fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, u: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, 0.0),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some(id.into()))
+        point_entity(id, &sketch, Point2::new(u, 0.0)).with_native_ref(Some(id.into()))
     };
     let entities = vec![
         point("synthetic:test:id#hint-a", 0.0),
@@ -196,19 +178,7 @@ fn point_distance_preserves_stored_operands_when_geometry_is_inconsistent() {
             },
         ],
     };
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
-        owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "5mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: Some("scalar".into()),
-    };
+    let parameter = super::distance_parameter(5.0);
 
     assert!(matches!(
         typed_relation_definition(&cadmpeg_core::decode::test_support::service_decode_context(),
@@ -386,27 +356,9 @@ fn display_scalar_name_resolves_one_unclaimed_owner_parameter() {
         archive_object_id: None,
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: vec![FeatureInputName {
-            id: "name".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            value: "D1".into(),
-            object_id: None,
-        }],
+        names: vec![input_name("name", "lane", 0, "D1")],
         scalars: vec![scalar.clone()],
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     let relation = FeatureInputRelationInstance {
         id: "relation".into(),
@@ -853,23 +805,17 @@ fn dimensioned_circle_fixture() -> DimensionedCircleFixture {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let entities = vec![
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#horizontal").unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(10.0, 20.0),
-                end: Point2::new(30.0, 20.0),
-            })
-            .unwrap(),
+        line_entity(
+            "synthetic:test:id#horizontal",
+            &sketch,
+            Point2::new(10.0, 20.0),
+            Point2::new(30.0, 20.0),
         ),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#vertical").unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(30.0, 20.0),
-                end: Point2::new(30.0, 50.0),
-            })
-            .unwrap(),
+        line_entity(
+            "synthetic:test:id#vertical",
+            &sketch,
+            Point2::new(30.0, 20.0),
+            Point2::new(30.0, 50.0),
         ),
     ];
     let mut horizontal = marker("horizontal-marker", Some([0.020, 0.020]));
@@ -908,20 +854,9 @@ fn dimensioned_circle_fixture() -> DimensionedCircleFixture {
         }],
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: native_payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
         relation_instances: vec![relation],
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![horizontal, vertical, center],
+        ..feature_lane("lane", native_payload)
     };
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#diameter").expect("identity grammar"),
@@ -1027,20 +962,8 @@ fn implicit_circle_uses_its_solver_relation_in_a_mixed_point_roster() {
         ],
     );
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![unrelated, center, radial, relation],
+        ..bare_lane("lane")
     };
 
     let lanes = [lane];
@@ -1072,20 +995,8 @@ fn implicit_circle_uses_unique_terminal_radial_point() {
     radial = radial.with_test_position(radial.ordinal(), 40);
     radial = radial.with_test_identity(radial.object_index(), None);
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![unrelated, center, another, radial],
+        ..bare_lane("lane")
     };
     let lanes = [lane];
 
@@ -1112,13 +1023,7 @@ fn declared_entity_handle_uses_one_linked_center_radial_pair() {
         entity_index: 0,
         entity_ref: None,
     };
-    let class = FeatureInputClass {
-        id: "class".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 112,
-        name: "sgEntHandle".into(),
-    };
+    let class = input_class("class", "lane", 112, "sgEntHandle");
     let reference = FeatureInputReference {
         id: operand.reference_ref.clone(),
         parent: "lane".into(),
@@ -1136,20 +1041,10 @@ fn declared_entity_handle_uses_one_linked_center_radial_pair() {
     radial = radial.with_test_position(radial.ordinal(), 20);
     radial = radial.with_test_identity(Some(49), Some(0));
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
         classes: vec![class],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
         references: vec![reference],
         sketch_entities: vec![center, radial],
+        ..bare_lane("lane")
     };
 
     let (resolved, radius) = declared_entity_handle_circular_marker(
@@ -1207,17 +1102,8 @@ fn declared_entity_handle_uses_one_linked_center_radial_pair() {
 fn nested_profile_must_contain_its_declared_entity_handle_circular_carrier() {
     let sketch_id = SketchId::mint("synthetic:test:id#nested").unwrap();
     let sketch = Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
+        ..front_sketch(sketch_id.clone())
     };
     let circle = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#circle").unwrap(),
@@ -1277,14 +1163,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         text: None,
         content: Vec::new(),
     };
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![native_feature],
-    };
+    let history = history(vec![native_feature]);
     let mut features = vec![Node {
         id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
         name: None,
@@ -1315,13 +1194,7 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
         entity_index: 0,
         entity_ref: None,
     };
-    let class = FeatureInputClass {
-        id: "class".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 312,
-        name: "sgEntHandle".into(),
-    };
+    let class = input_class("class", "lane", 312, "sgEntHandle");
     let mut center = marker("center", Some([0.010, 0.020]));
     center = center.with_test_position(center.ordinal(), 400);
     center = center.with_test_identity(Some(50), Some(49));
@@ -1329,20 +1202,11 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
     radial = radial.with_test_position(radial.ordinal(), 410);
     radial = radial.with_test_identity(Some(49), Some(0));
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
         classes: vec![class.clone()],
         names: vec![FeatureInputName {
-            id: "feature-name".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 100,
-            value: "Sketch1".into(),
             object_id: ObjectId::from_value(7),
+            ..input_name("feature-name", "lane", 100, "Sketch1")
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
         relation_instances: vec![FeatureInputRelationInstance {
             id: "circle-dimension".into(),
             parent: "lane".into(),
@@ -1359,10 +1223,6 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
             .unwrap(),
             operands: vec![operand.clone()],
         }],
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
         references: vec![FeatureInputReference {
             id: operand.reference_ref,
             parent: "lane".into(),
@@ -1374,22 +1234,14 @@ fn declared_entity_handle_circular_carrier_replaces_nested_support_geometry() {
             object_index: 0,
         }],
         sketch_entities: vec![center, radial],
+        ..bare_lane("lane")
     };
     let sketch_id = SketchId::mint("synthetic:test:id#support-sketch").unwrap();
     let entity_id = SketchEntityId::mint("synthetic:test:id#support-entity").unwrap();
     let constraint_id = SketchConstraintId::mint("synthetic:test:id#support-constraint").unwrap();
     let mut sketches = vec![Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
+        ..front_sketch(sketch_id.clone())
     }];
     let mut entities = vec![SketchEntity::new(
         entity_id.clone(),
@@ -1533,25 +1385,19 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
         marker.reclassify(SketchInputKind::Point);
         let [u, v] = marker.coordinates_m.unwrap().get();
         entities.push(
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:point#{i}")).unwrap(),
-                sketch.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(u * 1000.0 + 7.0, v * 1000.0 + 11.0),
-                })
-                .unwrap(),
+            point_entity(
+                format!("synthetic:test:point#{i}"),
+                &sketch,
+                Point2::new(u * 1000.0 + 7.0, v * 1000.0 + 11.0),
             )
             .with_native_ref(Some(marker.id().into())),
         );
     }
     for i in 0..4096 {
-        entities.push(SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:unbound#{i}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(f64::from(i), f64::from(i * i)),
-            })
-            .unwrap(),
+        entities.push(point_entity(
+            format!("synthetic:test:unbound#{i}"),
+            &sketch,
+            Point2::new(f64::from(i), f64::from(i * i)),
         ));
     }
     let nodes = [feature];

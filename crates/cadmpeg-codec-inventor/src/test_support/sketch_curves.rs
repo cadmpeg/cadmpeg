@@ -116,26 +116,7 @@ pub(crate) fn stored_spline_entities() -> Vec<PmDcSketchEntity> {
     let spline = parse(&stored_spline_bytes(), |ctx, source| {
         crate::sketch::spline::parse(ctx, source, 29).expect("synthetic stored spline")
     });
-    let point = |ordinal, position: [f64; 2]| {
-        let list = cadmpeg_core::json!({"marker": 2, "metadata": null, "references": []});
-        let payload = json::from_value(cadmpeg_core::json!({
-            "save_version_major": 29,
-            "header": {"header_value": 0, "header_id": 0,
-                "next": PmDcReference::from_packed(0), "flags": 0,
-                "context": PmDcReference::from_packed(3), "source_index": 0,
-                "stamps": [-1, -1]},
-            "entity_flags": 0, "sketch": PmDcReference::from_packed(3),
-            "kind": {"form": "point", "position": position,
-                "endpoint_of": list, "center_of": list, "state": null, "associations": null}
-        }))
-        .expect("synthetic spline endpoint");
-        located(payload, ordinal)
-    };
-    vec![
-        point(3, [0.0, 0.0]),
-        point(4, [2.0, 0.0]),
-        located(spline, 7),
-    ]
+    with_endpoints(spline, 29, &[-1, -1], 0)
 }
 
 fn cubic_bytes(pole_count: u32, t0: f64) -> Vec<u8> {
@@ -166,6 +147,36 @@ fn cubic_bytes(pole_count: u32, t0: f64) -> Vec<u8> {
     bytes
 }
 
+/// The endpoint points at ordinals 3 and 4 of a cubic, then its spline record
+/// at ordinal 7.
+fn with_endpoints(
+    spline: PmDcSketchEntityPayload,
+    version: u8,
+    stamps: &[i32],
+    entity_flags: u32,
+) -> Vec<PmDcSketchEntity> {
+    let point = |ordinal, position: [f64; 2]| {
+        let list = cadmpeg_core::json!({"marker": 2, "metadata": null, "references": []});
+        let payload = json::from_value(cadmpeg_core::json!({
+            "save_version_major": version,
+            "header": {"header_value": 0, "header_id": 0,
+                "next": PmDcReference::from_packed(0), "flags": 0,
+                "context": PmDcReference::from_packed(3), "source_index": 0,
+                "stamps": stamps},
+            "entity_flags": entity_flags, "sketch": PmDcReference::from_packed(3),
+            "kind": {"form": "point", "position": position,
+                "endpoint_of": list, "center_of": list, "state": null, "associations": null}
+        }))
+        .expect("synthetic spline endpoint");
+        located(payload, ordinal)
+    };
+    vec![
+        point(3, [0.0, 0.0]),
+        point(4, [2.0, 0.0]),
+        located(spline, 7),
+    ]
+}
+
 fn located(payload: PmDcSketchEntityPayload, ordinal: u32) -> PmDcSketchEntity {
     let kind = RecordTypeId::from_bytes(payload.kind.record_type_id());
     Located::new(
@@ -184,26 +195,7 @@ pub(crate) fn open_cubic_entities_with(pole_count: u32, t0: f64) -> Vec<PmDcSket
     let spline = parse(&cubic_bytes(pole_count, t0), |ctx, source| {
         crate::sketch::spline::parse(ctx, source, 23).expect("synthetic open cubic")
     });
-    let point = |ordinal, position: [f64; 2]| {
-        let list = cadmpeg_core::json!({"marker": 2, "metadata": null, "references": []});
-        let payload = json::from_value(cadmpeg_core::json!({
-            "save_version_major": 23,
-            "header": {"header_value": 0, "header_id": 0,
-                "next": PmDcReference::from_packed(0), "flags": 0,
-                "context": PmDcReference::from_packed(3), "source_index": 0,
-                "stamps": [-1]},
-            "entity_flags": 0x40, "sketch": PmDcReference::from_packed(3),
-            "kind": {"form": "point", "position": position,
-                "endpoint_of": list, "center_of": list, "state": null, "associations": null}
-        }))
-        .expect("synthetic spline endpoint");
-        located(payload, ordinal)
-    };
-    vec![
-        point(3, [0.0, 0.0]),
-        point(4, [2.0, 0.0]),
-        located(spline, 7),
-    ]
+    with_endpoints(spline, 23, &[-1], 0x40)
 }
 
 pub(crate) fn spline_midpoint() -> crate::sketch::PmDcSketchConstraint {
@@ -231,31 +223,17 @@ pub(crate) fn spline_midpoint() -> crate::sketch::PmDcSketchConstraint {
     )
 }
 
-pub(crate) fn edit_entity(
-    entity: &mut PmDcSketchEntity,
-    edit: impl FnOnce(&mut PmDcSketchEntityPayload),
-) {
-    let mut payload = PmDcSketchEntityPayload::clone(entity);
-    edit(&mut payload);
-    *entity = Located::new(
-        payload,
-        entity.identity.type_id.clone(),
-        entity.identity.segment_token.clone(),
-        entity.identity.record_ordinal,
-    );
-}
-
 pub(crate) fn line_midpoint_entities() -> Vec<PmDcSketchEntity> {
     let mut entities = open_cubic_entities();
     let mut start = entities[0].clone();
     start.identity.record_ordinal = 5;
-    edit_entity(&mut start, |payload| {
+    start.edit(|payload| {
         let crate::sketch::PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
             panic!("synthetic point");
         };
         position[0] = cadmpeg_ir::scalar::FiniteReal::new(-2.0).expect("start coordinate");
     });
-    edit_entity(&mut entities[2], |payload| {
+    entities[2].edit(|payload| {
         payload.kind = crate::sketch::PmDcSketchEntityKind::Line {
             points: crate::pmdc::PmDcReferenceList::new(
                 2,
@@ -280,7 +258,7 @@ pub(crate) fn line_midpoint_entities() -> Vec<PmDcSketchEntity> {
 
 pub(crate) fn closed_stored_spline_entities() -> Vec<PmDcSketchEntity> {
     let mut entities = stored_spline_entities();
-    edit_entity(&mut entities[2], |payload| {
+    entities[2].edit(|payload| {
         let crate::sketch::PmDcSketchEntityKind::Spline { data } = &mut payload.kind else {
             panic!("spline");
         };
@@ -306,7 +284,7 @@ pub(crate) fn closed_spline_profile(
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     let mut spline_entities = crate::test_support::sketch_curves::closed_stored_spline_entities();
     for entity in &mut spline_entities {
-        crate::test_support::sketch_curves::edit_entity(entity, |payload| {
+        entity.edit(|payload| {
             payload.sketch = PmDcReference::from_packed(51);
         });
     }

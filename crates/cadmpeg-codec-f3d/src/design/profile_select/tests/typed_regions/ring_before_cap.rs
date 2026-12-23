@@ -87,7 +87,7 @@ fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
     let sketch_id = neutral_sketch_id(&placements[0]);
     let curves = (1..)
         .zip(&SEGMENTS)
-        .map(|(record, (id, ..))| curve(record, *id, 0))
+        .map(|(record, (id, ..))| stream_sketch_curve(record, *id, 0))
         .collect::<Vec<_>>();
     let entities = SEGMENTS.map(|(id, start, end)| {
         SketchEntity::new(

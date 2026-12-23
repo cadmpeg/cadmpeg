@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::records::feature_node;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Profile, Role};
@@ -204,15 +205,7 @@ fn stream_sketch(
 }
 
 fn feature(id: FeatureId, native: &str, name: &str, role: Role) -> Node {
-    Node {
-        id,
-        name: Some(name.into()),
-        suppressed: false,
-        native_ref: native.into(),
-        role,
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(id, Some(name), native, role)
 }
 
 struct Decoded {
@@ -399,11 +392,7 @@ fn second_readings(losses: &[LossNote]) -> Vec<&str> {
 }
 
 fn notes(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
 /// A sketch feature whose own marker records close a profile, bound to a

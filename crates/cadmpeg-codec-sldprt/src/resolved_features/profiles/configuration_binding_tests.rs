@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::bare_feature;
+use crate::test_support::records::{feature_node, input_name};
 use std::collections::{BTreeMap, HashSet};
 
 use crate::design_read::nodes::{Node, Role};
@@ -8,6 +10,7 @@ use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     SketchPlacement, SketchProfiles,
 };
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -22,45 +25,30 @@ const RADIUS: f64 = 25.0;
 
 fn native_feature(id: &str, ordinal: u32, name: &str) -> crate::records::Feature {
     crate::records::Feature {
-        id: id.into(),
-        parent: "history".into(),
         xml_tag: "Sketch".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(ordinal),
         ordinal,
         name: name.into(),
         kind: "ProfileFeature".into(),
-        input_class: None,
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     }
 }
 
 fn lane_name(ordinal: u32, offset: u64, value: &str) -> FeatureInputName {
     FeatureInputName {
-        id: format!("name-{ordinal}"),
-        parent: LANE.into(),
         ordinal,
-        offset,
         object_id: ObjectId::from_value(ordinal),
-        value: value.into(),
+        ..input_name(&format!("name-{ordinal}"), LANE, offset, value)
     }
 }
 
 fn feature(native: &str, name: &str, sketch: Option<SketchId>) -> Node {
-    Node {
-        id: FeatureId::mint(format!("synthetic:test:id#feature-{native}")).unwrap(),
-        name: Some(name.into()),
-        suppressed: false,
-        native_ref: native.into(),
-        role: Role::Sketch(sketch),
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(
+        FeatureId::mint(format!("synthetic:test:id#feature-{native}")).unwrap(),
+        Some(name),
+        native,
+        Role::Sketch(sketch),
+    )
 }
 
 fn circle(sketch: &SketchId, name: &str) -> SketchEntity {
@@ -135,20 +123,9 @@ fn a_configuration_pass_binds_the_dimensioned_stream_circle_to_its_feature() {
         ],
     };
     let lane = FeatureInputLane {
-        id: LANE.into(),
-        configuration: None,
         native_payload: vec![0; 32].into(),
-        classes: Vec::new(),
         names: vec![lane_name(27, 0, "Sketch1"), lane_name(28, 1, "Sketch2")],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane(LANE)
     };
     let mut features = vec![
         feature("a", "Sketch1", None),

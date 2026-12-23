@@ -1,8 +1,8 @@
 use super::{declaration, feature_bytes, name_and_id};
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::{corner_relief, feature};
 use crate::test_support::carchive::flange_display;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -81,27 +81,49 @@ fn relief(version: u32, tail: &[u8]) -> Vec<u8> {
 
 /// Reads the corner relief at the start of `bytes`: the result, the position and the map counter after it.
 fn read(bytes: &[u8], version: u32, rule: bool) -> (bool, usize, u32) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, known(), FIRST_INDEX, Some(version));
-    reader.depth = 1;
-    let result = if rule {
-        corner_relief(&mut reader)
-    } else {
-        feature(&mut reader, "moCornerRelief_c")
-    };
-    (result.is_ok(), reader.p, reader.counter)
+    read_with_classes(bytes, known(), FIRST_INDEX, Some(version), |reader| {
+        reader.depth = 1;
+        let result = if rule {
+            corner_relief(reader)
+        } else {
+            feature(reader, "moCornerRelief_c")
+        };
+        (result.is_ok(), reader.p, reader.counter)
+    })
 }
 
 /// The refusal that reading `bytes` as a corner relief gives.
 fn refusal(bytes: &[u8], version: u32) -> Option<Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, known(), FIRST_INDEX, Some(version));
-    reader.depth = 1;
-    corner_relief(&mut reader).err()
+    read_with_classes(bytes, known(), FIRST_INDEX, Some(version), |reader| {
+        reader.depth = 1;
+        corner_relief(reader).err()
+    })
+}
+
+/// Asserts that `refusal_of` refuses each tail that breaks one fixed field of `good`.
+#[track_caller]
+pub(super) fn assert_broken_fields_refused(
+    good: &[u8],
+    refusal_of: impl Fn(&[u8]) -> Option<Stop>,
+) {
+    for (start, length) in ZERO_RANGES {
+        for at in [start, start + length - 1] {
+            let mut broken = good.to_vec();
+            broken[at] = 1;
+            assert!(
+                matches!(refusal_of(&broken), Some(Stop::Bad(_))),
+                "zero at {at}"
+            );
+        }
+    }
+    for at in ONE_OFFSETS {
+        let mut broken = good.to_vec();
+        broken[at] = 2;
+        assert!(
+            matches!(refusal_of(&broken), Some(Stop::Bad(_))),
+            "one at {at}"
+        );
+    }
 }
 
 #[test]
@@ -191,26 +213,7 @@ fn the_ids_of_the_tail_object_are_not_read_as_class_tags() {
 #[test]
 fn a_corner_relief_tail_with_a_broken_fixed_field_is_refused() {
     let good = tail(58, OBJECT_CLASS, [51, 221_060, 221_060]);
-    for (start, length) in ZERO_RANGES {
-        for at in [start, start + length - 1] {
-            let mut broken = good.clone();
-            broken[at] = 1;
-            let bytes = relief(17000, &broken);
-            assert!(
-                matches!(refusal(&bytes, 17000), Some(Stop::Bad(_))),
-                "zero at {at}"
-            );
-        }
-    }
-    for at in ONE_OFFSETS {
-        let mut broken = good.clone();
-        broken[at] = 2;
-        let bytes = relief(17000, &broken);
-        assert!(
-            matches!(refusal(&bytes, 17000), Some(Stop::Bad(_))),
-            "one at {at}"
-        );
-    }
+    assert_broken_fields_refused(&good, |broken| refusal(&relief(17000, broken), 17000));
 }
 
 #[test]

@@ -3,10 +3,8 @@
 //! records satisfy the uniqueness rules of ISO 10303-41, -43, -47 and -101.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
 use cadmpeg_ir::report::export::ExportReport;
@@ -17,7 +15,9 @@ use serde_json::Value;
 use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value as Parameter};
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::assert_valid;
+use crate::test_support::exchange::decode_source;
+use crate::{StepSchema, StepWriteOptions};
 
 mod charges;
 mod components;
@@ -71,8 +71,7 @@ fn cube(mut annotations: Vec<PmiAnnotation>) -> CadIr {
 }
 
 fn admitted(ir: &CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(ir);
 }
 
 fn write(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
@@ -85,11 +84,8 @@ fn write(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
 }
 
 fn read(text: &str) -> CadIr {
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    let result = decode_source(text);
+    assert_valid(result.ir());
     result.into_parts().0
 }
 

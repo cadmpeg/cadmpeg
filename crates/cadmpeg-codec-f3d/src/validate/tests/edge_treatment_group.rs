@@ -32,10 +32,7 @@ fn unread_findings_of(
         scope
             .try_edit(|draft| {
                 draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
                 draft.unclosed_construction_operand_groups = unclosed;
             })
             .unwrap();
@@ -44,12 +41,7 @@ fn unread_findings_of(
             native.design_construction_operand_groups.clear();
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, decode);
         let stream = super::super::design_stream(&native.design_parameter_scopes[0].id);
         let edge_operands = if backed {
             HashSet::from([(stream, 101)])

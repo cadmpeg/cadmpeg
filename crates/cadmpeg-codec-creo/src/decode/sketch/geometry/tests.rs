@@ -3,6 +3,7 @@
 use super::{saved_section_arc, saved_section_arc_carrier, section_arc_geometry, BTreeMap};
 use crate::decode::section::SectionGeometry;
 use crate::feature::definitions::{FeatureSegment, FeatureSegmentKind};
+use crate::test_support::blank_definition;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -84,68 +85,16 @@ fn numerical_ranges_section_arc_radius_agreement_has_no_length_floor() {
 
 #[test]
 fn numerical_ranges_saved_section_arc_rejects_different_tiny_radii() {
-    use crate::feature::definitions::{
-        DefinitionIdentity, FeatureDefinition, FeatureOrderRow, FeatureOrderTable, FeatureSavedArc,
-        FeatureSavedEntity, FeatureSavedSection,
-    };
-    let segment = FeatureSegment {
-        kind: FeatureSegmentKind::Arc([1, 2]),
-        directions: [None; 3],
-        center_id: Some(3),
-        arc_orientation: Some(0),
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id: 4,
-        body: Vec::new(),
-        offset: 9,
-    };
     for factor in [1.0, 5.0] {
         let radius = 1e-10;
-        let definition = FeatureDefinition {
-            identity: DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(5),
-                owner_feature_id: Some(6),
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: None,
-            trim_entities: None,
-            trim_vertices: None,
-            order_table: Some(FeatureOrderTable {
-                declared_count: 1,
-                has_prototype: false,
-                entity_ref: None,
-                rows: vec![FeatureOrderRow {
-                    external_id: 4,
-                    internal_id: 30,
-                    bitmask: 0,
-                    offset: 10,
-                }],
-                offset: 8,
-            }),
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: Some(FeatureSavedSection {
-                entities: vec![FeatureSavedEntity::Arc(FeatureSavedArc {
-                    entity_id: 30,
-                    center: [Some(0.), Some(0.), Some(0.)],
-                    radius: None,
-                    endpoints: [
-                        [Some(radius), Some(0.), Some(0.)],
-                        [Some(0.), Some(radius * factor), Some(0.)],
-                    ],
-                    parameters: [None; 2],
-                    body: Vec::new(),
-                    offset: 20,
-                })],
-                offset: 18,
-            }),
-            offset: 0,
-        };
+        let (definition, segment) = saved_arc_carrier_definition(
+            [Some(0.); 3],
+            None,
+            [
+                [Some(radius), Some(0.), Some(0.)],
+                [Some(0.), Some(radius * factor), Some(0.)],
+            ],
+        );
         assert_eq!(
             saved_section_arc_carrier(&definition, &segment).is_some(),
             factor == 1.0
@@ -177,16 +126,22 @@ fn numerical_ranges_saved_arc_entity_checks_endpoint_radii() {
     }
 }
 
+const UNIT_ENDPOINTS: [[Option<f64>; 3]; 2] = [
+    [Some(1.0), Some(0.0), Some(0.0)],
+    [Some(0.0), Some(1.0), Some(0.0)],
+];
+
 fn saved_arc_carrier_definition(
     center: [Option<f64>; 3],
     radius: Option<f64>,
+    endpoints: [[Option<f64>; 3]; 2],
 ) -> (
     crate::feature::definitions::FeatureDefinition,
     FeatureSegment,
 ) {
     use crate::feature::definitions::{
-        DefinitionIdentity, FeatureDefinition, FeatureOrderRow, FeatureOrderTable, FeatureSavedArc,
-        FeatureSavedEntity, FeatureSavedSection,
+        FeatureDefinition, FeatureOrderRow, FeatureOrderTable, FeatureSavedArc, FeatureSavedEntity,
+        FeatureSavedSection,
     };
     let segment = FeatureSegment {
         kind: FeatureSegmentKind::Arc([1, 2]),
@@ -201,68 +156,53 @@ fn saved_arc_carrier_definition(
         offset: 9,
     };
     let definition = FeatureDefinition {
-        identity: DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(5),
-            owner_feature_id: Some(6),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
         order_table: Some(FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![FeatureOrderRow {
+            offset: 8,
+            ..crate::test_support::order_table(vec![FeatureOrderRow {
                 external_id: 4,
                 internal_id: 30,
                 bitmask: 0,
                 offset: 10,
-            }],
-            offset: 8,
+            }])
         }),
-        section_3d: None,
-        dimensions: None,
-        relations: None,
         saved_section: Some(FeatureSavedSection {
             entities: vec![FeatureSavedEntity::Arc(FeatureSavedArc {
                 entity_id: 30,
                 center,
                 radius,
-                endpoints: [
-                    [Some(1.0), Some(0.0), Some(0.0)],
-                    [Some(0.0), Some(1.0), Some(0.0)],
-                ],
+                endpoints,
                 parameters: [None; 2],
                 body: Vec::new(),
                 offset: 20,
             })],
             offset: 18,
         }),
-        offset: 0,
+        ..blank_definition(5, Some(6))
     };
     (definition, segment)
 }
 
 #[test]
 fn saved_arc_nonfinite_stored_radius_is_not_a_carrier() {
-    let (definition, segment) = saved_arc_carrier_definition([Some(0.0); 3], Some(f64::INFINITY));
+    let (definition, segment) =
+        saved_arc_carrier_definition([Some(0.0); 3], Some(f64::INFINITY), UNIT_ENDPOINTS);
     assert!(saved_section_arc_carrier(&definition, &segment).is_none());
 }
 
 #[test]
 fn saved_arc_nonfinite_stored_center_is_not_a_carrier() {
-    let (definition, segment) =
-        saved_arc_carrier_definition([Some(f64::NAN), Some(0.0), Some(0.0)], Some(2.0));
+    let (definition, segment) = saved_arc_carrier_definition(
+        [Some(f64::NAN), Some(0.0), Some(0.0)],
+        Some(2.0),
+        UNIT_ENDPOINTS,
+    );
     assert!(saved_section_arc_carrier(&definition, &segment).is_none());
 }
 
 #[test]
 fn saved_arc_overflowing_endpoint_radius_is_not_geometry() {
-    let (mut definition, segment) = saved_arc_carrier_definition([Some(0.0); 3], Some(2.0));
+    let (mut definition, segment) =
+        saved_arc_carrier_definition([Some(0.0); 3], Some(2.0), UNIT_ENDPOINTS);
     let Some(crate::feature::definitions::FeatureSavedEntity::Arc(arc)) = definition
         .saved_section
         .as_mut()

@@ -12,6 +12,9 @@ use crate::native::features::FeatureOperationBodyReferenceLane;
 use crate::native::features::FeatureSketchPayloadFixedPair;
 use crate::native::features::FeatureSketchPayloadMixedPair;
 use crate::native::features::FeatureSketchPayloadScalarLane;
+use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::assert_rejects_edit;
+use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -120,10 +123,12 @@ fn boolean_operation_rejects_inconsistent_reference_tokens() {
             "tool_object_indices",
         ),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeatureBooleanOperation>(malformed).unwrap_err();
-        assert!(error.to_string().contains(error_field));
+        assert_rejects_edit::<FeatureBooleanOperation>(
+            json,
+            &format!("/{field}"),
+            value,
+            error_field,
+        );
     }
 }
 
@@ -234,9 +239,10 @@ fn sketch_scalar_run_derives_payload_positions_across_split_source_blocks() {
             cadmpeg_core::json!([u64::MAX - 1, u64::MAX]),
         ),
     ] {
-        let mut invalid = original.clone();
-        invalid[field] = value;
-        let error = json::from_value::<FeatureSketchPayloadScalarLane>(invalid).unwrap_err();
+        let error = json::from_value::<FeatureSketchPayloadScalarLane>(with_member(
+            &original, field, value,
+        ))
+        .unwrap_err();
         assert!(error.to_string().contains(field), "{error}");
     }
 }
@@ -283,8 +289,7 @@ fn draft_and_pattern_runs_reject_payload_gaps_and_empty_atoms() {
 
 #[test]
 fn extrude_32_branch_rejects_disagreeing_scalar_and_body_copies() {
-    let original: serde_json::Value = serde_json::from_str(
-        r#"{"id":"branch","operation_label":"operation","body_object_index":42,
+    let original = r#"{"id":"branch","operation_label":"operation","body_object_index":42,
             "scalar":1.0,"raw_scalar":"2ff0000000000000",
             "atoms_be":[1031799040],"atom_source_offsets":[33],"atom_indices":[1],
             "atom_data_blocks":["block#1"],
@@ -293,9 +298,7 @@ fn extrude_32_branch_rejects_disagreeing_scalar_and_body_copies() {
             "second_indices":[3],"raw_second_indices":["03"],"second_index_source_offsets":[42],
             "second_data_blocks":["block#3"],
             "terminal_object_index":42,"raw_terminal_object_index":"2a",
-            "terminal_source_offset":45,"source_offset":20}"#,
-    )
-    .unwrap();
+            "terminal_source_offset":45,"source_offset":20}"#;
     for (field, value) in [
         ("atom_indices", cadmpeg_core::json!([2])),
         ("atoms_be", cadmpeg_core::json!([0x3dff_0100u32])),
@@ -313,28 +316,31 @@ fn extrude_32_branch_rejects_disagreeing_scalar_and_body_copies() {
         ("raw_second_indices", cadmpeg_core::json!(["ff"])),
         ("raw_second_indices", cadmpeg_core::json!(["80"])),
     ] {
-        let mut invalid = original.clone();
-        invalid[field] = value;
-        let error = json::from_value::<FeatureExtrudePayload32Branch>(invalid).unwrap_err();
-        assert!(error.to_string().contains(field), "{error}");
+        assert_rejects_edit::<FeatureExtrudePayload32Branch>(
+            original,
+            &format!("/{field}"),
+            value,
+            field,
+        );
     }
 }
 
 #[test]
 fn datum_plane_descriptor_derives_suffix_and_preserves_native_wire() {
     let json = r#"{"id":"descriptor","operation_label":"operation","datum_plane_header":"header","ordinal":0,"data_block":"block","identity":"012345678901234567890123456789","suffix":"3f4101ff020161626364","schema_index":1,"label":"abcd","source_offset":10}"#;
-    let descriptor: FeatureDatumPlaneDescriptor = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&descriptor).unwrap(), json);
+    assert_canonical_wire::<FeatureDatumPlaneDescriptor>(json);
     for (field, value) in [
         ("schema_index", cadmpeg_core::json!(2)),
         ("label", cadmpeg_core::json!("other")),
         ("identity", cadmpeg_core::json!("")),
         ("suffix", cadmpeg_core::json!("3f41")),
     ] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire[field] = value;
-        let error = json::from_value::<FeatureDatumPlaneDescriptor>(wire).unwrap_err();
-        assert!(error.to_string().contains(field), "{error}");
+        assert_rejects_edit::<FeatureDatumPlaneDescriptor>(
+            json,
+            &format!("/{field}"),
+            value,
+            field,
+        );
     }
     let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
     wire["identity"] = cadmpeg_core::json!("012345678901234567890123456789?");
@@ -349,8 +355,7 @@ fn datum_plane_descriptor_derives_suffix_and_preserves_native_wire() {
 #[test]
 fn datum_csys_descriptor_preserves_wire_and_rejects_invalid_identity_or_position() {
     let json = r#"{"id":"descriptor","operation_label":"operation","construction":"construction","reference_ordinal":7,"data_block":"block","prefix":"0201","identity":"012345678901234567890123456789","suffix":"3f41","source_offset":10,"identity_source_offset":12}"#;
-    let descriptor: FeatureDatumCsysDescriptor = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&descriptor).unwrap(), json);
+    assert_canonical_wire::<FeatureDatumCsysDescriptor>(json);
     for (field, value) in [
         ("reference_ordinal", cadmpeg_core::json!(4)),
         ("identity", cadmpeg_core::json!("abcd")),
@@ -358,10 +363,7 @@ fn datum_csys_descriptor_preserves_wire_and_rejects_invalid_identity_or_position
         ("source_offset", cadmpeg_core::json!(u64::MAX)),
         ("identity_source_offset", cadmpeg_core::json!(13)),
     ] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire[field] = value;
-        let error = json::from_value::<FeatureDatumCsysDescriptor>(wire).unwrap_err();
-        assert!(error.to_string().contains(field), "{error}");
+        assert_rejects_edit::<FeatureDatumCsysDescriptor>(json, &format!("/{field}"), value, field);
     }
 }
 
@@ -370,12 +372,13 @@ fn operation_body_reference_lanes_preserve_wire_and_enforce_each_grammar() {
     let compact = r#"{"id":"lane","operation_label":"operation","body_reference_ordinal":0,"body_object_index":110,"branch":28,"encoding":"compact_index","object_indices":[4096,28673],"raw_object_indices":["9000","f001"],"data_blocks":[null,"block"],"source_offsets":[111,113]}"#;
     let payload = r#"{"id":"lane","operation_label":"operation","body_reference_ordinal":0,"body_object_index":110,"branch":17,"encoding":"payload_object_index","object_indices":[1,256],"raw_object_indices":["f001","f10100"],"data_blocks":[null,"block"],"source_offsets":[111,113]}"#;
     for json in [compact, payload] {
-        let lane: FeatureOperationBodyReferenceLane = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&lane).unwrap(), json);
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["object_indices"][0] = cadmpeg_core::json!(2);
-        let error = json::from_value::<FeatureOperationBodyReferenceLane>(wire).unwrap_err();
-        assert!(error.to_string().contains("object_indices"), "{error}");
+        assert_canonical_wire::<FeatureOperationBodyReferenceLane>(json);
+        assert_rejects_edit::<FeatureOperationBodyReferenceLane>(
+            json,
+            "/object_indices/0",
+            cadmpeg_core::json!(2),
+            "object_indices",
+        );
     }
     for (json, raw) in [
         (compact, vec![144]),
@@ -388,11 +391,12 @@ fn operation_body_reference_lanes_preserve_wire_and_enforce_each_grammar() {
         (payload, vec![241, 0, 1]),
         (payload, vec![255]),
     ] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["raw_object_indices"][0] =
-            cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(raw));
-        let error = json::from_value::<FeatureOperationBodyReferenceLane>(wire).unwrap_err();
-        assert!(error.to_string().contains("raw_object_indices"), "{error}");
+        assert_rejects_edit::<FeatureOperationBodyReferenceLane>(
+            json,
+            "/raw_object_indices/0",
+            cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(raw)),
+            "raw_object_indices",
+        );
     }
 }
 
