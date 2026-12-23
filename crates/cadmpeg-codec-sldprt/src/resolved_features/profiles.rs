@@ -140,6 +140,14 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    /// Where the walk of each lane read a thin wall spec, and its wall type, in
+    /// stream order.
+    thin_walls: HashMap<String, Vec<(usize, u32)>>,
+    /// The chamfers that the walk of each lane read.
+    chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// What the components of the references of each lane name, with the
+    /// position after each, in stream order.
+    entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     /// The lists of the edge references of each lane, by the place of their
     /// marker.
     edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
@@ -217,6 +225,86 @@ impl ExactProfiles {
     /// The length dimensions that the streams of the lane `lane` measure.
     pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
         self.measured_lengths.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keep the thin wall specs that the walk of the lane `lane` read.
+    pub(crate) fn insert_thin_walls(&mut self, lane: &str, walls: Vec<(usize, u32)>) {
+        self.thin_walls.insert(lane.to_owned(), walls);
+    }
+
+    /// The wall type of the one thin wall spec in `span` of the lane `lane`.
+    pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
+        let walls = self.thin_walls.get(lane)?.iter();
+        let mut walls = walls.filter(|(at, _)| span.contains(at));
+        let (_, wall) = walls.next()?;
+        walls.next().is_none().then_some(*wall)
+    }
+
+    /// Keep the chamfers that the walk of the lane `lane` read.
+    pub(crate) fn insert_chamfers(
+        &mut self,
+        lane: &str,
+        chamfers: Vec<crate::carchive::reader::WalkedChamfer>,
+    ) {
+        self.chamfers.insert(lane.to_owned(), chamfers);
+    }
+
+    /// The one chamfer named `name` that the walk of the lane `lane` read.
+    pub(crate) fn chamfer(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedChamfer> {
+        let chamfers = self.chamfers.get(lane)?.iter();
+        let mut named = chamfers.filter(|chamfer| chamfer.name == name);
+        named.next().filter(|_| named.next().is_none())
+    }
+
+    /// Keep what the components that the walk of the lane `lane` read name.
+    pub(crate) fn insert_entities(
+        &mut self,
+        lane: &str,
+        entities: Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>,
+    ) {
+        self.entities.insert(lane.to_owned(), entities);
+    }
+
+    /// Whether the walk of the lane `lane` stopped before the end of `span`.
+    fn stopped_in(&self, lane: &str, span: &std::ops::Range<usize>) -> bool {
+        self.walk_stop(lane).is_some_and(|stop| stop.at < span.end)
+    }
+
+    /// The distinct bodies that the first run of body components in `span` of
+    /// the lane `lane` names, each by the list of a face of it. `None` where a
+    /// component of the run names no body of this part, and where the walk
+    /// stopped before the end of the span, which can hold more components.
+    pub(crate) fn bodies(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&Vec<u32>>> {
+        use crate::carchive::reader::WalkedEntity;
+        if self.stopped_in(lane, span) {
+            return None;
+        }
+        let entities = self.entities.get(lane)?;
+        let first = entities.partition_point(|(end, _)| *end <= span.start);
+        let mut bodies = Vec::new();
+        let run = entities[first..]
+            .iter()
+            .take_while(|(end, _)| *end <= span.end)
+            .map(|(_, entity)| entity)
+            .skip_while(|entity| !matches!(entity, Some(WalkedEntity::Body(_))));
+        for entity in run {
+            let Some(WalkedEntity::Body(list)) = entity else {
+                break;
+            };
+            let list = list.as_ref()?;
+            if !bodies.contains(&list) {
+                bodies.push(list);
+            }
+        }
+        (!bodies.is_empty()).then_some(bodies)
     }
 
     /// Keep the lists of the edge references that the walk of the lane `lane`

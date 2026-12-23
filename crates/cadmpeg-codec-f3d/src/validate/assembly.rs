@@ -335,15 +335,16 @@ pub(super) fn valid_assembly_operand_path_link(
         && link.locator_record_index.checked_add(1) == Some(path.record_index)
         // A variable-reference or wide locator's path can continue over
         // further records before its wrapper.
-        && if variable_reference || wide || compact_as_built {
+        && if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
+            typed_path_record_count(path, stream_types)
+                .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
+                == Some(link.wrapper_record_index)
+                || design::assembly::path_has_wrapper_gap(scope, path, stream_types)
+        } else if variable_reference || wide || compact_as_built {
             link.locator_record_index
                 .checked_add(2)
                 .zip(link.locator_record_index.checked_add(65))
                 .is_some_and(|(first, last)| (first..=last).contains(&link.wrapper_record_index))
-        } else if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
-            typed_path_record_count(path, stream_types)
-                .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
-                == Some(link.wrapper_record_index)
         } else {
             link.locator_record_index.checked_add(2) == Some(link.wrapper_record_index)
         }

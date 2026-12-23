@@ -4,7 +4,11 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::{local_reference, lp_ascii, lp_utf16};
 
-fn carrier(role: &str, attributes_present: bool, transform: Option<[[f64; 4]; 4]>) -> Vec<u8> {
+pub(super) fn carrier(
+    role: &str,
+    attributes_present: bool,
+    transform: Option<[[f64; 4]; 4]>,
+) -> Vec<u8> {
     let target = || {
         let mut reference = vec![1];
         reference.extend_from_slice(&3_u64.to_le_bytes());

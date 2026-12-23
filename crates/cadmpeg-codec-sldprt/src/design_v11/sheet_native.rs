@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::break_corner;
 use crate::loss::SldprtLossCode;
 use crate::records::{self, FeatureHistory};
 
@@ -15,6 +19,8 @@ const BODY_CLASS: &str = "moSheetMetal_c";
 const FLATTEN_CLASS: &str = "moUiBend_c";
 /// The class of a base flange.
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
+/// The source kind name of a break corner.
+const BREAK_CORNER_KIND: &str = "break_corner";
 /// The type token of a base flange that the source adds to an existing sheet.
 const TAB_TOKEN: &str = "Tab";
 
@@ -36,7 +42,7 @@ fn class_kind(class: &str) -> Option<&'static str> {
         "moUnFold_c" => "unfold",
         "moFold_c" => "fold",
         "moHem_c" => "hem",
-        "moBreakCornerFeat_c" => "break_corner",
+        break_corner::CLASS => BREAK_CORNER_KIND,
         "moCornerFeat_c" => "corner",
         "moCornerRelief_c" => "corner_relief",
         "moWeldCornerFeat_c" => "welded_corner",
@@ -96,10 +102,12 @@ pub(super) fn is_flat_record(record: &records::Feature, history: &[records::Feat
 }
 
 /// States each sheet-metal feature that keeps its native operation as a sheet-metal operation of
-/// its source kind (`SheetMetalKind::Native`), with its native values.
+/// its source kind (`SheetMetalKind::Native`), with its native values. `corners_unproven` states
+/// what each break corner lacks.
 pub(super) fn project(
     features: &mut [Feature],
     histories: &[FeatureHistory],
+    corners_unproven: &BTreeMap<FeatureId, &'static str>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut stated = Vec::new();
@@ -118,7 +126,19 @@ pub(super) fn project(
                 continue;
             }
             if state(&mut feature.definition.operation, kind) {
-                stated.push(feature.id.as_str().to_owned());
+                if kind == BREAK_CORNER_KIND {
+                    let reason = corners_unproven
+                        .get(&feature.id)
+                        .copied()
+                        .unwrap_or("its record is not read");
+                    losses.push(SldprtLossCode::DesignSheetBreakCornerUnproven.note(format!(
+                        "{}: the break corner keeps its source kind and its native values, as \
+                         {reason}",
+                        feature.id.as_str()
+                    )));
+                } else {
+                    stated.push(feature.id.as_str().to_owned());
+                }
             }
         }
     }

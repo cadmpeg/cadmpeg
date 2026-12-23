@@ -191,6 +191,35 @@ fn a_break_corner_tail_cut_short_by_the_stream_end_is_refused() {
 }
 
 #[test]
+fn break_corner_reads_its_object_array_and_keeps_the_uninterpreted_word() {
+    for word in [58_u32, 59] {
+        let mut bytes = feature_bytes(17000);
+        bytes.extend([0; 4]);
+        bytes.extend(tail(word, OBJECT_CLASS, [20, 1, 1]));
+        bytes.extend(flange_display());
+        bytes.extend(declaration("suObArray"));
+        bytes.extend(0_u16.to_le_bytes());
+        let end = bytes.len();
+        bytes.extend(named_object(93));
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, 0, known(), FIRST_INDEX, Some(17000));
+        reader.depth = 1;
+        let value = break_corner(&mut reader).unwrap();
+        assert_eq!(
+            value.get("break_corner_word").as_int(),
+            Some(i64::from(word))
+        );
+        assert_eq!(
+            value.get("corner_objects_complete"),
+            &crate::carchive::reader::V::Bool(true)
+        );
+        assert_eq!(reader.p, end);
+    }
+}
+
+#[test]
 fn the_mark_record_of_a_break_corner_can_open_with_an_identifier_of_any_size() {
     let mut known = known();
     let ids = [0x29ed, 0x001f_5440, 0x0055_c886];
