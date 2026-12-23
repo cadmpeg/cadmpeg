@@ -4,13 +4,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use assert_cmd::Command;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_registry::repro::Bundle;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
+
+#[cfg(feature = "sldprt")]
+use crate::binary_support::read_json;
+use crate::binary_support::{assert_refused, cadmpeg, success_json};
 
 fn write_report(dir: &Path, extra_points: usize) -> (PathBuf, PathBuf) {
     let input = dir.join("model.json");
@@ -71,8 +74,7 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
     let dir = tempdir().unwrap();
     let (_input, report) = write_report(dir.path(), 0);
     let output = dir.path().join("bundle.json");
-    let asserted = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let asserted = cadmpeg()
         .args([
             "repro",
             "--report",
@@ -98,9 +100,8 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
     assert!(reproduces(&bytes));
 
     let before = bytes;
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args([
+    assert_refused(
+        &[
             "repro",
             "--report",
             report.to_str().unwrap(),
@@ -108,33 +109,22 @@ fn repro_without_shrink_writes_the_cut_and_prints_nothing() {
             "0",
             "-o",
             output.to_str().unwrap(),
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("pass --force to overwrite"));
+        ],
+        &["pass --force to overwrite"],
+    );
     assert_eq!(fs::read(&output).unwrap(), before);
 
-    let replaced = Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args([
-            "repro",
-            "--report",
-            report.to_str().unwrap(),
-            "--finding",
-            "0",
-            "-o",
-            output.to_str().unwrap(),
-            "--force",
-            "--json",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        replaced.status.success(),
-        "{}",
-        String::from_utf8_lossy(&replaced.stderr)
-    );
-    let envelope: serde_json::Value = json::from_slice(&replaced.stdout).unwrap();
+    let envelope = success_json(cadmpeg().args([
+        "repro",
+        "--report",
+        report.to_str().unwrap(),
+        "--finding",
+        "0",
+        "-o",
+        output.to_str().unwrap(),
+        "--force",
+        "--json",
+    ]));
     assert_eq!(envelope["command"], "repro");
     assert_eq!(envelope["status"], "ok");
     assert_eq!(envelope["bundle"], output.to_str().unwrap());
@@ -149,8 +139,7 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
     let (_input, report) = write_report(dir.path(), 32);
     let plain = dir.path().join("plain.json");
     let shrunk = dir.path().join("shrunk.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "repro",
             "--report",
@@ -166,8 +155,7 @@ fn repro_shrink_reduces_extra_rows_and_reports_sizes() {
     let plain_bytes = fs::read(&plain).unwrap();
     let plain_bundle: serde_json::Value = json::from_slice(&plain_bytes).unwrap();
 
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "repro",
             "--report",
@@ -236,8 +224,7 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
     let dir = tempdir().unwrap();
     let (_input, report) = write_report(dir.path(), 0);
     let output = dir.path().join("bundle.json");
-    let command = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let command = cadmpeg()
         .args([
             "repro",
             "--report",
@@ -284,9 +271,8 @@ fn repro_shrink_json_keeps_reproduction_when_the_budget_ends() {
 
 #[test]
 fn repro_shrink_budget_without_shrink_exits_2() {
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args([
+    assert_refused(
+        &[
             "repro",
             "--report",
             "report.json",
@@ -296,17 +282,15 @@ fn repro_shrink_budget_without_shrink_exits_2() {
             "bundle.json",
             "--shrink-budget",
             "10",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("shrink"));
+        ],
+        &["shrink"],
+    );
 }
 
 #[test]
 fn repro_shrink_budget_rejects_invalid_values() {
     for budget in ["0", "-1", "foo", "inf", "nan"] {
-        Command::cargo_bin("cadmpeg")
-            .unwrap()
+        cadmpeg()
             .args([
                 "repro",
                 "--report",
@@ -326,11 +310,7 @@ fn repro_shrink_budget_rejects_invalid_values() {
 
 #[test]
 fn repro_shrink_help_states_the_signature_limit() {
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args(["repro", "--help"])
-        .output()
-        .unwrap();
+    let output = cadmpeg().args(["repro", "--help"]).output().unwrap();
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     assert!(help.contains("finding signature"));
@@ -350,13 +330,12 @@ fn repro_cuts_the_declared_measure_findings_of_a_solidworks_design() {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/nist-pmi/sldprt/nist_ftc_06_asme1_rd_sw1802.SLDPRT");
     let report = dir.path().join("report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["check", source.to_str().unwrap(), "--report"])
         .arg(&report)
         .assert()
         .success();
-    let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(&report);
     let findings: Vec<usize> = value["check_report"]["findings"]
         .as_array()
         .expect("findings")
@@ -372,8 +351,7 @@ fn repro_cuts_the_declared_measure_findings_of_a_solidworks_design() {
     assert_eq!(findings.len(), 2);
     for index in findings {
         let bundle = dir.path().join(format!("bundle{index}.json"));
-        let output = Command::cargo_bin("cadmpeg")
-            .unwrap()
+        let output = cadmpeg()
             .args(["repro", "--report", report.to_str().unwrap(), "--finding"])
             .arg(index.to_string())
             .arg("-o")

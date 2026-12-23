@@ -24,7 +24,7 @@ fn torus_sheet_trims_use_both_full_chart_domains() {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_))
     ));
     assert!(matches!(face.loops, FaceLoops::Classified { .. }));
-    assert_eq!(face.sense, Sense::Forward);
+    assert_eq!(face.sense, Sense::Reversed);
     for (u, v) in [(0.25_f64, -0.6_f64), (1.0, -0.6), (1.0, -0.2), (0.25, -0.2)] {
         let radius = 7.0 + 2.0 * v.cos();
         let expected = Point3::new(

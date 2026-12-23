@@ -12,6 +12,7 @@
 //! between the wall and the flange, and the final B-rep holds the flange's
 //! two bend faces over the whole edge.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -21,7 +22,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, NormalSide, RadiusSide,
-    SheetMetal, SheetMetalKind, SheetMetalRule,
+    SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
@@ -34,10 +35,12 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 pub(super) use self::sheet::Brep;
 use self::sheet::{Sheet, Vec3};
 use super::parameters::Entries;
+use super::sheet_metal::{native_position, restate_native};
 use super::sketch::{pick, selection};
 use super::swept::Context;
+use super::typed::{counted_note, listed};
 use crate::design_read::DesignRead;
-use crate::loss::{SldprtLossCode, NAMED_INSTANCES_PER_NOTE};
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::{Datum, EdgeFlange, Position};
 use crate::resolved_features::template_dimensions::TemplateDimensions;
@@ -169,21 +172,9 @@ pub(super) fn project(
 ) -> EdgeFlanges {
     let mut out = EdgeFlanges::default();
     for flange in inputs.edge_flanges {
-        let Some(at) = features.iter().position(|feature| {
-            feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                == Some(flange.feature.as_str())
-        }) else {
+        let Some(at) = native_position(features, &flange.feature) else {
             continue;
         };
-        if !matches!(
-            features[at].definition.operation,
-            FeatureOperation::Native { .. }
-        ) {
-            continue;
-        }
         match build(features, at, brep, flange, inputs) {
             Ok(built) => {
                 out.notes
@@ -192,22 +183,10 @@ pub(super) fn project(
                         features[at].id
                     )));
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                let FeatureOperation::Native {
-                    native_options,
-                    source_settings,
-                    ..
-                } = &mut features[at].definition.operation
-                else {
-                    continue;
-                };
-                let native_options = std::mem::take(native_options);
-                let source_settings = std::mem::take(source_settings);
-                features[at].definition.operation =
-                    FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                        kind: SheetMetalKind::Flange(built.flange),
-                        native_options,
-                        source_settings,
-                    }));
+                restate_native(
+                    &mut features[at].definition.operation,
+                    SheetMetalKind::Flange(built.flange),
+                );
             }
             Err(reason) => out.unprojected.push((features[at].id.clone(), reason)),
         }
@@ -257,7 +236,7 @@ fn polygon(
     let origin = [origin.x, origin.y, origin.z];
     let normal = sheet::unit([normal.x, normal.y, normal.z])?;
     let across = sheet::unit([across.x, across.y, across.z])?;
-    let up = sheet::cross(normal, across);
+    let up = cross(normal, across);
     let place = |u: f64, v: f64| {
         sheet::add(
             origin,
@@ -610,41 +589,21 @@ pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> O
     if named.is_empty() {
         return None;
     }
-    let shown = named
-        .iter()
-        .take(NAMED_INSTANCES_PER_NOTE)
-        .map(FeatureId::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match named.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
-        Some(rest) if rest > 0 => format!(", and {rest} more"),
-        _ => String::new(),
-    };
+    let names = listed(named.iter().map(|id| id.as_str().to_owned()));
     Some(SldprtLossCode::DesignOperandUnread.note(format!(
         "operands of features that the decoder does not read: bend children of an edge flange \
-         whose lanes name different children: {shown}{more}"
+         whose lanes name different children: {names}"
     )))
 }
 
 /// The note naming the edge flanges that stay native, with why.
 pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    if unprojected.is_empty() {
-        return None;
-    }
-    let shown = unprojected
-        .iter()
-        .take(NAMED_INSTANCES_PER_NOTE)
-        .map(|(feature, why)| format!("{} ({why})", feature.as_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match unprojected.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
-        Some(rest) if rest > 0 => format!(", and {rest} more"),
-        _ => String::new(),
-    };
-    Some(SldprtLossCode::DesignSheetFlangeUnread.note(format!(
-        "{} sheet-metal edge flanges stay native: {shown}{more}",
-        unprojected.len()
-    )))
+    counted_note(
+        SldprtLossCode::DesignSheetFlangeUnread,
+        unprojected,
+        format_args!("sheet-metal edge flanges stay native"),
+        |(feature, why)| format!("{} ({why})", feature.as_str()),
+    )
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{PrimaryEnd, PrimaryRead, PrimaryRecords, StopReason};
+use crate::test_support::transmit::{transmit_header_of, transmit_prefix};
 use crate::test_support::with_decode_context;
 
 mod membership;
@@ -12,16 +13,7 @@ fn header(version: u32, embedded: bool) -> Vec<u8> {
     } else {
         format!("SCH_999_{version}")
     };
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema.as_bytes());
-    if embedded {
-        bytes.extend_from_slice(&250u16.to_be_bytes());
-    }
-    bytes.extend_from_slice(&0u32.to_be_bytes());
-    bytes
+    transmit_header_of(description, schema.as_bytes(), embedded.then_some(250))
 }
 
 fn edge(first: bool, identity: u16) -> Vec<u8> {
@@ -716,12 +708,7 @@ fn closed_sheet() -> crate::test_support::xt_nodes::XtNodes {
 
 /// A transmit stream of `nodes` described by `description`.
 fn described(description: &str, nodes: &crate::test_support::xt_nodes::XtNodes) -> Vec<u8> {
-    let schema = b"SCH_999_999_13006";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description.as_bytes());
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema);
+    let mut bytes = transmit_prefix(description.as_bytes(), b"SCH_999_999_13006");
     bytes.extend_from_slice(&nodes.stream_body());
     bytes
 }

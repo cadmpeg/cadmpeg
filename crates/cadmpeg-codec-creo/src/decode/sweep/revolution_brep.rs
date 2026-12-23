@@ -19,6 +19,7 @@ use crate::decode::sketch_transfer::recipe::{
     feature_revolution_extent, feature_section_sweep_semantics_conflict,
     unique_feature_revolution_extent,
 };
+use crate::lane_refusal::JoinedLaneRecords;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, Surface};
 use cadmpeg_ir::ids::{
@@ -43,20 +44,6 @@ where
         &crate::identity::FEATURE_REVOLUTION,
         format_args!("{feature_id}:{suffix}"),
     )
-}
-
-struct JoinedLaneRecords<'a>(&'a [String]);
-
-impl std::fmt::Display for JoinedLaneRecords<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, record) in self.0.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str("; ")?;
-            }
-            formatter.write_str(record)?;
-        }
-        Ok(())
-    }
 }
 
 fn push_revolution_loss(

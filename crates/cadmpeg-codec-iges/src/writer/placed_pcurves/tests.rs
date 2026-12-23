@@ -50,6 +50,32 @@ fn samples(curve: &NurbsCurve) -> Vec<Point2> {
         .collect()
 }
 
+/// The circle of `radius` about `(u, v)`, with its angle measured from `+u`
+/// toward `+v`.
+fn circle(u: f64, v: f64, radius: f64) -> PcurveGeometry {
+    PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(u, v),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            radius,
+        )
+        .expect("a circle"),
+    )
+}
+
+/// Asserts that `points` start at `start` and end at `end`, to `scale`.
+#[track_caller]
+fn assert_ends(points: &[Point2], start: [f64; 2], end: [f64; 2], scale: f64) {
+    assert!(
+        close(points[0], Point2::new(start[0], start[1]), scale),
+        "{:?}",
+        points[0]
+    );
+    let last = points[points.len() - 1];
+    assert!(close(last, Point2::new(end[0], end[1]), scale), "{last:?}");
+}
+
 fn close(left: Point2, right: Point2, scale: f64) -> bool {
     (left.u - right.u).hypot(left.v - right.v) <= ON_CONIC * scale.max(1.0)
 }
@@ -59,15 +85,7 @@ fn close(left: Point2, right: Point2, scale: f64) -> bool {
 /// `3π/2`, and the curve stays within the swept quarter-plane.
 #[test]
 fn a_circle_arc_is_written_on_its_circle() {
-    let circle = PcurveGeometry::Circle(
-        CirclePcurve::try_new(
-            Point2::new(1.0, 2.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(0.0, 1.0),
-            2.0,
-        )
-        .expect("a circle"),
-    );
+    let circle = circle(1.0, 2.0, 2.0);
     let curve = lifted("circle", &circle, range(0.0, 3.0 * FRAC_PI_2), &same).expect("lifted");
     let points = samples(&curve);
     for point in &points {
@@ -78,8 +96,7 @@ fn a_circle_arc_is_written_on_its_circle() {
             "{point:?} is in the unswept quarter"
         );
     }
-    assert!(close(points[0], Point2::new(3.0, 2.0), 3.0));
-    assert!(close(points[points.len() - 1], Point2::new(1.0, 0.0), 3.0));
+    assert_ends(&points, [3.0, 2.0], [1.0, 0.0], 3.0);
 }
 
 /// An ellipse with semi-axes 3 along `(0.6, 0.8)` and 1 along `(-0.8, 0.6)`
@@ -109,15 +126,7 @@ fn an_ellipse_is_written_on_its_ellipse() {
 /// written on the image circle, from the image of its start.
 #[test]
 fn a_placed_circle_is_written_on_its_image() {
-    let basis = PcurveGeometry::Circle(
-        CirclePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(0.0, 1.0),
-            1.0,
-        )
-        .expect("a circle"),
-    );
+    let basis = circle(0.0, 0.0, 1.0);
     let transform =
         Transform2::affine([[0.0, -1.0, 5.0], [1.0, 0.0, 0.0]]).expect("a rigid motion");
     let placed = PcurveGeometry::Transformed(
@@ -129,8 +138,7 @@ fn a_placed_circle_is_written_on_its_image() {
         let radius = (point.u - 5.0).hypot(point.v);
         assert!((radius - 1.0).abs() <= ON_CONIC * 5.0, "{point:?}");
     }
-    assert!(close(points[0], Point2::new(5.0, 1.0), 5.0));
-    assert!(close(points[points.len() - 1], Point2::new(5.0, -1.0), 5.0));
+    assert_ends(&points, [5.0, 1.0], [5.0, -1.0], 5.0);
 }
 
 /// A line placed by a uniform scale keeps the parameter of its basis: its
@@ -146,35 +154,18 @@ fn a_placed_line_is_written_between_the_images_of_its_ends() {
     );
     let curve = lifted("placed", &placed, range(0.0, 3.0), &same).expect("lifted");
     let points = samples(&curve);
-    assert!(close(points[0], Point2::new(2.0, 2.0), 8.0));
-    assert!(close(points[points.len() - 1], Point2::new(8.0, 2.0), 8.0));
+    assert_ends(&points, [2.0, 2.0], [8.0, 2.0], 8.0);
 }
 
 #[test]
 fn a_circle_range_longer_than_a_turn_is_refused() {
-    let circle = PcurveGeometry::Circle(
-        CirclePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(0.0, 1.0),
-            1.0,
-        )
-        .expect("a circle"),
-    );
+    let circle = circle(0.0, 0.0, 1.0);
     assert!(lifted("circle", &circle, range(0.0, TAU + 0.5), &same).is_err());
 }
 
 /// A full turn stated with rounding is one turn.
 #[test]
 fn a_turn_stated_with_rounding_is_one_turn() {
-    let circle = PcurveGeometry::Circle(
-        CirclePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-            Point2::new(0.0, 1.0),
-            1.0,
-        )
-        .expect("a circle"),
-    );
+    let circle = circle(0.0, 0.0, 1.0);
     assert!(lifted("circle", &circle, range(0.0, TAU * (1.0 + 1.0e-12)), &same).is_ok());
 }

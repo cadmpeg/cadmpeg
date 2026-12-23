@@ -12,7 +12,6 @@ use cadmpeg_ir::design::ids::FeatureId;
 use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
-use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::DesignParameterScope;
@@ -20,6 +19,7 @@ use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_core::collections::unique_values;
 
 /// One extrusion. The resolvers narrow its profile to what the sketches and
 /// the states of the design show that it selects.
@@ -65,7 +65,7 @@ pub(crate) fn read<'a>(
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
     let authored = crate::design::features::ordinals(scopes, sources.timelines).positions;
-    let parameters = unique(sources.parameters.iter().map(|parameter| {
+    let parameters = unique_values(sources.parameters.iter().map(|parameter| {
         let key = (native_stream(&parameter.id), parameter.record_index);
         (key, parameter)
     }));

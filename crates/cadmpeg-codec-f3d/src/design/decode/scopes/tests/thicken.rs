@@ -5,7 +5,7 @@ use crate::records::feature::direct_face::{
     DesignThickenBoolean, DesignThickenBooleanOperation, DesignThickenOperation,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::test_support::{indexed_header, push_marked_reference};
+use crate::test_support::{indexed_header, push_marked_reference, typed_local_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -105,11 +105,11 @@ impl ThickenFrame<'_> {
 
     fn push_reference(&self, bytes: &mut Vec<u8>, reference: u32) {
         if self.typed {
-            bytes.push(1);
-            bytes.extend_from_slice(&u64::from(reference).to_le_bytes());
-            bytes.extend_from_slice(&36u32.to_le_bytes());
-            bytes.extend_from_slice(b"00000000-0000-0000-0000-000000000000");
-            bytes.extend_from_slice(&[0, 0]);
+            typed_local_reference(
+                bytes,
+                u64::from(reference),
+                "00000000-0000-0000-0000-000000000000",
+            );
         } else {
             push_marked_reference(bytes, reference);
         }

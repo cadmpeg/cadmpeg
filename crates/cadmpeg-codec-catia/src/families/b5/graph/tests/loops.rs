@@ -9,12 +9,13 @@ use crate::families::b5::graph::vertex_refs::B5VertexRef;
 use crate::families::b5::graph::{
     canonical_point, canonical_surface_id, counted_references, distance_squared,
     edge_pcurve_parameter_values, edge_support_pcurve_references, face_surface_references,
-    incidence_vertex_coordinates, loop_chain_closes, loop_metadata as parse_loop_metadata,
-    loop_references, loop_references_and_metadata, parameter_incidence, parse_face_record,
-    parse_loop, pcurve_parameter_domain, sphere_great_circle_point, B5FaceRecord, B5IncidenceLane,
-    B5LogicalVertex, B5Loop, B5LoopMetadata, B5LoopMetadataExtension, B5OpaquePcurve,
-    B5ParameterIncidence, B5Pcurve, B5PcurveContext, B5PcurveParameterization, B5Record,
-    B5SphereGreatCirclePcurve, B5Surface, B5VertexIncidenceLink,
+    incidence_vertex_coordinates, interval_end, loop_chain_closes,
+    loop_metadata as parse_loop_metadata, loop_references, loop_references_and_metadata,
+    parameter_incidence, parse_face_record, parse_loop, pcurve_parameter_domain,
+    sphere_great_circle_point, B5FaceRecord, B5IncidenceLane, B5LogicalVertex, B5Loop,
+    B5LoopMetadata, B5LoopMetadataExtension, B5OpaquePcurve, B5ParameterIncidence, B5Pcurve,
+    B5PcurveContext, B5PcurveParameterization, B5Record, B5SphereGreatCirclePcurve, B5Surface,
+    B5VertexIncidenceLink,
 };
 use crate::families::b5::tests::test_loop_members;
 use crate::families::b5::tests::test_loop_metadata;
@@ -52,18 +53,18 @@ fn endpoint_parameter_duplicates_require_the_same_arc_and_local_parameter() {
         ),
     ]);
     assert_eq!(
-        edge_pcurve_parameter_values(&edge_incidences, &incidences, 3, 2),
+        edge_pcurve_parameter_values(&BTreeMap::new(), &edge_incidences, &incidences, 3, 2),
         Some([start, end])
     );
     incidences.get_mut(&20).expect("start incidence").lanes[1].control = 7;
     assert_eq!(
-        edge_pcurve_parameter_values(&edge_incidences, &incidences, 3, 2),
+        edge_pcurve_parameter_values(&BTreeMap::new(), &edge_incidences, &incidences, 3, 2),
         None
     );
     incidences.get_mut(&20).expect("start incidence").lanes[1] = lane;
     incidences.get_mut(&20).expect("start incidence").lanes[1].parameter = end;
     assert_eq!(
-        edge_pcurve_parameter_values(&edge_incidences, &incidences, 3, 2),
+        edge_pcurve_parameter_values(&BTreeMap::new(), &edge_incidences, &incidences, 3, 2),
         None
     );
 }
@@ -96,7 +97,12 @@ fn lift_parameter_incidence(
     geometry: &B5PcurveContext<'_>,
 ) -> Option<cadmpeg_ir::units::FinitePoint3> {
     crate::test_support::with_service_context(|ctx| {
-        super::super::lift_parameter_incidence(ctx, pcurve_id, parameter, geometry)
+        let lane = B5IncidenceLane {
+            curve: pcurve_id,
+            parameter,
+            control: 1,
+        };
+        super::super::lift_parameter_incidence(ctx, &lane, geometry)
     })
     .expect("lift parameter incidence")
 }
@@ -107,7 +113,8 @@ fn bind_edge_vertices(
     points: &[cadmpeg_ir::units::FinitePoint3],
 ) -> BTreeMap<u32, [usize; 2]> {
     crate::test_support::with_service_context(|ctx| {
-        super::super::bind_edge_vertices(ctx, loops, geometry, points)
+        let endpoints = super::super::member_endpoints(ctx, loops, geometry)?;
+        super::super::bind_edge_vertices(loops, &endpoints, points)
     })
     .expect("bind edge vertices")
 }
@@ -119,19 +126,19 @@ fn bind_native_vertices(
     geometric_edges: &BTreeMap<u32, [usize; 2]>,
     native_coordinates: &BTreeMap<u32, cadmpeg_ir::units::FinitePoint3>,
     points: &[cadmpeg_ir::units::FinitePoint3],
-) -> super::super::BoundNativeVertices {
-    crate::test_support::with_service_context(|ctx| {
-        super::super::bind_native_vertices(
-            ctx,
-            loops,
-            geometry,
-            native_edges,
-            geometric_edges,
-            native_coordinates,
-            points,
-        )
+) -> super::super::BoundVertices {
+    let endpoints = crate::test_support::with_service_context(|ctx| {
+        super::super::member_endpoints(ctx, loops, geometry)
     })
-    .expect("bind native vertices")
+    .expect("lift the member endpoints");
+    super::super::bind_native_vertices(
+        loops,
+        &endpoints,
+        native_edges,
+        geometric_edges,
+        native_coordinates,
+        points.to_vec(),
+    )
 }
 
 fn point_index(points: &[cadmpeg_ir::units::FinitePoint3]) -> HashMap<[i64; 3], Vec<usize>> {
@@ -434,7 +441,7 @@ fn pcurve_requires_one_complete_clamped_bezier_frame() {
         object_id: 2,
         payload,
     };
-    let parse_pcurve = |record: &B5Record| super::super::parse_pcurve(record);
+    let parse_pcurve = |record: &B5Record| super::super::spline_pcurve::parse(record);
     assert_eq!(
         parse_pcurve(&record(payload.clone()))
             .expect("complete class-21 pcurve")
@@ -454,7 +461,7 @@ fn pcurve_requires_one_complete_clamped_bezier_frame() {
         );
     }
     let mut wrong_family = record(payload.clone());
-    wrong_family.family = 0xa8;
+    wrong_family.family = 0xa5;
     assert!(parse_pcurve(&wrong_family).is_none());
 
     for (offset, value) in [(6, 0), (7, 0), (8, 0x0d), (9, 0x08), (26, 0x0d)] {
@@ -488,8 +495,8 @@ fn pcurve_requires_one_complete_clamped_bezier_frame() {
 }
 
 #[test]
-fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
-    let parse_pcurve = |record: &B5Record| super::super::parse_pcurve(record);
+fn class21_pcurve_reads_arc_local_stations_from_its_first_knot() {
+    let parse_pcurve = |record: &B5Record| super::super::spline_pcurve::parse(record);
     let payload = crate::test_support::test_b5::b5_linear_pcurve_payload_with_knots(
         7,
         [10.0, 20.0],
@@ -507,9 +514,7 @@ fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
 
     assert_eq!(
         pcurve.parameterization,
-        B5PcurveParameterization::Translated {
-            native_origin: crate::test_support::test_b5::finite(10.0),
-        }
+        B5PcurveParameterization::Arcs { origin: 0 }
     );
     assert_eq!(
         pcurve.distinct_knots,
@@ -521,16 +526,16 @@ fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
     );
     assert_eq!(
         pcurve_parameter_domain(&pcurve),
-        Some(crate::test_support::test_b5::finite_pair([0.0, 10.0]))
+        Some(crate::test_support::test_b5::finite_pair([10.0, 20.0]))
     );
     assert_eq!(
         pcurve_nurbs_knots(&pcurve),
         Some(crate::test_support::test_b5::finite_lane(&[
-            0.0, 0.0, 10.0, 10.0
+            10.0, 10.0, 20.0, 20.0
         ]))
     );
-    assert_eq!(evaluate_pcurve(&pcurve, 0.0), Some([0.0, 0.0]));
-    assert_eq!(evaluate_pcurve(&pcurve, 10.0), Some([1.0, 0.0]));
+    assert_eq!(evaluate_pcurve(&pcurve, 10.0), Some([0.0, 0.0]));
+    assert_eq!(evaluate_pcurve(&pcurve, 20.0), Some([1.0, 0.0]));
 
     let pcurves = BTreeMap::from([(2, pcurve)]);
     let surfaces = BTreeMap::from([(
@@ -552,6 +557,8 @@ fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -707,6 +714,120 @@ fn surface_alias_closes_after_its_terminal_construction_resolves() {
         &mut conflicts,
     ));
     assert_eq!(surfaces.get(&1), Some(&plane));
+}
+
+#[test]
+fn surface_alias_chain_and_offset_support_chain_memoize_each_record() {
+    const LEN: u32 = 4_000;
+    let mut records = (1..=LEN)
+        .map(|object_id| {
+            let mut payload = vec![0x81, 0x38];
+            payload.extend_from_slice(&(object_id - 1).to_le_bytes()[..3]);
+            B5Record {
+                offset: 0,
+                family: 0xb5,
+                class: 0x2e,
+                object_id,
+                payload,
+            }
+        })
+        .collect::<Vec<_>>();
+    // A second disjoint cycle must not block the chain or loop.
+    records.push(B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x2e,
+        object_id: 10_000,
+        payload: vec![0x81, 0x38, 0x11, 0x27, 0x00],
+    });
+    records.push(B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x2e,
+        object_id: 10_001,
+        payload: vec![0x81, 0x38, 0x10, 0x27, 0x00],
+    });
+    let by_id = records
+        .iter()
+        .map(|record| (record.object_id, record))
+        .collect::<HashMap<_, _>>();
+    let plane = B5Surface::Plane {
+        origin: crate::test_support::test_b5::point([0.0; 3]),
+        frame: crate::test_support::test_b5::plane_frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        direction_v: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
+        u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+    };
+    let mut surfaces = BTreeMap::from([(0, plane.clone())]);
+    let mut conflicts = HashSet::new();
+    assert!(resolve_surface_aliases(
+        &records,
+        &by_id,
+        &mut surfaces,
+        &mut conflicts,
+    ));
+    assert_eq!(surfaces.get(&LEN), Some(&plane));
+    assert_eq!(surfaces.get(&1), Some(&plane));
+    assert!(!surfaces.contains_key(&10_000));
+    assert!(!resolve_surface_aliases(
+        &records,
+        &by_id,
+        &mut surfaces,
+        &mut conflicts,
+    ));
+
+    let mut offsets = HashMap::new();
+    let offset_records = (1..=LEN)
+        .map(|object_id| {
+            let mut payload = vec![0x82, 0x82, 0x38];
+            payload.extend_from_slice(&(object_id - 1).to_le_bytes()[..3]);
+            payload.extend_from_slice(&0.5_f64.to_le_bytes());
+            payload.push(0x01);
+            for value in [0.0_f64, 1.0, 0.0, 1.0] {
+                payload.extend_from_slice(&value.to_le_bytes());
+            }
+            B5Record {
+                offset: 0,
+                family: 0xb5,
+                class: 0x30,
+                object_id,
+                payload,
+            }
+        })
+        .collect::<Vec<_>>();
+    let offset_by_id = offset_records
+        .iter()
+        .map(|record| (record.object_id, record))
+        .collect::<HashMap<_, _>>();
+    assert_eq!(
+        super::super::first_offset_support(
+            LEN,
+            crate::test_support::test_b5::finite(1.0),
+            &offset_by_id,
+            &mut offsets,
+        ),
+        Some((0, crate::test_support::test_b5::finite(2_001.0)))
+    );
+    assert_eq!(offsets.len(), usize::try_from(LEN + 1).expect("len"));
+
+    let aliases = (1..=LEN)
+        .map(|object_id| (object_id, object_id - 1))
+        .chain([(10_000, 10_001), (10_001, 10_000)])
+        .collect::<BTreeMap<_, _>>();
+    let mut canonical = HashMap::new();
+    assert_eq!(
+        super::super::canonical_surface_id_cached(&aliases, LEN, &mut canonical),
+        Some(0)
+    );
+    assert_eq!(
+        super::super::canonical_surface_id_cached(&aliases, 1, &mut canonical),
+        Some(0)
+    );
+    assert_eq!(
+        super::super::canonical_surface_id_cached(&aliases, 10_000, &mut canonical),
+        None
+    );
+    assert_eq!(canonical.len(), usize::try_from(LEN + 3).expect("len"));
 }
 
 #[test]
@@ -1101,6 +1222,8 @@ fn opaque_pcurve_occurrences_defer_endpoint_binding_to_native_edges() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -1129,6 +1252,7 @@ fn sphere_great_circle_pcurve_binds_endpoint_rows() {
             chart_scale: crate::test_support::test_b5::positive(chart_scale),
             slope: crate::test_support::test_b5::finite(0.0),
             phase: crate::test_support::test_b5::finite(0.0),
+            reflected: None,
         }),
     };
     let loop_ = B5Loop {
@@ -1161,6 +1285,8 @@ fn sphere_great_circle_pcurve_binds_endpoint_rows() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -1211,6 +1337,8 @@ fn sphere_great_circle_pcurve_binds_endpoint_rows() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -1280,6 +1408,8 @@ fn native_vertex_identity_retains_finite_separated_lifts_with_tolerance() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -1364,23 +1494,27 @@ fn native_vertex_binding_accepts_an_edge_with_no_loops() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
     let native = BTreeMap::from([(7, [11, 12])]);
     let geometric = BTreeMap::from([(7, [0, 0])]);
-    assert!(crate::test_support::with_service_context(|ctx| {
-        super::super::bind_native_vertices(
-            ctx,
-            &loops,
-            &geometry,
-            &native,
-            &geometric,
-            &BTreeMap::new(),
-            &[point],
-        )
-    })
-    .is_ok());
+    let bound = bind_native_vertices(
+        &loops,
+        &geometry,
+        &native,
+        &geometric,
+        &BTreeMap::new(),
+        &[point],
+    );
+    assert_eq!(bound.vertices.len(), 2);
+    assert!(bound.tolerances.is_empty());
+    assert_eq!(
+        bound.edges,
+        BTreeMap::from([(7, [B5VertexRef::Logical(0), B5VertexRef::Logical(1)])])
+    );
 }
 
 #[test]
@@ -1506,13 +1640,21 @@ fn face_reference_slots_after_the_carrier_require_loops() {
     let surfaces = BTreeMap::from([(10, plane.clone()), (11, plane)]);
     let aliases = BTreeMap::from([(11, 10)]);
 
-    assert!(parse_face(&record, &loops, &surfaces, &aliases).is_none());
-    assert!(parse_face(&record, &loops, &surfaces, &BTreeMap::new()).is_none());
+    assert!(parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases).is_none());
+    assert!(parse_face(
+        &record,
+        &loops,
+        &surfaces,
+        &mut HashMap::new(),
+        &BTreeMap::new()
+    )
+    .is_none());
 
     record.references = vec![10, 20];
-    let face = parse_face(&record, &loops, &surfaces, &aliases).expect("one carrier and loop");
+    let face = parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases)
+        .expect("one carrier and loop");
     assert_eq!(face.surface, 10);
     assert_eq!(face.loops, vec![20]);
     loops.get_mut(&20).expect("owned loop").surface = 11;
-    assert!(parse_face(&record, &loops, &surfaces, &aliases).is_none());
+    assert!(parse_face(&record, &loops, &surfaces, &mut HashMap::new(), &aliases).is_none());
 }

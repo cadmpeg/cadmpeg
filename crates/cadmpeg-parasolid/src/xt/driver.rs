@@ -173,12 +173,15 @@ pub trait XtHostHooks {
     /// Select the streams and body images carrier construction retains.
     ///
     /// `body_node_ids` indexes every body image the parsed graphs state.
+    /// `None`, the default, selects no stream over another.
     fn select_streams(
         &mut self,
-        ctx: &DecodeContext<'_>,
-        parsed: &ParsedStreams<'_>,
-        body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
-    ) -> Result<Option<XtSelection>, CodecError>;
+        _ctx: &DecodeContext<'_>,
+        _parsed: &ParsedStreams<'_>,
+        _body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
+    ) -> Result<Option<XtSelection>, CodecError> {
+        Ok(None)
+    }
 
     /// Build the source metadata of the decoded document.
     fn source_meta(&mut self, parsed: &ParsedStreams<'_>) -> Result<SourceMeta, CodecError>;
@@ -2170,9 +2173,15 @@ fn scan_intersections(
             0
         };
         for construction in &intersection_constructions[start_serial..] {
-            if let Some((xmt, support_uv)) =
-                eval_one(construction, serialized_support_uv_geometry_budget)?
-            {
+            let budget = serialized_support_uv_geometry_budget;
+            // A forked construction shares no certificate with the others.
+            let slice = budget.isolated_slice(budget.remaining());
+            let value = eval_one(construction, &slice)?;
+            budget.absorb_section_orders_assumed(&slice);
+            if budget.consume_child(&slice).is_ok() && slice.exhausted() {
+                budget.exhaust();
+            }
+            if let Some((xmt, support_uv)) = value {
                 values.insert(xmt, support_uv);
             }
         }

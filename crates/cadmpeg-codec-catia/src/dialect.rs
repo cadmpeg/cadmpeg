@@ -37,7 +37,7 @@ use std::collections::BTreeMap;
 pub(crate) mod registry_ids;
 use self::registry_ids::{
     CATIA_E5_STREAM, CATIA_FBB_ONLY, CATIA_FLOAT_PACKED_INNER_NO_FBB, CATIA_INNER_NO_DIRECTORY,
-    CATIA_STANDARD_NESTED, CATIA_UNKNOWN, CATIA_ZERO_ENTITY,
+    CATIA_NO_GEOMETRY_STORE, CATIA_STANDARD_NESTED, CATIA_UNKNOWN, CATIA_ZERO_ENTITY,
 };
 
 /// Key of the `LastSaveVersion` generation number in [`DialectMatch::declared`].
@@ -54,13 +54,14 @@ const DECLARED_BUILD_DATE: &str = "last_save_build_date";
 impl Variant {
     /// Every dialect identity this enum can name.
     #[cfg(test)]
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::StandardNested,
         Self::FbbOnly,
         Self::ZeroEntity,
         Self::FloatPackedInnerNoFbb,
         Self::E5Stream,
         Self::InnerNoDirectory,
+        Self::NoGeometryStore,
         Self::Unknown,
     ];
 
@@ -77,6 +78,7 @@ impl Variant {
             Self::FloatPackedInnerNoFbb => CATIA_FLOAT_PACKED_INNER_NO_FBB,
             Self::E5Stream => CATIA_E5_STREAM,
             Self::InnerNoDirectory => CATIA_INNER_NO_DIRECTORY,
+            Self::NoGeometryStore => CATIA_NO_GEOMETRY_STORE,
             Self::Unknown => CATIA_UNKNOWN,
         }
     }
@@ -95,6 +97,10 @@ impl Variant {
 /// loss within an admitted dialect, and the existing geometry and topology
 /// losses already say so.
 ///
+/// [`Variant::NoGeometryStore`] is a complete identification: the containers
+/// are declared, none of them stores geometry, and the metadata fallback reads
+/// all that the layout defines.
+///
 /// [`Variant::Unknown`] matches no route at all, so no declared strategy was
 /// applied to it: [`Admission::Residual`].
 fn matched(variant: Variant) -> DialectMatch {
@@ -105,7 +111,8 @@ fn matched(variant: Variant) -> DialectMatch {
         | Variant::ZeroEntity
         | Variant::FloatPackedInnerNoFbb
         | Variant::E5Stream
-        | Variant::InnerNoDirectory => DialectMatch::admitted(id),
+        | Variant::InnerNoDirectory
+        | Variant::NoGeometryStore => DialectMatch::admitted(id),
         Variant::Unknown => DialectMatch::residual(id),
     }
 }
@@ -117,10 +124,11 @@ fn matched(variant: Variant) -> DialectMatch {
 /// recompute it from the variant.
 ///
 /// This is a *dialect* loss and is disjoint from
-/// [`CatiaLossCode::GeometryBrepNotTransferred`] and
-/// [`CatiaLossCode::TopologyGraphNotBuilt`], which state what was not
-/// transferred out of an identified layout. This one states that the layout was
-/// never identified.
+/// [`CatiaLossCode::GeometryBrepNotTransferred`],
+/// [`CatiaLossCode::GeometryBrepAbsent`], and
+/// [`CatiaLossCode::TopologyGraphNotBuilt`], which state what the file stores
+/// and what was not transferred. This one states that the layout was never
+/// identified.
 pub(crate) fn dialect_loss(matched: &DialectMatch) -> Option<LossNote> {
     if !matches!(matched.admission(), Admission::Residual) {
         return None;

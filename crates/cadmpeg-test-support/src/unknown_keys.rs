@@ -341,12 +341,24 @@ pub(crate) fn member_graft(ir: &Value, empty: &Value, path: &[Step]) -> Option<V
 }
 
 /// The value `path` names, or `None` when the document does not carry it.
-fn value_at<'a>(value: &'a Value, path: &[Step]) -> Option<&'a Value> {
+pub(crate) fn value_at<'v>(value: &'v Value, path: &[Step]) -> Option<&'v Value> {
     let mut node = value;
     for step in path {
         node = match (step, node) {
             (Step::Key(key), Value::Object(fields)) => fields.get(key)?,
             (Step::Index(index), Value::Array(items)) => items.get(*index)?,
+            _ => return None,
+        };
+    }
+    Some(node)
+}
+
+pub(crate) fn value_at_mut<'v>(value: &'v mut Value, path: &[Step]) -> Option<&'v mut Value> {
+    let mut node = value;
+    for step in path {
+        node = match (step, node) {
+            (Step::Key(key), Value::Object(fields)) => fields.get_mut(key)?,
+            (Step::Index(index), Value::Array(items)) => items.get_mut(*index)?,
             _ => return None,
         };
     }

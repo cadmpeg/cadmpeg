@@ -8,6 +8,7 @@ use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
 use crate::test_support::box_brep::{box_shell, BoxFaceUse};
 use crate::test_support::exchange::decode_inline;
 
@@ -140,11 +141,6 @@ fn assert_tolerance(name: &str, tolerance: Option<f64>, expected: f64) {
         (tolerance - expected).abs() < EPS_TOLERANCE_MM,
         "{name}: {tolerance:e} against {expected:e}"
     );
-}
-
-fn assert_valid(ir: &CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
 }
 
 fn assert_no_ambiguity(losses: &[cadmpeg_ir::report::loss::LossNote]) {

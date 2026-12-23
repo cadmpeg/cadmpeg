@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::translation;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -37,9 +38,7 @@ fn assembly_operand_paths_follow_ordered_locator_envelopes() {
         .try_edit(|draft| {
             draft.frame_length = 637;
             draft.reference_members = ReferenceRun::unlocated(vec![50, 51, 52, 53]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope.paired_class_tag = DesignClassTag::try_from("259".to_owned()).unwrap();
@@ -500,10 +499,7 @@ fn assembly_operand_paths_follow_ordered_locator_envelopes() {
                 values.push(99);
                 ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -695,10 +691,7 @@ fn legacy_class_388_266_assembly_uses_its_interleaved_owner_grammar() {
                     .chain([1_034])
                     .collect(),
             );
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let owners = (0..28)
@@ -1199,9 +1192,7 @@ fn as_built_alignment_uses_locator_frames_and_parameter_owner_lanes() {
         .try_edit(|draft| {
             draft.frame_length = 399;
             draft.reference_members = ReferenceRun::unlocated(vec![50, 51, 52, 53]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope.paired_class_tag = DesignClassTag::try_from("262".to_owned()).unwrap();
@@ -1364,13 +1355,13 @@ fn legacy_class_383_258_fixture(scope_record_index: u32, members: &[u32]) -> Vec
         crate::layout::assembly_class_383_258_scope_1011::FIRST_OPERAND_REFERENCE,
         members[24],
     );
-    write_legacy_class_383_transform(&mut bytes, 40, legacy_class_383_transform(1.25));
+    write_legacy_class_383_transform(&mut bytes, 40, translation(1.25, 0.0, 0.0));
     write_legacy_class_383_reference(
         &mut bytes,
         crate::layout::assembly_class_383_258_scope_1011::SECOND_OPERAND_REFERENCE,
         members[37],
     );
-    write_legacy_class_383_transform(&mut bytes, 180, legacy_class_383_transform(-2.5));
+    write_legacy_class_383_transform(&mut bytes, 180, translation(-2.5, 0.0, 0.0));
     write_legacy_class_383_header(&mut bytes, scope_len, b"258", scope_record_index);
 
     append_legacy_class_383_operand_envelope(
@@ -1391,7 +1382,7 @@ fn legacy_class_383_258_fixture(scope_record_index: u32, members: &[u32]) -> Vec
             members[22],
             members[23],
         ],
-        legacy_class_383_transform(1.25),
+        translation(1.25, 0.0, 0.0),
         "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
         "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
     );
@@ -1413,7 +1404,7 @@ fn legacy_class_383_258_fixture(scope_record_index: u32, members: &[u32]) -> Vec
             members[35],
             members[36],
         ],
-        legacy_class_383_transform(-2.5),
+        translation(-2.5, 0.0, 0.0),
         "cccccccc-cccc-cccc-cccc-cccccccccccc",
         "dddddddd-dddd-dddd-dddd-dddddddddddd",
     );
@@ -1712,15 +1703,6 @@ fn write_legacy_class_383_transform(bytes: &mut [u8], at: usize, transform: [[f6
     for (ordinal, value) in transform.into_iter().flatten().enumerate() {
         bytes[at + ordinal * 8..at + ordinal * 8 + 8].copy_from_slice(&value.to_le_bytes());
     }
-}
-
-fn legacy_class_383_transform(translation_x: f64) -> [[f64; 4]; 4] {
-    [
-        [1.0, 0.0, 0.0, translation_x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
 }
 
 fn append_as_built_path_envelope(

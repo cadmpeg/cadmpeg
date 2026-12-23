@@ -75,23 +75,24 @@ fn pick() -> Picked {
     }
 }
 
+fn resolve_in_state(pick: &mut Picked, state: &Topology, body: BodyId, losses: &mut Vec<LossNote>) {
+    resolve_pick(
+        pick,
+        Some(state),
+        &[body],
+        &Tolerances::new(1e-6, 1e-9).unwrap(),
+        &FeatureId::mint("f3d:test:feature#2").unwrap(),
+        losses,
+    );
+}
+
 #[test]
 fn one_face_of_the_input_body_resolves_without_changing_the_witness() {
     let (state, body) = state(1);
     let mut pick = pick();
     let witness = pick.witness.clone();
     let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::new(1e-6, 1e-9).unwrap(),
-        &FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("f3d", "test", "feature"),
-            cadmpeg_ir::ids::IdentityKey::from(2usize),
-        ),
-        &mut losses,
-    );
+    resolve_in_state(&mut pick, &state, body, &mut losses);
     assert_eq!(
         pick.resolved,
         Some(vec![EntityRef::Face(state.faces[0].id.clone())])
@@ -106,17 +107,7 @@ fn two_matching_faces_keep_the_pick_native_and_charge_the_existing_loss() {
     let mut pick = pick();
     let before = pick.clone();
     let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::new(1e-6, 1e-9).unwrap(),
-        &FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("f3d", "test", "feature"),
-            cadmpeg_ir::ids::IdentityKey::from(2usize),
-        ),
-        &mut losses,
-    );
+    resolve_in_state(&mut pick, &state, body, &mut losses);
     assert_eq!(pick, before);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.ends_with("2 faces of base bodies considered, 0 skipped for placement, 2 matching; 2 faces share the witness carrier."));
@@ -183,14 +174,7 @@ fn equal_carriers_in_distinct_records_keep_the_faces_ambiguous() {
     state.surfaces.push(other);
     let mut pick = pick();
     let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::new(1e-6, 1e-9).unwrap(),
-        &FeatureId::mint("f3d:test:feature#2").unwrap(),
-        &mut losses,
-    );
+    resolve_in_state(&mut pick, &state, body, &mut losses);
     assert!(pick.resolved.is_none());
     assert!(losses[0]
         .message
@@ -203,14 +187,7 @@ fn an_explicit_identity_body_transform_allows_a_unique_match() {
     state.bodies[0].transform = Some(cadmpeg_ir::transform::Transform::identity());
     let mut pick = pick();
     let mut losses = Vec::new();
-    resolve_pick(
-        &mut pick,
-        Some(&state),
-        &[body],
-        &Tolerances::new(1e-6, 1e-9).unwrap(),
-        &FeatureId::mint("f3d:test:feature#2").unwrap(),
-        &mut losses,
-    );
+    resolve_in_state(&mut pick, &state, body, &mut losses);
     assert_eq!(
         pick.resolved,
         Some(vec![EntityRef::Face(state.faces[0].id.clone())])

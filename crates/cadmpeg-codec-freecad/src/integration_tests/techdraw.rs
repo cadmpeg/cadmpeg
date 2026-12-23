@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::decode;
-use crate::test_support::test_archive::assert_valid_document;
+use crate::test_support::test_archive::{assert_valid_document, rewrite_entry};
 use crate::test_support::{dimension, presentation, value_and_anchors};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, Template, View};
 use cadmpeg_ir::pmi::{
@@ -20,18 +20,65 @@ const SHAPE_AREA_TOLERANCE: f64 = 1.0e-5;
 const SHAPE_BOUNDS_TOLERANCE: f64 = 1.0e-6;
 const WIRE_LENGTH_TOLERANCE: f64 = 1.0e-6;
 
-fn assert_authored_box_measures(ir: &cadmpeg_ir::document::CadIr, label: &str) {
-    let state = crate::test_support::state_of(ir, "Box", false).expect("Box state");
+/// Decodes the `TechDraw` fixture with `edit` applied to its `Document.xml`, and
+/// asserts that the result is a valid document.
+#[track_caller]
+fn decode_edited_techdraw(edit: impl Fn(&str) -> String) -> cadmpeg_ir::codec::DecodeResult {
+    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
+    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
+        edit(std::str::from_utf8(bytes).unwrap()).into_bytes()
+    });
+    let result = decode(bytes);
+    assert_valid_document(result.ir());
+    result
+}
+
+/// The measured row of the one body that the feature of object `name` produces.
+#[track_caller]
+fn measured_feature_body<'a>(
+    ir: &cadmpeg_ir::document::CadIr,
+    report: &'a cadmpeg_measure::report::MeasureReport,
+    name: &str,
+    label: &str,
+) -> &'a cadmpeg_measure::report::BodyMeasures {
+    let state = crate::test_support::state_of(ir, name, false).expect("feature state");
     let [body] = state.geometry.bodies.as_slice() else {
-        panic!("Box must produce one body")
+        panic!("{name} must produce one body")
     };
     let body_id = &body.id;
-    let report = cadmpeg_measure::test_support::round_trip::measured(label, ir).unwrap();
-    let body = report
+    report
         .bodies()
         .iter()
         .find(|body| body.body() == body_id.as_str())
-        .unwrap();
+        .unwrap_or_else(|| panic!("{label}: no measured body for {name} output"))
+}
+
+/// Asserts that the corners of `bounds` are `expected`, minimum first.
+#[track_caller]
+fn assert_within(
+    bounds: &cadmpeg_measure::value::BoxValue,
+    expected: [f64; 6],
+    tolerance: f64,
+    context: &str,
+) {
+    for (actual, expected) in bounds
+        .min
+        .coordinates()
+        .into_iter()
+        .chain(bounds.max.coordinates())
+        .zip(expected)
+    {
+        assert!(
+            (actual.get() - expected).abs() < tolerance,
+            "{context}: bound {}, expected {expected}",
+            actual.get()
+        );
+    }
+}
+
+fn assert_authored_box_measures(ir: &cadmpeg_ir::document::CadIr, label: &str) {
+    let report = cadmpeg_measure::test_support::round_trip::measured(label, ir).unwrap();
+    let body = measured_feature_body(ir, &report, "Box", label);
     let volume = body
         .volume()
         .as_ref()
@@ -59,19 +106,12 @@ fn assert_authored_box_measures(ir: &cadmpeg_ir::document::CadIr, label: &str) {
         "{label}: {area}"
     );
     let bounds = body.bbox().measured().unwrap().value();
-    for (actual, expected) in bounds
-        .min
-        .coordinates()
-        .into_iter()
-        .chain(bounds.max.coordinates())
-        .zip([0.0, 0.0, 0.0, 30.0, 20.0, 10.0])
-    {
-        assert!(
-            (actual.get() - expected).abs() < BOX_BOUNDS_TOLERANCE,
-            "{label}: bound {} expected {expected}",
-            actual.get()
-        );
-    }
+    assert_within(
+        bounds,
+        [0.0, 0.0, 0.0, 30.0, 20.0, 10.0],
+        BOX_BOUNDS_TOLERANCE,
+        label,
+    );
 }
 
 fn assert_authored_triangle_measure(
@@ -79,16 +119,7 @@ fn assert_authored_triangle_measure(
     report: &cadmpeg_measure::report::MeasureReport,
     label: &str,
 ) {
-    let state = crate::test_support::state_of(ir, "Triangle", false).expect("Triangle state");
-    let [body] = state.geometry.bodies.as_slice() else {
-        panic!("Triangle must produce one body")
-    };
-    let body_id = &body.id;
-    let triangle = report
-        .bodies()
-        .iter()
-        .find(|body| body.body() == body_id.as_str())
-        .unwrap_or_else(|| panic!("{label}: no measured body for Triangle output"));
+    let triangle = measured_feature_body(ir, report, "Triangle", label);
     let length = triangle
         .length()
         .as_ref()
@@ -104,19 +135,12 @@ fn assert_authored_triangle_measure(
         "{label} Triangle: length {length}, expected {expected_length}"
     );
     let bounds = triangle.bbox().measured().unwrap().value();
-    for (actual, expected) in bounds
-        .min
-        .coordinates()
-        .into_iter()
-        .chain(bounds.max.coordinates())
-        .zip([10.0, 20.0, 0.0, 50.0, 30.0, 0.0])
-    {
-        assert!(
-            (actual.get() - expected).abs() < SHAPE_BOUNDS_TOLERANCE,
-            "{label} Triangle: bound {}, expected {expected}",
-            actual.get()
-        );
-    }
+    assert_within(
+        bounds,
+        [10.0, 20.0, 0.0, 50.0, 30.0, 0.0],
+        SHAPE_BOUNDS_TOLERANCE,
+        &format!("{label} Triangle"),
+    );
 }
 
 fn assert_authored_fixture_shape_measures(
@@ -126,21 +150,8 @@ fn assert_authored_fixture_shape_measures(
     cylinder_radius: f64,
 ) {
     let report = cadmpeg_measure::test_support::round_trip::measured(label, ir).unwrap();
-    let body_for_feature = |name: &str| {
-        let state = crate::test_support::state_of(ir, name, false).expect("feature state");
-        let [body] = state.geometry.bodies.as_slice() else {
-            panic!("{name} must produce one body")
-        };
-        let body_id = &body.id;
-        report
-            .bodies()
-            .iter()
-            .find(|body| body.body() == body_id.as_str())
-            .unwrap_or_else(|| panic!("{label}: no measured body for {name} output"))
-    };
-
-    let box_body = body_for_feature("Box");
-    let cylinder_body = body_for_feature("Cylinder");
+    let box_body = measured_feature_body(ir, &report, "Box", label);
+    let cylinder_body = measured_feature_body(ir, &report, "Cylinder", label);
     for (name, body, expected_volume, expected_area, expected_bounds) in [
         (
             "Box",
@@ -191,19 +202,12 @@ fn assert_authored_fixture_shape_measures(
             "{label} {name}: area {area}, expected {expected_area}"
         );
         let bounds = body.bbox().measured().unwrap().value();
-        for (actual, expected) in bounds
-            .min
-            .coordinates()
-            .into_iter()
-            .chain(bounds.max.coordinates())
-            .zip(expected_bounds)
-        {
-            assert!(
-                (actual.get() - expected).abs() < SHAPE_BOUNDS_TOLERANCE,
-                "{label} {name}: bound {}, expected {expected}",
-                actual.get()
-            );
-        }
+        assert_within(
+            bounds,
+            expected_bounds,
+            SHAPE_BOUNDS_TOLERANCE,
+            &format!("{label} {name}"),
+        );
     }
 
     assert_authored_triangle_measure(ir, &report, label);
@@ -832,18 +836,11 @@ fn a_dimension_of_a_clipped_view_keeps_its_measurement_and_anchors() {
 
 #[test]
 fn a_rotated_view_gives_no_axis_distance_but_its_anchors() {
-    use crate::test_support::test_archive::rewrite_entry;
-    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
-    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
-        let source = std::str::from_utf8(bytes).unwrap();
+    let result = decode_edited_techdraw(|source| {
         let flat = "<Float value=\"0.0000000000000000\"/>";
         assert!(source.contains(flat));
-        source
-            .replace(flat, "<Float value=\"30.0000000000000000\"/>")
-            .into_bytes()
+        source.replace(flat, "<Float value=\"30.0000000000000000\"/>")
     });
-    let result = decode(bytes);
-    assert_valid_document(result.ir());
     assert_eq!(
         value_and_anchors(result.ir(), "Length"),
         (None, vec![[-15.0, 5.0], [15.0, 5.0]])
@@ -1029,18 +1026,11 @@ fn dimension_measurements_follow_changed_saved_reference_geometry() {
 
 #[test]
 fn display_size_carriers_do_not_become_physical_text_heights() {
-    use crate::test_support::test_archive::rewrite_entry;
-    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
-    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
-        let source = std::str::from_utf8(bytes).unwrap();
+    let result = decode_edited_techdraw(|source| {
         let old = "name=\"TextSize\" type=\"App::PropertyLength\"";
         assert!(source.contains(old));
-        source
-            .replace(old, "name=\"TextSize\" type=\"App::PropertyFloat\"")
-            .into_bytes()
+        source.replace(old, "name=\"TextSize\" type=\"App::PropertyFloat\"")
     });
-    let result = decode(bytes);
-    assert_valid_document(result.ir());
     let (note, shown) = presentation(result.ir(), "Note");
     let style = shown.text_style.as_ref().unwrap();
     assert!(style.height.is_none());
@@ -1053,16 +1043,8 @@ fn display_size_carriers_do_not_become_physical_text_heights() {
 
 #[test]
 fn value_and_anchors_need_no_view_scale() {
-    use crate::test_support::test_archive::rewrite_entry;
-    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
-    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
-        let source = std::str::from_utf8(bytes).unwrap();
-        source
-            .replace("name=\"Scale\"", "name=\"NativeScale\"")
-            .into_bytes()
-    });
-    let result = decode(bytes);
-    assert_valid_document(result.ir());
+    let result =
+        decode_edited_techdraw(|source| source.replace("name=\"Scale\"", "name=\"NativeScale\""));
     assert_eq!(
         value_and_anchors(result.ir(), "Length"),
         (Some(30.0), vec![[-15.0, 5.0], [15.0, 5.0]])
@@ -1115,17 +1097,12 @@ fn asymmetric_saved_reference_y_is_reflected_into_the_view_frame() {
 
 #[test]
 fn custom_dimension_labels_keep_precedence_during_exact_evaluation() {
-    use crate::test_support::test_archive::rewrite_entry;
-    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
     for (label, expected) in [("Distance", Some(30.0)), ("Radius", None)] {
-        let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
-            let source = std::str::from_utf8(bytes).unwrap();
+        let result = decode_edited_techdraw(|source| {
             let selected = "<Property name=\"Type\" type=\"App::PropertyEnumeration\">\n                    <Integer value=\"1\"/>";
             assert!(source.contains(selected));
-            source.replace(selected, &format!("{selected}<CustomEnumList count=\"2\"><Enum value=\"DistanceY\"/><Enum value=\"{label}\"/></CustomEnumList>")).into_bytes()
+            source.replace(selected, &format!("{selected}<CustomEnumList count=\"2\"><Enum value=\"DistanceY\"/><Enum value=\"{label}\"/></CustomEnumList>"))
         });
-        let result = decode(bytes);
-        assert_valid_document(result.ir());
         let name = "Length";
         assert_eq!(value_and_anchors(result.ir(), name).0, expected);
         assert_kind(
@@ -1181,16 +1158,11 @@ fn physical_text_and_upstream_sheet_fields_have_one_owner() {
 
 #[test]
 fn custom_measurement_modes_cannot_reuse_the_builtin_numeric_gate() {
-    use crate::test_support::test_archive::rewrite_entry;
-    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
-    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
-        let source = std::str::from_utf8(bytes).unwrap();
+    let result = decode_edited_techdraw(|source| {
         let selected = "<Property name=\"MeasureType\" type=\"App::PropertyEnumeration\">\n                    <Integer value=\"1\"/>";
         assert!(source.contains(selected));
-        source.replace(selected, &format!("{selected}<CustomEnumList count=\"2\"><Enum value=\"Projected\"/><Enum value=\"True\"/></CustomEnumList>")).into_bytes()
+        source.replace(selected, &format!("{selected}<CustomEnumList count=\"2\"><Enum value=\"Projected\"/><Enum value=\"True\"/></CustomEnumList>"))
     });
-    let result = decode(bytes);
-    assert_valid_document(result.ir());
     assert_eq!(value_and_anchors(result.ir(), "Length"), (None, Vec::new()));
     assert_eq!(
         result
@@ -1208,18 +1180,11 @@ fn custom_measurement_modes_cannot_reuse_the_builtin_numeric_gate() {
 
 #[test]
 fn a_zero_horizontal_axis_stays_native_with_an_explicit_loss() {
-    use crate::test_support::test_archive::rewrite_entry;
-    let fixture = include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd");
-    let bytes = rewrite_entry(fixture, "Document.xml", |bytes| {
-        let source = std::str::from_utf8(bytes).unwrap();
+    let result = decode_edited_techdraw(|source| {
         let axis = "<Property name=\"XDirection\" type=\"App::PropertyVector\">\n                    <PropertyVector valueX=\"1.0000000000000000\"";
         assert!(source.contains(axis));
-        source
-            .replace(axis, &axis.replace("valueX=\"1.", "valueX=\"0."))
-            .into_bytes()
+        source.replace(axis, &axis.replace("valueX=\"1.", "valueX=\"0."))
     });
-    let result = decode(bytes);
-    assert_valid_document(result.ir());
     assert!(view(result.ir(), "Front").x_direction.is_none());
     assert!(result
         .report()

@@ -3,7 +3,6 @@
 //! (§3.4, Encode sets).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Write};
 use std::sync::Mutex;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
@@ -20,8 +19,8 @@ use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::CadIr;
 
 use super::decode;
+use super::design_parameters::{compact_null_owner_frame, parameter_design_archive};
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
-use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_protein_with_generated_base_feature,
@@ -74,47 +73,6 @@ impl EncoderBackend for PlannedDocuments {
     }
 }
 
-/// A design whose one user parameter has no owner feature.
-fn user_parameter_design() -> Vec<u8> {
-    const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
-    let target = 19u32;
-    let mut frame = Vec::new();
-    frame.extend_from_slice(&3u32.to_le_bytes());
-    frame.extend_from_slice(b"372");
-    frame.extend_from_slice(&901u32.to_le_bytes());
-    frame.extend_from_slice(&[0; 15]);
-    frame.extend_from_slice(&87u32.to_le_bytes());
-    frame.push(0);
-    crate::test_support::lp_utf16(&mut frame, "6.35 mm");
-    frame.extend_from_slice(&[0, 0, 0, 1, 0]);
-    crate::test_support::lp_utf16(&mut frame, "Linear Dimension-2");
-    crate::test_support::lp_utf16(&mut frame, "mm");
-    crate::test_support::lp_utf16(&mut frame, "d87");
-    frame.extend_from_slice(&0.635f64.to_le_bytes());
-    frame.extend_from_slice(&[0, 1]);
-    frame.extend_from_slice(&target.to_le_bytes());
-    frame.extend_from_slice(&[0; 6]);
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            TAIL_TYPE_GUID,
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[u64::from(target)],
-        )],
-        &[],
-    );
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
-        zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
-            .unwrap();
-        zip.write_all(&payload).unwrap();
-    }
-    zip.finish().unwrap().into_inner()
-}
-
 /// The ids of the design records and bodies of `ir`.
 fn record_ids(ir: &CadIr) -> BTreeSet<String> {
     let design = &ir.design;
@@ -152,7 +110,10 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
             &[
                 ("root.f3d", &root),
                 ("part.f3d", &part),
-                ("parameters.f3d", &user_parameter_design()),
+                (
+                    "parameters.f3d",
+                    &parameter_design_archive(&compact_null_owner_frame(19), 19),
+                ),
             ],
         );
         let decoded = decode(archive);

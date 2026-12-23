@@ -339,18 +339,7 @@ pub(super) fn fast_load_component_roster(
     if entries.next().is_some() {
         return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
     }
-    let Some((entry_offset, entry_size)) = entry.file_span() else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
-    };
-    let (Ok(entry_offset_usize), Ok(entry_size)) =
-        (usize::try_from(entry_offset), usize::try_from(entry_size))
-    else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
-    };
-    let Some(end) = entry_offset_usize.checked_add(entry_size) else {
-        return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
-    };
-    let Some(bytes) = container.data.get(entry_offset_usize..end) else {
+    let Some((entry_offset, bytes)) = entry.payload_in(&container.data) else {
         return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
     };
     let Some(payload) = framed_payload(bytes) else {
@@ -603,6 +592,9 @@ mod tests {
     use crate::container::Container;
     use crate::container::{DirEntry, Region};
     use crate::native::om::object_uuid::ObjectUuidValue;
+    use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
+    use cadmpeg_core::bytes::find;
+    use cadmpeg_core::bytes::rfind;
     use cadmpeg_core::serde_erase::json;
 
     fn string(bytes: &mut Vec<u8>, value: &str) {
@@ -737,6 +729,15 @@ mod tests {
         }
     }
 
+    /// The container yields no component, prototype, or occurrence.
+    #[track_caller]
+    fn assert_no_roster(container: &Container) {
+        assert_eq!(
+            fast_load_component_roster(container).unwrap(),
+            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
+        );
+    }
+
     #[test]
     fn extracts_repeated_component_occurrences() {
         let container = container(payload(&["plate", "bolt", "nut"], &[1, 2, 2, 3]));
@@ -850,19 +851,13 @@ mod tests {
     #[test]
     fn rejects_unknown_occurrence_lane_form_atomically() {
         let bytes = payload_with_occurrence_lane(&["plate"], &[1], 2, b"9");
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container(bytes));
     }
 
     #[test]
     fn rejects_unknown_occurrence_marker_atomically() {
         let bytes = payload_with_occurrence_lane(&["plate"], &[1], 0, b"7");
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container(bytes));
     }
 
     #[test]
@@ -902,50 +897,32 @@ mod tests {
     #[test]
     fn rejects_out_of_range_prototype_index_atomically() {
         let container = container(payload(&["plate"], &[1, 2]));
-        assert_eq!(
-            fast_load_component_roster(&container).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container);
     }
 
     #[test]
     fn rejects_mismatched_envelope_length_atomically() {
         let mut container = container(payload(&["plate"], &[1]));
         container.data.to_mut()[11] += 1;
-        assert_eq!(
-            fast_load_component_roster(&container).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container);
     }
 
     #[test]
     fn rejects_mismatched_occurrence_counts_atomically() {
         let mut bytes = payload(&["plate", "bolt"], &[1, 2]);
         let count_frame = [1, 3];
-        let offset = bytes
-            .windows(count_frame.len())
-            .rposition(|window| window == count_frame)
-            .expect("fixture contains terminal occurrence count");
+        let offset =
+            rfind(&bytes, &count_frame).expect("fixture contains terminal occurrence count");
         bytes[offset + 1] = 2;
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container(bytes));
     }
 
     #[test]
     fn rejects_unterminated_string_atomically() {
         let mut bytes = payload(&["plate"], &[1]);
-        let terminator = bytes
-            .windows(5)
-            .position(|window| window == b"MODEL")
-            .expect("fixture contains MODEL")
-            + 5;
+        let terminator = find(&bytes, b"MODEL").expect("fixture contains MODEL") + 5;
         bytes[terminator] = b'X';
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container(bytes));
     }
 
     #[test]
@@ -953,10 +930,7 @@ mod tests {
         let mut first = payload(&["plate"], &[1]);
         first.extend(payload(&["bolt"], &[1]));
         let container = container(first);
-        assert_eq!(
-            fast_load_component_roster(&container).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container);
     }
 
     #[test]
@@ -1012,13 +986,12 @@ mod tests {
     #[test]
     fn uuid_group_preserves_flat_wire_and_rejects_missing_members() {
         let json = r#"{"id":"group","component_uuid":"component","uuid":"00000000-0000-0000-0000-000000000000","occurrences":["use"],"object_uuid_values":["value"],"source_entry":"om","source_offset":12}"#;
-        let group: FastLoadComponentObjectGroup = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&group).unwrap(), json);
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["object_uuid_values"] = cadmpeg_core::json!([]);
-        assert!(json::from_value::<FastLoadComponentObjectGroup>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains("occurrences/object_uuid_values"));
+        assert_canonical_wire::<FastLoadComponentObjectGroup>(json);
+        assert_rejects_edit::<FastLoadComponentObjectGroup>(
+            json,
+            "/object_uuid_values",
+            cadmpeg_core::json!([]),
+            "occurrences/object_uuid_values",
+        );
     }
 }

@@ -504,12 +504,18 @@ fn beside_thread_companions(
 }
 
 fn resolved_item(stored: &Stored<'_>) -> Feature {
+    let family = operation::family(&stored.scope.kind());
+    stated_item(stored, family_operation(family))
+}
+
+/// The member that `stored` states, with `operation`.
+pub(super) fn stated_item(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
     Feature {
         unstated: None,
         id: stored.id.clone(),
         name: Some(stored.name.clone()),
         suppressed: Some(Dimension::Literal(stored.suppressed)),
-        definition: definition(operation::family(&stored.scope.kind())),
+        definition: definition(operation),
         placement: None,
         component: None,
         driven_by: None,
@@ -539,10 +545,10 @@ fn unprojected_item(
         suppressed: scope
             .and_then(DesignParameterScope::stored_suppression)
             .map(Dimension::Literal),
-        definition: definition(types.guid(record).map_or_else(
+        definition: definition(family_operation(types.guid(record).map_or_else(
             || Family::Native("timeline-item".to_owned(), None),
             operation::type_family,
-        )),
+        ))),
         placement: None,
         component: None,
         driven_by: None,
@@ -550,12 +556,16 @@ fn unprojected_item(
     }
 }
 
-fn definition(family: Family) -> FeatureDefinition {
+fn family_operation(family: Family) -> FeatureOperation {
+    match family {
+        Family::Typed(family) => FeatureOperation::unresolved(family),
+        Family::Native(kind, marker) => native(&kind, marker),
+    }
+}
+
+pub(super) fn definition(operation: FeatureOperation) -> FeatureDefinition {
     FeatureDefinition {
-        operation: match family {
-            Family::Typed(family) => FeatureOperation::unresolved(family),
-            Family::Native(kind, marker) => native(&kind, marker),
-        },
+        operation,
         assembly: None,
         refine: None,
         fuzzy_tolerance: None,

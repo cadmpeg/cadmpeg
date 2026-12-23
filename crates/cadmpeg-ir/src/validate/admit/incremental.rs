@@ -43,7 +43,7 @@ impl AdmittedState {
     pub(crate) fn build(ir: &CadIr, format: &str, unknowns: &[UnknownRecord]) -> Self {
         let mut state = Self {
             identities: Ids::default(),
-            lengths: lengths(ir),
+            lengths: crate::document::arena_lengths(ir),
             annotations_admitted: true,
             dirty_unknowns: BTreeSet::new(),
         };
@@ -213,7 +213,7 @@ impl AdmittedState {
             crate::document::arena_registry!(accept_appended);
             Ok::<_, CodecError>(())
         })()?;
-        self.lengths = lengths(ir);
+        self.lengths = crate::document::arena_lengths(ir);
         self.dirty_unknowns.clear();
         Ok(())
     }
@@ -233,13 +233,6 @@ impl AdmittedState {
         }
         true
     }
-}
-
-fn lengths(ir: &CadIr) -> [usize; crate::document::MODEL_ARENA_COUNT] {
-    macro_rules! lengths {
-        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {[$(ir.$home.$field.len()),*]};
-    }
-    crate::document::arena_registry!(lengths)
 }
 
 fn lookup(ids: &Ids, id: &str) -> Option<bool> {

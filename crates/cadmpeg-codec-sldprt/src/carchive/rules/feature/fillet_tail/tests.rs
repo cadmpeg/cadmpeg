@@ -2,8 +2,7 @@
 
 use super::{entry_tail, note_finished, short_end_len, stream_end_at};
 use crate::carchive::reader::Reader;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
 
 /// A declaration of a class.
 const OBJECT: &[u8] = b"\xff\xff\x01\x00\x08\x00suObList";
@@ -31,11 +30,7 @@ fn with_reader<T>(
     version: Option<u32>,
     read: impl FnOnce(&mut Reader<'_>) -> T,
 ) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
-    read(&mut reader)
+    read_with(bytes, version, |reader| read(reader))
 }
 
 /// The reader's position after `entry_tail`, or `None` when it refuses the bytes.

@@ -6,6 +6,7 @@ mod variable_fillet;
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::{
     body as body_ops, dressup as dressup_ops,
@@ -1277,22 +1278,18 @@ fn a_hole_to_the_next_material_exit_keeps_its_bore_and_marks_the_extent() {
     );
 }
 
-#[test]
-fn unresolved_termination_keeps_typed_extrude_with_unread_limit() {
-    let mut recorded = extrude_record();
-    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
-        panic!("extrude");
-    };
-    **extent = operation::Extent::One(operation::Side {
-        termination: operation::Termination::Unread,
-        draft: None,
-    });
+#[track_caller]
+fn assert_unread_extrude_limit(
+    recorded: operation::Operation,
+    start: Limit<Length>,
+    end: Limit<Length>,
+) {
     let FeatureOperation::Extrude(mut expected) = admit(&extrude_record()) else {
         panic!("extrude");
     };
     expected.span = Some(Span::Between {
-        start: Box::new(Limit::AtOrigin),
-        end: Box::new(Limit::Unread),
+        start: Box::new(start),
+        end: Box::new(end),
     });
     let mut ir = part(&extrude_record());
     let losses = project_noted(&mut ir, recorded);
@@ -1312,6 +1309,19 @@ fn unresolved_termination_keeps_typed_extrude_with_unread_limit() {
 }
 
 #[test]
+fn unresolved_termination_keeps_typed_extrude_with_unread_limit() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    **extent = operation::Extent::One(operation::Side {
+        termination: operation::Termination::Unread,
+        draft: None,
+    });
+    assert_unread_extrude_limit(recorded, Limit::AtOrigin, Limit::Unread);
+}
+
+#[test]
 fn unread_second_termination_keeps_the_first_limit() {
     let mut recorded = extrude_record();
     let operation::Operation::Extrude { extent, .. } = &mut recorded else {
@@ -1321,27 +1331,10 @@ fn unread_second_termination_keeps_the_first_limit() {
         panic!("two sides");
     };
     second.termination = operation::Termination::Unread;
-    let FeatureOperation::Extrude(mut expected) = admit(&extrude_record()) else {
-        panic!("extrude");
-    };
-    expected.span = Some(Span::Between {
-        start: Box::new(Limit::Unread),
-        end: Box::new(Limit::Amount(Dimension::Literal(length(8.0)))),
-    });
-    let mut ir = part(&extrude_record());
-    let losses = project_noted(&mut ir, recorded);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        InventorLossCode::FeatureDesignOperationNative.kind()
-    );
-    assert_eq!(
-        ir.design.features[0].definition.operation,
-        FeatureOperation::Extrude(expected)
-    );
-    assert_eq!(
-        ir.design.features[0].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
+    assert_unread_extrude_limit(
+        recorded,
+        Limit::Unread,
+        Limit::Amount(Dimension::Literal(length(8.0))),
     );
 }
 
@@ -1418,11 +1411,14 @@ fn unread_termination_keeps_the_other_side_of_a_two_sided_extrusion() {
     assert!(losses[0].message.contains("extent"));
 }
 
-#[test]
-fn body_move_applies_rotation_before_translation() {
+/// The steps of a move that turns a body by 0.5 about Z and displaces it by
+/// `translation`.
+fn rotated_move_steps(
+    translation: cadmpeg_ir::units::FiniteVector3,
+) -> Vec<body_ops::TransformStep> {
     let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
         bodies: body_name(SELECTION),
-        translation: vector(1.0, 0.0, 0.0),
+        translation,
         rotation: Some(operation::Turn {
             origin: point(0.0, 0.0, 0.0),
             direction: direction(0.0, 0.0, 1.0),
@@ -1432,8 +1428,14 @@ fn body_move_applies_rotation_before_translation() {
     }) else {
         panic!("move");
     };
+    value.transformation.steps.as_slice().to_vec()
+}
+
+#[test]
+fn body_move_applies_rotation_before_translation() {
+    let steps = rotated_move_steps(vector(1.0, 0.0, 0.0));
     assert!(matches!(
-        value.transformation.steps.as_slice(),
+        steps.as_slice(),
         [
             body_ops::TransformStep::Rotate { .. },
             body_ops::TransformStep::Components { .. }
@@ -1443,20 +1445,9 @@ fn body_move_applies_rotation_before_translation() {
 
 #[test]
 fn body_move_without_translation_keeps_one_rotation() {
-    let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
-        bodies: body_name(SELECTION),
-        translation: cadmpeg_ir::units::FiniteVector3::ZERO,
-        rotation: Some(operation::Turn {
-            origin: point(0.0, 0.0, 0.0),
-            direction: direction(0.0, 0.0, 1.0),
-            angle: cadmpeg_ir::scalar::Angle::new(0.5).expect("angle"),
-        }),
-        copies: 0,
-    }) else {
-        panic!("move");
-    };
+    let steps = rotated_move_steps(cadmpeg_ir::units::FiniteVector3::ZERO);
     assert!(matches!(
-        value.transformation.steps.as_slice(),
+        steps.as_slice(),
         [
             body_ops::TransformStep::Components { .. },
             body_ops::TransformStep::Rotate { .. }
@@ -1651,7 +1642,7 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("placement");
-            crate::sketch::read::frame_value(axes.origin, axes.normal, axes.u_axis)
+            FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)
         },
         ..sketch_read()
     };
@@ -1665,6 +1656,7 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         thickness: positive(2.0),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius"),
         neutral: None,
+        side: crate::feature::operation::operands::PlateSide::Forward,
         attachment: None,
     };
     (recorded, source)

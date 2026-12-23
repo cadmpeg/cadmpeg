@@ -712,6 +712,16 @@ pub(crate) struct Nurbs<const N: usize> {
 }
 
 impl<const N: usize> Nurbs<N> {
+    /// `record` as a curve of the NURBS helpers.
+    pub(crate) fn from_record(record: &super::NurbsCurveRecord<N>) -> Option<Self> {
+        Some(Self {
+            degree: record.order.checked_sub(1)?,
+            knots: record.knots.clone(),
+            points: record.points.clone(),
+            weights: record.weights.clone(),
+        })
+    }
+
     /// The parameter domain `[knots[p], knots[n]]`.
     pub(crate) fn domain(&self) -> Option<[f64; 2]> {
         Some([

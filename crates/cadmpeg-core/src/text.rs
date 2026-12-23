@@ -1,10 +1,88 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Source text that carries its own non-blank proof.
+//! Text checks and formatting shared by the codecs, and source text that
+//! carries its own non-blank proof.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Writes each item with `write_item`, with `separator` between items.
+pub fn write_separated<I: IntoIterator>(
+    formatter: &mut std::fmt::Formatter<'_>,
+    items: I,
+    separator: &str,
+    mut write_item: impl FnMut(&mut std::fmt::Formatter<'_>, I::Item) -> std::fmt::Result,
+) -> std::fmt::Result {
+    for (index, item) in items.into_iter().enumerate() {
+        if index != 0 {
+            formatter.write_str(separator)?;
+        }
+        write_item(formatter, item)?;
+    }
+    Ok(())
+}
+
+/// Whether `value` is 32 hexadecimal digits in the 8-4-4-4-12 GUID form.
+pub fn is_guid_hyphenated(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// Whether `text` is one or more ASCII decimal digits and nothing else.
+pub fn is_decimal_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// `text` with each `%XX` escape replaced by its byte, or `None` when an
+/// escape is malformed or the result is not UTF-8.
+pub fn percent_decoded(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte == b'%' {
+            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            rest = &tail[2..];
+        } else {
+            bytes.push(byte);
+            rest = tail;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Appends two lowercase hexadecimal digits for each byte.
+pub fn push_lower_hex(text: &mut String, bytes: &[u8]) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    for byte in bytes {
+        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+}
+
+/// Two lowercase hexadecimal digits for each byte.
+pub fn lower_hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    push_lower_hex(&mut text, bytes);
+    text
+}
+
+/// The value of one hexadecimal digit of either case.
+pub fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
 
 /// A character that is not whitespace.
 ///
@@ -100,6 +178,19 @@ impl NonBlankString {
         let mut value = self.0.clone();
         value.push_str(suffix);
         Self(value)
+    }
+
+    /// `name` under the codec this string names, `<codec>:<name>`; `name`
+    /// itself when it already carries that prefix.
+    #[must_use]
+    pub fn qualify(&self, name: &str) -> Self {
+        match name
+            .strip_prefix(self.as_str())
+            .filter(|tail| tail.starts_with(':'))
+        {
+            Some(tail) => self.with_suffix(tail),
+            None => self.with_suffix(&format!(":{name}")),
+        }
     }
 
     /// Returns the source string.
@@ -491,6 +582,44 @@ macro_rules! codec_id {
             };
         $crate::text::CodecId::from_static(STATIC_CODEC_ID)
     }};
+}
+
+/// Whether `value` can be an exact decimal halfway value at the last digit of
+/// `text`, where a formatter that rounds half to even and one that rounds half
+/// away from zero disagree.
+#[inline]
+pub fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
+    let bits = value.to_bits();
+    let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
+    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
+    ends_halfway(exp - 52 + tz, text)
+}
+
+/// Binary32 counterpart to [`maybe_halfway_tie_f64`].
+#[inline]
+pub fn maybe_halfway_tie_f32(value: f32, text: &str) -> bool {
+    let bits = value.to_bits();
+    let exp = i32::from(u16::try_from((bits >> 23) & 0xff).unwrap_or(0)) - 127;
+    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
+    ends_halfway(exp - 23 + tz, text)
+}
+
+/// Whether `text` ends in an even digit after the decimal point, at the place
+/// where a binary value whose lowest set bit is `2^lowest_bit` is halfway.
+#[inline]
+fn ends_halfway(lowest_bit: i32, text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let Some(&last) = bytes.last() else {
+        return false;
+    };
+    if (last & 1) != 0 {
+        return false;
+    }
+    let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
+        return false;
+    };
+    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
+    lowest_bit == -frac - 1
 }
 
 #[cfg(test)]

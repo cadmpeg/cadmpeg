@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::feature::maps::BodyOperand;
 use crate::feature::operation::{PatternLaw, Seed};
-use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -243,7 +243,7 @@ pub(in crate::design_v11::operations) fn mirrored_bodies(
     if let Some(named) = named {
         plane
             .inputs
-            .push(swept::reference(selections::selection(vec![
+            .push(ConstructionInput::coincident(selections::selection(vec![
                 selections::named(named, None)?,
             ])?));
     }

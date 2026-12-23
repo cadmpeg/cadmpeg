@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded patches from source-owned faces and their boundaries.
 
+mod curve_gauge;
 mod edge_alignment;
 mod extrusion;
 mod roster;
-mod ruled;
+pub(super) mod ruled;
 mod sheet_carrier;
-pub(super) mod sheet_group;
+pub(in crate::families::freeform) mod sheet_group;
 mod stations;
 pub(in crate::families::freeform) mod surface_fit;
 mod transfer;
@@ -38,6 +39,7 @@ use crate::wire::records::{
     ConsolidatedRecord, SourceExtent,
 };
 
+use super::interval_parameter;
 use super::rolling_ball_patch::fit_rectangular_patch;
 use roster::{Member, RecordKey};
 
@@ -154,6 +156,29 @@ fn bridge_radius(bytes: &[u8], sheet: bool) -> Option<(AllocationReference, f64)
         allocation_reference(bytes, &mut at)?;
     }
     let mut tail = View::over_retained(bytes.get(at..)?);
+    if tail.remaining() == 28 {
+        if tail.u16_le()? != 4 || tail.u16_le()? != 1 {
+            return None;
+        }
+        let radius = tail.f64_le()?;
+        let s1 = tail.i16_le()?;
+        let s2 = tail.i16_le()?;
+        let zero = tail.take(8)?;
+        let order = tail.u16_le()?;
+        let closure = tail.u16_le()?;
+        if !matches!(s1, -1 | 1)
+            || !matches!(s2, -1 | 1)
+            || zero != [0; 8]
+            || !matches!(order, 0 | 1)
+            || closure != 1
+            || !tail.is_empty()
+            || !radius.is_finite()
+            || radius <= 0.0
+        {
+            return None;
+        }
+        return Some((carrier, radius));
+    }
     if tail.take(2)? != [0x11, 0x05] {
         return None;
     }
@@ -302,16 +327,6 @@ fn boundary(
         u: [u_min, u_max],
         radius,
     })
-}
-
-fn interval_parameter([lo, hi]: [f64; 2], fraction: f64) -> f64 {
-    if fraction == 0.0 {
-        lo
-    } else if fraction == 1.0 {
-        hi
-    } else {
-        (hi - lo).mul_add(fraction, lo)
-    }
 }
 
 fn near(a: f64, b: f64) -> bool {
@@ -518,6 +533,7 @@ pub(super) struct OwnedPatchOutcome {
     pub(super) loss: Option<LossNote>,
     pub(super) complete_exact: bool,
     pub(super) selection_resolved: bool,
+    pub(super) shown_wires: Option<sheet_group::shown_wires::ShownWires>,
     pub(super) referenced_tensors: BTreeSet<usize>,
 }
 
@@ -525,6 +541,7 @@ pub(super) fn has_sheet_group_root(data: &[u8], records: &[ConsolidatedRecord]) 
     records
         .iter()
         .any(|frame| sheet_group::root(frame, data) || sheet_group::backward_root(frame, data))
+        || sheet_group::has_distant_sheet_root(data, records)
 }
 
 pub(super) fn append(
@@ -541,16 +558,12 @@ pub(super) fn append(
         records,
         ..
     } = stream;
-    if carriers.is_empty()
-        && stream.selection.is_none()
-        && !records
-            .iter()
-            .any(|frame| sheet_group::root(frame, data) || sheet_group::backward_root(frame, data))
-    {
+    if carriers.is_empty() && stream.selection.is_none() && !has_sheet_group_root(data, records) {
         return Ok(OwnedPatchOutcome {
             loss: None,
             complete_exact: false,
             selection_resolved: false,
+            shown_wires: None,
             referenced_tensors: BTreeSet::new(),
         });
     }
@@ -638,6 +651,7 @@ pub(super) fn append(
             wires,
             body_roots: &sheets.roots,
             containers: &sheets.containers,
+            tags: &sheets.tags,
             selected_face_count,
             selected_wire_count,
             unresolved_selected_groups: sheets.unresolved_selected_groups,
@@ -650,6 +664,7 @@ pub(super) fn append(
         loss: outcome.loss,
         complete_exact: outcome.complete_exact,
         selection_resolved,
+        shown_wires: sheets.shown_wires,
         referenced_tensors,
     })
 }

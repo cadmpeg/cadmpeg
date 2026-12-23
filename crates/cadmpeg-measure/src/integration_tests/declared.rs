@@ -202,18 +202,17 @@ fn declared_and_full(ir: &CadIr) -> ([Vec<Finding>; 2], [usize; 2]) {
     )
 }
 
-/// The unit cube with the face of rank `rank` in ID order on a surface the
-/// document does not hold, and a declared solid area.
-fn cube_with_unresolved_face(rank: usize) -> CadIr {
-    let mut cube = cadmpeg_ir::examples::unit_cube().expect("cube");
-    let mut ids: Vec<String> = cube
+/// `ir` with the face of rank `rank` in ID order on a surface the document
+/// does not hold, and a declared solid area of its first body.
+fn with_unresolved_face(mut ir: CadIr, rank: usize) -> CadIr {
+    let mut ids: Vec<String> = ir
         .geometry
         .faces
         .iter()
         .map(|face| face.id.to_string())
         .collect();
     ids.sort();
-    let face = cube
+    let face = ir
         .geometry
         .faces
         .iter_mut()
@@ -221,21 +220,21 @@ fn cube_with_unresolved_face(rank: usize) -> CadIr {
         .expect("face");
     face.surface =
         cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
-    cube.finalize();
-    let body = cube.geometry.bodies[0].id.clone();
-    cube.model.declared_measures.push(DeclaredMeasure::new(
+    ir.finalize();
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.declared_measures.push(DeclaredMeasure::new(
         DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
         DeclaredTarget::Bodies { bodies: vec![body] },
         DeclaredQuantity::SolidArea {
             value: FiniteReal::new(600.0).expect("finite"),
         },
     ));
-    cube
+    ir
 }
 
 #[test]
 fn a_declared_area_stops_at_the_first_unavailable_face_with_the_full_pass_finding() {
-    let cube = cube_with_unresolved_face(1);
+    let cube = with_unresolved_face(cadmpeg_ir::examples::unit_cube().expect("cube"), 1);
     let ([declared, full], [declared_work, full_work]) = declared_and_full(&cube);
     assert_eq!(declared, full);
     assert_eq!(declared.len(), 1);
@@ -245,7 +244,7 @@ fn a_declared_area_stops_at_the_first_unavailable_face_with_the_full_pass_findin
 
 #[test]
 fn a_declared_volume_of_closed_shells_reads_every_face() {
-    let mut cube = cube_with_unresolved_face(1);
+    let mut cube = with_unresolved_face(cadmpeg_ir::examples::unit_cube().expect("cube"), 1);
     let body = cube.geometry.bodies[0].id.clone();
     declare(
         &mut cube,
@@ -342,31 +341,10 @@ fn a_declared_area_after_a_dome_awaiting_its_witness_on_a_closed_shell_reads_eve
     // The capsule's flipped top dome awaits a tangent-edge witness and its
     // shell is closed, so a shell sign could settle it; the bottom dome, on
     // a surface the document does not hold, comes after it in ID order.
-    let mut capsule = super::witnesses::capsule(cadmpeg_ir::topology::Sense::Reversed);
-    let mut ids: Vec<String> = capsule
-        .geometry
-        .faces
-        .iter()
-        .map(|face| face.id.to_string())
-        .collect();
-    ids.sort();
-    let bottom = capsule
-        .geometry
-        .faces
-        .iter_mut()
-        .find(|face| face.id.as_str() == ids[2])
-        .expect("face");
-    bottom.surface =
-        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing").expect("identity");
-    capsule.finalize();
-    let body = capsule.geometry.bodies[0].id.clone();
-    capsule.model.declared_measures.push(DeclaredMeasure::new(
-        DeclaredMeasureId::mint("test:model:declared_measure#area").expect("identity"),
-        DeclaredTarget::Bodies { bodies: vec![body] },
-        DeclaredQuantity::SolidArea {
-            value: FiniteReal::new(600.0).expect("finite"),
-        },
-    ));
+    let capsule = with_unresolved_face(
+        super::witnesses::capsule(cadmpeg_ir::topology::Sense::Reversed),
+        2,
+    );
     let ([declared, full], [declared_work, full_work]) = declared_and_full(&capsule);
     assert_eq!(declared, full);
     assert_eq!(declared.len(), 1);
