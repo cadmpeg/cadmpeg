@@ -66,6 +66,28 @@ fn blob(bytes: &[u8]) -> Blob<'_> {
     }
 }
 
+#[test]
+fn a_head_keeps_the_geometry_of_a_state_whose_records_differ_from_it_in_attribute_pointers_alone() {
+    use crate::test_support::history_stream::one_edge_update_smbh;
+
+    let same = |bytes: &[u8], state| {
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            super::same_geometry_since(ctx, &blob(bytes), state).expect("no ceiling")
+        })
+    };
+    let equal = one_edge_update_smbh(|_| {});
+    let pointer = one_edge_update_smbh(|edge| edge.attribute = 0);
+    let geometry = one_edge_update_smbh(|edge| edge.parameter_end = 0.5);
+    assert!(same(&equal, 3));
+    assert!(same(&pointer, 3));
+    assert!(!same(&geometry, 3));
+    assert!(same(&geometry, 4));
+    // The model follows state 2 in no later change but the edge.
+    assert!(same(&pointer, 2));
+    assert!(!same(&pointer, 1), "the history stores no state 1");
+    assert!(!same(b"no history", 3));
+}
+
 /// The read of the head of the history `bytes`, charged to `budget`.
 fn read_head(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,

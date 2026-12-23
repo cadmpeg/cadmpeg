@@ -45,6 +45,7 @@ pub(crate) mod owners;
 mod profile_face_groups;
 pub(crate) mod scope_graph;
 pub(crate) mod scope_histories;
+pub(crate) mod scope_identities;
 pub(crate) mod sketch_derivations;
 pub(crate) mod stored_states;
 pub(crate) mod swept_selections;

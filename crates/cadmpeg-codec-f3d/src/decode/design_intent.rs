@@ -959,6 +959,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         unbound: unbound_histories,
     } = history_res?;
     design.asm_histories = asm_histories;
+    crate::history::scope_identities::bind(
+        &mut design.design_parameter_scopes,
+        &prereqs.design_persistent_identities,
+        &design.asm_histories,
+    );
     let (
         persistent_references,
         lost_edge_references,

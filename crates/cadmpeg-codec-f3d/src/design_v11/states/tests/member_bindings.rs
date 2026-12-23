@@ -20,6 +20,7 @@ fn a_member_scope_binding_selects_its_base_feature_history() {
         previous: Some(3),
         flags: None,
         history: Some("f3d:member@Breps/BREP.y:asm-history#0"),
+        linked: &[],
     };
     assert_eq!(bind(&histories, &tail, 5), bound(1, 5, Some(3)));
 }
@@ -41,6 +42,7 @@ fn a_member_history_binding_matches_an_encoded_blob_name() {
         previous: Some(3),
         flags: None,
         history: Some("f3d:member@Breps/BREP.y%20z:asm-history#0"),
+        linked: &[],
     };
     assert_eq!(bind(&histories, &tail, 5), bound(1, 5, Some(3)));
 }
