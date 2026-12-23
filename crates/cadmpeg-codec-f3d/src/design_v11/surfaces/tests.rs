@@ -931,21 +931,11 @@ fn a_read_reverse_normal_reverses_its_bodies_and_an_unread_one_stays_native() {
     };
     assert_eq!(names(&reverse.bodies), [101]);
     let unread = stated(None);
-    let FeatureOperation::Native {
-        kind,
-        native_options,
-        ..
-    } = &unread.operation
-    else {
-        panic!("expected a native operation")
-    };
-    assert_eq!(kind.as_str(), "f3d:reverse_shape");
-    let Some(NativeOption::Selection(bodies)) =
-        native_options.get(&cadmpeg_ir::codec_name!("f3d:bodies"))
-    else {
-        panic!("expected the bodies")
-    };
-    assert_eq!(names(bodies), [101]);
+    assert!(matches!(
+        &unread.operation,
+        FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:reverse_shape"
+    ));
+    assert_eq!(names(native_reversal(&unread)), [101]);
 }
 
 fn stored_reverse_normal() -> DesignReverseNormalOperation {
@@ -958,17 +948,8 @@ fn stored_reverse_normal() -> DesignReverseNormalOperation {
     }
 }
 
-#[test]
-fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
-    let stated = Document::new([
-        scope(DesignScopePayload::ReverseNormal(Some(
-            stored_reverse_normal(),
-        ))),
-        work_plane(601),
-    ])
-    .groups([group(0, 100, &[101], BODIES)])
-    .entities([entity(101, 600, None)])
-    .stated();
+/// The members of the native form of a Reverse Normal.
+fn native_reversal(stated: &Stated) -> &SetSelection {
     let FeatureOperation::Native { native_options, .. } = &stated.operation else {
         panic!("expected a native operation")
     };
@@ -977,12 +958,45 @@ fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
     else {
         panic!("expected the members")
     };
-    assert!(matches!(
-        &bodies.picks,
-        Picks::Named(picks) if matches!(picks.as_slice()[0].target, PickTarget::Datum { .. })
-    ));
-    assert!(stated.lost("the reversal of a member that is not a body"));
-    assert!(!stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+    bodies
+}
+
+fn read_reversal() -> DesignParameterScope {
+    scope(DesignScopePayload::ReverseNormal(Some(
+        stored_reverse_normal(),
+    )))
+}
+
+const META: &str = "f3d:Design/MetaStream.dat";
+
+/// A member that names a work plane or an origin plane is no body, and the
+/// other member of its group keeps its note.
+#[test]
+fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    for (names, types) in [
+        (600, Vec::new()),
+        (44, {
+            let mut types = origin_design_types(META, 40);
+            types.push(component_row(META, [1]));
+            types
+        }),
+    ] {
+        let mut document = Document::new([read_reversal(), work_plane(601)])
+            .groups([group(0, 100, &[101, 102], BODIES)])
+            .entities([entity(101, names, None)]);
+        document.records.design_types = types;
+        let stated = document.stated();
+        let Picks::Named(picks) = &native_reversal(&stated).picks else {
+            panic!("expected named members")
+        };
+        assert!(matches!(
+            picks.as_slice()[0].target,
+            PickTarget::Datum { .. } | PickTarget::Principal { .. }
+        ));
+        assert_eq!(picks.as_slice().len(), 2);
+        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+    }
 }
 
 #[test]
@@ -990,31 +1004,49 @@ fn a_member_of_a_sketch_is_no_body() {
     let pick = |within| super::super::read::named(PickTarget::Native { within }, 101);
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap();
     assert!(!can_be_body(&pick(Some(NativeOwner::Sketch(sketch)))));
+    let spatial =
+        cadmpeg_ir::design::ids::SpatialSketchId::mint("synthetic:test:sketch#two").unwrap();
+    assert!(!can_be_body(&pick(Some(NativeOwner::SpatialSketch(
+        spatial
+    )))));
     assert!(can_be_body(&pick(None)));
 }
 
+/// The type table registers the member under a type other than the whole-body
+/// record.
 #[test]
-fn an_unread_body_group_takes_its_members_from_the_scope_references() {
-    let reversal = scope(DesignScopePayload::ReverseNormal(Some(
-        stored_reverse_normal(),
-    )));
-    let stated = Document::new([referring(reversal, &[100, 101, 102])]).stated();
-    let FeatureOperation::ReverseBodies(reverse) = &stated.operation else {
-        panic!("expected a reversal of bodies")
-    };
-    assert_eq!(names(&reverse.bodies), [101, 102]);
-    assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+fn a_reverse_normal_of_a_member_of_another_type_stays_native() {
+    let referring = referring(read_reversal(), &[100, 101]);
+    for mut document in [
+        Document::new([read_reversal()]).groups([group(0, 100, &[101], BODIES)]),
+        Document::new([referring]),
+    ] {
+        document.records.design_types =
+            vec![crate::test_support::origin_types::other_type_row(META, 101)];
+        let stated = document.stated();
+        assert_eq!(names(native_reversal(&stated)), [101]);
+        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+    }
+}
+
+#[test]
+fn a_body_group_without_a_member_takes_its_members_from_the_scope_references() {
+    for groups in [vec![], vec![group(0, 100, &[], BODIES)]] {
+        let stated = Document::new([referring(read_reversal(), &[100, 101, 102])])
+            .groups(groups)
+            .stated();
+        let FeatureOperation::ReverseBodies(reverse) = &stated.operation else {
+            panic!("expected a reversal of bodies")
+        };
+        assert_eq!(names(&reverse.bodies), [101, 102]);
+        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+    }
 }
 
 #[test]
 fn a_reverse_normal_without_a_member_names_no_body() {
-    let stored = stored_reverse_normal();
     for groups in [vec![], vec![group(0, 100, &[], BODIES)]] {
-        let stated = Document::new([scope(DesignScopePayload::ReverseNormal(Some(
-            stored.clone(),
-        )))])
-        .groups(groups)
-        .stated();
+        let stated = Document::new([read_reversal()]).groups(groups).stated();
         let FeatureOperation::ReverseBodies(reverse) = &stated.operation else {
             panic!("expected a reversal of bodies")
         };

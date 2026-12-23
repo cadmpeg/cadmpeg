@@ -1151,7 +1151,7 @@ pub(crate) enum F3dLossCode {
     /// A work axis whose stored line was read only in part states no line.
     FeatureWorkAxisPartialLineNative,
     /// Reverse Normal body-group members lack the whole-body record type, or
-    /// the group is not read and the scope references give its members.
+    /// the group gives no member and the scope references give the bodies.
     FeatureReverseNormalBodyUnverified,
     /// Through-all Cut participant group members lack a type-table
     /// registration and are read as whole bodies.
