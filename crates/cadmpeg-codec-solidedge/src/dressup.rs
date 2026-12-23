@@ -4,8 +4,8 @@
 //!
 //! A feature whose slots do not resolve, or hold a value the specification
 //! does not state, stays unresolved and adds `feature.dressup-unread`. The
-//! edges a round or a chamfer selects are stated as picks with their line
-//! where the topology proxy stores a straight edge (§7.6). Every other
+//! edges a round or a chamfer selects carry the stored line or circle
+//! geometry and arc end points (§7.6). Every other
 //! selection is a topology proxy that the decoder does not read; it is stated
 //! as an unread selection and adds one `feature.selection-unread` note for
 //! the document. The stations of a variable-radius round read from the
@@ -47,7 +47,7 @@ use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, edge_selection, vertex_point};
+use crate::proxy::{edge_line, edge_selection, selects_several_edges, vertex_point};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
 
@@ -203,8 +203,8 @@ fn is_proxy(
     })
 }
 
-/// The selection of the edges the proxy a slot names stores, and whether the
-/// proxy stores a straight edge.
+/// The selection of the edges the proxy a slot names stores, and whether each
+/// of them reads.
 fn edges_of<O: MemberOrder>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -299,6 +299,9 @@ fn variable_size(
     vertices_at: usize,
 ) -> Result<FilletSize, String> {
     let edge = proxy_at(cluster, types, object, end, ROUND_PROXY_AFTER_NAME, "edge")?;
+    if selects_several_edges(&edge) {
+        return Err("a variable-radius set selects several edges".to_owned());
+    }
     let line = edge_line(edge.bytes)
         .ok_or_else(|| "the edge proxy does not hold a straight edge".to_owned())?;
     let (start, finish) = (line.start, line.end());
@@ -886,7 +889,7 @@ pub(crate) fn project(
     if selections > 0 {
         losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
             "{selections} feature(s) select edges or faces that are not read; each states an \
-             unread selection"
+             unread selection or a pick without geometry"
         )));
     }
     if threads > 0 {

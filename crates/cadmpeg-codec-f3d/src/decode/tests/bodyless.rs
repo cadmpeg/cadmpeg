@@ -37,7 +37,11 @@ fn brep_less_geometry_report() -> cadmpeg_ir::codec::DecodeBody {
 #[test]
 fn sketch_only_design_is_not_a_geometry_loss() {
     let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(&mut report, 0, 0, 0, 13, 0, false);
+    crate::decode::apply_bodyless_design_classification(
+        &mut report,
+        &bodyless_carriers(0, 0, 0, 13, 0),
+        false,
+    );
     assert!(report.transfer.geometry_transferred());
     assert!(
         report
@@ -58,7 +62,11 @@ fn sketch_only_design_is_not_a_geometry_loss() {
 #[test]
 fn presentation_only_design_is_not_a_geometry_loss() {
     let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(&mut report, 0, 0, 0, 0, 1, false);
+    crate::decode::apply_bodyless_design_classification(
+        &mut report,
+        &bodyless_carriers(0, 0, 0, 0, 1),
+        false,
+    );
     assert!(report.transfer.geometry_transferred());
     assert!(
         report
@@ -78,7 +86,11 @@ fn presentation_only_design_is_not_a_geometry_loss() {
 #[test]
 fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
     let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(&mut report, 0, 0, 1, 13, 0, false);
+    crate::decode::apply_bodyless_design_classification(
+        &mut report,
+        &bodyless_carriers(0, 0, 1, 13, 0),
+        false,
+    );
     assert!(!report.transfer.geometry_transferred());
     assert_eq!(report.losses.len(), 3);
 }
@@ -89,7 +101,11 @@ fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
 #[test]
 fn a_document_without_sketch_entities_keeps_its_geometry_losses() {
     let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(&mut report, 0, 0, 0, 0, 0, false);
+    crate::decode::apply_bodyless_design_classification(
+        &mut report,
+        &bodyless_carriers(0, 0, 0, 0, 0),
+        false,
+    );
     assert!(!report.transfer.geometry_transferred());
     assert_eq!(report.losses.len(), 3);
 }
@@ -99,7 +115,11 @@ fn a_document_without_sketch_entities_keeps_its_geometry_losses() {
 #[test]
 fn a_present_brep_stream_is_never_reclassified_as_sketch_only() {
     let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(&mut report, 1, 0, 0, 13, 0, false);
+    crate::decode::apply_bodyless_design_classification(
+        &mut report,
+        &bodyless_carriers(1, 0, 0, 13, 0),
+        false,
+    );
     assert!(!report.transfer.geometry_transferred());
     assert_eq!(report.losses.len(), 3);
 }
@@ -108,7 +128,11 @@ fn a_present_brep_stream_is_never_reclassified_as_sketch_only() {
 #[test]
 fn a_text_brep_carrier_is_never_reclassified_as_sketch_only() {
     let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(&mut report, 0, 2, 0, 13, 0, false);
+    crate::decode::apply_bodyless_design_classification(
+        &mut report,
+        &bodyless_carriers(0, 2, 0, 13, 0),
+        false,
+    );
     assert!(!report.transfer.geometry_transferred());
     assert_eq!(report.losses.len(), 3);
 }
@@ -202,6 +226,24 @@ fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
     assert!(super::super::saved_free_edge_bodies_loss(&ir).is_none());
 }
 
+fn bodyless_carriers(
+    selected_brep_streams: usize,
+    text_brep_streams: usize,
+    declared_bodies: usize,
+    sketch_entities: usize,
+    reference_images: usize,
+) -> crate::decode::DesignCarriers {
+    crate::decode::DesignCarriers {
+        paramesh_entries: 0,
+        selected_brep_streams,
+        text_brep_streams,
+        declared_bodies,
+        sketch_entities,
+        reference_images,
+        ..mesh_only_carriers()
+    }
+}
+
 /// Carriers of a Design asset with one `.paramesh` entry and nothing else.
 fn mesh_only_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
@@ -216,6 +258,7 @@ fn mesh_only_carriers() -> crate::decode::DesignCarriers {
         declared_bodies: 0,
         sketch_entities: 0,
         reference_images: 0,
+        rolled_back_scopes: 0,
         design_records: 0,
         design_decoded: true,
         xref_unparsed: false,
@@ -534,6 +577,7 @@ fn bodyless_finalization_reports_the_body_history_tails() {
             ctx,
             &scan,
             DecodeSessionState {
+                token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 admitted_entities: 0,
                 report_scope: crate::report::ReportScope::Standalone,
                 model_body_count: None,
@@ -714,4 +758,34 @@ fn an_unselected_brep_entry_leaves_the_mesh_only_rule_for_the_records_rule() {
     assert!(!has_code(&report, F3dLossCode::MeshOnlyDesignUntransferred));
     assert!(!has_code(&report, F3dLossCode::EmptyDesign));
     assert!(has_code(&report, F3dLossCode::DesignRecordsUntransferred));
+}
+
+fn bodyless_message(carriers: &crate::decode::DesignCarriers) -> String {
+    let report = classify(carriers, false);
+    let mut notes = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::BodylessDesignCarrier.kind());
+    let note = notes.next().expect("the bodyless note");
+    assert!(notes.next().is_none());
+    note.message.clone()
+}
+
+/// The results of the rolled-back scopes are outside the current model, so the
+/// note counts those scopes.
+#[test]
+fn a_bodyless_note_counts_the_rolled_back_scopes() {
+    let sketch = crate::decode::DesignCarriers {
+        sketch_entities: 4,
+        ..empty_design_carriers()
+    };
+    let current = bodyless_message(&sketch);
+    assert!(current.ends_with("its 4 sketch entity(s) are its complete geometry"));
+    let rolled_back = crate::decode::DesignCarriers {
+        rolled_back_scopes: 3,
+        ..sketch
+    };
+    let message = bodyless_message(&rolled_back);
+    assert!(!message.contains("complete geometry"));
+    assert!(message.contains("3 parameter scope(s) store the rolled-back flag"));
 }

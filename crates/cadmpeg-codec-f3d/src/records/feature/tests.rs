@@ -13,6 +13,7 @@ fn empty_scope(kind: DesignFeatureKind) -> serde_json::Value {
 fn flattened_scope_payloads_propagate_invalid_field_errors() {
     for (kind, field) in [
         (DesignFeatureKind::Extrude, "extrude_prologue"),
+        (DesignFeatureKind::Extrude, "extrude_side_controls"),
         (DesignFeatureKind::CoilPrimitive, "coil_extent"),
         (DesignFeatureKind::BaseFlange, "base_flange_operation"),
         (DesignFeatureKind::Loft, "path_feature_construction"),
@@ -21,6 +22,22 @@ fn flattened_scope_payloads_propagate_invalid_field_errors() {
         wire[field] = cadmpeg_core::json!(17);
         assert!(json_wire::from_value::<DesignParameterScope>(wire).is_err());
     }
+}
+
+#[test]
+fn extrude_side_controls_keep_their_wire_form() {
+    let mut wire = empty_scope(DesignFeatureKind::Extrude);
+    wire["extrude_side_controls"] = cadmpeg_core::json!({
+        "first": 2,
+        "second_prefix": 1,
+        "second": 2,
+        "shape_target": {
+            "scope_reference_ordinal": 4,
+            "scope_reference_ordinal_offset": 97
+        }
+    });
+    let scope: DesignParameterScope = json_wire::from_value(wire.clone()).expect("side controls");
+    assert_eq!(json_wire::to_value(scope).expect("serialize scope"), wire);
 }
 
 #[test]
@@ -583,10 +600,9 @@ fn base_feature_result_rows_preserve_complete_and_unrepeated_runs() {
                 );
             }
             let mut invalid = value;
-            invalid["repeated_reference_fields"] = cadmpeg_core::json!(vec![
-                    cadmpeg_ir::native::bytes::NativeBytes::from([0; 6]);
-                    count + 1
-                ]);
+            invalid["repeated_reference_fields"] = cadmpeg_core::json!((0..=count)
+                .map(|_| cadmpeg_ir::native::bytes::NativeBytes::from([0; 6]))
+                .collect::<Vec<_>>());
             let error = json_wire::from_value::<
                 crate::records::feature::base_feature::DesignBaseFeatureConstruction,
             >(invalid)
@@ -1086,7 +1102,8 @@ fn fixed_fillet_law_wire_preserves_scalar_order_and_rejects_partial_lanes() {
     }
     for radii in [vec![1.0], vec![1.0, 2.0, 3.0]] {
         let wire = cadmpeg_core::json!({
-            "radius_record_indexes": vec![10; radii.len()], "radius_offsets": vec![100; radii.len()], "radii": radii,
+            "radius_record_indexes": radii.iter().map(|_| 10).collect::<Vec<_>>(),
+            "radius_offsets": radii.iter().map(|_| 100).collect::<Vec<_>>(), "radii": radii,
             "intermediate_parameters": [0.25, 0.5], "intermediate_parameter_record_indexes": [20, 21], "intermediate_parameter_offsets": [200, 208]
         });
         assert!(json_wire::from_value::<
@@ -1380,48 +1397,12 @@ fn move_form_preserves_its_closed_integer_wire_domain() {
 }
 
 #[test]
-fn mirror_scope_tolerance_pairs_repeated_markers_with_their_locations() {
-    for (marker, repeated) in [(61, None), (89, Some(59)), (94, Some(58)), (100, Some(59))] {
-        let offset = repeated.map_or_else(String::new, |offset| {
-            format!(",\"repeated_marker_offset\":{offset}")
-        });
-        let wire = format!("{{\"marker\":{marker},\"marker_offset\":47{offset},\"first_reference\":12,\"first_reference_offset\":63,\"second_reference\":11,\"second_reference_offset\":76}}");
-        let lane: crate::records::feature::mirror::DesignMirrorScopeTolerance =
-            serde_json::from_str(&wire).expect("mirror scalar lane");
-        assert_eq!(
-            json_wire::to_string(&lane).expect("mirror scalar lane wire"),
-            wire
-        );
-        assert_eq!(lane.marker.code(), marker);
-    }
-    for (marker, repeated) in [
-        (0, None),
-        (89, None),
-        (94, None),
-        (100, None),
-        (61, Some(59)),
-        (90, Some(59)),
-    ] {
-        let offset = repeated.map_or_else(String::new, |offset| {
-            format!(",\"repeated_marker_offset\":{offset}")
-        });
-        let wire = format!("{{\"marker\":{marker},\"marker_offset\":47{offset},\"first_reference\":12,\"first_reference_offset\":63,\"second_reference\":11,\"second_reference_offset\":76}}");
-        let error = serde_json::from_str::<
-            crate::records::feature::mirror::DesignMirrorScopeTolerance,
-        >(&wire)
-        .expect_err("invalid mirror scalar lane");
-        assert!(error.to_string().contains("marker"));
-        assert!(error.to_string().contains("repeated_marker_offset"));
-    }
-}
-
-#[test]
-fn mirror_derives_count_and_requires_one_tolerance_carrier() {
-    let wire = r#"{"count":2,"count_record_index":11,"count_offset":0,"stitch_tolerance":0.001,"stitch_tolerance_offset":51,"stitch_tolerance_scope":{"marker":89,"marker_offset":47,"repeated_marker_offset":59,"first_reference":12,"first_reference_offset":63,"second_reference":11,"second_reference_offset":76},"seed_group_record_index":20,"plane_group_record_index":30}"#;
+fn mirror_derives_count_and_pairs_a_tolerance_with_its_owner() {
+    let wire = r#"{"count":2,"count_record_index":11,"count_offset":0,"stitch_tolerance":0.001,"stitch_tolerance_record_index":12,"stitch_tolerance_offset":51,"seed_group_record_index":20,"plane_group_record_index":30}"#;
     let construction: crate::records::feature::mirror::DesignMirrorConstruction =
-        serde_json::from_str(wire).expect("inline mirror tolerance");
+        serde_json::from_str(wire).expect("owned mirror tolerance");
     assert_eq!(
-        json_wire::to_string(&construction).expect("inline mirror tolerance wire"),
+        json_wire::to_string(&construction).expect("owned mirror tolerance wire"),
         wire
     );
     let source: serde_json::Value = serde_json::from_str(wire).expect("mirror wire");
@@ -1434,23 +1415,25 @@ fn mirror_derives_count_and_requires_one_tolerance_carrier() {
         .expect_err("fixed mirror count");
         assert!(error.to_string().contains("count"));
     }
-    for present in [false, true] {
-        let mut invalid = source.clone();
-        if present {
-            invalid["stitch_tolerance_record_index"] = 12.into();
-        } else {
-            invalid
-                .as_object_mut()
-                .expect("mirror object")
-                .remove("stitch_tolerance_scope");
+    let fields = [
+        "stitch_tolerance",
+        "stitch_tolerance_record_index",
+        "stitch_tolerance_offset",
+    ];
+    let without = |removed: &[&str]| {
+        let mut wire = source.clone();
+        let object = wire.as_object_mut().expect("mirror object");
+        for field in removed {
+            object.remove(*field);
         }
-        let error = json_wire::from_value::<
-            crate::records::feature::mirror::DesignMirrorConstruction,
-        >(invalid)
-        .expect_err("one mirror tolerance carrier");
-        assert!(error.to_string().contains("stitch_tolerance_record_index"));
-        assert!(error.to_string().contains("stitch_tolerance_scope"));
+        json_wire::from_value::<crate::records::feature::mirror::DesignMirrorConstruction>(wire)
+    };
+    for field in fields {
+        let error = without(&[field]).expect_err("partial mirror tolerance");
+        assert!(error.to_string().contains("must occur together"));
     }
+    let unstated = without(&fields).expect("mirror without a tolerance");
+    assert_eq!(unstated.stitch_tolerance, None);
 }
 
 #[test]
@@ -1802,8 +1785,11 @@ fn surface_trim_sidecar_requires_a_nonempty_cell_table() {
     assert_eq!(json_wire::to_value(record).unwrap(), wire);
     for count in [0, 1, 3] {
         let mut invalid_chain = wire.clone();
-        invalid_chain["chain_records"] =
-            serde_json::Value::Array(vec![wire["chain_records"][0].clone(); count]);
+        invalid_chain["chain_records"] = serde_json::Value::Array(
+            (0..count)
+                .map(|_| wire["chain_records"][0].clone())
+                .collect(),
+        );
         assert!(
             json_wire::from_value::<super::surface_ops::DesignSurfaceTrimOperation>(invalid_chain)
                 .is_err()

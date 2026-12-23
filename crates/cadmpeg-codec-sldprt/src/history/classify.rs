@@ -101,6 +101,7 @@ impl<'a> HistoryRoles<'a> {
         reserved_feature_tree_node_role(feature, self)
             .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
             .or_else(|| scene_type_role(feature))
+            .or_else(|| folder_type_role(feature))
             .or_else(|| equation_container_role(feature))
             .or_else(|| cut_list_quantity_role(feature, history_features))
             .or_else(|| mate_reference_role(feature, history_features))
@@ -132,6 +133,21 @@ fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
         }
         "Point" | "PointLight" | "Punkt" => Some(TreeNodeRole::PointLight),
         "Spot" | "SpotLight" => Some(TreeNodeRole::SpotLight),
+        _ => None,
+    }
+}
+
+/// The role of a classless, empty record whose type token names a tree folder.
+///
+/// The source writes the materials token in every display language.
+fn folder_type_role(feature: &Feature) -> Option<TreeNodeRole> {
+    if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
+        return None;
+    }
+    match feature.kind.as_str() {
+        "SOLIDWORKS Materials" => Some(TreeNodeRole::Materials),
+        "Lights and Cameras" => Some(TreeNodeRole::LightsAndCameras),
+        "Exploded Views" => Some(TreeNodeRole::ExplodedViews),
         _ => None,
     }
 }
@@ -217,6 +233,13 @@ fn reserved_feature_tree_node_role(
 ) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) {
         return None;
+    }
+    if feature.xml_tag.eq_ignore_ascii_case("Feature") && feature.name.is_empty() {
+        // The two nodes that the source leaves unnamed, whatever the layout.
+        return feature.source_id.map(|source| match source.value() {
+            Some(_) => TreeNodeRole::ExplodedViews,
+            None => TreeNodeRole::SheetMetal,
+        });
     }
     let history_features = roles.features;
     let layout = (*roles
@@ -313,7 +336,6 @@ fn reserved_feature_tree_node_role(
             Some(TreeNodeRole::DirectionalLight)
         }
         (_, tag, None) if tag.eq_ignore_ascii_case("Feature") => Some(TreeNodeRole::SheetMetal),
-        (_, _, _) if empty_feature_tree_node(feature) => Some(TreeNodeRole::ExplodedViews),
         _ => None,
     }
 }
@@ -338,6 +360,7 @@ fn classless_or_scene_builtin_node(feature: &Feature) -> bool {
                 Some(
                     TreeNodeRole::AmbientLight
                         | TreeNodeRole::DirectionalLight
+                        | TreeNodeRole::LightsAndCameras
                         | TreeNodeRole::PointLight
                         | TreeNodeRole::SpotLight
                 )
@@ -398,7 +421,8 @@ fn feature_manager_layout(features: &[Feature]) -> Option<FeatureManagerLayout> 
         (4, "moRefPlane_c"),
         (5, "moRefPlane_c"),
         (6, "moOriginProfileFeature_c"),
-    ]) && matches_builtin_sources(&[2, 7, 8])
+    ]) && (matches_builtin_sources(&[2, 7, 8])
+        || matches_roster(&[(9, "moSurfaceBodyFolder_c"), (10, "moSolidBodyFolder_c")]))
         && !legacy;
     let lights_at_six = default_frame && matches_builtin_sources(&[6, 7, 8]);
     let folders_at_seven = default_frame
@@ -441,20 +465,13 @@ fn repeated_builtin_node_kind(
         _ => return false,
     };
     let mut anchors = features.iter().filter(|candidate| {
-        candidate.source_value() == Some(reserved_source) && classless_builtin_node(candidate)
+        candidate.source_value() == Some(reserved_source)
+            && classless_or_scene_builtin_node(candidate)
     });
     let Some(anchor) = anchors.next() else {
         return false;
     };
     anchors.next().is_none() && !anchor.kind.is_empty() && feature.kind == anchor.kind
-}
-
-fn empty_feature_tree_node(feature: &Feature) -> bool {
-    feature.xml_tag.eq_ignore_ascii_case("Feature")
-        && feature.name.is_empty()
-        && feature.dimension_properties.is_empty()
-        && feature.text.is_none()
-        && feature.content.is_empty()
 }
 
 pub(super) fn feature_family(feature: &Feature, family: &str) -> bool {
@@ -654,7 +671,10 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
 }
 
 pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
-    matches_alnum_ascii(&feature.kind, b"revolvethin")
+    matches!(
+        feature.input_class.as_deref(),
+        Some("moRevolutionThin_c" | "moRevCutThin_c")
+    ) || matches_alnum_ascii(&feature.kind, b"revolvethin")
         || matches_alnum_ascii(&feature.kind, b"cutrevolvethin")
 }
 

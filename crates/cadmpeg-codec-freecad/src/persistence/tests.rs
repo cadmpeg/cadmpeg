@@ -119,7 +119,11 @@ pub(crate) fn schema_three_uses_the_object_envelope_and_defaults_file_version() 
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("schema-three decode");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let objects = namespace
         .arena_as::<crate::native::ObjectRecord>("objects")
         .expect("objects");
@@ -149,7 +153,11 @@ pub(crate) fn schema_two_uses_the_feature_envelope_and_common_property_grammar()
             &DecodeOptions::default(),
         )
         .expect("schema-two decode");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let objects = namespace
         .arena_as::<crate::native::ObjectRecord>("objects")
         .expect("objects");
@@ -209,7 +217,7 @@ fn keeps_the_property_element_freecad_restores_last_for_a_repeated_name() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties");
@@ -292,7 +300,7 @@ fn retains_nested_xlink_value_children_as_unreadable_source() {
         let properties = decoded
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .expect("namespace")
             .arena_as::<crate::native::PropertyRecord>("properties")
             .expect("properties");
@@ -359,7 +367,11 @@ fn recovers_objects_dynamic_properties_links_and_side_entries() {
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode graph");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let objects = namespace
         .arena_as::<crate::native::ObjectRecord>("objects")
         .expect("objects");
@@ -611,7 +623,7 @@ fn recovers_objects_dynamic_properties_links_and_side_entries() {
         .collect::<Vec<_>>();
     corrupted
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "logical_ledger",
@@ -726,7 +738,7 @@ fn native_validation_rejects_duplicate_extension_identity() {
     let mut corrupted = result.ir().clone();
     let mut extensions = corrupted
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::ExtensionRecord>("extensions")
         .expect("extensions")
@@ -734,7 +746,7 @@ fn native_validation_rejects_duplicate_extension_identity() {
     extensions.push(extensions[0].clone());
     corrupted
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "extensions",
@@ -760,7 +772,7 @@ fn unknown_property_runtime_names_do_not_select_a_family_by_substring() {
     let property = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties")

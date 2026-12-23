@@ -36,7 +36,7 @@ fn censuses_application_domains_and_keeps_python_payloads_inert() {
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("application census");
-    let namespace = result.ir().native.namespace("fcstd").expect("native");
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
     let records = namespace
         .arena_as::<serde_json::Value>("applications")
         .expect("applications");
@@ -109,7 +109,7 @@ fn censuses_application_domains_and_keeps_python_payloads_inert() {
     let mut edited = result.ir().clone();
     edited
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "applications",
@@ -190,7 +190,11 @@ fn unregistered_application_payloads_remain_whole_named_opaque_entries() {
         )
         .expect("opaque vendor payload");
     assert!(result.ir().model.tessellations.is_empty());
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let properties = namespace
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties");
@@ -323,7 +327,11 @@ fn producer_specific_side_entries_remain_whole_until_their_grammar_is_registered
         )
         .expect("producer-specific opaque side entries");
 
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let entries = namespace
         .arena_as::<crate::native::EntryRecord>("entries")
         .expect("entries");
@@ -416,7 +424,7 @@ fn authored_application_records_retain_fem_toolpath_and_extension_inputs() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = decoded.ir().native.namespace("fcstd").unwrap();
+    let native = decoded.ir().native.namespace_any("fcstd").unwrap();
     let properties = native.arena_as::<PropertyRecord>("properties").unwrap();
     let entries = native.arena_as::<EntryRecord>("entries").unwrap();
     let applications = native

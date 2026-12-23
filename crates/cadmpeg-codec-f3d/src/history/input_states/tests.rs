@@ -3,7 +3,7 @@
 use super::*;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalFaceSample,
-    AsmHistoricalPoint,
+    AsmHistoricalPoint, AsmHistoricalTopology,
 };
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
@@ -72,27 +72,32 @@ fn topology() -> AsmHistoricalTopology {
             edge: 7,
             start_vertex: 11,
             end_vertex: 12,
-        }],
+        }]
+        .into(),
         vertex_points: [(11, 21), (12, 22)]
             .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
-            .to_vec(),
+            .to_vec()
+            .into(),
         point_positions: [(21, 0.0), (22, 2.0)]
             .map(|(point, x)| AsmHistoricalPoint {
                 point,
                 position: Point3::new(x, 0.0, 0.0),
             })
-            .to_vec(),
+            .to_vec()
+            .into(),
         edge_samples: [(7, 1.0), (8, 5.0)]
             .map(|(edge, x)| {
                 let direction = Some(Vector3::new(1.0, 0.0, 0.0));
                 crate::test_support::history::edge_sample(edge, Point3::new(x, 0.0, 0.0), direction)
             })
-            .to_vec(),
+            .to_vec()
+            .into(),
         face_samples: vec![AsmHistoricalFaceSample {
             face: 3,
             surface: HistoricalFaceSurface::Plane(plane()),
             reversed: true,
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     }
 }

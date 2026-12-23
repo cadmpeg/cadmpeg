@@ -196,3 +196,13 @@ fn a_relation_dimension_sketch_with_an_object_or_a_body_before_the_run_does_not_
     body.extend(relation_words(4, 0x2b));
     assert_eq!(relation_sketch_end(&body, "moRelDimension_c"), None);
 }
+
+#[test]
+fn a_relation_dimension_identifier_can_be_255_and_its_run_can_hold_two_values() {
+    let bytes = relation_words(20, 0xff);
+    assert_eq!(relation_sketch_end(&bytes, "moRelDimension_c"), Some(0));
+    let two = &bytes[..bytes.len() - 4];
+    assert_eq!(relation_sketch_end(two, "moRelDimension_c"), Some(0));
+    let marked = relation_words(20, 0xffff);
+    assert_eq!(relation_sketch_end(&marked, "moRelDimension_c"), None);
+}

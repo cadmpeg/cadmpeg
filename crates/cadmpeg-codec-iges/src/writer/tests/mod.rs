@@ -85,7 +85,14 @@ fn synthesize(ir: &CadIr, version: IgesVersion) -> Result<super::Synthesis, supe
         &cadmpeg_core::decode::DecodePolicy {
             limits: cadmpeg_core::decode::ResourceLimits::desktop(),
         },
-        |ctx| super::synthesize(ctx, ir, version),
+        |ctx| {
+            super::synthesize(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+                ir,
+                version,
+            )
+        },
     )
 }
 
@@ -106,7 +113,14 @@ pub(super) fn synthesis_and_dispositions(
         &cadmpeg_core::decode::DecodePolicy {
             limits: cadmpeg_core::decode::ResourceLimits::desktop(),
         },
-        |ctx| super::target::synthesis_and_dispositions(ctx, ir, version),
+        |ctx| {
+            super::target::synthesis_and_dispositions(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+                ir,
+                version,
+            )
+        },
     )
 }
 
@@ -718,7 +732,7 @@ fn generated_boundary_records_use_the_declared_dependent_status() {
     };
     let status = |ir: &CadIr, entity_type: i64| {
         ir.native
-            .namespace("iges")
+            .namespace_any("iges")
             .expect("generated document has the IGES namespace")
             .arenas()["entities"]
             .iter()

@@ -196,8 +196,12 @@ struct SharedArrangements {
     layouts: RwLock<HashMap<ArrangementKey, ProfileLayoutBuild>>,
     /// The atomic sketch regions of each key, with work-charging parity.
     atomic_regions: RwLock<FastMap<ArrangementKey, AtomicBuild>>,
+    /// Per-key single-flight locks for atomic arrangement computation.
+    atomic_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
     /// Cached carrier-refined region sample points per `(sketch, entities, tol)`.
     refined_samples: RwLock<RefinedSamplesMap>,
+    /// Per-key single-flight locks for refined region sample computation.
+    refined_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
     /// Shared trimmed-sketch intersection cache for this scope.
     trimmed: TrimmedSketchCache,
 }
@@ -449,6 +453,16 @@ impl ProfileGeometryWork {
         Self::with_arrangement_work(MAX_ARRANGEMENT_WALK_WORK)
     }
 
+    /// Creates a fresh work tracker with isolated flags and budgets while
+    /// reusing the caller's shared sketch arrangement cache.
+    pub(crate) fn with_isolated_flags(&self) -> Self {
+        let work = Self::new();
+        work.shared_arrangements
+            .borrow_mut()
+            .clone_from(&self.shared_arrangements.borrow());
+        work
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
             join_envelope_limit: Cell::new(None),
@@ -598,7 +612,9 @@ impl ProfileGeometryWork {
                 sketch_members: OnceLock::new(),
                 layouts: RwLock::default(),
                 atomic_regions: RwLock::default(),
+                atomic_locks: std::sync::Mutex::default(),
                 refined_samples: RwLock::default(),
+                refined_locks: std::sync::Mutex::default(),
                 trimmed: TrimmedSketchCache::new(),
             })));
         let result = run();
@@ -765,6 +781,24 @@ impl ProfileGeometryWork {
         let Some(shared) = shared else {
             return compute().map(Arc::new);
         };
+        if let Some(hit) = shared
+            .refined_samples
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+        {
+            return hit;
+        }
+        let key_lock = Arc::clone(
+            shared
+                .refined_locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key)
+                .or_insert_with(|| Arc::new(std::sync::Mutex::new(()))),
+        );
+        let _flight = key_lock.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(hit) = shared
             .refined_samples
             .read()
@@ -3236,28 +3270,52 @@ pub(super) fn atomic_sketch_regions_cached(
         .as_ref()
         .filter(|shared| shared.holds(key))
         .cloned();
-    if let Some(shared) = &shared {
-        let hit = shared
-            .atomic_regions
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-            .cloned();
-        match hit {
-            Some(AtomicBuild::Charged(regions, charged))
-                if !work.arrangement.exhausted()
-                    && work.arrangement.remaining() >= charged
-                    && (charged == 0 || work.arrangement.charge_by(charged)) =>
-            {
-                return Ok(regions);
-            }
-            Some(AtomicBuild::Exhausted(regions, set)) if work.arrangement.exhausted() => {
-                for (flag, set) in work.flag_cells().into_iter().zip(set) {
-                    flag.set(flag.get() || set);
+    let lookup_atomic =
+        |shared: &SharedArrangements| -> Option<Option<Arc<Vec<AtomicSketchRegion>>>> {
+            let hit = shared
+                .atomic_regions
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&key)
+                .cloned();
+            match hit {
+                Some(AtomicBuild::Charged(regions, charged))
+                    if !work.arrangement.exhausted()
+                        && work.arrangement.remaining() >= charged
+                        && (charged == 0 || work.arrangement.charge_by(charged)) =>
+                {
+                    Some(regions)
                 }
-                return Ok(regions);
+                Some(AtomicBuild::Exhausted(regions, set)) if work.arrangement.exhausted() => {
+                    for (flag, set) in work.flag_cells().into_iter().zip(set) {
+                        flag.set(flag.get() || set);
+                    }
+                    Some(regions)
+                }
+                Some(_) | None => None,
             }
-            Some(_) | None => {}
+        };
+    if let Some(shared) = &shared {
+        if let Some(regions) = lookup_atomic(shared) {
+            return Ok(regions);
+        }
+    }
+    let flight = shared.as_ref().map(|shared| {
+        Arc::clone(
+            shared
+                .atomic_locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key)
+                .or_insert_with(|| Arc::new(std::sync::Mutex::new(()))),
+        )
+    });
+    let _flight_guard = flight
+        .as_ref()
+        .map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner));
+    if let Some(shared) = &shared {
+        if let Some(regions) = lookup_atomic(shared) {
+            return Ok(regions);
         }
     }
     let exhausted = work.arrangement.exhausted();

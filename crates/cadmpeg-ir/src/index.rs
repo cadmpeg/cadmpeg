@@ -340,6 +340,14 @@ macro_rules! define_model_index {
                 self.procedural();
             }
 
+            /// Builds an identity universe large enough to be built in parallel,
+            /// ahead of queries from worker threads.
+            pub(crate) fn warm_identities(&self) {
+                if self.identity_slots() >= PARALLEL_UNIVERSE {
+                    self.identity_universe();
+                }
+            }
+
             /// Builds all independent geometry indexes in parallel on large documents.
             pub fn warm_geometry(&self) {
                 self.warm_geometry_with_workers(cadmpeg_core::parallelism::parallelism());
@@ -1019,7 +1027,7 @@ mod tests {
         };
         agree(&ir, true);
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .get_mut("records")
             .unwrap()
@@ -1069,7 +1077,7 @@ mod tests {
         assert!(!model_only.native_record_owns(native_id));
 
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .get_mut("records")
             .unwrap()

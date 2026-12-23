@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Edges that the clauses of `Fillet` and `Chamfer` edge recipes bind.
+
+use crate::history::binding_histories::BindingHistories;
+use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
+    AsmHistoricalRelation, AsmHistoricalTopology,
+};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+use crate::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_core::serde_erase::json;
+use std::collections::HashMap;
+
+/// The edge that the treatment deletes, and its two faces.
+const TREATED: i64 = 31;
+const FACES: [i64; 2] = [10, 20];
+
+/// One loop of one edge on each face of `edges`, an `(edge, faces, start
+/// vertex, end vertex)` list.
+fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
+    let mut topology = AsmHistoricalTopology {
+        faces: FACES.to_vec(),
+        persistent_subentity_tags: FACES
+            .into_iter()
+            .zip(["first", "second"])
+            .map(|(entity_ref, token)| AsmHistoricalPersistentSubentityTag {
+                entity_kind: AsmHistoricalEntityKind::Face,
+                entity_ref,
+                selector: 1,
+                token: token.into(),
+                token_integer: 0,
+                design_references: vec![23, 50],
+                ordinal: 0,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    for &(edge, _, start_vertex, end_vertex) in edges {
+        topology.edges.push(edge);
+        topology.vertices.extend([start_vertex, end_vertex]);
+        topology.edge_vertices.push(AsmHistoricalEdge {
+            edge,
+            start_vertex,
+            end_vertex,
+        });
+    }
+    topology.vertices.sort_unstable();
+    topology.vertices.dedup();
+    for face in FACES {
+        let mut loops = Vec::new();
+        for &(edge, faces, ..) in edges.iter().filter(|row| row.1.contains(&face)) {
+            let loop_ = face * 100 + edge;
+            let coedge = loop_ * 10;
+            loops.push(loop_);
+            topology.loops.push(loop_);
+            topology.coedges.push(coedge);
+            topology.loop_coedges.push(AsmHistoricalRelation {
+                owner_ref: loop_,
+                member_refs: vec![coedge],
+            });
+            let other = faces.iter().find(|other| **other != face);
+            topology.coedge_topology.push(AsmHistoricalCoedge {
+                coedge,
+                owner_loop: loop_,
+                edge,
+                next: coedge,
+                previous: coedge,
+                radial_next: other.map_or(coedge, |other| (other * 100 + edge) * 10),
+            });
+        }
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face,
+            member_refs: loops,
+        });
+    }
+    topology
+}
+
+/// The edge that a one-clause recipe of `values` selects across a transition
+/// from `before` that deletes the treated edge, and the notes of the reading.
+fn bind(
+    kind: DesignFeatureKind,
+    values: [i32; 2],
+    before: AsmHistoricalTopology,
+) -> (Option<i64>, Vec<String>) {
+    let stream = "f3d:Design/BulkStream.dat";
+    let program = [
+        -1, -1, 2, 0, -1, 1, -1, 1, -1, 2, values[0], -1, values[1], -1, 0, 0, -1,
+    ];
+    let mut scope =
+        DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#10"), kind, 10);
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let reference = |token: &str| {
+        cadmpeg_core::json!({
+            "selector": 1, "selector_offset": 0, "token": token, "token_offset": 0,
+            "design_reference": 50, "design_reference_offset": 0
+        })
+    };
+    let mut operand: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+        "id": format!("{stream}:design-edge-operand#20"),
+        "scope_record_index": 10, "scope_reference_ordinal": 0,
+        "record_index": 20, "byte_offset": 0, "class_tag": "297",
+        "paired_byte_offset": 16, "paired_class_tag": "259",
+        "recipe_record_index": 23, "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{stream}:construction-recipe#23"),
+        "recipe_prefix_offset": 43, "recipe_prefix_bytes": "",
+        "recipe_references": [reference("first"), reference("second")],
+        "recipe_program_offset": 0, "recipe_program": program,
+        "next_record_index": 24, "next_byte_offset": 160
+    }))
+    .unwrap();
+    operand.recipe_structure =
+        crate::design::decode::operands::recipe_structure::edge_recipe_structure(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &program,
+        )
+        .unwrap();
+    assert_eq!(operand.recipe_structure.as_ref().unwrap().sides.len(), 1);
+    let state = |state_id, next_ref, topology| {
+        (
+            AsmDeltaState {
+                id: format!("f3d:test:state#{state_id}"),
+                parent: "f3d:test:history".into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(topology),
+            Vec::new(),
+        )
+    };
+    let after = topology(&[(30, &[10], 6, 6), (32, &[20], 7, 7)]);
+    let history = crate::test_support::history::history(
+        "f3d:test:history".into(),
+        0,
+        None,
+        false,
+        vec![state(2, Some(1), after), state(1, None, before)],
+    );
+    let recipe = crate::records::recipes::ConstructionRecipe {
+        id: operand.recipe_id.clone(),
+        byte_offset: 44,
+        kind: crate::records::recipes::ConstructionRecipeKind::Edge,
+        design: None,
+        recipe_index: 0,
+        record_index: Some(crate::records::identity::RecordedValue {
+            value: 23,
+            offset: 32,
+        }),
+    };
+    let owners = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let (_, notes) = bind_edge_operand_history_candidates_with_notes(
+        std::slice::from_mut(&mut operand),
+        &[scope],
+        &[recipe],
+        BindingHistories::Shared(&[history]),
+        &owners,
+    )
+    .unwrap();
+    assert!(operand.transition_deleted_edge_slots.contains(&TREATED));
+    (
+        operand.resolved_edge_slot,
+        notes
+            .iter()
+            .map(|note| note.code.local_code().to_owned())
+            .collect(),
+    )
+}
+
+const ASSUMED: &str = "feature.edge-recipe-one-side-zero-based-assumed";
+
+#[test]
+fn a_one_clause_recipe_binds_the_closed_edge_whose_vertex_fan_it_stores() {
+    for kind in [DesignFeatureKind::Fillet, DesignFeatureKind::Chamfer] {
+        for values in [[0, 1], [1, 0]] {
+            let before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]);
+            assert_eq!(
+                bind(kind.clone(), values, before),
+                (Some(TREATED), Vec::new()),
+                "{kind:?} {values:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_one_clause_recipe_whose_fan_the_edge_does_not_match_stays_assumed() {
+    let open = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 8)]);
+    let met_by_another_edge =
+        topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5), (33, &[], 5, 9)]);
+    for before in [open, met_by_another_edge] {
+        assert_eq!(
+            bind(DesignFeatureKind::Fillet, [0, 1], before),
+            (Some(TREATED), vec![ASSUMED.to_owned()])
+        );
+    }
+}
+
+#[test]
+fn a_one_clause_recipe_selects_no_edge_from_two_treated_edges() {
+    let before = topology(&[(TREATED, &FACES, 5, 5), (34, &FACES, 6, 6)]);
+    assert_eq!(
+        bind(DesignFeatureKind::Fillet, [0, 1], before),
+        (None, Vec::new())
+    );
+}

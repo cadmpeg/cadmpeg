@@ -452,7 +452,7 @@ fn invalid_body_topology_reports_the_undecoded_body() {
         cadmpeg_asm::brep::transfer::transfer_into_ir(
             &ctx,
             &mut scratch,
-            cadmpeg_ir::codec_id!("f3d"),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             brep,
         )
         .unwrap();

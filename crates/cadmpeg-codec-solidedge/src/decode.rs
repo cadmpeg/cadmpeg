@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpRecord, Part};
@@ -20,7 +21,11 @@ use cadmpeg_container::compound::CompoundEntry;
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let snapshot = container::open(ctx, root)?;
     let mut ir = CadIr::empty();
     ir.source = Some(SourceMeta::classified(
@@ -34,7 +39,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
         }),
     );
-    let mut body_keys = std::collections::BTreeMap::new();
+    let mut stored_bodies = brep::StoredBodies::default();
+    let mut design_bodies = Vec::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
     if !ctx.container_only() && drawing {
@@ -83,6 +89,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         if let Ok(cluster) = cluster {
             assembly::project(
                 ctx,
+                token,
                 &member,
                 cluster,
                 &definition,
@@ -114,6 +121,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         let mut found = false;
         let mut kernels = Vec::new();
         let mut given_up = Vec::new();
+        let mut all_design_bodies_read = true;
         for (ordinal, entry) in snapshot.entries().iter().enumerate() {
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
@@ -133,6 +141,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
                 Ok(source) => source,
                 Err(error) => {
+                    all_design_bodies_read = false;
                     let stream = cadmpeg_ir::ids::Identity::compose(
                         &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
                         cadmpeg_ir::ids::IdentityKey::encode_key_text(entry.path()),
@@ -238,13 +247,17 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     candidate.native,
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
-                body_keys.extend(brep::body_keys(&records, stream));
+                stored_bodies.keys.extend(brep::body_keys(&records, stream));
+                all_design_bodies_read &=
+                    records.is_terminated() && !brep::has_construction_body(&records);
+                design_bodies.extend(brep::design_bodies(&records, stream));
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
             match result {
                 Ok(()) => body.losses.extend(partition_losses),
                 Err(error) => {
+                    all_design_bodies_read = false;
                     let part = Part::at(
                         "solidedge",
                         "partition",
@@ -259,17 +272,22 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
         if !found {
             body.losses.push(
-                SolidEdgeLossCode::BodiesPending.note("document has no primary partition stream"),
+                SolidEdgeLossCode::BodiesPending.note(
+                    "document stores no primary body partition stream; no saved body geometry is available",
+                ),
             );
         }
         if let Ok(cluster) = cluster {
             if design {
+                stored_bodies.sole = all_design_bodies_read
+                    && ir.geometry.bodies.len() == 1
+                    && ir.geometry.regions.len() == 1;
                 features::project(
                     ctx,
                     &member,
                     cluster,
                     &definition,
-                    &body_keys,
+                    &stored_bodies,
                     &mut ir,
                     &mut body.losses,
                 )?;
@@ -294,6 +312,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             std::collections::BTreeMap::default(),
         ));
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
+        features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);

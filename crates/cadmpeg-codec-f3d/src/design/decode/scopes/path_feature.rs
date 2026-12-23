@@ -552,17 +552,6 @@ pub(super) fn marker_one_revolve_assumed_length(
     }
 }
 
-pub(super) fn loft_reference_loss(
-    scope: &DesignParameterScope,
-    construction: &path_features::DesignLoftConstruction,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let target = construction.reference_target?;
-    Some(crate::loss::F3dLossCode::FeatureLoftReferenceUnresolved.note(format!(
-        "Loft scope {} stores a non-null marked reference with target {target} at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses ruled false and linearize false and takes closed from its closed flag.",
-        scope.id
-    )))
-}
-
 pub(super) fn three_flag_loft_settings_loss(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -999,6 +988,7 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 6),
+                            profile_scaling: sweep_profile_scaling(bytes, op_offset),
                             solid_flag: (compact || standard)
                                 .then(|| sweep_solid_flag_offset(scope_body, op_offset))
                                 .flatten()
@@ -1034,6 +1024,7 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 2),
+                            profile_scaling: None,
                             solid_flag: None,
                         },
                     ))
@@ -1058,6 +1049,34 @@ fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
     .flatten()
 }
 
+/// Whether the six-lane Sweep scope whose result-operation u32 starts at
+/// `operation` names a guide-rail group.
+fn sweep_names_rail(bytes: &[u8], operation: usize) -> bool {
+    operation
+        .checked_add(six_lane_sweep::RAIL_REFERENCE)
+        .is_some_and(|at| crate::bytes::local_reference_target(bytes, at, false).is_some())
+}
+
+/// The profile scaling of a six-lane Sweep scope that names a guide rail.
+fn sweep_profile_scaling(
+    bytes: &[u8],
+    operation: usize,
+) -> Option<path_features::DesignSweepProfileScaling> {
+    use path_features::DesignSweepProfileScaling as Scaling;
+    sweep_solid_flag_offset(bytes, operation)?;
+    sweep_names_rail(bytes, operation).then_some(())?;
+    let flag = |field: usize| bytes.get(operation.checked_add(field)?).copied();
+    match (
+        flag(six_lane_sweep::RAIL_SCALING_FIRST)?,
+        flag(six_lane_sweep::RAIL_SCALING_SECOND)?,
+    ) {
+        (1, 1) => Some(Scaling::Scale),
+        (1, 0) => Some(Scaling::Stretch),
+        (0, 0) => Some(Scaling::None),
+        _ => None,
+    }
+}
+
 /// The section-orientation word in the body of a Sweep scope with `lanes`
 /// scalar lanes whose result-operation u32 starts at `operation`. The word is
 /// a known orientation, follows a marked reference and precedes a u32 one.
@@ -1066,25 +1085,35 @@ fn sweep_orientation(
     operation: usize,
     lanes: usize,
 ) -> Option<path_features::DesignSweepOrientation> {
-    let (orientation, follow, follow_value) = match lanes {
+    use path_features::DesignSweepOrientationKind as Kind;
+    let (follow, follow_value) = match lanes {
         6 => (
-            six_lane_sweep::ORIENTATION,
-            six_lane_sweep::ORIENTATION_FOLLOW,
+            six_lane_sweep::ORIENTATION_FOLLOW - six_lane_sweep::ORIENTATION,
             six_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
         2 => (
-            two_lane_sweep::ORIENTATION,
-            two_lane_sweep::ORIENTATION_FOLLOW,
+            two_lane_sweep::ORIENTATION_FOLLOW - two_lane_sweep::ORIENTATION,
             two_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
         _ => return None,
     };
-    let at = operation.checked_add(orientation)?;
-    let value = View::u32_le_at(bytes, at)?;
-    path_features::DesignSweepOrientationKind::from_stored(value)?;
-    (View::u32_le_at(bytes, operation.checked_add(follow)?) == Some(follow_value)
-        && bytes.get(at.checked_sub(2)?..at) == Some(&[0, 0]))
-    .then_some(())?;
+    let rail = lanes == 6
+        && sweep_solid_flag_offset(bytes, operation).is_some()
+        && sweep_names_rail(bytes, operation);
+    let read = |kind: Kind| {
+        let at = operation.checked_add(kind.offset_from_operation(lanes)?)?;
+        let value = View::u32_le_at(bytes, at)?;
+        (Kind::from_stored(value) == Some(kind)
+            && View::u32_le_at(bytes, at.checked_add(follow)?) == Some(follow_value)
+            && bytes.get(at.checked_sub(2)?..at) == Some(&[0, 0]))
+        .then_some((value, at))
+    };
+    let kinds = if rail {
+        [Kind::RailToPathEnd, Kind::RailFullExtent]
+    } else {
+        [Kind::Parallel, Kind::Perpendicular]
+    };
+    let (value, at) = kinds.into_iter().find_map(read)?;
     Some(path_features::DesignSweepOrientation {
         value,
         offset: u64::try_from(at).ok()?,

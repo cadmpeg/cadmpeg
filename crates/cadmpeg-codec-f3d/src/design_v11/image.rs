@@ -40,11 +40,17 @@ pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
             NativeOption::Text(Dimension::Literal(NonBlankString::new(image.id.as_str())?)),
         )?;
     }
+    let display_through = geometry
+        .display_through()
+        .map(|value| ("display_through", value));
     for (name, value) in [
         ("visible", geometry.prologue.visible()),
         ("mirror_u", false),
         ("mirror_v", false),
-    ] {
+    ]
+    .into_iter()
+    .chain(display_through)
+    {
         insert(name, NativeOption::Bool(Dimension::Literal(value)))?;
     }
     let origin = frame.origin().get();

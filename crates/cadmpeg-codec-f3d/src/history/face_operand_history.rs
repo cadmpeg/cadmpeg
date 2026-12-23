@@ -5,7 +5,10 @@ use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::keep_first_error;
-use super::face_boundaries::{face_changes_across_state_chain, face_operand_support_candidates};
+use super::face_boundaries::{
+    face_changes_across_state_chain, face_deletions_across_state_chain,
+    face_operand_support_candidates,
+};
 use super::face_resolution::{
     effective_faces, grouped_reference_face_candidate, historical_brep_source,
     resolve_bounded_face_recipe_target, resolve_direct_face_recipe_clauses,
@@ -92,6 +95,105 @@ fn select_recipe_face(
         )),
     };
     withdrawals.losses.push(loss);
+}
+
+/// Keep the selection of a `SurfaceDeleteFace` member where the operation
+/// deletes every selected face. Otherwise select the one deleted face that the
+/// first prefix operand of the recipe names, or no face. Without the faces
+/// that the operation deletes, the reading stands under a loss.
+fn select_removed_face(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    deleted: Option<&std::collections::HashSet<i64>>,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    let removed = |slot: &i64| deleted.is_none_or(|deleted| deleted.contains(slot));
+    let selected = &operand.resolved_face_slots;
+    if selected.is_empty() || !selected.iter().all(removed) {
+        let ordinals =
+            crate::records::topology::face::prefix_operand_ordinals(&operand.recipe_references);
+        let named = operand
+            .recipe_references
+            .iter()
+            .zip(ordinals.into_iter().flatten())
+            .filter(|(reference, ordinal)| *ordinal == 0 && reference.design_reference >= 0)
+            .flat_map(|(reference, _)| effective_faces(reference))
+            .filter_map(|face| stable_ref(face.as_str()))
+            .filter(removed)
+            .collect::<std::collections::BTreeSet<_>>();
+        operand.resolved_face_slots = if named.len() == 1 {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FeatureSurfaceDeleteFaceFirstOperandAssumed.note(format!(
+                    "Face operand {} selects the one face that the first prefix operand of its recipe names, because its recipe binds no complete boundary of a deleted face.",
+                    operand.id
+                )),
+            );
+            named.into_iter().collect()
+        } else {
+            Vec::new()
+        };
+    }
+    let Some(deleted) = deleted else {
+        if !operand.resolved_face_slots.is_empty() {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FeatureSurfaceDeleteFaceUnconfirmed.note(format!(
+                    "Face operand {} selects faces {:?} with no complete transition interval that shows their deletion.",
+                    operand.id, operand.resolved_face_slots
+                )),
+            );
+        }
+        return;
+    };
+    let removed = |face: &cadmpeg_ir::ids::FaceId| {
+        stable_ref(face.as_str()).is_some_and(|slot| deleted.contains(&slot))
+    };
+    operand.preceding_candidate_faces.retain(removed);
+    operand.changed_candidate_faces.retain(removed);
+    operand
+        .historical_support_contexts
+        .retain(|context| deleted.contains(&context.active_face_slot));
+}
+
+/// Keep the selection of a `DeleteFace` member where the operation deletes
+/// every selected face. Of a selection with one deleted face, keep that face
+/// under a loss that names the others. Any other selection is dropped, and the
+/// member stays native. Without the faces that the operation deletes, the
+/// selection stands under a loss.
+fn keep_deleted_face(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    deleted: Option<&std::collections::HashSet<i64>>,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    if operand.resolved_face_slots.is_empty() {
+        return;
+    }
+    let Some(deleted) = deleted else {
+        withdrawals.losses.push(
+            crate::loss::F3dLossCode::FeatureDeleteFaceUnconfirmed.note(format!(
+                "Face operand {} selects faces {:?} with no complete transition interval that shows their deletion.",
+                operand.id, operand.resolved_face_slots
+            )),
+        );
+        return;
+    };
+    let (removed, kept): (Vec<_>, Vec<_>) = operand
+        .resolved_face_slots
+        .iter()
+        .copied()
+        .partition(|slot| deleted.contains(slot));
+    if kept.is_empty() {
+        return;
+    }
+    operand.resolved_face_slots = if let [face] = removed[..] {
+        withdrawals.losses.push(
+            crate::loss::F3dLossCode::FeatureDeleteFaceKeptCandidateDropped.note(format!(
+                "Face operand {} selects face {face}, the one of its candidate faces that the operation deletes; it drops the kept faces {kept:?}.",
+                operand.id
+            )),
+        );
+        removed
+    } else {
+        Vec::new()
+    };
 }
 
 fn stale_reference_face(
@@ -269,23 +371,47 @@ pub(super) fn historical_edge_id(
     cadmpeg_ir::ids::EdgeId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
 }
 
-pub(crate) fn bind_face_operand_history_candidates(
-    decode: &cadmpeg_core::decode::DecodeContext<'_>,
-    operands: &mut [crate::records::topology::face::DesignFaceOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    recipes: &[crate::records::recipes::ConstructionRecipe],
-    mut histories: BindingHistories<'_>,
+pub(super) struct FaceOperandJob<'a> {
+    position: usize,
+    scope: &'a crate::records::feature::scope::DesignParameterScope,
+    state_index: usize,
+    operand: &'a mut crate::records::topology::face::DesignFaceOperand,
+}
+
+#[derive(Default)]
+pub(super) struct FaceOperandBatch {
+    first_error: Option<(usize, cadmpeg_core::CodecError)>,
+    withdrawals: super::fallback_face::Withdrawals,
+}
+
+pub(super) struct FaceOperandPlan<'a> {
+    operand_groups: &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
+    recipe_record_indices: crate::history_records::fast_map::FastMap<&'a str, i32>,
+    pub(super) independent: bool,
+}
+
+pub(super) type PreparedFaceOperandHistory<'s, 'o> =
+    (FaceOperandPlan<'s>, Vec<(usize, usize, FaceOperandJob<'o>)>);
+
+pub(super) fn prepare_face_operand_history<'s, 'o>(
+    operands: &'o mut [crate::records::topology::face::DesignFaceOperand],
+    scopes: &'s [crate::records::feature::scope::DesignParameterScope],
+    operand_groups: &'s [crate::records::topology::construction::DesignConstructionOperandGroup],
+    recipes: &'s [crate::records::recipes::ConstructionRecipe],
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
-    if projection_was_finalized(histories.get()) {
-        return Ok(Vec::new());
+) -> Option<PreparedFaceOperandHistory<'s, 'o>>
+where
+    's: 'o,
+{
+    if projection_was_finalized(histories) {
+        return None;
     }
     let recipe_record_indices = recipes
         .iter()
         .filter_map(|recipe| Some((recipe.id.as_str(), recipe.record_index?.value)))
         .collect::<crate::history_records::fast_map::FastMap<_, _>>();
-    let lookup = StateLookup::new(histories.get());
+    let lookup = StateLookup::new(histories);
     let scope_index = super::binding_histories::scope_index(scopes);
     let mut ids = crate::history_records::fast_map::FastSet::default();
     let independent = operands
@@ -338,85 +464,161 @@ pub(crate) fn bind_face_operand_history_candidates(
             jobs.push((
                 history_index,
                 previous_index,
-                (position, scope, state_index, operand),
+                FaceOperandJob {
+                    position,
+                    scope,
+                    state_index,
+                    operand,
+                },
             ));
         }
     }
-    let mut first_error = None;
-    let mut withdrawals = super::fallback_face::Withdrawals::default();
+    Some((
+        FaceOperandPlan {
+            operand_groups,
+            recipe_record_indices,
+            independent,
+        },
+        jobs,
+    ))
+}
+
+impl FaceOperandPlan<'_> {
+    pub(super) fn visit(
+        &self,
+        histories: &[AsmHistory],
+        history_index: usize,
+        previous_index: usize,
+        topology: &AsmHistoricalTopology,
+        group: Vec<FaceOperandJob<'_>>,
+        batch: &mut FaceOperandBatch,
+    ) {
+        let Some(history) = histories.get(history_index) else {
+            return;
+        };
+        let Some(previous) = history.states().get(previous_index) else {
+            return;
+        };
+        let held = crate::history_records::HeldTopologies::new(histories);
+        let mut caches = FaceOperandCaches::default();
+        for FaceOperandJob {
+            position,
+            scope,
+            state_index,
+            operand,
+        } in group
+        {
+            let Some(state) = history.states().get(state_index) else {
+                continue;
+            };
+            let transition = FaceOperandTransition {
+                scope,
+                history,
+                state,
+                previous,
+                topology,
+                held: &held,
+            };
+            if let Err(error) = bind_historical_face_operand_candidates(
+                operand,
+                &transition,
+                self.operand_groups,
+                &self.recipe_record_indices,
+                &mut caches,
+                &mut batch.withdrawals,
+            ) {
+                keep_first_error(&mut batch.first_error, position, error);
+            } else {
+                if let Some(loss) = super::face_recipe::bind_operation_operand(
+                    operand,
+                    &scope.kind(),
+                    topology,
+                    &mut caches.face_recipes,
+                ) {
+                    batch.withdrawals.losses.push(loss);
+                }
+                bind_offset_face_motion(operand, &transition, self.operand_groups);
+            }
+        }
+    }
+
+    pub(super) fn finish(
+        self,
+        decode: &cadmpeg_core::decode::DecodeContext<'_>,
+        results: Vec<FaceOperandBatch>,
+        operands: &mut [crate::records::topology::face::DesignFaceOperand],
+        scopes: &[crate::records::feature::scope::DesignParameterScope],
+        histories: &[AsmHistory],
+        scope_histories: &HashMap<String, String>,
+    ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+        let mut first_error = None;
+        let mut withdrawals = super::fallback_face::Withdrawals::default();
+        for batch in results {
+            withdrawals.losses.extend(batch.withdrawals.losses);
+            withdrawals.faces.extend(batch.withdrawals.faces);
+            if let Some((position, error)) = batch.first_error {
+                keep_first_error(&mut first_error, position, error);
+            }
+        }
+        if let Some((_, error)) = first_error {
+            return Err(error);
+        }
+        bind_profile_face_group_cardinality(
+            decode,
+            operands,
+            scopes,
+            self.operand_groups,
+            histories,
+            scope_histories,
+            &mut withdrawals,
+        )?;
+        Ok(withdrawals.losses)
+    }
+}
+
+pub(crate) fn bind_face_operand_history_candidates(
+    decode: &cadmpeg_core::decode::DecodeContext<'_>,
+    operands: &mut [crate::records::topology::face::DesignFaceOperand],
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    recipes: &[crate::records::recipes::ConstructionRecipe],
+    mut histories: BindingHistories<'_>,
+    scope_histories: &HashMap<String, String>,
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+    let Some((plan, jobs)) = prepare_face_operand_history(
+        operands,
+        scopes,
+        operand_groups,
+        recipes,
+        histories.get(),
+        scope_histories,
+    ) else {
+        return Ok(Vec::new());
+    };
+    let independent = plan.independent;
     let results = visit_histories_with_topology(
         histories.reborrow(),
         jobs,
         independent,
-        |histories,
-         history_index,
-         previous_index,
-         topology,
-         group,
-         (first_error, withdrawals): &mut (Option<_>, super::fallback_face::Withdrawals)| {
-            let Some(history) = histories.get(history_index) else {
-                return;
-            };
-            let Some(previous) = history.states().get(previous_index) else {
-                return;
-            };
-            let held = crate::history_records::HeldTopologies::new(histories);
-            let mut caches = FaceOperandCaches::default();
-            for (position, scope, state_index, operand) in group {
-                let Some(state) = history.states().get(state_index) else {
-                    continue;
-                };
-                let transition = FaceOperandTransition {
-                    scope,
-                    history,
-                    state,
-                    previous,
-                    topology,
-                    held: &held,
-                };
-                if let Err(error) = bind_historical_face_operand_candidates(
-                    operand,
-                    &transition,
-                    operand_groups,
-                    &recipe_record_indices,
-                    &mut caches,
-                    withdrawals,
-                ) {
-                    keep_first_error(first_error, position, error);
-                } else {
-                    if let Some(loss) = super::face_recipe::bind_operation_operand(
-                        operand,
-                        &scope.kind(),
-                        topology,
-                        &mut caches.face_recipes,
-                    ) {
-                        withdrawals.losses.push(loss);
-                    }
-                    bind_offset_face_motion(operand, &transition, operand_groups);
-                }
-            }
+        |histories, history_index, previous_index, topology, group, batch| {
+            plan.visit(
+                histories,
+                history_index,
+                previous_index,
+                topology,
+                group,
+                batch,
+            );
         },
     );
-    for (error, local) in results {
-        withdrawals.losses.extend(local.losses);
-        withdrawals.faces.extend(local.faces);
-        if let Some((position, error)) = error {
-            keep_first_error(&mut first_error, position, error);
-        }
-    }
-    if let Some((_, error)) = first_error {
-        return Err(error);
-    }
-    bind_profile_face_group_cardinality(
+    plan.finish(
         decode,
+        results,
         operands,
         scopes,
-        operand_groups,
         histories.get(),
         scope_histories,
-        &mut withdrawals,
-    )?;
-    Ok(withdrawals.losses)
+    )
 }
 
 fn bind_offset_face_motion(
@@ -609,7 +811,14 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         if let Some(face) = recipe_face {
-            select_recipe_face(operand, face, reading, withdrawals);
+            let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
+            if deleted
+                .as_ref()
+                .is_none_or(|deleted| deleted.contains(&face))
+            {
+                select_recipe_face(operand, face, reading, withdrawals);
+            }
+            keep_deleted_face(operand, deleted.as_ref(), withdrawals);
             return Ok(());
         }
     }
@@ -632,6 +841,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     else {
         if let Some(face) = recipe_face {
             select_recipe_face(operand, face, reading, withdrawals);
+        }
+        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
+            select_removed_face(operand, None, withdrawals);
         }
         if (has_extrude_face_group || records_shell_bindings) && reads_index {
             record_recipe_face_bindings(operand, topology, face_recipes);
@@ -988,6 +1200,14 @@ let mut groups=matching_groups();
     }
     if let Some(face) = recipe_face {
         select_recipe_face(operand, face, reading, withdrawals);
+    }
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
+        let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
+        select_removed_face(operand, deleted.as_ref(), withdrawals);
+    }
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
+        let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
+        keep_deleted_face(operand, deleted.as_ref(), withdrawals);
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
         && operand.resolved_face_slots.is_empty()

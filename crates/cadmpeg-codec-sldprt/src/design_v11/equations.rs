@@ -354,7 +354,9 @@ pub(super) fn stored_values(
 /// them gives: every name the line reads resolves, the relation stores a
 /// value beside each, and that value is the parameter's cache; the line's
 /// tree with a length target, evaluated over those caches, is that length to
-/// one part in 10⁹.
+/// one part in 10⁹. A line that reads global variables only can instead give
+/// that length as a number in document units. A dimension of a known kind
+/// other than a length has no value in metres.
 pub(super) fn results(
     parameters: &[DesignParameter],
     manager: &HashMap<ParameterId, f64>,
@@ -363,6 +365,9 @@ pub(super) fn results(
     let Ok(lines) = active_lines(linking.managers, linking.active) else {
         return HashSet::new();
     };
+    let mut parameters = parameters.to_vec();
+    mint(&mut parameters, &lines, linking);
+    let parameters = parameters.as_slice();
     let names = Names::new(parameters, linking.features);
     let length = ValueKind::Quantity(Quantity::LENGTH);
     lines
@@ -370,7 +375,9 @@ pub(super) fn results(
         .flatten()
         .filter_map(|(line, stored)| {
             let target = &parameters[names.resolve(&line.name)?];
-            if matches!(target.definition, ParameterDefinition::Driven) {
+            if matches!(target.definition, ParameterDefinition::Driven)
+                || !may_be_length(target.kind.as_ref())
+            {
                 return None;
             }
             let metres = *manager.get(&target.id)?;
@@ -393,27 +400,50 @@ pub(super) fn results(
             if !confirmed {
                 return None;
             }
-            let tree = translate::tree(
-                &line.expression,
-                &names,
-                &translate::Typing {
-                    parameters,
-                    target: Some(&length),
-                    length_unit: linking.length_unit,
-                },
-            )?;
-            let Value::Number {
-                value: millimetres,
-                quantity: Quantity::LENGTH,
-            } = evaluated(parameters, &tree, &reads)?
-            else {
-                return None;
+            let value = |target: &ValueKind| {
+                let tree = translate::tree(
+                    &line.expression,
+                    &names,
+                    &translate::Typing {
+                        parameters,
+                        target: Some(target),
+                        length_unit: linking.length_unit,
+                    },
+                )?;
+                match evaluated(parameters, &tree, &reads)? {
+                    Value::Number { value, quantity } => Some((value.get(), quantity)),
+                    _ => None,
+                }
             };
-            let gives = millimetres.get() / MM_PER_M;
+            // A line whose names are global variables gives a number in document units.
+            let number = ValueKind::Quantity(Quantity::REAL);
+            let gives = match value(&length) {
+                Some((millimetres, Quantity::LENGTH)) => millimetres / MM_PER_M,
+                _ if reads.iter().all(|&read| {
+                    let read = &parameters[read];
+                    read.owner.is_none() && read.kind.as_ref() == Some(&number)
+                }) =>
+                {
+                    let (number, _) = value(&number)?;
+                    let (_, scale) = super::parameters::canonical(linking.length_unit?)?;
+                    number * scale / MM_PER_M
+                }
+                _ => return None,
+            };
             ((gives - metres).abs() <= STORED_RELATIVE * gives.abs().max(metres.abs()))
                 .then(|| target.id.clone())
         })
         .collect()
+}
+
+/// Whether a dimension of `kind` can hold a length: it is one, or no source
+/// gives its kind.
+fn may_be_length(kind: Option<&ValueKind>) -> bool {
+    match kind {
+        None | Some(ValueKind::Native(_)) => true,
+        Some(ValueKind::Quantity(quantity)) => *quantity == Quantity::LENGTH,
+        Some(ValueKind::Integer | ValueKind::Boolean | ValueKind::Text) => false,
+    }
 }
 
 /// What the lines are read against.
@@ -505,7 +535,7 @@ pub(super) fn link(parameters: &mut Vec<DesignParameter>, linking: &Linking<'_>)
     };
     let mut unread = Losses::default();
     let mut kept = Losses::default();
-    for minted in mint(parameters, &lines, linking.scope) {
+    for minted in mint(parameters, &lines, linking) {
         let parameter = &parameters[minted];
         kept.push(
             (Kept::Untranslated, parameter.value.is_some()),
@@ -694,15 +724,70 @@ fn manager_unread(why: Unread) -> LossNote {
     ))
 }
 
+/// The number that the manager evaluated for each global variable, by its name
+/// in lower case: the one number stored beside the name in every line that
+/// reads it.
+fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
+    let mut globals = HashMap::<String, Option<f64>>::new();
+    for (line, stored) in lines.iter().flatten() {
+        let names = line.segments.iter().filter_map(|segment| match segment {
+            Segment::Name(name) => Some(name),
+            Segment::Text(_) => None,
+        });
+        let values = stored.iter().flat_map(|stored| &stored.reads);
+        for (name, value) in names.zip(values) {
+            let Some(value) = value.filter(|_| !name.contains('@')) else {
+                continue;
+            };
+            globals
+                .entry(name.to_lowercase())
+                .and_modify(|held| *held = held.filter(|held| same_number(*held, value)))
+                .or_insert(Some(value));
+        }
+    }
+    globals
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect()
+}
+
+/// Whether two stored numbers are one, within a relative 1e-9.
+fn same_number(left: f64, right: f64) -> bool {
+    (left - right).abs() <= STORED_RELATIVE * left.abs().max(right.abs())
+}
+
+/// The tree of the constant expression `text` of a global variable, where its
+/// evaluation is `value`, the number that the manager evaluated.
+fn constant(text: &str, value: FiniteReal, linking: &Linking<'_>) -> Option<Node<ParameterRef>> {
+    let tree = translate::tree(
+        text,
+        &Names::new(&[], &[]),
+        &translate::Typing {
+            parameters: &[],
+            target: Some(&ValueKind::Quantity(Quantity::REAL)),
+            length_unit: linking.length_unit,
+        },
+    )?;
+    let Value::Number { value: number, .. } = evaluated(&[], &tree, &[])? else {
+        return None;
+    };
+    let printed = expr::print(&tree).ok()?;
+    (same_number(number.get(), value.get()) && expr::read(&printed).ok().as_ref() == Some(&tree))
+        .then_some(tree)
+}
+
 /// Mints a user parameter for each global variable a line assigns that no
-/// parameter is named, ignoring letter case, and returns the positions of
-/// those whose line is neither one literal nor reads a name: their
+/// parameter is named, ignoring letter case, with the number that the manager
+/// evaluated for it, and returns the positions of those whose line is no
+/// literal, reads no name, and is not confirmed by that number: their
 /// expression is the line's text.
 fn mint(
     parameters: &mut Vec<DesignParameter>,
     lines: &[LineResult],
-    scope: &ProductDefinitionId,
+    linking: &Linking<'_>,
 ) -> Vec<usize> {
+    let scope = linking.scope;
+    let globals = evaluated_globals(lines);
     let known = Names::new(parameters, &[]);
     let mut minted_names = HashSet::new();
     let mut textual = Vec::new();
@@ -730,21 +815,30 @@ fn mint(
                 FiniteReal::new(value).map(ParameterValue::Number),
             ),
             None => {
-                if !line
+                let value = globals
+                    .get(&line.name.to_lowercase())
+                    .and_then(|value| FiniteReal::new(*value));
+                let reads_none = !line
                     .segments
                     .iter()
-                    .any(|segment| matches!(segment, Segment::Name(_)))
-                {
+                    .any(|segment| matches!(segment, Segment::Name(_)));
+                let tree = value
+                    .filter(|_| reads_none)
+                    .and_then(|value| constant(&line.expression, value, linking));
+                if reads_none && tree.is_none() {
                     textual.push(parameters.len());
                 }
                 (
                     ValueKind::Quantity(Quantity::REAL),
-                    Expression::Source {
-                        dialect: ExpressionDialect::SolidWorks,
-                        tokens: vec![ExpressionToken::Text(line.expression.clone())],
-                        unplaced: Vec::new(),
-                    },
-                    None,
+                    tree.map_or_else(
+                        || Expression::Source {
+                            dialect: ExpressionDialect::SolidWorks,
+                            tokens: vec![ExpressionToken::Text(line.expression.clone())],
+                            unplaced: Vec::new(),
+                        },
+                        |tree| Expression::Neutral(Neutral(tree)),
+                    ),
+                    value.map(ParameterValue::Number),
                 )
             }
         };

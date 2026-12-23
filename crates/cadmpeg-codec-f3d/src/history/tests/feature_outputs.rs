@@ -384,23 +384,28 @@ fn solid_box_topology(
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: body,
             member_refs: vec![2],
-        }],
+        }]
+        .into(),
         region_shells: vec![AsmHistoricalRelation {
             owner_ref: 2,
             member_refs: vec![3],
-        }],
+        }]
+        .into(),
         shell_faces: vec![AsmHistoricalRelation {
             owner_ref: 3,
             member_refs: vec![4],
-        }],
+        }]
+        .into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 4,
             member_refs: vec![5],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 5,
             member_refs: vec![6, 7],
-        }],
+        }]
+        .into(),
         coedge_topology: vec![
             AsmHistoricalCoedge {
                 coedge: 6,
@@ -418,12 +423,14 @@ fn solid_box_topology(
                 previous: 6,
                 radial_next: 6,
             },
-        ],
+        ]
+        .into(),
         edge_vertices: vec![AsmHistoricalEdge {
             edge: 8,
             start_vertex: 10,
             end_vertex: 11,
-        }],
+        }]
+        .into(),
         vertex_points: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -433,7 +440,8 @@ fn solid_box_topology(
                 entity: 11,
                 carrier: 21,
             },
-        ],
+        ]
+        .into(),
         point_positions: vec![
             AsmHistoricalPoint {
                 point: 20,
@@ -443,7 +451,8 @@ fn solid_box_topology(
                 point: 21,
                 position: max_pt,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     }
 }
@@ -466,23 +475,28 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![2],
-        }],
+        }]
+        .into(),
         region_shells: vec![AsmHistoricalRelation {
             owner_ref: 2,
             member_refs: vec![3],
-        }],
+        }]
+        .into(),
         shell_faces: vec![AsmHistoricalRelation {
             owner_ref: 3,
             member_refs: vec![4, 5],
-        }],
+        }]
+        .into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 4,
             member_refs: vec![6],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 6,
             member_refs: vec![7],
-        }],
+        }]
+        .into(),
         coedge_topology: vec![AsmHistoricalCoedge {
             coedge: 7,
             owner_loop: 6,
@@ -490,7 +504,8 @@ fn is_solid_historical_body_single_face_solid_and_sheet_closure() {
             next: 7,
             previous: 7,
             radial_next: 7,
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     assert!(!super::super::historical_index::HistoricalBodyIndex::new(&open_sheet).is_solid(1));

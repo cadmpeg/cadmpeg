@@ -570,7 +570,10 @@ fn decode_histories(
             self.0.fetch_sub(1, Relaxed);
         }
     }
-    const WINDOW: u64 = 128 * 1024 * 1024;
+    const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
+    const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
+    const HEAVY_BYTES: u64 = 8 << 20;
+    const WAVE_LIMIT: usize = 32;
     // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
         .iter()
@@ -584,83 +587,89 @@ fn decode_histories(
     // and the whole pool for its inner steps, without a speculative walk.
     let end = breps
         .iter()
-        .rposition(|brep| brep.uncompressed_len <= WINDOW)
+        .rposition(|brep| brep.uncompressed_len <= PARALLEL_WINDOW)
         .map_or(0, |last| last + 1);
-    let heavy_inner_workers = (workers / 2).max(1);
-    let started_outer = AtomicUsize::new(0);
-    let active_outer = AtomicUsize::new(0);
-    let mut order: Vec<usize> = (0..end).collect();
-    order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
-    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
-    let retained_pool = AtomicU64::new(budget.retained);
-    let runs = ctx.fork_each_with(
-        ForkOptions {
-            workers,
-            max_inflight_weight: Some(WINDOW),
-        }
-        .with_heavy_weight(8 << 20)
-        .with_concurrent_heavy(),
-        &order,
-        |&index| breps[index].uncompressed_len,
-        |local, &index| {
-            let started = started_outer.fetch_add(1, Relaxed) + 1;
-            let active = active_outer.fetch_add(1, Relaxed) + 1;
-            let _guard = OuterGuard(&active_outer);
-            let remaining = order.len() - started.min(order.len());
-            let brep = &breps[index];
-            let work = WorkBudget::drawing_from(&work_pool, budget.work);
-            let mut retained = budget.retained;
-            let mut run = Histories::default();
-            let item_workers = if brep.uncompressed_len > (8 << 20) {
-                heavy_inner_workers
-            } else if active < workers && remaining < workers {
-                (workers / active).clamp(1, 4)
-            } else {
-                1
-            };
-            let result = run.read_one(
-                local,
-                scan,
-                brep,
-                &mut BindingBudget {
-                    retained: &mut retained,
-                    work: &work,
-                    pool: Some(&retained_pool),
-                    workers: item_workers,
-                },
-                &snapshots,
-            );
-            result.ok()?;
-            if run.unbound != 0
-                || run
-                    .decoded
-                    .iter()
-                    .any(|history| history.binding_budget_exceeded)
-            {
-                return None;
-            }
-            Some((run, work.consumed(), budget.retained - retained))
-        },
-    );
-    let mut slots: Vec<Option<_>> = (0..end).map(|_| None).collect();
-    for (fork, &index) in runs.into_iter().zip(&order) {
-        slots[index] = Some(fork);
-    }
     let mut committed = 0;
-    for slot in &mut slots {
-        let Some(fork) = slot.take() else {
-            break;
-        };
-        let (_, work, retained) = &fork.value;
-        if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
-            break;
+    let mut wave_start = 0;
+    'waves: while wave_start < end {
+        let wave_end = (wave_start + WAVE_LIMIT).min(end);
+        let wave_len = wave_end - wave_start;
+        let mut order: Vec<usize> = (wave_start..wave_end).collect();
+        order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
+        let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave_len)));
+        let retained_pool = AtomicU64::new(budget.retained);
+        let active_outer = AtomicUsize::new(0);
+        let started_outer = AtomicUsize::new(0);
+        let mut schedule = ForkOptions {
+            workers,
+            max_inflight_weight: Some(NORMAL_INFLIGHT),
         }
-        budget.work -= work;
-        budget.retained -= retained;
-        let (run, _, _) = fork.value;
-        histories.decoded.extend(run.decoded);
-        histories.given_up.extend(run.given_up);
-        committed += 1;
+        .with_heavy_weight(HEAVY_BYTES);
+        schedule.max_heavy_concurrent = 1;
+        let runs = ctx.fork_each_with(
+            schedule,
+            &order,
+            |&index| breps[index].uncompressed_len,
+            |local, &index| {
+                let started = started_outer.fetch_add(1, Relaxed) + 1;
+                let active = active_outer.fetch_add(1, Relaxed) + 1;
+                let _guard = OuterGuard(&active_outer);
+                let remaining = order.len() - started.min(order.len());
+                let brep = &breps[index];
+                let work = WorkBudget::drawing_from(&work_pool, budget.work);
+                let mut retained = budget.retained;
+                let mut run = Histories::default();
+                let item_workers = if brep.uncompressed_len >= HEAVY_BYTES {
+                    workers
+                } else if active < workers && remaining < workers {
+                    (workers / active).clamp(1, 4)
+                } else {
+                    1
+                };
+                let result = run.read_one(
+                    local,
+                    scan,
+                    brep,
+                    &mut BindingBudget {
+                        retained: &mut retained,
+                        work: &work,
+                        pool: Some(&retained_pool),
+                        workers: item_workers,
+                    },
+                    &snapshots,
+                );
+                result.ok()?;
+                if run.unbound != 0
+                    || run
+                        .decoded
+                        .iter()
+                        .any(|history| history.binding_budget_exceeded)
+                {
+                    return None;
+                }
+                Some((run, work.consumed(), budget.retained - retained))
+            },
+        );
+        let mut slots: Vec<Option<_>> = (0..wave_len).map(|_| None).collect();
+        for (fork, &index) in runs.into_iter().zip(&order) {
+            slots[index - wave_start] = Some(fork);
+        }
+        for slot in &mut slots {
+            let Some(fork) = slot.take() else {
+                break 'waves;
+            };
+            let (_, work, retained) = &fork.value;
+            if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
+                break 'waves;
+            }
+            budget.work -= work;
+            budget.retained -= retained;
+            let (run, _, _) = fork.value;
+            histories.decoded.extend(run.decoded);
+            histories.given_up.extend(run.given_up);
+            committed += 1;
+        }
+        wave_start = wave_end;
     }
     histories.read(
         ctx,
@@ -977,14 +986,16 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         untyped_tracking_paths,
         losses: profile_losses,
         given_up: related_given_up,
-        owner_sources,
+        mut scope_histories,
+        scope_history_losses,
+        shell_wall_selections,
     } = extend_related_design_records(
         ctx,
         scan,
         prereqs,
         timelines,
         geometry,
-        &sketch_points,
+        (&sketch_points, &sketch_curve_identities),
         &mut design,
     )?;
     given_up.extend(related_given_up);
@@ -1002,9 +1013,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 "{untyped_tracking_paths} construction tracking path reference(s) remain source-only because no matching indexed registration was admitted."
             ),
         );
-    }
-    for history in &mut design.asm_histories {
-        history.release_topologies();
     }
     design.sketch_points = sketch_points;
     design.sketch_texts = sketch_texts;
@@ -1129,6 +1137,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .try_into()
         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
     design.design_dimension_annotation_frames = annotations?;
+    let typed_frames =
+        frames::typed::decode_typed_dimension_frames(&dimension_inputs, headers, &mut losses)?;
+    design
+        .design_dimension_annotation_frames
+        .extend(typed_frames);
+    design
+        .design_dimension_annotation_frames
+        .sort_by(|a, b| a.id.cmp(&b.id));
     design.design_dimension_presentation_frames = presentations?;
     design.design_dimension_locus_groups = groups?;
     design.design_dimension_null_locus_pairs =
@@ -1335,30 +1351,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut assets,
         &mut losses,
     )?;
-    let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
-        &design.design_parameter_scopes,
-        &prereqs.design_body_bindings,
-        &design.design_body_recipe_operands,
-        crate::history::edge_recipe_scope::Sources {
-            operands: &design.design_edge_operands,
-            recipes: &prereqs.construction_recipes,
-            tags: geometry.persistent_subentity_tags,
-        },
-        &design.asm_histories,
-        &mut losses,
-    );
-    let _lineage_scopes = crate::history::compact_lineage::bind(
-        crate::history::compact_lineage::Inputs {
-            scopes: &design.design_parameter_scopes,
-            groups: &design.design_construction_operand_groups,
-            identities: &design.design_construction_operand_identities,
-            operands: &design.design_edge_identity_operands,
-            recipes: &design.design_body_recipe_operands,
-            owners: &owner_sources,
-            histories: &design.asm_histories,
-        },
-        &mut scope_histories,
-    );
+    losses.extend(scope_history_losses);
     let mut edge_groups = crate::design::edge_resolve::group_edges::resolve(
         ctx,
         crate::design::edge_resolve::group_edges::Sources {
@@ -1542,12 +1535,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     );
     losses.extend(std::mem::take(&mut bound_outputs.losses));
-    let shell_losses = crate::history::shell_walls::losses(
-        &design.design_parameter_scopes,
+    let shell_losses = crate::history::shell_walls::losses_from_selections(
+        &shell_wall_selections,
         &design.design_construction_operand_groups,
         &design.design_face_operands,
-        &scope_histories,
-        &design.asm_histories,
     );
     design.body_history_tails = body_tails;
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
@@ -1974,9 +1965,12 @@ struct RelatedDesignOutcome {
     losses: Vec<LossNote>,
     /// Sketch-container records given up as parts.
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    /// Source namespaces that compact construction owners select, by operand
-    /// group id.
-    owner_sources: HashMap<String, Vec<String>>,
+    /// Bound scope-to-history map reused after `extend_related_design_records`.
+    scope_histories: HashMap<String, String>,
+    /// Losses collected while binding `scope_histories`.
+    scope_history_losses: Vec<LossNote>,
+    /// Shell wall selections computed once and reused for recipe-vs-wall losses.
+    shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
 
 /// Bind each `WorkPoint` input to its carrier, then the persistent subentity
@@ -2032,7 +2026,10 @@ fn extend_related_design_records(
     prereqs: &ProductPrereqs,
     timelines: &[DesignFeatureTimeline],
     geometry: &DesignGeometry<'_>,
-    sketch_points: &[crate::records::sketch_geometry::SketchPoint],
+    (sketch_points, sketch_curve_identities): (
+        &[crate::records::sketch_geometry::SketchPoint],
+        &[crate::records::sketch_geometry::SketchCurveIdentity],
+    ),
     design: &mut DesignNative,
 ) -> Result<RelatedDesignOutcome, CodecError> {
     let indices = collect_related_indices(design.sketch_relations.iter().flat_map(|relation| {
@@ -2251,6 +2248,7 @@ fn extend_related_design_records(
             scan,
             &mut design.design_parameter_scopes,
             &design.design_record_headers,
+            &prereqs.design_types,
         )?;
     crate::design::decode::scopes::pipe::bind_constructions(
         scan,
@@ -2559,6 +2557,11 @@ fn extend_related_design_records(
                 &prereqs.construction_recipes,
             )?;
     }
+    profile_losses.extend(
+        crate::design::decode::operands::sketch_profiles::profile_entry_kind_losses(
+            &design.design_profile_curve_selections,
+        ),
+    );
     crate::history::selection::bind_selection_history(
         &mut design.design_entity_selection_operands,
         &mut design.design_parameter_scopes,
@@ -2710,6 +2713,7 @@ fn extend_related_design_records(
     };
     body_recipe_res?;
     design.design_edge_operands = edge_res?;
+    let mut scope_history_losses = Vec::new();
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
@@ -2720,7 +2724,7 @@ fn extend_related_design_records(
             tags: geometry.persistent_subentity_tags,
         },
         &design.asm_histories,
-        &mut Vec::new(),
+        &mut scope_history_losses,
     );
     let owner_sources = owner_sources_res?;
     let lineage_scopes = crate::history::compact_lineage::bind(
@@ -2740,39 +2744,13 @@ fn extend_related_design_records(
         &design.asm_histories,
         &scope_histories,
     );
-    let (edge_operand_res, treatment_vertex_res, face_res) = crate::scoped::scope(|scope| {
-        let edge_identities = &mut design.design_edge_identity_operands;
-        let construction_identities = &design.design_construction_operand_identities;
+    let (vertex_setup_res, face_setup_res) = crate::scoped::scope(|scope| {
         let scopes = &design.design_parameter_scopes;
         let groups = &design.design_construction_operand_groups;
         let headers = &design.design_record_headers;
-        let histories = &design.asm_histories;
-        let scope_histories_ref = &scope_histories;
-        let lineage_scopes_ref = &lineage_scopes;
-        let edge_operands = &mut design.design_edge_operands;
         let recipes = &prereqs.construction_recipes;
         let design_types = &prereqs.design_types;
         let subentity_tags = geometry.persistent_subentity_tags;
-
-        let h_edge_id = scope.spawn(move || {
-            crate::history::selection::bind_edge_identity_history(
-                edge_identities,
-                construction_identities,
-                scopes,
-                crate::history::binding_histories::BindingHistories::Shared(histories),
-                scope_histories_ref,
-                lineage_scopes_ref,
-            );
-        });
-        let h_edge_op = scope.spawn(move || {
-            crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes(
-                edge_operands,
-                scopes,
-                recipes,
-                crate::history::binding_histories::BindingHistories::Shared(histories),
-                scope_histories_ref,
-            )
-        });
         let h_vertex = scope.spawn(move || -> Result<_, CodecError> {
             let mut vertex_operands =
                 crate::design::decode::operands::edge_operands::decode_edge_treatment_vertex_operands(
@@ -2782,15 +2760,9 @@ fn extend_related_design_records(
                 &mut vertex_operands,
                 subentity_tags,
             );
-            crate::history::vertex_recipes::bind_edge_treatment_vertex_history(
-                &mut vertex_operands,
-                scopes,
-                histories,
-                scope_histories_ref,
-            )?;
             Ok(vertex_operands)
         });
-        let face_res = (|| -> Result<_, CodecError> {
+        let face_setup_res = (|| -> Result<_, CodecError> {
             let (mut face_operands, face_operand_losses) =
                 crate::design::decode::operands::face_operands::decode_face_operands(
                     ctx,
@@ -2806,33 +2778,37 @@ fn extend_related_design_records(
                 recipes,
                 subentity_tags,
             );
-            let face_history_losses =
-                crate::history::face_operand_history::bind_face_operand_history_candidates(
-                    ctx,
-                    &mut face_operands,
-                    scopes,
-                    groups,
-                    recipes,
-                    crate::history::binding_histories::BindingHistories::Shared(histories),
-                    scope_histories_ref,
-                )?;
-            Ok((face_operands, face_operand_losses, face_history_losses))
+            Ok((face_operands, face_operand_losses))
         })();
-        drop(h_edge_id.join());
-        let edge_operand_res = h_edge_op
-            .join()
-            .unwrap_or_else(|_| Err(CodecError::malformed("edge operand history binding failed")));
-        let treatment_vertex_res = h_vertex.join().unwrap_or_else(|_| {
+        let vertex_setup_res = h_vertex.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
-                "edge treatment vertex history binding failed",
+                "edge treatment vertex operand decode failed",
             ))
         });
-        (edge_operand_res, treatment_vertex_res, face_res)
+        (vertex_setup_res, face_setup_res)
     });
-    let (face_boundaries, edge_selection_notes) = edge_operand_res?;
+    let mut vertex_operands = vertex_setup_res?;
+    let (mut face_operands, face_operand_losses) = face_setup_res?;
+    let swept = crate::history::binding_histories::bind_related_history_sweep(
+        ctx,
+        crate::history::binding_histories::RelatedHistoryInputs {
+            edge_identities: &mut design.design_edge_identity_operands,
+            edge_operands: &mut design.design_edge_operands,
+            vertex_operands: &mut vertex_operands,
+            face_operands: &mut face_operands,
+            scopes: &design.design_parameter_scopes,
+            operand_groups: &design.design_construction_operand_groups,
+            recipes: &prereqs.construction_recipes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            lineage_scopes: &lineage_scopes,
+        },
+    );
+    let (face_boundaries, edge_selection_notes) = swept.edge_operands?;
     design.asm_face_boundaries = face_boundaries;
-    design.design_edge_treatment_vertex_operands = treatment_vertex_res?;
-    let (face_operands, face_operand_losses, face_history_losses) = face_res?;
+    swept.vertex_operands?;
+    design.design_edge_treatment_vertex_operands = vertex_operands;
+    let face_history_losses = swept.face_losses?;
     crate::history::sketch_derivations::resolve_sketch_derivation_sources(
         ctx,
         scan,
@@ -2844,15 +2820,14 @@ fn extend_related_design_records(
             recipes: &prereqs.construction_recipes,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
+            sketch_points,
+            sketch_curves: sketch_curve_identities,
         },
     )?;
-    for history in &mut design.asm_histories {
-        history.release_topologies();
-    }
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
-    crate::history::shell_walls::bind_shell_wall_selections(
+    let shell_wall_selections = crate::history::shell_walls::bind_shell_wall_selections(
         &design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
         &design.design_face_operands,
@@ -2952,6 +2927,8 @@ fn extend_related_design_records(
         untyped_tracking_paths,
         losses: profile_losses,
         given_up,
-        owner_sources,
+        scope_histories,
+        scope_history_losses,
+        shell_wall_selections,
     })
 }

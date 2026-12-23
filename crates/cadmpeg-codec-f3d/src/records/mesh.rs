@@ -70,10 +70,14 @@ impl From<DesignGuidText> for String {
 }
 
 /// The identity of a placed component occurrence: a relaxed GUID, or the
-/// positive decimal key that the attributed occurrence frame can store.
+/// positive decimal key or library component key that the attributed
+/// occurrence frame can store.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub(crate) struct DesignOccurrenceKey(cadmpeg_ir::ids::IdentityKey);
+
+/// Longest occurrence key that the reader admits, in UTF-16 code units.
+pub(crate) const OCCURRENCE_KEY_UNIT_LIMIT: usize = 256;
 
 /// Longest decimal occurrence key.
 const DECIMAL_OCCURRENCE_KEY_DIGITS: usize = 9;
@@ -101,13 +105,39 @@ impl DesignOccurrenceKey {
             && value.bytes().all(|byte| byte.is_ascii_digit())
             && !value.starts_with('0')
     }
+
+    /// Whether `value` is the key of a library component on a board: five
+    /// fields separated by `|`, with a footprint name third and an element
+    /// designator at the end of the last. The second and fourth can be empty.
+    pub(crate) fn is_library_key(value: &str) -> bool {
+        let mut fields = value.split('|');
+        let (Some(first), Some(_), Some(footprint), Some(_), Some(element), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            return false;
+        };
+        value.len() <= OCCURRENCE_KEY_UNIT_LIMIT
+            && value.bytes().all(|byte| byte.is_ascii_graphic())
+            && ![first, footprint, element].contains(&"")
+    }
 }
 
 impl TryFrom<String> for DesignOccurrenceKey {
     type Error = String;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !Self::is_decimal_key(&value) && !crate::bytes::is_guid_relaxed(&value) {
-            return Err("occurrence key must be a relaxed GUID or a positive decimal key".into());
+        if !Self::is_decimal_key(&value)
+            && !Self::is_library_key(&value)
+            && !crate::bytes::is_guid_relaxed(&value)
+        {
+            return Err(
+                "occurrence key must be a relaxed GUID, a positive decimal key or a library component key"
+                    .into(),
+            );
         }
         cadmpeg_ir::ids::IdentityKey::try_new(value)
             .map(Self)

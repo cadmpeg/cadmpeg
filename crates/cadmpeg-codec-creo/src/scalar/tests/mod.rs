@@ -657,6 +657,7 @@ fn compact_plane_rotation_origins_read_tiny_magnitude_literals() {
             0xbe35_798e_c000_0006,
         ),
         (&[0x00, 0x04, 0xfe][..], 0x3fef_ffff_ffff_fffe),
+        (&[0x00, 0x0c, 0x80][..], 0x3fb9_9999_9999_9980),
     ] {
         let body = [&rotation[..], literal, &[0x18, 0x2f, 0x24, 0x00]].concat();
         let slots = super::decode_compact_plane_rotation(&body, &ScalarCache::default())
@@ -1900,6 +1901,42 @@ fn lattice_form_three_consumes_four_bytes() {
     assert_eq!(
         value.to_bits(),
         f64::from_be_bytes([0x3e, 0x2e, 0x6e, 0x3d, 0, 0, 0, 0]).to_bits()
+    );
+}
+
+#[test]
+fn plane_and_rotation_scalars_keep_the_signed_fixed_form_before_the_dict_lane() {
+    let bytes = [0x58, 0xb9, 0x1f, 0x3b, 0xbb, 0xa1, 0x41];
+    let cache = ScalarCache::default();
+    for kind in [
+        crate::scalar::StatefulScalarKind::Plane,
+        crate::scalar::StatefulScalarKind::CylinderRotation,
+    ] {
+        let (value, repeat, end) =
+            crate::scalar::decode_stateful_scalar_run(&bytes, 0, None, &cache, kind)
+                .expect("signed fixed scalar");
+        assert_eq!(
+            (value.to_bits(), repeat, end),
+            (0x3fb9_1f3b_bba1_4100, 1, 7)
+        );
+    }
+}
+
+#[test]
+fn plane_stateful_scalar_reads_seven_tail_fixed_width_form() {
+    let bytes = [0xec, 0x3b, 0x02, 0x68, 0xcf, 0x90, 0x02, 0x80];
+    let cache = ScalarCache::default();
+    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+        &bytes,
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::Plane,
+    )
+    .expect("seven-tail fixed scalar");
+    assert_eq!(
+        (value.to_bits(), repeat, end),
+        (0x3b02_68cf_9002_8000, 1, 8)
     );
 }
 

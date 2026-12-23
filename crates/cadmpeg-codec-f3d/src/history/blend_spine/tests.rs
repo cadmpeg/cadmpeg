@@ -163,9 +163,9 @@ fn cylinder(surface: i64) -> AsmHistoricalCylinder {
 fn a_cylinder_row_states_a_line_spine_and_an_axis_with_a_radius_states_a_circle() {
     let result = AsmHistoricalTopology {
         surfaces: vec![10, 11, 12, 13, 14],
-        surface_cylinders: vec![cylinder(10)],
-        surface_axes: vec![axis(10), axis(11), axis(12)],
-        surface_radii: vec![radius(10), radius(11), radius(13)],
+        surface_cylinders: vec![cylinder(10)].into(),
+        surface_axes: vec![axis(10), axis(11), axis(12)].into(),
+        surface_radii: vec![radius(10), radius(11), radius(13)].into(),
         ..AsmHistoricalTopology::default()
     };
     let spines = blend_spines(&result);
@@ -184,9 +184,9 @@ fn a_cylinder_row_states_a_line_spine_and_an_axis_with_a_radius_states_a_circle(
 fn a_surface_with_two_rows_states_no_spine() {
     let result = AsmHistoricalTopology {
         surfaces: vec![10, 11, 12],
-        surface_cylinders: vec![cylinder(10), cylinder(10)],
-        surface_axes: vec![axis(11), axis(11), axis(12)],
-        surface_radii: vec![radius(11), radius(12), radius(12)],
+        surface_cylinders: vec![cylinder(10), cylinder(10)].into(),
+        surface_axes: vec![axis(11), axis(11), axis(12)].into(),
+        surface_radii: vec![radius(11), radius(12), radius(12)].into(),
         ..AsmHistoricalTopology::default()
     };
     assert!(blend_spines(&result).is_empty());
@@ -211,8 +211,8 @@ fn a_torus_axis_with_a_non_finite_origin_states_no_spine() {
     unusable.origin = point(f64::NAN, 2.0, 0.0);
     let result = AsmHistoricalTopology {
         surfaces: vec![11],
-        surface_axes: vec![unusable],
-        surface_radii: vec![radius(11)],
+        surface_axes: vec![unusable].into(),
+        surface_radii: vec![radius(11)].into(),
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(blend_spines(&result).get(&11), None);
@@ -226,9 +226,9 @@ fn a_zero_axis_states_no_spine() {
     zero_axis.direction = vector(0.0, 0.0, 0.0);
     let result = AsmHistoricalTopology {
         surfaces: vec![10, 11],
-        surface_cylinders: vec![zero_cylinder],
-        surface_axes: vec![zero_axis],
-        surface_radii: vec![radius(11)],
+        surface_cylinders: vec![zero_cylinder].into(),
+        surface_axes: vec![zero_axis].into(),
+        surface_radii: vec![radius(11)].into(),
         ..AsmHistoricalTopology::default()
     };
     assert!(blend_spines(&result).is_empty());
@@ -257,9 +257,10 @@ fn an_edge_reads_the_axis_row_of_its_curve_and_its_midpoint_tangent() {
             binding(2, Some(101)),
             binding(3, None),
             binding(4, Some(102)),
-        ],
-        curve_axes: vec![curve_axis(100), curve_axis(102), curve_axis(102)],
-        edge_samples: vec![sample(1), sample(2), sample(3), sample(4)],
+        ]
+        .into(),
+        curve_axes: vec![curve_axis(100), curve_axis(102), curve_axis(102)].into(),
+        edge_samples: vec![sample(1), sample(2), sample(3), sample(4)].into(),
         ..AsmHistoricalTopology::default()
     };
     let geometry = edge_geometry(&preceding);
@@ -286,7 +287,8 @@ fn a_cylinder_axis_needs_one_row_with_a_finite_origin_and_direction() {
             row(12, point(1.0, 2.0, 0.0), vector(0.0, 0.0, 0.0)),
             row(13, point(1.0, 2.0, 0.0), z),
             row(13, point(1.0, 2.0, 0.0), z),
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let axes = cylinder_axes(&result);
@@ -305,7 +307,7 @@ fn a_cylinder_axis_needs_one_row_with_a_finite_origin_and_direction() {
 #[test]
 fn a_plane_touches_a_cylinder_at_its_radius_with_a_normal_across_its_axis() {
     let result = AsmHistoricalTopology {
-        surface_cylinders: vec![cylinder(10)],
+        surface_cylinders: vec![cylinder(10)].into(),
         ..AsmHistoricalTopology::default()
     };
     let axis = cylinder_axes(&result)[&10];
@@ -367,8 +369,9 @@ fn a_duplicated_or_non_finite_row_states_no_point_or_plane() {
             sample(2, point(f64::INFINITY, 2.0, 3.0)),
             sample(3, point(1.0, 2.0, 3.0)),
             sample(3, point(1.0, 2.0, 3.0)),
-        ],
-        surface_planes: vec![plane(10), plane(11), plane(11)],
+        ]
+        .into(),
+        surface_planes: vec![plane(10), plane(11), plane(11)].into(),
         ..AsmHistoricalTopology::default()
     };
     let points = edge_points(&topology);
@@ -389,17 +392,19 @@ fn a_plane_carrier_with_a_cylinder_axis_or_radius_row_states_no_plane() {
         normal: vector(0.0, 0.0, 1.0),
     };
     let topology = AsmHistoricalTopology {
-        surface_planes: vec![plane(10), plane(11), plane(12), plane(13)],
-        surface_cylinders: vec![cylinder(11)],
+        surface_planes: vec![plane(10), plane(11), plane(12), plane(13)].into(),
+        surface_cylinders: vec![cylinder(11)].into(),
         surface_axes: vec![AsmHistoricalSurfaceAxis {
             surface: 12,
             origin: point(0.0, 0.0, 0.0),
             direction: vector(0.0, 0.0, 1.0),
-        }],
+        }]
+        .into(),
         surface_radii: vec![AsmHistoricalSurfaceRadius {
             surface: 13,
             radius: 2.0,
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let planes = plane_rows(&topology);

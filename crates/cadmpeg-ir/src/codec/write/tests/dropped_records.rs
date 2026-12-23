@@ -442,7 +442,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
     ir.design.parameters.push(negated_parameter("kept", 1));
     let target = ir.design.parameters[0].id.to_string();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records(
             "needs",
             vec![crate::NativeRecord::new(
@@ -466,7 +466,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
     let (omitted, written) = written_with_losses(&read, "native.records-omitted");
     assert!(written
         .native
-        .namespace("test")
+        .namespace_any("test")
         .is_none_or(|namespace| namespace.arenas().values().all(Vec::is_empty)));
     assert_eq!(written.geometry.faces.len(), ir.geometry.faces.len());
     assert_eq!(
@@ -623,4 +623,32 @@ fn a_cadir_rewrite_names_a_given_up_record_without_an_id_by_its_path() {
         .find(|loss| loss.code.local_code() == "source.dropped")
         .unwrap();
     assert!(loss.message.contains("geometry.points"), "{}", loss.message);
+}
+
+#[test]
+fn borrowed_annotations_skips_clone_only_when_ir_is_unchanged() {
+    let mut ir = unit_cube().unwrap();
+    ir.finalize();
+    let face = ir.geometry.faces[0].id.clone();
+    let mut builder = crate::AnnotationBuilder::new();
+    let stream = crate::annotations::StreamHandle::new(crate::stream_name!("test:source"));
+    builder.note(face.as_str(), &stream, 0, None);
+    let mut fidelity = SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"source"));
+    fidelity.annotations = builder.build();
+
+    let unchanged_plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_borrowed_annotations())
+        .expect("unchanged plan succeeds");
+    assert!(unchanged_plan.annotations_unchanged());
+    assert!(unchanged_plan.annotations().is_none());
+
+    // Put points out of id order so canonical_form clones and rewrites the document.
+    ir.geometry.points.swap(0, 1);
+    let changed_plan = CadirEncoder
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_borrowed_annotations())
+        .expect("rewritten plan succeeds");
+    assert!(!changed_plan.annotations_unchanged());
+    assert!(changed_plan
+        .annotations()
+        .is_some_and(|notes| notes.provenance.contains_key(face.as_str())));
 }

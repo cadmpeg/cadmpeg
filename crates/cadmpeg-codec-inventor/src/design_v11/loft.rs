@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm, Spine};
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOption, SectionCondition, SolidOutput, Targets,
+    BodyForm, Boolean, BooleanOp, NativeOption, SectionCondition, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::report::loss::LossNote;
@@ -256,7 +256,7 @@ pub(super) fn project(
                 section_law: None,
             },
             output: SolidOutput {
-                body: None,
+                body: partial_body(source, inventory),
                 boolean: Some(partial.boolean),
             },
             native_options: options,
@@ -322,6 +322,12 @@ pub(super) fn project(
                 )),
             );
         }
+        if partial.interior_condition_assumed {
+            losses.push(InventorLossCode::FeatureLoftInteriorConditionFreeAssumed.note(format!(
+                "Loft {} reads interior section condition 1 as free interpolation; no end direction or support continuity is inferred (DE-54).",
+                source.id()
+            )));
+        }
         let non_free = partial
             .conditions
             .iter()
@@ -336,6 +342,18 @@ pub(super) fn project(
         }
     }
     Ok(())
+}
+
+fn partial_body(source: &PmDcFeature, inventory: &FeatureInventory) -> Option<BodyForm> {
+    let mut labels = inventory.labels.iter().filter(|label| {
+        label.identity.segment_token == source.identity.segment_token
+            && label.header.owner.record_ordinal() == Some(source.identity.record_ordinal)
+    });
+    let label = labels.next()?;
+    if labels.next().is_some() {
+        return None;
+    }
+    (label.class_id() == crate::feature::loft_sweep::slots::LOFT_CLASS).then_some(BodyForm::Solid)
 }
 
 fn parameter_option(read: &ReadParameter) -> NativeOption {
@@ -401,6 +419,8 @@ pub(super) struct PartialLoft<'a> {
     pub(super) sections: Vec<&'a PmDcFeatureProperty>,
     /// The native condition of each section; `None` is the free condition.
     pub(super) conditions: Vec<Option<SectionCondition>>,
+    /// Whether an interior condition is read as free under DE-54.
+    pub(super) interior_condition_assumed: bool,
     /// The part operation.
     pub(super) boolean: Boolean,
     /// The guide-rail section records (slot 7 with construction value 0).
@@ -416,8 +436,9 @@ pub(super) struct PartialLoft<'a> {
 }
 
 /// The native condition of an admitted section; `None` is the free condition.
-fn native_condition(value: u16) -> Option<SectionCondition> {
+fn native_condition(value: u16, interior: bool) -> Option<SectionCondition> {
     match value {
+        1 if interior => None,
         1 => Some(SectionCondition::Native(cadmpeg_core::nonblank_literal!(
             "inventor:loft-section-condition:1",
         ))),
@@ -607,10 +628,13 @@ pub(super) fn loft_sections<'a>(
     }
     let mut sections = Vec::with_capacity(members.len());
     let mut conditions = Vec::with_capacity(members.len());
-    for member in members {
+    let mut interior_condition_assumed = false;
+    for (index, member) in members.iter().enumerate() {
         let record = resolve(source, &property, *member)?;
         let condition = admit(source, &property, record)?;
-        conditions.push(native_condition(condition));
+        let interior = index != 0 && index + 1 != members.len();
+        interior_condition_assumed |= interior && condition == 1;
+        conditions.push(native_condition(condition, interior));
         sections.push(record);
     }
     let mut rails = Vec::new();
@@ -687,6 +711,7 @@ pub(super) fn loft_sections<'a>(
     Some(PartialLoft {
         sections,
         conditions,
+        interior_condition_assumed,
         boolean,
         rails,
         centerline,

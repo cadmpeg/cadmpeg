@@ -232,7 +232,7 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
     };
     let ledger = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native graph")
         .arena_as::<crate::native::ArchiveSpan>("physical_ledger")
         .expect("physical ledger");
@@ -317,7 +317,11 @@ fn a_part_refusal_on_document_xml_gives_up_that_entry_and_keeps_the_others() {
         );
         assert!(decoded.ir().source.is_none(), "{case}");
         assert_eq!(decoded.report().format(), "fcstd", "{case}");
-        let namespace = decoded.ir().native.namespace("fcstd").expect("namespace");
+        let namespace = decoded
+            .ir()
+            .native
+            .namespace_any("fcstd")
+            .expect("namespace");
         assert!(!namespace.arenas().contains_key("document"), "{case}");
         let mut entries = namespace
             .arena_as::<crate::native::EntryRecord>("entries")
@@ -488,7 +492,7 @@ fn inspects_and_closes_physical_ledger() {
     let ledger = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::ArchiveSpan>("physical_ledger")
         .expect("ledger");
@@ -643,7 +647,11 @@ fn retains_every_reference_to_a_shared_side_entry() {
             &DecodeOptions::default(),
         )
         .expect("shared side entry");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let entries = namespace
         .arena_as::<crate::native::EntryRecord>("entries")
         .expect("entries");
@@ -682,7 +690,7 @@ fn retains_every_reference_to_a_shared_side_entry() {
     );
     corrupted
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "entries",

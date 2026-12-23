@@ -42,6 +42,7 @@ use cadmpeg_ir::codec::write::{
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 const SOURCE_IMAGE_ID: &str = "iges:file:source-image#0";
@@ -175,16 +176,22 @@ impl CodecBackend for IgesCodec {
         }
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let representation = representation::classify_whole(root.window())?
             .ok_or_else(|| CodecError::WrongFormat("unrecognized IGES representation".into()))?;
         match representation {
             representation::Representation::FixedAscii => {
-                reader::decode(root.window(), root.window(), representation, ctx)
+                reader::decode(root.window(), root.window(), representation, ctx, token)
             }
             representation::Representation::CompressedAscii => {
                 let (normalized, repeated) = compressed::expand(root.window())?;
-                let mut decoded = reader::decode(&normalized, root.window(), representation, ctx)?;
+                let mut decoded =
+                    reader::decode(&normalized, root.window(), representation, ctx, token)?;
                 for record in &repeated {
                     let loss = record.give_up(ctx, root, &mut decoded)?;
                     decoded.body.losses.push(loss);
@@ -193,7 +200,7 @@ impl CodecBackend for IgesCodec {
             }
             representation::Representation::Binary => {
                 let normalized = binary::normalize(root.window())?;
-                reader::decode(&normalized, root.window(), representation, ctx)
+                reader::decode(&normalized, root.window(), representation, ctx, token)
             }
         }
     }
@@ -213,10 +220,11 @@ impl EncoderBackend for IgesCodec {
     fn plan_resolved(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::target::plan(ctx, input, &target)
+        writer::target::plan(ctx, token, input, &target)
     }
 }
 

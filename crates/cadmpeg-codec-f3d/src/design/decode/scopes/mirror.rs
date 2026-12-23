@@ -3,7 +3,6 @@
 
 use crate::bytes::lp_utf16_bounded;
 
-use super::shared_frames::marked_record_reference;
 use crate::container::ContainerScan;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
@@ -11,16 +10,10 @@ use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
-use crate::layout::design_mirror_scope_class369_tail as mirror_369;
-use crate::layout::design_mirror_scope_class391_tail as mirror_391;
-use crate::layout::design_mirror_scope_class413_tail as mirror_413;
-use crate::layout::design_mirror_scope_class440_tail as mirror_440;
 use crate::layout::design_mirror_scope_class441_count_owner as mirror_441_count;
-use crate::layout::design_mirror_scope_class441_tail as mirror_441;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::mirror;
 use crate::records::feature::mirror::DesignMirrorConstruction;
-use crate::records::feature::mirror::DesignMirrorScopeTolerance;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::parameters::DesignParameterOwner;
@@ -83,141 +76,6 @@ fn exact_legacy_mirror_scope_count(
         owner
             .evaluated_value_offset
             .absolute(u64::try_from(*start).ok()?)?,
-    ))
-}
-
-/// Parse a legacy Mirror scalar lane.
-///
-/// These forms have no ordinal-one parameter owner. Their positive stitch
-/// tolerance is carried after the preceding-history field, with two marked
-/// references naming the adjacent legacy records. The class pair selects the
-/// generation-specific scalar marker; the remaining tail offsets are shared.
-fn exact_legacy_mirror_scope_tolerance(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-) -> Option<(PositiveReal, u64, DesignMirrorScopeTolerance)> {
-    let (
-        tail_length,
-        previous_state,
-        scalar_marker,
-        stitch_tolerance,
-        repeated_marker,
-        first_reference,
-        second_reference,
-        marker_value,
-    ) = match (scope.class_tag.as_str(), scope.paired_class_tag.as_str()) {
-        ("369", "261") => (
-            mirror_369::LEN,
-            mirror_369::PREVIOUS_HISTORY_STATE,
-            mirror_369::SCALAR_MARKER,
-            mirror_369::STITCH_TOLERANCE,
-            Some(mirror_369::REPEATED_SCALAR_MARKER),
-            mirror_369::FIRST_REFERENCE,
-            mirror_369::SECOND_REFERENCE,
-            mirror_369::SCALAR_MARKER_VALUE,
-        ),
-        ("391", "261") => (
-            mirror_391::LEN,
-            mirror_391::PREVIOUS_HISTORY_STATE,
-            mirror_391::SCALAR_MARKER,
-            mirror_391::STITCH_TOLERANCE,
-            Some(mirror_391::REPEATED_SCALAR_MARKER),
-            mirror_391::FIRST_REFERENCE,
-            mirror_391::SECOND_REFERENCE,
-            mirror_391::SCALAR_MARKER_VALUE,
-        ),
-        ("413", "262") => (
-            mirror_413::LEN,
-            mirror_413::PREVIOUS_HISTORY_STATE,
-            mirror_413::SCALAR_MARKER,
-            mirror_413::STITCH_TOLERANCE,
-            Some(mirror_413::REPEATED_SCALAR_MARKER),
-            mirror_413::FIRST_REFERENCE,
-            mirror_413::SECOND_REFERENCE,
-            mirror_413::SCALAR_MARKER_VALUE,
-        ),
-        ("440", "258") => (
-            mirror_440::LEN,
-            mirror_440::PREVIOUS_HISTORY_STATE,
-            mirror_440::SCALAR_MARKER,
-            mirror_440::STITCH_TOLERANCE,
-            Some(mirror_440::REPEATED_SCALAR_MARKER),
-            mirror_440::FIRST_REFERENCE,
-            mirror_440::SECOND_REFERENCE,
-            mirror_440::SCALAR_MARKER_VALUE,
-        ),
-        ("441", "267") => (
-            mirror_441::LEN,
-            mirror_441::PREVIOUS_HISTORY_STATE,
-            mirror_441::SCALAR_MARKER,
-            mirror_441::STITCH_TOLERANCE,
-            None,
-            mirror_441::FIRST_REFERENCE,
-            mirror_441::SECOND_REFERENCE,
-            mirror_441::SCALAR_MARKER_VALUE,
-        ),
-        _ => return None,
-    };
-    let kind_code_units = scope.source_kind_name().encode_utf16().count();
-    let kind_end = usize::try_from(scope.kind_offset())
-        .ok()?
-        .checked_add(kind_code_units.checked_mul(2)?)?;
-    let previous = usize::try_from(scope.previous_history_state_id_offset()?).ok()?;
-    if previous != kind_end.checked_add(previous_state)? {
-        return None;
-    }
-    let paired = usize::try_from(scope.paired_byte_offset()).ok()?;
-    if paired != kind_end.checked_add(tail_length)?
-        || paired.checked_sub(usize::try_from(scope.byte_offset()).ok()?)?
-            != usize::try_from(scope.frame_length()).ok()?
-    {
-        return None;
-    }
-    let marker_offset = kind_end.checked_add(scalar_marker)?;
-    let value_offset = kind_end.checked_add(stitch_tolerance)?;
-    let repeated_marker_offset = repeated_marker.and_then(|offset| kind_end.checked_add(offset));
-    let marker = View::u32_le_at(bytes, marker_offset)?;
-    if marker != marker_value {
-        return None;
-    }
-    if let Some(repeated_marker_offset) = repeated_marker_offset {
-        if View::u32_le_at(bytes, repeated_marker_offset)? != marker_value {
-            return None;
-        }
-    }
-    let value = PositiveReal::new(View::f64_le_at(bytes, value_offset)?)?;
-    let first_reference_offset = kind_end.checked_add(first_reference)?;
-    let second_reference_offset = kind_end.checked_add(second_reference)?;
-    let reference_slot = second_reference - first_reference;
-    if bytes.get(first_reference_offset + 11..first_reference_offset + reference_slot)? != [0; 2]
-        || bytes.get(second_reference_offset + 11..second_reference_offset + reference_slot)?
-            != [0; 2]
-        || second_reference_offset.checked_add(reference_slot)? != paired
-    {
-        return None;
-    }
-    let first_reference = marked_record_reference(bytes, first_reference_offset)?;
-    let second_reference = marked_record_reference(bytes, second_reference_offset)?;
-    if first_reference != scope.record_index.checked_add(2)?
-        || second_reference != scope.record_index.checked_add(1)?
-    {
-        return None;
-    }
-    Some((
-        value,
-        u64::try_from(value_offset).ok()?,
-        DesignMirrorScopeTolerance {
-            marker: mirror::DesignMirrorToleranceMarker::try_from((
-                marker,
-                repeated_marker_offset.map(u64::try_from).transpose().ok()?,
-            ))
-            .ok()?,
-            marker_offset: u64::try_from(marker_offset).ok()?,
-            first_reference,
-            first_reference_offset: u64::try_from(first_reference_offset).ok()?,
-            second_reference,
-            second_reference_offset: u64::try_from(second_reference_offset).ok()?,
-        },
     ))
 }
 
@@ -407,7 +265,6 @@ pub(crate) fn bind_mirror_constructions(
                 && owner.evaluated_value().get() == 2.0
         }));
         let inline_count = exact_legacy_mirror_scope_count(bytes, &records, &scopes[index]);
-        let inline_tolerance = exact_legacy_mirror_scope_tolerance(bytes, &scopes[index]);
         let tolerance = unique_match(
             owners
                 .iter()
@@ -420,35 +277,23 @@ pub(crate) fn bind_mirror_constructions(
                     Some((owner, PositiveReal::try_from(owner.evaluated_value()).ok()?))
                 }),
         );
-        let (count, tolerance_source) = (
-            match (count, inline_count) {
-                (UniqueMatch::One(count), None) => {
-                    Some((count.record_index(), count.evaluated_value_offset()))
-                }
-                (UniqueMatch::Zero, Some(count)) => Some(count),
-                _ => None,
-            },
-            match (tolerance, inline_tolerance) {
-                (UniqueMatch::One((tolerance, value)), None) => Some((
-                    value,
-                    tolerance.evaluated_value_offset(),
-                    mirror::DesignMirrorToleranceSource::Owner {
-                        record_index: tolerance.record_index(),
-                    },
-                )),
-                (UniqueMatch::Zero, Some((value, value_offset, scope_tail))) => Some((
-                    value,
-                    value_offset,
-                    mirror::DesignMirrorToleranceSource::Scope(scope_tail),
-                )),
-                _ => None,
-            },
-        );
-        let Some((count_record_index, count_offset)) = count else {
-            continue;
+        let count = match (count, inline_count) {
+            (UniqueMatch::One(count), None) => {
+                Some((count.record_index(), count.evaluated_value_offset()))
+            }
+            (UniqueMatch::Zero, Some(count)) => Some(count),
+            _ => None,
         };
-        let Some((stitch_tolerance, stitch_tolerance_offset, tolerance_source)) = tolerance_source
-        else {
+        let stitch_tolerance = match tolerance {
+            UniqueMatch::Zero => None,
+            UniqueMatch::One((owner, value)) => Some(mirror::DesignMirrorStitchTolerance {
+                value,
+                offset: owner.evaluated_value_offset(),
+                owner_record_index: owner.record_index(),
+            }),
+            UniqueMatch::Many => continue,
+        };
+        let Some((count_record_index, count_offset)) = count else {
             continue;
         };
         {
@@ -456,8 +301,6 @@ pub(crate) fn bind_mirror_constructions(
                 count_record_index,
                 count_offset,
                 stitch_tolerance,
-                stitch_tolerance_offset,
-                tolerance_source,
                 seed_group_record_index: seed_group.record_index,
                 plane_group_record_index: plane_group.record_index,
                 seed_feature_scope_record_index: seed_feature

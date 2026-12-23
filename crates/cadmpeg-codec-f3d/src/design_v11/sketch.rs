@@ -519,9 +519,20 @@ impl Incidence {
                         source: derivation
                             .resolved_source
                             .as_ref()
-                            .map_or(derivation.source_reference, |resolved| {
-                                resolved.member_record_index
-                            }),
+                            .map(|resolved| resolved.member_record_index)
+                            .or_else(|| {
+                                derivation
+                                    .sibling_candidates
+                                    .first()
+                                    .map(|candidate| candidate.member_record_index)
+                            })
+                            .or_else(|| {
+                                derivation
+                                    .resolved_sketch_source
+                                    .as_ref()
+                                    .map(|resolved| resolved.member_record_index)
+                            })
+                            .unwrap_or(derivation.source_reference),
                         piece: shared.then(|| u32::try_from(piece).ok()).flatten(),
                     });
             }

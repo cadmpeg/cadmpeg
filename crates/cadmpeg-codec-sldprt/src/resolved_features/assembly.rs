@@ -208,6 +208,7 @@ pub(crate) fn lanes(
             }));
             sheet_allowances.extend(allowances);
             let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            let mut lengths = super::setbacks::measured_lengths(source.payload());
             if let Some(config_name) = configuration_name(section) {
                 if let Some(config) = scan.sections().find_map(|other| {
                     other
@@ -215,6 +216,7 @@ pub(crate) fn lanes(
                         .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
                         .map(|_| other.payload())
                 }) {
+                    lengths.extend(super::setbacks::measured_lengths(config));
                     if config.windows(9).any(|window| window == b"moScale_c") {
                         let readings = (
                             super::names::class_declarations(config, &lane.id),
@@ -237,6 +239,7 @@ pub(crate) fn lanes(
                     }
                 }
             }
+            exact.insert_measured_lengths(&lane.id, lengths);
             super::scale_tail::store_scales(scales, histories);
             for cabinet in tails.cabinets {
                 let mut features = histories
@@ -361,8 +364,11 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
+    let version = crate::carchive::walk_version(
+        crate::container::declared_sw_version(scan),
+        config,
+        crate::container::storage_sw_version(scan),
+    );
     let (map, confirmed, count, compound) =
         if let Some(count) = crate::archive::resolved_count(resolved) {
             match crate::carchive::configuration_map(ctx, config, resolved, version)? {
@@ -564,6 +570,8 @@ fn type_scalars_from_archive(
         std::mem::take(&mut walk.plane_face_refs),
         std::mem::take(&mut walk.known_tags),
     );
+    exact.insert_end_specs(&lane.id, std::mem::take(&mut walk.end_specs));
+    exact.insert_long_tags(&lane.id, std::mem::take(&mut walk.long_tags));
     exact.insert_walk_stop(&lane.id, walk.stop());
     if walk.status == crate::carchive::Status::End {
         exact.insert(&lane.id, std::mem::take(&mut walk.sketch_profiles));
@@ -772,6 +780,37 @@ fn scalar_archive_classes(walk: &crate::carchive::Walk) -> HashMap<u64, ArchiveP
             ))
         })
         .collect()
+}
+
+/// The class of each object that a `Config-N` stream declares under a name, by object identifier.
+/// An identifier that two streams give different classes has none.
+pub(crate) fn configuration_object_classes(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+) -> Result<HashMap<u32, String>, cadmpeg_core::CodecError> {
+    let mut classes = HashMap::<u32, Option<String>>::new();
+    for source in scan.sections() {
+        if !source.name().is_some_and(legacy_feature_input_section) {
+            continue;
+        }
+        let parent = format!("sldprt:feature-input:config-objects#{}", source.ordinal());
+        let declarations = super::names::class_declarations(source.payload(), &parent)?;
+        let names = super::names::object_names(ctx, source.payload(), &parent)?;
+        for (object, class) in super::classes::declared_objects(&declarations, &names) {
+            classes
+                .entry(object)
+                .and_modify(|held| {
+                    if held.as_deref() != Some(class) {
+                        *held = None;
+                    }
+                })
+                .or_insert_with(|| Some(class.to_owned()));
+        }
+    }
+    Ok(classes
+        .into_iter()
+        .filter_map(|(object, class)| Some((object, class?)))
+        .collect())
 }
 
 pub(crate) fn supplemental_config_lanes(

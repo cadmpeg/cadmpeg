@@ -58,6 +58,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSelectedRegions};
 use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::inline_mesh::DesignInlineMesh;
 use crate::records::mesh::DesignMeshBody;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
@@ -107,10 +108,13 @@ pub(super) struct Index<'a> {
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
     sketch_placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
+    sketch_placements_by_scope: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
+    curves_by_record: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
+    root_component_uuids: HashMap<&'a str, String>,
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
     threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
@@ -120,6 +124,7 @@ pub(super) struct Index<'a> {
     procedural_surfaces: &'a [ProceduralSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
+    inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
@@ -350,12 +355,19 @@ impl<'a> Index<'a> {
             groups.sort_by_key(|group| group.scope_reference_ordinal);
         }
         let mut by_owner = HashMap::<_, Vec<_>>::new();
+        let mut by_record = HashMap::<_, Option<&SketchCurveIdentity>>::new();
         for curve in &records.sketch_curve_identities {
-            if let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) {
-                by_owner
-                    .entry((stream, owner, curve.primary_id.get()))
-                    .or_default()
-                    .push(curve);
+            if let Some(stream) = native_stream(&curve.id) {
+                by_record
+                    .entry((stream, curve.record_index))
+                    .and_modify(|held| *held = None)
+                    .or_insert(Some(curve));
+                if let Some(owner) = curve.owner_reference {
+                    by_owner
+                        .entry((stream, owner, curve.primary_id.get()))
+                        .or_default()
+                        .push(curve);
+                }
             }
         }
         let mut threads = HashMap::<_, Vec<_>>::new();
@@ -558,7 +570,16 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
+            sketch_placements_by_scope: unique(records.design_sketch_placements.iter().filter_map(
+                |placement| {
+                    Some((
+                        (native_stream(&placement.id)?, placement.scope_record_index?),
+                        placement,
+                    ))
+                },
+            )),
             curves: by_owner,
+            curves_by_record: by_record,
             points: unique(records.sketch_points.iter().filter_map(|point| {
                 Some((
                     (
@@ -580,21 +601,39 @@ impl<'a> Index<'a> {
                     .map(|stream| (stream, sole_origin(&records.design_types, stream)))
                     .collect()
             },
-            component_origins: records
-                .design_parameter_scopes
-                .iter()
-                .filter_map(|scope| native_stream(&scope.id))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .map(|stream| {
-                    (
+            component_origins: {
+                let mut map = HashMap::new();
+                for stream in records
+                    .design_parameter_scopes
+                    .iter()
+                    .filter_map(|scope| native_stream(&scope.id))
+                    .collect::<BTreeSet<_>>()
+                {
+                    map.insert(
                         stream,
                         component_origins(
                             &records.design_types,
                             stream,
                             &records.design_component_naming_spaces,
                         ),
-                    )
+                    );
+                }
+                map
+            },
+            root_component_uuids: records
+                .design_parameter_scopes
+                .iter()
+                .filter_map(|scope| native_stream(&scope.id))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|stream| {
+                    let root_uuid = records
+                        .design_component_naming_spaces
+                        .iter()
+                        .filter(|space| native_stream(&space.id) == Some(stream))
+                        .min_by_key(|space| space.component_record_index)
+                        .map(|space| space.context_uuid.as_str().to_ascii_lowercase())?;
+                    Some((stream, root_uuid))
                 })
                 .collect(),
             trim_cells: unique(
@@ -633,6 +672,9 @@ impl<'a> Index<'a> {
             scope_histories: scope_histories.clone(),
             bindings,
             meshes,
+            inline_meshes: unique(records.design_inline_meshes.iter().filter_map(|mesh| {
+                Some(((native_stream(&mesh.id)?, mesh.scope_record_index), mesh))
+            })),
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
                 Some(((native_stream(&image.id)?, image.scope_record_index), image))
             })),
@@ -775,6 +817,17 @@ impl<'a> Read<'a> {
         native_stream(&scope.id)
             .and_then(|stream| self.index.meshes.get(&(stream, scope.record_index)))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// The one mesh that the `Mesh` scope `scope` stores in its stream.
+    pub(super) fn inline_mesh(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignInlineMesh> {
+        *self
+            .index
+            .inline_meshes
+            .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
 
     /// The image record of the canvas `scope`.
@@ -1047,13 +1100,50 @@ impl<'a> Read<'a> {
 
     /// The pick of the operand of `scope` at `record`.
     pub(super) fn pick(&self, scope: &'a DesignParameterScope, record: u32) -> Picked {
-        let target = self
-            .target(scope, record)
-            .unwrap_or(PickTarget::Native { within: None });
+        let target = self.target(scope, record);
+        // The numbers of a selection that names a design object belong to the
+        // Design stream. The history numbers its entities on its own, so an
+        // edge with one of these numbers has no relation to the object. One
+        // number that names a sketch curve can be meant as that of an edge.
+        let witness = match &target {
+            None => self.witness(scope, record),
+            Some(PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_))
+                if self.is_one_number(scope, record) =>
+            {
+                self.witness(scope, record)
+            }
+            Some(PickTarget::Native { .. }) => self.face_witness(scope, record),
+            Some(_) => None,
+        };
         Picked {
-            witness: self.witness(scope, record),
-            ..named(target, record)
+            witness,
+            ..named(
+                target.unwrap_or(PickTarget::Native { within: None }),
+                record,
+            )
         }
+    }
+
+    /// Whether the operand of `scope` at `record` stores one number alone.
+    fn is_one_number(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.entity(scope, record).is_some_and(|selection| {
+            selection.secondary().is_none() && selection.sketch_point().is_none()
+        })
+    }
+
+    /// The operands of `scope` whose one number names a design object and an
+    /// entity of the state before the feature.
+    pub(super) fn design_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
+        let members = self.groups(scope).iter().flat_map(|group| group.members());
+        let members = members.map(|member| member.value);
+        members
+            .chain(scope.reference_members().values().copied())
+            .filter(|record| {
+                self.is_one_number(scope, *record)
+                    && self.target(scope, *record).is_some()
+                    && self.witness(scope, *record).is_some()
+            })
+            .collect()
     }
 
     /// The anchor of the state whose identity is `state` in the history that
@@ -1530,6 +1620,42 @@ impl<'a> Read<'a> {
         self.sketch_entities.get(id)?.clone()
     }
 
+    /// The planar or spatial sketch curve entity named by
+    /// `(sketch_placement_record, curve_identity)` in `scope`'s stream, when
+    /// unique and its owning sketch strictly precedes `holder`.
+    pub(super) fn sketch_curve_target(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch_placement_record: u64,
+        curve_identity: u64,
+        holder: &FeatureId,
+    ) -> Option<PickTarget> {
+        let stream = native_stream(&scope.id)?;
+        let owner = u32::try_from(sketch_placement_record).ok()?;
+        let placement = (*self
+            .index
+            .sketch_placements
+            .get(&(stream, sketch_placement_record))?)?;
+        if let (Some(order), Some(sketch_scope_index)) =
+            (self.order.as_ref(), placement.scope_record_index)
+        {
+            let sketch_scope = self.scope(scope, sketch_scope_index)?;
+            let sketch_feature = crate::record_ids::neutral_feature_id(sketch_scope);
+            if !order.precedes(&sketch_feature, holder) {
+                return None;
+            }
+        }
+        let [curve] = self
+            .index
+            .curves
+            .get(&(stream, owner, curve_identity))?
+            .as_slice()
+        else {
+            return None;
+        };
+        self.sketch_entity(&curve.id)
+    }
+
     /// The free and derived planar curves of the sketch entities `ids`, in
     /// order, or `None` when an entity is absent or is another kind of entity.
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
@@ -1571,9 +1697,31 @@ impl<'a> Read<'a> {
                 .or_else(|| self.work_point(scope, selection))
             {
                 Some(datum) => self.datum(datum).map(|pick| pick.target),
-                None => Some(principal(
-                    self.origin_entity(scope, selection.primary_identity)?,
-                )),
+                None => self
+                    .origin_entity(scope, selection.primary_identity)
+                    .map(principal)
+                    .or_else(|| {
+                        if !selection.is_compact_three_record() {
+                            return None;
+                        }
+                        let record = u32::try_from(selection.primary_identity).ok()?;
+                        let curve = (*self.index.curves_by_record.get(&(stream, record))?)?;
+                        if let Some(owner) = curve.owner_reference {
+                            if let Some(Some(owner_scope)) = self.index.scopes.get(&(stream, owner))
+                            {
+                                let target = crate::record_ids::neutral_feature_id(owner_scope);
+                                let holder = crate::record_ids::neutral_feature_id(scope);
+                                if self
+                                    .order
+                                    .as_ref()
+                                    .is_some_and(|order| !order.precedes(&target, &holder))
+                                {
+                                    return None;
+                                }
+                            }
+                        }
+                        self.sketch_entity(&curve.id)
+                    }),
             };
         };
         let owner = u32::try_from(selection.primary_identity).ok()?;
@@ -1675,20 +1823,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The pick of the operand at `record` of `scope`, which names the origin
-    /// `entity`.
-    pub(super) fn origin_pick(
-        &self,
-        scope: &'a DesignParameterScope,
-        record: u32,
-        entity: OriginEntity,
-    ) -> Picked {
-        Picked {
-            witness: self.witness(scope, record),
-            ..named(principal(entity), record)
-        }
-    }
-
     /// The origin entity whose entity identity is `identity` in the stream of
     /// `scope`, either from the sole origin of a single-component stream or
     /// from the origin uniquely paired with `scope`'s own component in a
@@ -1713,6 +1847,24 @@ impl<'a> Read<'a> {
             .component_origins
             .get(stream)?
             .get(&component)?
+            .get(&identity)
+            .copied()
+    }
+
+    /// The origin entity of the stream's root component (smallest
+    /// `component_record_index` in `design_component_naming_spaces`) whose
+    /// entity identity is `identity` in a multi-component stream.
+    pub(super) fn root_origin_entity(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
+    ) -> Option<OriginEntity> {
+        let stream = native_stream(&scope.id)?;
+        let root_uuid = self.index.root_component_uuids.get(stream)?;
+        self.index
+            .component_origins
+            .get(stream)?
+            .get(root_uuid)?
             .get(&identity)
             .copied()
     }
@@ -1743,7 +1895,7 @@ impl<'a> Read<'a> {
             return None;
         }
         if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
-            return Some(self.origin_pick(scope, selection.record_index, entity));
+            return Some(origin_pick(selection.record_index, entity));
         }
         if classify_origin_entity(self.index.design_types, stream, identity)
             != OriginClassification::NotOrigin
@@ -1756,6 +1908,32 @@ impl<'a> Read<'a> {
             .scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
         self.datum(plane)
+    }
+
+    /// The sketch id, feature id, and resolved frame of the planar sketch
+    /// whose scope record in `scope`'s stream is `sketch_scope_record`.
+    pub(super) fn sketch_for_scope(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch_scope_record: u32,
+    ) -> Option<(
+        SketchId,
+        FeatureId,
+        cadmpeg_ir::design::construction::FrameValue,
+    )> {
+        let stream = native_stream(&scope.id)?;
+        let placement = (*self
+            .index
+            .sketch_placements_by_scope
+            .get(&(stream, sketch_scope_record))?)?;
+        let sketch_scope = self.scope(scope, sketch_scope_record)?;
+        let sketch_id = crate::record_ids::neutral_sketch_id(placement);
+        if !self.sketches.contains(&sketch_id) {
+            return None;
+        }
+        let frame = self.sketch_planes.get(&sketch_id)?.clone()?;
+        let feature_id = crate::record_ids::neutral_feature_id(sketch_scope);
+        Some((sketch_id, feature_id, frame))
     }
 
     /// The plane of the Sketch that the primary identity of `selection` names,
@@ -1806,7 +1984,7 @@ impl<'a> Read<'a> {
         let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
             return None;
         };
-        Some(self.origin_pick(scope, placement.selection_record_index, entity))
+        Some(origin_pick(placement.selection_record_index, entity))
     }
 
     /// The work plane that the operand at `record` names.
@@ -1879,6 +2057,34 @@ impl<'a> Read<'a> {
     /// The geometry of the entity that the operand at `record` resolves to in
     /// the state before the feature.
     fn witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
+        if self.names_face(scope, record) {
+            return self.face_witness(scope, record);
+        }
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
+        let state = recipe.or(scope.previous_history_state_id())?;
+        Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+    }
+
+    /// Whether the operand at `record` resolves to one face.
+    fn names_face(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.face(scope, record)
+            .is_some_and(|operand| operand.resolved_face_slots.len() == 1)
+            || self.hole_start_face(scope, record).is_some()
+            || native_stream(&scope.id).is_some_and(|stream| {
+                let key = (stream, scope.record_index, record);
+                matches!(self.index.group_faces.get(&key), Some(Some(_)))
+            })
+    }
+
+    /// The geometry of the face that the operand at `record` resolves to in
+    /// the state before the feature.
+    fn face_witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
+        let input = |state: i64, slot: i64| {
+            Self::input(scope, state, DesignGroupEntity::Face, slot)
+                .map(|face| face.witness.clone())
+        };
+        let previous = scope.previous_history_state_id();
         if let Some([slot]) = self
             .face(scope, record)
             .map(|operand| operand.resolved_face_slots.as_slice())
@@ -1888,31 +2094,16 @@ impl<'a> Read<'a> {
                 .iter()
                 .filter(|group| group.members().iter().any(|member| member.value == record))
                 .find_map(|group| group.selected.as_ref().map(|selected| selected.state_id));
-            if let Some(face) = selected
-                .and_then(|state| Self::input(scope, state, DesignGroupEntity::Face, *slot))
-                .or_else(|| {
-                    scope
-                        .previous_history_state_id()
-                        .and_then(|state| Self::input(scope, state, DesignGroupEntity::Face, *slot))
-                })
-            {
-                return Some(face.witness.clone());
-            }
-            return None;
+            return selected
+                .and_then(|state| input(state, *slot))
+                .or_else(|| input(previous?, *slot));
         }
         if let Some((slot, _)) = self.hole_start_face(scope, record) {
-            let state = scope.previous_history_state_id()?;
-            return Self::input(scope, state, DesignGroupEntity::Face, slot)
-                .map(|face| face.witness.clone());
+            return input(previous?, slot);
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
-        if let Some(Some((state, slot))) = self.index.group_faces.get(&key) {
-            return Self::input(scope, *state, DesignGroupEntity::Face, *slot)
-                .map(|face| face.witness.clone());
-        }
-        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
-        let state = recipe.or(scope.previous_history_state_id())?;
-        Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+        let (state, slot) = (*self.index.group_faces.get(&key)?)?;
+        input(state, slot)
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
@@ -2264,6 +2455,11 @@ fn principal(entity: OriginEntity) -> PickTarget {
         },
         container: None,
     }
+}
+
+/// The pick of the operand at `record`, which names the origin `entity`.
+pub(super) fn origin_pick(record: u32, entity: OriginEntity) -> Picked {
+    named(principal(entity), record)
 }
 
 pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {

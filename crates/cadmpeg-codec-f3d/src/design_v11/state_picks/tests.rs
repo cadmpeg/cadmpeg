@@ -22,7 +22,7 @@ use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
-use super::{entity_matches_slot, resolve, Inputs};
+use super::{entity_matches_slot, resolve, resolve_with_head_consumed, Inputs};
 use crate::design_v11::body::tests::{group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::Mark;
 use crate::design_v11::records::Records;
@@ -1025,11 +1025,24 @@ mod tail_bodies {
 
     #[test]
     fn a_solved_pair_that_disagrees_with_the_one_inserted_body_binds_nothing() {
-        let mut case = Case::new(history(&[5], &[5, 6]));
+        let mut case = Case::new(history(&[4], &[4, 6]));
         case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#5"), false)];
         let outcome = case.run();
         assert_eq!(outcome.resolved, [None]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+    }
+
+    #[test]
+    fn a_solved_pair_naming_a_kept_body_of_a_split_binds_that_body() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#5"), false)];
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, [Some(body(5))]);
+        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
+        assert!(outcome
+            .marks
+            .iter()
+            .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
     }
 
     #[test]
@@ -1303,122 +1316,9 @@ mod tail_bodies {
 
 mod loft_sections;
 mod remove_body_tail;
+mod reverse_normal;
+mod stored_body_identity;
 mod unstored;
-
-fn reverse_normal_body_pick(
-    entering_slot: Option<i64>,
-    existing: Option<BodyId>,
-) -> (cadmpeg_ir::design::selection::Picked, Vec<Mark>) {
-    let base = feature(
-        "f3d:model:feature#base",
-        None,
-        FeatureOperation::unresolved(OperationFamily::Extrude),
-    );
-    let scope = scope_at(DesignFeatureKind::ReverseNormal, SCOPE);
-    let mut pick = super::super::read::named(
-        cadmpeg_ir::design::selection::PickTarget::Native { within: None },
-        101,
-    );
-    pick.resolved = existing.map(|body| vec![EntityRef::Body(body)]);
-    let bodies = super::super::selections::selection(vec![pick]).unwrap();
-    let reverse = feature(
-        "f3d:model:feature#reverse",
-        Some(&scope.id),
-        FeatureOperation::Native {
-            kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
-            marker: None,
-            native_options: BTreeMap::from([(
-                cadmpeg_ir::codec_name!("f3d:bodies"),
-                cadmpeg_ir::design::options::NativeOption::Selection(bodies),
-            )]),
-            source_settings: BTreeMap::new(),
-        },
-    );
-    let mut topology = Topology::default();
-    if let Some(slot) = entering_slot {
-        let mut body = cadmpeg_ir::examples::unit_cube()
-            .unwrap()
-            .geometry
-            .bodies
-            .remove(0);
-        body.id = BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
-        topology.bodies.push(body);
-    }
-    let base_id = base.id.clone();
-    let (mut ir, definition) = base_ir(
-        vec![base, reverse],
-        entering_slot.map(|_| (&base_id, topology)),
-    );
-    let mut records = Records::default();
-    records.design_parameter_scopes.push(scope);
-    records
-        .design_body_recipe_operands
-        .push(body_recipe(101, 0, Some(1)));
-    let mut marks = Vec::new();
-    resolve(
-        &mut ir,
-        &records,
-        &definition,
-        &Inputs {
-            scope_histories: &HashMap::new(),
-            body_tails: &[],
-            bound_move_faces: &BTreeSet::new(),
-        },
-        &mut marks,
-        &mut Vec::new(),
-    )
-    .unwrap();
-    let FeatureOperation::Native { native_options, .. } =
-        &ir.design.features[1].definition.operation
-    else {
-        panic!("expected native operation")
-    };
-    let cadmpeg_ir::design::options::NativeOption::Selection(selection) =
-        &native_options[&cadmpeg_ir::codec_name!("f3d:bodies")]
-    else {
-        panic!("expected body selection")
-    };
-    let Picks::Named(picks) = &selection.picks else {
-        panic!("expected named bodies")
-    };
-    (picks.as_slice()[0].clone(), marks)
-}
-
-#[test]
-fn reverse_normal_binds_body_recipe_to_entering_body() {
-    let (pick, marks) = reverse_normal_body_pick(Some(1), None);
-    assert_eq!(
-        pick.resolved,
-        Some(vec![EntityRef::Body(
-            BodyId::mint("f3d:brep:entity#1").unwrap()
-        )])
-    );
-    assert!(pick.native.is_some());
-    assert_eq!(marks.len(), 1);
-    assert_eq!(
-        marks[0].field,
-        "value.native_options.f3d:bodies.value.picks.value.0.resolved"
-    );
-    assert_eq!(marks[0].exactness, Exactness::Derived);
-}
-
-#[test]
-fn reverse_normal_keeps_native_body_without_matching_entering_state() {
-    for slot in [None, Some(2)] {
-        let (pick, marks) = reverse_normal_body_pick(slot, None);
-        assert!(pick.resolved.is_none());
-        assert!(pick.native.is_some());
-        assert!(marks.is_empty());
-    }
-}
-
-#[test]
-fn reverse_normal_preserves_existing_body_binding() {
-    let body = BodyId::mint("f3d:model:body#existing").unwrap();
-    let (pick, marks) = reverse_normal_body_pick(Some(1), Some(body.clone()));
-    assert_eq!(pick.resolved, Some(vec![EntityRef::Body(body)]));
-    assert!(marks.is_empty());
-}
 
 mod extrude_extents {
     use super::*;
@@ -1976,6 +1876,9 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
     );
 }
 
+mod body_tail_resolution;
 mod datum_elements;
+mod ordered_feature_paths;
 mod paged_bits;
 mod pattern_edge_source;
+mod sketch_derivation_candidates;

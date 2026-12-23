@@ -2187,6 +2187,9 @@ pub(crate) struct HistoryPairOwner {
     pub(crate) peers: BTreeSet<BodyId>,
     /// The definition of the naming space bound to its entity cluster.
     pub(crate) definition: Option<ProductDefinitionId>,
+    /// The definition proven by the body's `BodyPresentation` terminal
+    /// Body-container back-reference chain, when admitted.
+    pub(crate) container_owner: Option<ProductDefinitionId>,
 }
 
 /// The owner of each history-only pair of `bindings`, by pair id. A
@@ -2247,9 +2250,192 @@ pub(crate) fn history_pair_owners(
             let definition = cluster(&placement.0, binding.entity_suffix)
                 .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid));
             let peers = live.get(&placement).cloned().unwrap_or_default();
-            Some((binding.id().clone(), HistoryPairOwner { peers, definition }))
+            Some((
+                binding.id().clone(),
+                HistoryPairOwner {
+                    peers,
+                    definition,
+                    container_owner: None,
+                },
+            ))
         })
         .collect()
+}
+
+/// Attach proven Body-container component owners to `history_only` entries in
+/// `history_owners` without altering `DesignBodyBinding` invariants.
+pub(crate) fn attach_history_container_owners(
+    history_owners: &mut std::collections::HashMap<String, HistoryPairOwner>,
+    bindings: &[DesignBodyBinding],
+    back_owners: &BTreeMap<(String, u64), u64>,
+    components: &BTreeMap<String, StreamComponents>,
+    definitions: &[ProductDefinition],
+) {
+    if back_owners.is_empty() {
+        return;
+    }
+    let defined: BTreeSet<&ProductDefinitionId> = definitions
+        .iter()
+        .map(|definition| &definition.id)
+        .collect();
+    let document_root =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#root").ok();
+    let single_document_root = document_root
+        .as_ref()
+        .is_some_and(|root| defined.is_empty() || (defined.len() == 1 && defined.contains(root)));
+    for binding in bindings.iter().filter(|binding| binding.history_only) {
+        let Some(stream) = crate::ids::native_stream(binding.id()) else {
+            continue;
+        };
+        let Some(&component_id) = back_owners.get(&(stream.to_owned(), binding.entity_suffix))
+        else {
+            continue;
+        };
+        let owner = match components.get(stream) {
+            Some(stream_components) => {
+                let root_match = stream_components.roots.get(&component_id).or_else(|| {
+                    let mut matches = stream_components
+                        .roots
+                        .values()
+                        .filter(|root| root.root_entity == component_id);
+                    let first = matches.next()?;
+                    matches.next().is_none().then_some(first)
+                });
+                match root_match {
+                    Some(root) => {
+                        let id = crate::record_ids::neutral_component_id(&root.context_uuid);
+                        if defined.contains(&id) {
+                            Some(id)
+                        } else if stream_components.roots.len() == 1 && single_document_root {
+                            document_root.clone()
+                        } else {
+                            None
+                        }
+                    }
+                    None if stream_components.roots.is_empty() && single_document_root => {
+                        document_root.clone()
+                    }
+                    None => None,
+                }
+            }
+            None if single_document_root => document_root.clone(),
+            None => None,
+        };
+        if let (Some(owner), Some(entry)) = (owner, history_owners.get_mut(binding.id().as_str())) {
+            entry.container_owner = Some(owner);
+        }
+    }
+}
+
+/// States on each definition of `model` the part number and the description
+/// that its component definition record stores. The file's root definition
+/// states those of the root component of the one Design stream that states
+/// components, where no occurrence places a definition of that component.
+/// An only component is the root component. An empty text states no value.
+/// The losses name what the definitions do not state.
+pub(crate) fn state_component_properties(
+    model: &mut cadmpeg_ir::document::Model,
+    components: &BTreeMap<String, StreamComponents>,
+) -> Vec<LossNote> {
+    let mut definition_at = model
+        .product_definitions
+        .iter()
+        .enumerate()
+        .map(|(at, definition)| (definition.id.clone(), at))
+        .collect::<BTreeMap<_, _>>();
+    let placed = model
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.prototype.clone())
+        .collect::<BTreeSet<_>>();
+    let mut unread = 0;
+    let (mut unassigned, mut unplaced) = (Vec::new(), Vec::new());
+    for (scope, stream) in components {
+        unread += stream.unread_properties;
+        let root = stream
+            .root_component
+            .or_else(|| match stream.roots.len() {
+                1 => stream.roots.keys().next().copied(),
+                _ => None,
+            })
+            .filter(|_| components.len() == 1);
+        for (record, properties) in &stream.properties {
+            unassigned.extend(
+                properties
+                    .unassigned
+                    .iter()
+                    .map(|(set, name)| format!("{set:?} {name:?} of {scope} record {record}")),
+            );
+            let part_number = properties
+                .part_number
+                .as_ref()
+                .filter(|text| !text.is_empty());
+            let description = properties
+                .description
+                .as_ref()
+                .filter(|text| !text.is_empty());
+            if part_number.is_none() && description.is_none() {
+                continue;
+            }
+            let own = stream
+                .roots
+                .get(record)
+                .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid))
+                .filter(|id| definition_at.contains_key(id));
+            let file = (root == Some(*record)
+                && own.as_ref().is_none_or(|id| !placed.contains(id)))
+            .then(|| crate::tree::file_root(model).id.clone());
+            if let Some(file) = &file {
+                let last = model.product_definitions.len() - 1;
+                definition_at.entry(file.clone()).or_insert(last);
+            }
+            let mut stated = own.is_some() || file.is_some();
+            for at in own
+                .iter()
+                .chain(&file)
+                .filter_map(|id| definition_at.get(id))
+            {
+                let definition = &mut model.product_definitions[*at];
+                stated &= state_text(&mut definition.part_number, part_number)
+                    & state_text(&mut definition.description, description);
+            }
+            if !stated {
+                unplaced.push(format!("{scope} record {record}"));
+            }
+        }
+    }
+    [
+        (
+            F3dLossCode::ComponentPropertiesUnread,
+            unread,
+            "component definition record(s) do not have the specified form up to the end of their property groups; a part number or a description that they store is not read".to_owned(),
+        ),
+        (
+            F3dLossCode::ComponentPropertyUnassigned,
+            unassigned.len(),
+            format!(
+                "stored component propert(ies) of a named property set, or of a name other than Part Number and Description, are not stated: {}",
+                unassigned.join("; ")
+            ),
+        ),
+        (
+            F3dLossCode::ComponentPropertiesUnplaced,
+            unplaced.len(),
+            format!(
+                "component(s) store a part number or a description that no product definition states: {}",
+                unplaced.join("; ")
+            ),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, count, _)| *count != 0)
+    .map(|(code, count, what)| code.note(format!("{count} {what}")))
+    .collect()
+}
+
+/// States `value` in `field`; false where `field` holds another value.
+fn state_text(field: &mut Option<String>, value: Option<&String>) -> bool {
+    value.is_none_or(|value| field.get_or_insert_with(|| value.clone()) == value)
 }
 
 /// A Fusion component, which holds bodies and occurrences alike and has no
@@ -2496,6 +2682,7 @@ pub(crate) fn neutral_transform(
 
 #[cfg(test)]
 mod tests {
+    mod component_properties;
     mod copy_paste;
     mod instance_names;
     mod legacy_inserts;
@@ -2503,6 +2690,7 @@ mod tests {
     mod path_poses;
 
     use crate::design::test_support::identity_matrix;
+    use crate::loss::F3dLossCode;
     use crate::records::feature::{
         assembly_features::{
             DesignComponentOccurrence, DesignCopyPasteComponentOperation,

@@ -60,3 +60,32 @@ fn feature_frame_with_an_owner_is_a_record_boundary() {
     feature[11..13].copy_from_slice(&[0, 1]);
     assert!(!fixed_record_boundary(&ParasolidFixedLayout, &feature, 0));
 }
+
+#[test]
+fn find_schema_declaration_matches_byte_scan_on_partition_and_deltas() {
+    use crate::xt::record::FixedLayout;
+
+    let header = super::TYPE_38_SCHEMA_HEADER;
+    let mut stream = vec![0x00, 0x26, 0x0c, 0x01, 0x02];
+    stream.extend_from_slice(header);
+    stream.extend_from_slice(&[0x00, 0x26, 0x00]);
+    stream.extend_from_slice(&header[..header.len() - 1]);
+    stream.extend_from_slice(header);
+    stream.extend_from_slice(&[0xaa, 0xbb]);
+
+    let mut pos = 0;
+    let mut fast = Vec::new();
+    while let Some((at, end)) = ParasolidFixedLayout.find_schema_declaration(&stream, pos) {
+        fast.push((at, end));
+        pos = at + 1;
+    }
+    let expected: Vec<(usize, usize)> = (0..stream.len())
+        .filter_map(|at| {
+            ParasolidFixedLayout
+                .schema_declaration_end(&stream, at)
+                .map(|end| (at, end))
+        })
+        .collect();
+    assert_eq!(fast, expected);
+    assert_eq!(fast.len(), 2);
+}
