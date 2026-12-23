@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::design::profiles::ProfileRef;
+use crate::test_support::operand_group_frame;
 
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -18,8 +19,7 @@ use crate::records::parameters::{
 };
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-    DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-    DesignConstructionOperandRole,
+    DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
 };
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -144,24 +144,8 @@ pub(crate) fn group(
             })
             .collect(),
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 921,
-                opaque_index: 1,
-                opaque_index_offset: 971,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 975,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
+            .unwrap(),
         operand_role: role,
         role_offset: 953,
         paired_class_tag: "318".to_owned().try_into().unwrap(),

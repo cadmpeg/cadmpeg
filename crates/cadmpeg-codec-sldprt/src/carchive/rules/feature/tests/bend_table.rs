@@ -4,7 +4,7 @@ use crate::carchive::rules::feature::{
     bend_later_tail, bend_table_axes, bend_table_values, bend_trailer_end, flange_edge_data,
 };
 use crate::test_support::carchive::flange_display;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -41,12 +41,10 @@ fn with_version<T>(
     version: Option<u32>,
     read: impl FnOnce(&mut Reader<'_>) -> T,
 ) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, known(), FIRST_DECLARED, version);
-    reader.depth = 2;
-    read(&mut reader)
+    read_with_classes(bytes, known(), FIRST_DECLARED, version, |reader| {
+        reader.depth = 2;
+        read(reader)
+    })
 }
 
 /// Runs `read` on a reader over `bytes` of a file whose version is not stated.

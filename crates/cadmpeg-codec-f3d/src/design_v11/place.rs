@@ -17,12 +17,12 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::body::{construction, Source};
+use super::body::Source;
 use super::joint::Places;
 use super::records::Records;
 use crate::ids::native_stream;
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use cadmpeg_ir::design::construction::{kinds, PostStep};
+use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
 /// Project creation groups and bind occurrence-transfer carriers.
@@ -334,7 +334,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             }
             let placement = intent.target_transform.and_then(|matrix| {
                 let transform = crate::design::components::neutral_affine(matrix)?;
-                let mut placement = construction::<kinds::Frame>(Vec::new(), None);
+                let mut placement = Construction::<kinds::Frame>::default();
                 placement.after.push(PostStep::Fixed(transform));
                 Some(placement)
             });

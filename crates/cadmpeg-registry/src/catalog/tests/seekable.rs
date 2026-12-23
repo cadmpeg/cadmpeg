@@ -250,17 +250,16 @@ fn a_whole_source_of_one_start_card_gets_a_second_look() {
     ctx.finish_session().expect("session");
 }
 
-#[test]
-fn a_prefix_shorter_than_the_source_gets_no_second_look() {
-    let mut bytes = iges_start_card().to_vec();
-    bytes.push(b'\n');
-    bytes.resize(bytes.len() + 200, b'x');
-    let prefix = &bytes[..81];
+/// Asserts that `bytes`, probed with its first `prefix_len` bytes, stays
+/// unrecognized and that the source position is unchanged.
+#[track_caller]
+fn assert_stays_unrecognized(bytes: &[u8], prefix_len: usize) {
+    let prefix = &bytes[..prefix_len];
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, root) = DecodeContext::from_root_bytes(prefix, &arena, &policy).expect("prefix");
     let catalog = InputCatalog::with_builtins();
-    let mut source = Cursor::new(bytes.as_slice());
+    let mut source = Cursor::new(bytes);
     let before = source
         .seek(SeekFrom::Start(cadmpeg_core::decode::u64_from_index(
             prefix.len(),
@@ -275,22 +274,15 @@ fn a_prefix_shorter_than_the_source_gets_no_second_look() {
 }
 
 #[test]
+fn a_prefix_shorter_than_the_source_gets_no_second_look() {
+    let mut bytes = iges_start_card().to_vec();
+    bytes.push(b'\n');
+    bytes.resize(bytes.len() + 200, b'x');
+    assert_stays_unrecognized(&bytes, 81);
+}
+
+#[test]
 fn a_whole_source_nothing_recognizes_stays_unrecognized() {
     let bytes = [b'x'; 40];
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("prefix");
-    let catalog = InputCatalog::with_builtins();
-    let mut source = Cursor::new(bytes.as_slice());
-    let before = source
-        .seek(SeekFrom::Start(cadmpeg_core::decode::u64_from_index(
-            bytes.len(),
-        )))
-        .expect("source position");
-    let found = catalog
-        .resolve_seekable_source(&ctx, root, &mut source, None)
-        .expect("resolve");
-    assert!(matches!(found, ResolvedSource::Unrecognized));
-    assert_eq!(source.position(), before);
-    ctx.finish_session().expect("session");
+    assert_stays_unrecognized(&bytes, bytes.len());
 }

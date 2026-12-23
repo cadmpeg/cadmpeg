@@ -7,24 +7,34 @@ use crate::solve::missing_edge::MeshFaceBoundaryAssignment;
 
 use crate::solve::mesh_quotient::quotient::MeshQuotient;
 use cadmpeg_core::decode::WorkBudget;
+use std::sync::Arc;
 
-#[test]
-fn open_single_edge_boundary_has_no_orientation_options() {
-    use std::collections::HashSet;
-    use std::sync::Arc;
-    let assignment = MeshFaceBoundaryAssignment {
+/// A face whose one boundary holds edge 0 forward and stays open.
+fn open_single_edge_boundary() -> MeshFaceBoundaryAssignment {
+    MeshFaceBoundaryAssignment {
         boundaries: vec![vec![MeshBoundaryEdgeCandidate {
             edge: 0,
             start: 0,
             end: 1,
             reversed: Some(false),
         }]],
-    };
-    let quotient = MeshQuotient::new(
+    }
+}
+
+/// The two ports of one edge, fixed to points 0 and 1.
+fn two_point_quotient() -> MeshQuotient {
+    MeshQuotient::new(
         [vec![0], vec![1]]
             .map(|domain| Arc::new(domain.into_iter().collect()))
             .into(),
-    );
+    )
+}
+
+#[test]
+fn open_single_edge_boundary_has_no_orientation_options() {
+    use std::collections::HashSet;
+    let assignment = open_single_edge_boundary();
+    let quotient = two_point_quotient();
     let options = quotient
         .assignment_options_limited(
             &assignment,
@@ -39,13 +49,7 @@ fn open_single_edge_boundary_has_no_orientation_options() {
 
 #[test]
 fn edge_domains_outside_the_quotient_are_not_viable() {
-    use std::sync::Arc;
-
-    let mut quotient = MeshQuotient::new(
-        [vec![0], vec![1]]
-            .map(|domain| Arc::new(domain.into_iter().collect()))
-            .into(),
-    );
+    let mut quotient = two_point_quotient();
     assert!(!quotient
         .edge_domains_viable(&[vec![[2, 3]]])
         .expect("check that the edge domains are viable"));
@@ -53,20 +57,8 @@ fn edge_domains_outside_the_quotient_are_not_viable() {
 
 #[test]
 fn open_single_edge_boundary_has_no_fixed_direction_options() {
-    use std::sync::Arc;
-    let assignment = MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![MeshBoundaryEdgeCandidate {
-            edge: 0,
-            start: 0,
-            end: 1,
-            reversed: Some(false),
-        }]],
-    };
-    let quotient = MeshQuotient::new(
-        [vec![0], vec![1]]
-            .map(|domain| Arc::new(domain.into_iter().collect()))
-            .into(),
-    );
+    let assignment = open_single_edge_boundary();
+    let quotient = two_point_quotient();
     let options = vec![vec![vec![false]]];
     assert!(quotient
         .assignment_options_for_directions(&assignment, &options, 1, None)
@@ -76,21 +68,9 @@ fn open_single_edge_boundary_has_no_fixed_direction_options() {
 
 #[test]
 fn open_single_edge_boundary_cannot_merge_label_directions() {
-    use std::sync::Arc;
-    let assignment = MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![MeshBoundaryEdgeCandidate {
-            edge: 0,
-            start: 0,
-            end: 1,
-            reversed: Some(false),
-        }]],
-    };
+    let assignment = open_single_edge_boundary();
 
-    let mut quotient = MeshQuotient::new(
-        [vec![0], vec![1]]
-            .map(|domain| Arc::new(domain.into_iter().collect()))
-            .into(),
-    );
+    let mut quotient = two_point_quotient();
     assert!(quotient
         .merge_label_directions_in_place(&assignment, &[vec![false]], &[Some(false)], None,)
         .expect("merge label directions")

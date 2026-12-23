@@ -84,26 +84,19 @@ pub(super) fn write_and_read_back(file: &[u8]) -> Result<Checked, &'static str> 
         .native
         .namespace_any("iges")
         .ok_or("native namespace")?;
-    let (synthesis, native, appearances) = crate::test_support::with_policy_context(
-        &[],
-        &cadmpeg_core::decode::DecodePolicy {
-            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
-        },
-        |ctx| {
-            let recovered =
-                cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&source, ctx)
-                    .map_err(|_| "edge recovery")?;
-            let (synthesis, native) = crate::writer::target::synthesis_and_dispositions(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
-                &recovered.document,
-                IgesVersion::V5_3,
-            )
-            .map_err(|_| "write")?;
-            let appearances = AppearanceDrops::of(&recovered.document, &synthesis);
-            Ok::<_, &'static str>((synthesis, native, appearances))
-        },
-    )?;
+    let (synthesis, native, appearances) = crate::test_support::with_desktop_context(|ctx| {
+        let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&source, ctx)
+            .map_err(|_| "edge recovery")?;
+        let (synthesis, native) = crate::writer::target::synthesis_and_dispositions(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            &recovered.document,
+            IgesVersion::V5_3,
+        )
+        .map_err(|_| "write")?;
+        let appearances = AppearanceDrops::of(&recovered.document, &synthesis);
+        Ok::<_, &'static str>((synthesis, native, appearances))
+    })?;
     let output = decode(&synthesis.bytes).expect("the written file decodes");
     let output_global = GlobalFacts::of(&output);
     Ok(Checked {

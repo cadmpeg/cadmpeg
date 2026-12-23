@@ -4,6 +4,7 @@
 //! schema, or an embedded schema whose first node of each type declares its
 //! field list.
 
+use super::transmit::transmit_header_of;
 use std::collections::BTreeSet;
 
 use crate::pointer;
@@ -165,16 +166,7 @@ impl TestLimit {
 fn header(description: &[u8], declared: &Declared) -> Vec<u8> {
     let embedded = declared.0.is_some();
     let schema = if embedded { EMBEDDED_SCHEMA } else { SCHEMA };
-    let mut bytes = b"PS".to_vec();
-    for text in [description, schema] {
-        bytes.extend(u32::try_from(text.len()).unwrap_or(u32::MAX).to_be_bytes());
-        bytes.extend(text);
-    }
-    if embedded {
-        bytes.extend(EMBEDDED_MAXIMUM.to_be_bytes());
-    }
-    bytes.extend(0_u32.to_be_bytes());
-    bytes
+    transmit_header_of(description, schema, embedded.then_some(EMBEDDED_MAXIMUM))
 }
 
 fn partition_with(nodes: &[TestNode], mut declared: Declared) -> Vec<u8> {

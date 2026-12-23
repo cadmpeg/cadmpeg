@@ -3,22 +3,20 @@
 //! exchanges, and across a STEP write round trip compared without entity
 //! identities.
 
-use std::io::Cursor;
-
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::report::MeasureReport;
-use cadmpeg_measure::test_support::round_trip::{measured, measures_agree};
+use cadmpeg_measure::test_support::round_trip::{measured, measured_selection, measures_agree};
 use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::MeasureOptions;
 
-use crate::export::write_step;
 use crate::test_support::box_brep::{box_shell, solid_representation, BoxFaceUse};
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_and_decoded;
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
 /// Allowance of a measured value against its expression beyond the value's
 /// numeric error, per unit of the larger of the expected magnitude and 1.
@@ -73,17 +71,8 @@ fn writer_round_trip_keeps_measured_body_geometry() {
         ])
         .expect("affine transform"),
     );
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write placed body");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode placed body");
+    let output = written_step(&ir, StepSchema::Ap242Edition3).0;
+    let decoded = decode_source(output);
     let (_, _, after) = measures_agree("placed cube", &ir, decoded.ir())
         .expect("the round trip keeps its measured geometry");
     let [body] = after.bodies().as_slice() else {
@@ -191,9 +180,7 @@ fn reversed_shell_exchanges_have_no_orientation_findings() {
         ),
     ];
     for (name, source) in sources {
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("decode reversed-shell exchange");
+        let decoded = decode_source(source);
         assert!(
             !decoded.ir().geometry.faces.is_empty(),
             "{name} decodes faces"
@@ -236,17 +223,8 @@ fn reversed_void_shell_measures_the_enclosed_volume_through_a_round_trip() {
     let (volume, error) = body_volume(&before);
     assert_close(volume, 976.0, error);
 
-    let mut output = Vec::new();
-    write_step(
-        decoded.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write solid with a void");
-    let round_trip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written solid with a void");
+    let output = written_step(decoded.ir(), StepSchema::Ap214).0;
+    let round_trip = decode_source(output);
     let findings = orientation_findings(round_trip.ir());
     assert!(findings.is_empty(), "{findings:#?}");
     let (_, _, after) = measures_agree("solid with a void", decoded.ir(), round_trip.ir())
@@ -262,12 +240,8 @@ fn reversed_void_shell_measures_the_enclosed_volume_through_a_round_trip() {
 fn solid_cylinder_round_trip_keeps_measured_geometry() {
     let ir = cadmpeg_test_support::solids::solid_cylinder();
     for schema in [StepSchema::Ap214, StepSchema::Ap242Edition3] {
-        let mut output = Vec::new();
-        write_step(&ir, &mut output, schema, &StepWriteOptions::default())
-            .expect("write the cylinder");
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .expect("decode the written cylinder");
+        let output = written_step(&ir, schema).0;
+        let decoded = decode_source(output);
         assert_eq!(decoded.ir().geometry.bodies.len(), ir.geometry.bodies.len());
         measures_agree("cylinder", &ir, decoded.ir())
             .expect("the round trip keeps its measured geometry");
@@ -286,17 +260,8 @@ fn implicit_outer_patch_round_trip_keeps_the_face_domain() {
         cadmpeg_ir::topology::Sense::Reversed,
     ] {
         let ir = implicit_outer_sheet(unit_square_patch(), sense);
-        let mut output = Vec::new();
-        write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("write the patch");
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .expect("decode the written patch");
+        let output = written_step(&ir, StepSchema::Ap214).0;
+        let decoded = decode_source(output);
         let (_, before, after) = measures_agree("implicit outer patch", &ir, decoded.ir())
             .expect("the round trip keeps its measured geometry");
         for report in [&before, &after] {
@@ -396,24 +361,6 @@ fn dish_wedge(angles: [f64; 2]) -> CadIr {
 /// The angular windows of the wedges: one off the longitude seam, one across it.
 const WEDGE_WINDOWS: [[f64; 2]; 2] = [[0.3, 0.3 + std::f64::consts::FRAC_PI_2], [-0.7, 0.7]];
 
-fn written_and_decoded(ir: &CadIr) -> (String, CadIr) {
-    let mut output = Vec::new();
-    write_step(
-        ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write the wedge");
-    let text = String::from_utf8(output.clone()).expect("STEP output is UTF-8");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode the written wedge")
-        .into_parts()
-        .0;
-    (text, decoded)
-}
-
 /// The `same_sense` of the one written face on the record named `entity`.
 fn same_sense_on(text: &str, entity: &str) -> bool {
     let record = |line: &str| line.split(" = ").next().map(str::to_owned);
@@ -456,23 +403,11 @@ fn volume_by_face_sense(ir: &CadIr) -> (f64, f64) {
 
 /// The report of `ir` with a row for every face.
 fn measured_faces(ir: &CadIr) -> MeasureReport {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
-    let input = cadmpeg_measure::MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
     let selection = cadmpeg_measure::Selection {
         all_faces: true,
         ..cadmpeg_measure::Selection::default()
     };
-    let report = cadmpeg_measure::Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &selection)
-        .expect("measure the faces");
-    ctx.finish_session().expect("session stays unrefused");
-    report
+    measured_selection("every face", ir, &selection).expect("measure the faces")
 }
 
 /// The integral of `rho` over the fillet profile by Pappus: two rectangles and
@@ -482,7 +417,7 @@ fn concave_fillet_on_a_negative_minor_torus_keeps_its_volume() {
     let moment = 143.0 + 60.0 + 20.0 - (6.0 * std::f64::consts::PI - 8.0 / 3.0);
     for angles in WEDGE_WINDOWS {
         let ir = fillet_wedge(angles);
-        let (text, decoded) = written_and_decoded(&ir);
+        let (text, _, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "TOROIDAL_SURFACE"), "{text}");
         for model in [&ir, &decoded] {
             let (volume, numeric) = volume_by_face_sense(model);
@@ -506,7 +441,7 @@ fn groove_across_the_written_seams_keeps_its_volume_and_area() {
     for angles in WEDGE_WINDOWS {
         let span = angles[1] - angles[0];
         let ir = groove_wedge(angles);
-        let (text, decoded) = written_and_decoded(&ir);
+        let (text, _, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "TOROIDAL_SURFACE"), "{text}");
         let (volume, numeric) = volume_by_face_sense(&decoded);
         assert_close(volume, (wall_moment - segment_moment) * span, numeric);
@@ -534,7 +469,7 @@ fn concave_dish_on_a_negative_radius_sphere_keeps_its_volume() {
     let dish = (168.0_f64.powf(1.5) - 125.0) / 3.0 - 5.0 * (144.0 - 1.0) / 2.0;
     for angles in WEDGE_WINDOWS {
         let ir = dish_wedge(angles);
-        let (text, decoded) = written_and_decoded(&ir);
+        let (text, _, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "SPHERICAL_SURFACE"), "{text}");
         let (volume, numeric) = volume_by_face_sense(&decoded);
         assert_close(volume, (plate - dish) * (angles[1] - angles[0]), numeric);
@@ -605,7 +540,7 @@ fn a_replicated_negative_radius_sphere_reverses_its_face() {
                 transform: Transform::identity(),
             }
         });
-        let (text, _) = written_and_decoded(&ir);
+        let (text, _, _) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "SURFACE_REPLICA"), "{text}");
     }
 }
@@ -624,7 +559,7 @@ fn an_offset_negative_radius_sphere_reverses_its_distance_and_face() {
                     .expect("offset"),
             )
         });
-        let (text, _) = written_and_decoded(&ir);
+        let (text, _, _) = written_and_decoded(&ir, StepSchema::Ap214);
         assert!(!same_sense_on(&text, "OFFSET_SURFACE"), "{text}");
         let offset = text
             .lines()

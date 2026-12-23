@@ -127,13 +127,11 @@ pub(crate) fn identity_insert_carrier(role: &str, record: u32) -> Vec<u8> {
 }
 
 fn target_reference(bytes: &mut Vec<u8>) {
-    bytes.push(1);
-    bytes.extend_from_slice(&3_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&17_u64.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(b"E03784ED-5E19-4E14-B9F2-3B07017018CD");
+    bytes.extend(super::occurrence_reference(
+        3,
+        17,
+        "E03784ED-5E19-4E14-B9F2-3B07017018CD",
+    ));
     bytes.push(0);
 }
 

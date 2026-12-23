@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Every committed Alibre file decodes to a model that validates.
 
+use super::assembly::decode_with;
 use std::path::{Path, PathBuf};
 
-use cadmpeg_core::decode::{Companion, Companions, DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::{Codec, DecodeResult};
+use cadmpeg_core::decode::{Companion, Companions};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_test_support::EditableDecodeResult;
-
-use crate::AlibreCodec;
 
 const EXTENSIONS: [&str; 3] = ["AD_PRT", "AD_ASM", "AD_SMP"];
 
@@ -42,21 +41,7 @@ pub(super) fn corpus_files(directory: &Path) -> Vec<PathBuf> {
 }
 
 pub(super) fn decode_beside(bytes: &[u8], directory: &Path) -> DecodeResult {
-    let files = Beside(directory.to_owned());
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
-    let ctx = ctx.with_companions(&files);
-    let result = AlibreCodec
-        .decode_with_context(
-            &ctx,
-            root,
-            &cadmpeg_ir::report::strictness::Strictness::default(),
-            cadmpeg_ir::codec::ContentDigest::Record,
-        )
-        .unwrap();
-    ctx.finish_session().unwrap();
-    result
+    decode_with(bytes, &Beside(directory.to_owned()))
 }
 
 #[test]

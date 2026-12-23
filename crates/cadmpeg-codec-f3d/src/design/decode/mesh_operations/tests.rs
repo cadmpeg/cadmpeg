@@ -1,11 +1,5 @@
 use super::*;
-
-fn reference(target: u32) -> [u8; 11] {
-    let mut bytes = [0; 11];
-    bytes[0] = 1;
-    bytes[1..5].copy_from_slice(&target.to_le_bytes());
-    bytes
-}
+use crate::test_support::mesh_feature::reference;
 
 fn record(index: u32, length: usize) -> Vec<u8> {
     let mut bytes = vec![0; length];
@@ -476,7 +470,6 @@ fn null_smoothness_owner_retains_geometry_and_source_references() {
 #[test]
 fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use std::io::{Cursor, Write};
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut stream = record(7, 25);
@@ -494,16 +487,8 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
         )],
         &[(7, 0)],
     );
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
-    archive.start_file(ENTRY, options).unwrap();
-    archive.write_all(&stream).unwrap();
-    archive
-        .start_file(ENTRY.replace("BulkStream.dat", "MetaStream.dat"), options)
-        .unwrap();
-    archive.write_all(&metadata).unwrap();
-    let archive = archive.finish().unwrap().into_inner();
+    let archive =
+        crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
     let scope = DesignParameterScope::empty(
         &format!("f3d:{ENTRY}:design-parameter-scope#0"),
         DesignFeatureKind::try_from("Convert Mesh".to_owned()).unwrap(),
@@ -535,7 +520,6 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
 #[test]
 fn combine_and_plane_cut_charge_only_the_source_fields_read() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use std::io::{Cursor, Write};
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     for (kind, guid, version) in [
@@ -568,16 +552,8 @@ fn combine_and_plane_cut_charge_only_the_source_fields_read() {
                 )],
                 &[(7, 0)],
             );
-            let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-            let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
-            archive.start_file(ENTRY, options).unwrap();
-            archive.write_all(&stream).unwrap();
-            archive
-                .start_file(ENTRY.replace("BulkStream.dat", "MetaStream.dat"), options)
-                .unwrap();
-            archive.write_all(&metadata).unwrap();
-            let archive = archive.finish().unwrap().into_inner();
+            let archive =
+                crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
             let scope = DesignParameterScope::empty(
                 &format!("f3d:{ENTRY}:design-parameter-scope#7"),
                 DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
