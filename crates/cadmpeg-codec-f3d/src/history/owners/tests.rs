@@ -1069,6 +1069,8 @@ fn pair_of(
 enum PairOwner {
     Container(u64, usize),
     Cluster(u64, usize),
+    /// The entity cluster of the component that the document stands for.
+    Document(u64),
 }
 
 /// The owners of the changed histories of `document`, whose scopes `inactive`
@@ -1110,6 +1112,13 @@ fn changed(
                         ..HistoryPairOwner::default()
                     },
                 ),
+                PairOwner::Document(offset) => (
+                    offset,
+                    HistoryPairOwner {
+                        definition: document.implicit_roots.first().cloned(),
+                        ..HistoryPairOwner::default()
+                    },
+                ),
             };
             (
                 format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
@@ -1127,6 +1136,7 @@ fn changed(
     changed_histories(
         &document.native,
         &document.definitions,
+        &document.implicit_roots,
         &AttachInputs {
             sketches: &document.sketches,
             parameters: &[],
@@ -1246,12 +1256,17 @@ fn a_feature_that_changes_a_consumed_body_does_not_follow_its_consumer() {
 #[test]
 fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
     let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
-    for (kind, holder, codes) in [
-        (DesignFeatureKind::Extrude, 1, vec![]),
-        (DesignFeatureKind::Web, 1, vec![assumed]),
-        (DesignFeatureKind::Web, 0, vec![]),
+    for (kind, holder, output, codes) in [
+        (DesignFeatureKind::Extrude, 1, false, vec![]),
+        (DesignFeatureKind::Web, 1, false, vec![assumed]),
+        (DesignFeatureKind::Web, 0, false, vec![]),
+        // The outputs of a feature decide where it has some.
+        (DesignFeatureKind::Web, 1, true, vec![]),
     ] {
         let mut document = Document::new([(20, kind.clone())]);
+        if output {
+            document.result(20, 0);
+        }
         let id = document.scope(20).id.clone();
         document.components.insert(id.clone(), Some(10));
         let holder = HistoryOwner {
@@ -1262,6 +1277,35 @@ fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
         assert_eq!(document.owner(20), Some(0), "{kind:?}");
         let losses = document.read().1;
         assert_eq!(crate::test_support::loss_codes(&losses), codes, "{kind:?}");
+    }
+}
+
+/// The document owns a changed history of the component that it stands for, so
+/// that history agrees with a scope that names the component.
+#[test]
+fn a_changed_history_of_the_component_that_the_document_stands_for_is_its_own() {
+    let fallback = F3dLossCode::ComponentBodyOwnerFallback.kind();
+    for (component, codes) in [(Some(10), vec![]), (None, vec![fallback])] {
+        let mut document = Document::new([(20, DesignFeatureKind::Web)]);
+        history(&mut document, 20, 9, 8);
+        document.native.design_body_bindings = vec![blob_pair(None, 1000)];
+        document.native.design_component_naming_spaces.truncate(1);
+        let root = document.definitions.remove(0).id;
+        document.implicit_roots.insert(root);
+        document.definitions.push(definition(&space(
+            50,
+            "33333333-3333-3333-3333-333333333333",
+        )));
+        document.changed = changed(&document, &[20], &[20], &[PairOwner::Document(1000)]);
+        assert_eq!(document.changed.len(), 1);
+        if component.is_some() {
+            let id = document.scope(20).id.clone();
+            document.components.insert(id, component);
+        }
+        let (owned, losses) = document.read();
+        let archive = crate::ids::archive_product_definition_id();
+        assert_eq!(document.feature(&owned, 20).owner, Some(archive));
+        assert_eq!(crate::test_support::loss_codes(&losses), codes);
     }
 }
 

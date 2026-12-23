@@ -102,10 +102,12 @@ struct HistoryOwner {
 
 /// The owner of the history whose state each scope of `inactive_outputs`
 /// changes, by scope id. The Design body map gives the bodies of the BREP blob
-/// that holds the history, and one of them at least is history-only.
+/// that holds the history, and one of them at least is history-only. The
+/// document stands for a component of `implicit_roots` that has no definition.
 fn changed_histories(
     native: &F3dNative,
     definitions: &[ProductDefinition],
+    implicit_roots: &BTreeSet<ProductDefinitionId>,
     inputs: &AttachInputs<'_>,
 ) -> BTreeMap<String, HistoryOwner> {
     if definitions.len() < 2
@@ -171,10 +173,16 @@ fn changed_histories(
             let owner = blobs
                 .get(&(native_stream(&scope.id)?, blob))
                 .filter(|owner| owner.history_only)?;
+            let definition = owner.definition?;
+            let defined = definitions.iter().any(|held| held.id == *definition);
             Some((
                 scope.id.clone(),
                 HistoryOwner {
-                    definition: owner.definition?.clone(),
+                    definition: if !defined && implicit_roots.contains(definition) {
+                        crate::ids::archive_product_definition_id()
+                    } else {
+                        definition.clone()
+                    },
                     clustered: owner.clustered,
                 },
             ))
@@ -244,7 +252,12 @@ pub(crate) fn attach(
         )?,
         &components,
     );
-    let changed = changed_histories(native, &ir.model.product_definitions, inputs);
+    let changed = changed_histories(
+        native,
+        &ir.model.product_definitions,
+        &implicit_roots,
+        inputs,
+    );
     let sources = Sources {
         sketches,
         definitions: &ir.model.product_definitions,
@@ -811,7 +824,7 @@ fn resolve(
             } else {
                 losses.push(if position.is_some() {
                     F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
-                        "Scope {id} names no owner collection of one component; its owner is assumed to be the last component stored before it."
+                        "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it or from the bodies that it changes."
                     ))
                 } else {
                     F3dLossCode::ScopeOwnerUnresolved.note(format!(

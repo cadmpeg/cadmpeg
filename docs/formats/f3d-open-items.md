@@ -1732,11 +1732,11 @@ The first closing reference run identifies a direct contained child by its local
 
 **Known.** `f3d.md` "Owner of a scope" gives the reference. The kinds `Arrange`, `As-built`, `Assemble`, `Base Feature`, `C-Pattern`, `Chamfer`, `CoilPrimitive`, `Combine`, `CopyPaste`, `CopyPasteBodies`, `CutPaste`, `CutPasteBodies`, `DeleteFace`, `Draft`, `Extrude`, `Fillet`, `GeometricRelationship`, `JointOrigin`, `Loft`, `Mirror`, `MotionLink`, `Move`, `OffsetFaces`, `Pipe`, `R-Pattern`, `RemoveBody`, `Revolve`, `Sketch`, `Split`, `Sweep`, `Thread` and `WorkPlane` have that component. The decoder applies the rule to every kind. For another kind, it charges `scope.owner-kind-assumed` where the last component stored before the scope is a different one, where an output body of the feature is not a body of that component, or where the history that the feature changes belongs to another component.
 
-**Need.** The parent component of features of the other kinds, in designs where another component is stored last before the scope, or holds the output bodies.
+**Need.** The parent component of features of the other kinds, in designs where another component is stored last before the scope, holds the output bodies, or owns the history that the feature changes.
 
 **Conflict.** None.
 
-**Note.** A scope whose owner collection has no context directly before it takes the last component stored before it and charges `scope.owner-position-assumed`.
+**Note.** A scope whose owner collection has no context directly before it takes the last component stored before it, or the component that owns the bodies that it makes or changes, and charges `scope.owner-position-assumed`.
 
 ### DR-110. Version-4 rigid-group member locators
 
