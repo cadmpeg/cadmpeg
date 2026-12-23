@@ -36,7 +36,7 @@ pub(super) fn report(
         })
         .collect::<HashSet<_>>();
     let hole_threads =
-        super::thread::stated_by_hole(&design.features, &records.design_parameter_scopes);
+        super::thread::stated_by_hole(&design.features, stored, &records.design_parameter_scopes);
     let missing_scopes = stored
         .iter()
         .map(|feature| feature.scope.id.as_str())

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Threads in the v11 design layer (§6.4).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -162,12 +162,15 @@ fn detail(
     source.assume(F3dLossCode::ThreadDetailNative, text);
 }
 
-/// The scopes of the threads that name a hole: first those whose hole feature
-/// states its thread, then the others.
+/// A Design stream and the record index of a hole scope in it.
+type HoleKey<'a> = (&'a str, u32);
+
+/// The scopes of the threads that name a hole, each with that hole: first those
+/// whose hole feature states its thread, then the others.
 fn named_by_hole<'a>(
     features: &[Feature],
     scopes: &'a [DesignParameterScope],
-) -> (Vec<&'a DesignParameterScope>, Vec<&'a DesignParameterScope>) {
+) -> [Vec<(HoleKey<'a>, &'a DesignParameterScope)>; 2] {
     let named = scopes
         .iter()
         .filter_map(|scope| {
@@ -176,7 +179,7 @@ fn named_by_hole<'a>(
         })
         .collect::<Vec<_>>();
     if named.is_empty() {
-        return (Vec::new(), Vec::new());
+        return [Vec::new(), Vec::new()];
     }
     let tapped = features
         .iter()
@@ -192,21 +195,37 @@ fn named_by_hole<'a>(
         .collect::<BTreeSet<_>>();
     let (stated, unstated) = named
         .into_iter()
-        .partition::<Vec<_>, _>(|(hole, _)| tapped.contains(hole));
-    let scopes = |named: Vec<(_, &'a DesignParameterScope)>| {
-        named.into_iter().map(|(_, scope)| scope).collect()
-    };
-    (scopes(stated), scopes(unstated))
+        .partition(|(hole, _)| tapped.contains(hole));
+    [stated, unstated]
 }
 
-/// The ids of the thread scopes whose hole feature states their thread. Such a
-/// scope has no feature of its own.
+/// The ids of the thread scopes whose hole feature states their thread in the
+/// suppression state of the scope. Such a scope has no feature of its own.
 pub(super) fn stated_by_hole<'a>(
     features: &[Feature],
+    stored: &[crate::design::features::Feature<'_>],
     scopes: &'a [DesignParameterScope],
 ) -> BTreeSet<&'a str> {
-    let (stated, _) = named_by_hole(features, scopes);
-    stated.into_iter().map(|scope| scope.id.as_str()).collect()
+    let [stated, _] = named_by_hole(features, scopes);
+    if stated.is_empty() {
+        return BTreeSet::new();
+    }
+    let suppressed = stored
+        .iter()
+        .filter_map(|entry| {
+            let key = (native_stream(&entry.scope.id)?, entry.scope.record_index);
+            Some((key, entry.suppressed))
+        })
+        .collect::<BTreeMap<_, _>>();
+    stated
+        .into_iter()
+        .filter(|(hole, thread)| {
+            let own = native_stream(&thread.id)
+                .and_then(|stream| suppressed.get(&(stream, thread.record_index)));
+            own.is_some() && own == suppressed.get(hole)
+        })
+        .map(|(_, thread)| thread.id.as_str())
+        .collect()
 }
 
 /// Report each thread that names a hole whose feature does not state it.
@@ -215,8 +234,8 @@ pub(super) fn unowned(
     scopes: &[DesignParameterScope],
     losses: &mut Vec<LossNote>,
 ) {
-    let (_, unstated) = named_by_hole(features, scopes);
-    losses.extend(unstated.into_iter().map(|thread| {
+    let [_, unstated] = named_by_hole(features, scopes);
+    losses.extend(unstated.into_iter().map(|(_, thread)| {
         F3dLossCode::ThreadHoleNative.note(format!(
             "Thread {} retains its specification natively because its owning Hole has no admitted v11 construction.",
             thread.id

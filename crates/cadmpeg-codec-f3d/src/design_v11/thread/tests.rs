@@ -171,6 +171,20 @@ fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
         if loss.code == F3dLossCode::ThreadHoleNative.kind()));
 }
 
+fn timeline_entry(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    suppressed: bool,
+) -> crate::design::features::Feature<'_> {
+    crate::design::features::Feature {
+        scope,
+        id: crate::record_ids::neutral_feature_id(scope),
+        ordinal: u64::from(scope.record_index),
+        name: "Hole".into(),
+        suppressed,
+        sketch: None,
+    }
+}
+
 #[test]
 fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     let mut stored = construction();
@@ -186,19 +200,15 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     };
     let mut without_thread = with_thread.clone();
     without_thread.thread = None;
-    let entries = [&hole, &thread].map(|scope| crate::design::features::Feature {
-        scope,
-        id: crate::record_ids::neutral_feature_id(scope),
-        ordinal: u64::from(scope.record_index),
-        name: "Hole".into(),
-        suppressed: false,
-        sketch: None,
-    });
     let records = crate::design_v11::records::Records {
         design_parameter_scopes: vec![hole.clone(), thread.clone()],
         ..Default::default()
     };
-    let unprojected = |operation: FeatureOperation| {
+    let unprojected = |operation: FeatureOperation, thread_suppressed: bool| {
+        let entries = [
+            timeline_entry(&hole, false),
+            timeline_entry(&thread, thread_suppressed),
+        ];
         let mut design = cadmpeg_ir::document::Design::default();
         design.features.push(Feature {
             id: entries[0].id.clone(),
@@ -224,11 +234,17 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
             .map(|loss| loss.message)
             .collect::<Vec<_>>()
     };
-    assert!(unprojected(FeatureOperation::Hole(with_thread.clone())).is_empty());
-    let [message] = &unprojected(FeatureOperation::Hole(without_thread))[..] else {
-        panic!("one note of the thread scope")
-    };
-    assert!(message.starts_with("1 "), "{message}");
+    let with_thread = FeatureOperation::Hole(with_thread.clone());
+    assert!(unprojected(with_thread.clone(), false).is_empty());
+    for (operation, thread_suppressed) in [
+        (FeatureOperation::Hole(without_thread), false),
+        (with_thread, true),
+    ] {
+        let [message] = &unprojected(operation, thread_suppressed)[..] else {
+            panic!("one note of the thread scope")
+        };
+        assert!(message.starts_with("1 "), "{message}");
+    }
 }
 
 #[test]
