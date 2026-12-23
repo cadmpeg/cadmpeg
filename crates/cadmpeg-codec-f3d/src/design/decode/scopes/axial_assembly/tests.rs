@@ -4,7 +4,8 @@ use std::io::{Cursor, Write};
 
 use super::super::parameter_scope::{decode_parameter_scopes, ParameterScopeSources};
 use crate::layout::{
-    joint_origin_direct_carrier_369 as carrier, joint_origin_scope_carrier_separation,
+    joint_origin_direct_carrier_369 as carrier, joint_origin_direct_carrier_v16 as counted,
+    joint_origin_identity_carrier_v16 as identity, joint_origin_scope_carrier_separation,
 };
 use crate::records::entity_header::SegmentType;
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
@@ -42,15 +43,27 @@ fn write_scope_tail(bytes: &mut Vec<u8>, end: usize, kind: &str, ordinal: u32, m
     bytes.extend_from_slice(&tail);
 }
 
-fn scope_archive(owners: &[DesignParameterOwner], carrier_x: f64) -> (Vec<u8>, u64) {
+/// A frame whose origin has the X coordinate `x`.
+fn shifted(x: f64) -> impl Iterator<Item = [u8; 8]> {
+    let mut matrix = SketchPlacementMatrix::IDENTITY.rows();
+    matrix[0][3] = x;
+    matrix.into_iter().flatten().map(f64::to_le_bytes)
+}
+
+/// The envelope scope with the X coordinate `envelope_x`, and its origin with
+/// a carrier that has the X coordinate `carrier_x`, or the identity marker for
+/// `None`.
+fn scope_archive(
+    owners: &[DesignParameterOwner],
+    envelope_x: f64,
+    carrier_x: Option<f64>,
+) -> (Vec<u8>, u64) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"276", ASSEMBLY);
     bytes.resize(24, 0);
     push_marked_reference(&mut bytes, CONSTRUCTION);
     bytes.push(0);
-    for value in SketchPlacementMatrix::IDENTITY.rows().into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+    bytes.extend(shifted(envelope_x).flatten());
     push_marked_reference(&mut bytes, ORIGIN);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     let assembly_members: Vec<_> = [CONSTRUCTION, ORIGIN]
@@ -73,23 +86,33 @@ fn scope_archive(owners: &[DesignParameterOwner], carrier_x: f64) -> (Vec<u8>, u
     let start = origin_end + joint_origin_scope_carrier_separation::LEN;
     bytes.resize(start, 0);
     indexed_header(&mut bytes, *b"153", CARRIER);
-    bytes.resize(start + carrier::SCOPE_BACKLINK, 0);
+    let (construction_at, frame_at, backlink) = match carrier_x {
+        Some(_) => (
+            carrier::CONSTRUCTION_REFERENCE,
+            carrier::MATRIX,
+            carrier::SCOPE_BACKLINK,
+        ),
+        None => (
+            counted::CONSTRUCTION_REFERENCE,
+            identity::IDENTITY_MARKER,
+            identity::INPUT_COUNT + 92,
+        ),
+    };
+    bytes.resize(start + backlink, 0);
     push_marked_reference(&mut bytes, ORIGIN);
     indexed_header(&mut bytes, *b"249", CARRIER);
     indexed_header(&mut bytes, *b"301", CONSTRUCTION);
-    write_marked_reference(
-        &mut bytes,
-        start + carrier::CONSTRUCTION_REFERENCE,
-        CONSTRUCTION,
-    );
-    let matrix_at = start + carrier::MATRIX;
-    let mut matrix = SketchPlacementMatrix::IDENTITY.rows();
-    matrix[0][3] = carrier_x;
-    for (lane, value) in bytes[matrix_at..]
-        .chunks_exact_mut(size_of::<f64>())
-        .zip(matrix.into_iter().flatten())
-    {
-        lane.copy_from_slice(&value.to_le_bytes());
+    write_marked_reference(&mut bytes, start + construction_at, CONSTRUCTION);
+    let matrix_at = start + frame_at;
+    if let Some(x) = carrier_x {
+        for (lane, value) in bytes[matrix_at..].chunks_exact_mut(8).zip(shifted(x)) {
+            lane.copy_from_slice(&value);
+        }
+    } else {
+        bytes[start + counted::PREFIX_MARKER] = 1;
+        bytes[matrix_at] = 1;
+        bytes[start + identity::INPUT_COUNT] = 1;
+        write_marked_reference(&mut bytes, start + identity::INPUT_COUNT + 4, CONSTRUCTION);
     }
 
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
@@ -106,30 +129,36 @@ fn scope_archive(owners: &[DesignParameterOwner], carrier_x: f64) -> (Vec<u8>, u
 #[test]
 fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
     const EPS: f64 = 1.0e-12;
-    let types = [
-        ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2, ORIGIN),
-        ("7B6C3C2D-4096-4E6D-B225-699E8C2D9355", 6, CARRIER),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(ordinal, (guid, version, record))| {
-        let mut row = crate::design::test_support::design_type(
-            guid,
-            None,
-            version,
-            "Fusion",
-            vec![u64::from(record)],
-        );
-        row.byte_offset = u64_from_index(ordinal) * 100;
-        row.type_guid_offset = row.byte_offset + 4;
-        row.version_offset = row.byte_offset + 44;
-        SegmentType::try_new(
-            crate::ids::native_design_type_id(META, row.byte_offset),
-            row,
-        )
-        .unwrap()
-    })
-    .collect::<Vec<_>>();
+    let types = |carrier_version| {
+        [
+            ("02E8AA49-08B8-439C-A8C7-221BE20143D8", 2, ORIGIN),
+            (
+                "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+                carrier_version,
+                CARRIER,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, (guid, version, record))| {
+            let mut row = crate::design::test_support::design_type(
+                guid,
+                None,
+                version,
+                "Fusion",
+                vec![u64::from(record)],
+            );
+            row.byte_offset = u64_from_index(ordinal) * 100;
+            row.type_guid_offset = row.byte_offset + 4;
+            row.version_offset = row.byte_offset + 44;
+            SegmentType::try_new(
+                crate::ids::native_design_type_id(META, row.byte_offset),
+                row,
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>()
+    };
     let owners: Vec<_> = (0..8)
         .map(|ordinal| {
             let record_index = 50 + ordinal * 3;
@@ -156,13 +185,20 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
             .unwrap()
         })
         .collect();
-    let sources = ParameterScopeSources {
-        types: &types,
-        parameter_owners: &owners,
-        ..Default::default()
-    };
-    for (x, expected_losses) in [(0.0, 0), (2.0, 1)] {
-        let (archive, matrix_at) = scope_archive(&owners, x);
+    for (envelope_x, carrier_x, expected_losses) in [
+        (0.0, Some(0.0), 0),
+        (0.0, Some(2.0), 1),
+        (0.0, None, 0),
+        (2.0, None, 1),
+    ] {
+        let types = types(if carrier_x.is_some() { 6 } else { 16 });
+        let sources = ParameterScopeSources {
+            types: &types,
+            parameter_owners: &owners,
+            ..Default::default()
+        };
+        let x = carrier_x.unwrap_or_default();
+        let (archive, matrix_at) = scope_archive(&owners, envelope_x, carrier_x);
         let decoded = with_scan(&archive, |scan| {
             decode_parameter_scopes(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -187,7 +223,7 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
                 .unwrap()
                 .joint_origin_scope_record_index(),
             Some(ORIGIN),
-            "carrier X = {x}"
+            "carrier X = {carrier_x:?}"
         );
         assert_eq!(origin.joint_origin_transform_offset(), Some(matrix_at));
         assert_eq!(origin.joint_origin_reference(), Some(CONSTRUCTION));

@@ -7,6 +7,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 
 use super::decode;
+use crate::loss::F3dLossCode;
 use crate::test_support::placement_frame_fixture::{f3d_with_placement, Owner, Placement};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -173,7 +174,7 @@ fn a_carrier_of_another_form_states_no_frame() {
 }
 
 #[test]
-fn a_joint_origin_at_the_component_origin_states_the_identity_frame() {
+fn a_joint_origin_carrier_with_the_identity_marker_states_the_identity_frame() {
     for archive in [
         &include_bytes!("../../../../corpus/f3d/component_insert_moved_by_joint.f3z")[..],
         &include_bytes!("../../../../corpus/f3d/occurrence_carriers_gating_attributes.f3z")[..],
@@ -185,6 +186,12 @@ fn a_joint_origin_at_the_component_origin_states_the_identity_frame() {
             crate::validate::validate_native(ctx, result.ir()).unwrap()
         });
         assert!(findings.is_empty(), "{findings:#?}");
+        let charges = |code: F3dLossCode| {
+            let mut losses = result.report().losses.iter();
+            losses.any(|loss| loss.code == code.kind())
+        };
+        assert!(charges(F3dLossCode::CoordinateSystemConstructionNative));
+        assert!(!charges(F3dLossCode::CoordinateSystemFrameUnresolved));
         let frames = result
             .ir()
             .design

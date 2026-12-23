@@ -305,7 +305,7 @@ pub(crate) enum F3dLossCode {
     AssemblyLinkedMemberUnjoined,
     /// Partial assembly alignments with unresolved motion binding or operand paths.
     AssemblyAlignmentPartial,
-    /// An `Assemble` copy differs from the solved `JointOrigin` carrier matrix.
+    /// An `Assemble` copy differs from the solved frame of the `JointOrigin` carrier.
     AssemblyJointOriginEnvelopeMatrixDiscarded,
     /// Design assembly joints projected as fixed: their joint record's motion
     /// is not decoded, or, in a decode below the design depth, their freedom

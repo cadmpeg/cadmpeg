@@ -453,7 +453,7 @@ pub(super) fn valid_class_307_joint_origin_qualifier(
                     && target_scope.paired_class_tag == *paired_class_tag
                     && target_scope.paired_byte_offset() == *paired_byte_offset
                     && target_scope.frame_length() == u64_from_index(class_307_joint_origin::LEN)
-                    && target_scope.joint_origin_transform() == Some(frame.transform)
+                    && target_scope.admits_joint_origin_operand(frame.transform)
             })
             .count()
             == 1
@@ -708,7 +708,7 @@ pub(super) fn valid_axial_assembly_targets(
                                 && target_scope.kind()
                                     == crate::records::feature::scope::DesignFeatureKind::JointOrigin
                                 && target_scope.record_index == *scope_record_index
-                                && target_scope.joint_origin_transform() == Some(frame.transform)
+                                && target_scope.admits_joint_origin_operand(frame.transform)
                         })
                         .count()
                         == 1

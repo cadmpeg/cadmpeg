@@ -38,6 +38,16 @@ pub(crate) struct DesignJointOriginCarrierEvidence {
     pub(crate) scope_backlink: NativeBytes<[u8; 11]>,
 }
 
+impl DesignJointOriginCarrierEvidence {
+    /// Whether the stored prefix holds the identity marker of a carrier
+    /// without a matrix.
+    pub(crate) fn stores_identity_marker(&self) -> bool {
+        self.prefix
+            .get(identity::IDENTITY_MARKER - short::ZERO_PREFIX)
+            .is_some_and(|marker| *marker == 1)
+    }
+}
+
 pub(crate) struct DirectJointOriginCarrier {
     pub(crate) record_index: u32,
     pub(crate) start: u64,

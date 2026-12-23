@@ -162,12 +162,13 @@ fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
         )));
 }
 
-#[test]
-fn axial_assembly_selector_binds_a_document_root_joint_origin() {
+/// The targets of a selector whose second operand names joint origin 80 and
+/// stores `second_transform`.
+fn joint_origin_operand_targets(
+    second_transform: [[f64; 4]; 4],
+    origin_frame: crate::records::feature::scope::DesignJointOriginTransform,
+) -> Option<[DesignAssemblyAxialOperandTarget; 2]> {
     let first_transform = crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
-    let mut second_transform =
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
-    second_transform[1][3] = 2.5;
     let role = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     let mut bytes = vec![0; 705];
     let members = append_axial_test_component_operand(
@@ -206,7 +207,12 @@ fn axial_assembly_selector_binds_a_document_root_joint_origin() {
         crate::records::feature::scope::DesignFeatureKind::JointOrigin,
         80,
     );
-    origin.with_joint_origin_transform(second_transform.try_into().unwrap());
+    origin
+        .try_edit(|draft| {
+            draft.payload =
+                crate::records::feature::scope::DesignScopePayload::JointOrigin(Some(origin_frame));
+        })
+        .unwrap();
     let mut scopes = vec![assembly, axial_test_component_scope(200, role), origin];
 
     bind_axial_assembly_operand_targets(
@@ -215,34 +221,74 @@ fn axial_assembly_selector_binds_a_document_root_joint_origin() {
         &mut scopes,
     )
     .unwrap();
-    let targets = scopes[0]
-        .assembly_alignment()
-        .and_then(|alignment| {
-            let crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(operands) =
-                alignment.form.as_ref()?
-            else {
-                return None;
-            };
-            let [first, second] = operands.each_ref().map(|operand| match &operand.qualifier {
-                crate::records::feature::assembly::DesignAssemblyOperandQualifier::AxialTarget { target } => {
-                    Some(target.clone())
-                }
-                _ => None,
-            });
-            Some([first?, second?])
-        })
-        .expect("component and root assembly targets");
-    assert!(matches!(
-        &targets[0],
-        DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
-            component_insert_scope_record_index: 200,
-            ..
-        }
-    ));
-    assert_eq!(
-        targets[1],
-        DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin {
-            scope_record_index: 80
-        }
-    );
+    scopes[0].assembly_alignment().and_then(|alignment| {
+        let crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(operands) =
+            alignment.form.as_ref()?
+        else {
+            return None;
+        };
+        let [first, second] = operands.each_ref().map(|operand| match &operand.qualifier {
+            crate::records::feature::assembly::DesignAssemblyOperandQualifier::AxialTarget {
+                target,
+            } => Some(target.clone()),
+            _ => None,
+        });
+        Some([first?, second?])
+    })
+}
+
+/// A solved frame with a version-16 carrier that stores `marker` at the
+/// identity marker, or without a carrier.
+fn joint_origin_frame(
+    transform: [[f64; 4]; 4],
+    marker: Option<u8>,
+) -> crate::records::feature::scope::DesignJointOriginTransform {
+    use crate::records::feature::work_geometry::joint_origin::DesignJointOriginCarrierEvidence;
+    crate::records::feature::scope::DesignJointOriginTransform {
+        joint_origin_transform: transform.try_into().unwrap(),
+        joint_origin_transform_offset: 0,
+        reference: None,
+        carrier: marker.map(|marker| {
+            let mut prefix = vec![0; 57];
+            prefix.push(marker);
+            DesignJointOriginCarrierEvidence {
+                frame_length: 260,
+                prefix: prefix.into(),
+                scope_backlink: [0; 11].into(),
+            }
+        }),
+    }
+}
+
+#[test]
+fn axial_assembly_selector_binds_a_document_root_joint_origin() {
+    let identity = crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
+    let mut moved = identity;
+    moved[1][3] = 2.5;
+    for (operand, frame, bound) in [
+        (moved, joint_origin_frame(moved, None), true),
+        (moved, joint_origin_frame(identity, None), false),
+        (moved, joint_origin_frame(identity, Some(0)), false),
+        (moved, joint_origin_frame(identity, Some(1)), true),
+        (identity, joint_origin_frame(identity, Some(1)), true),
+    ] {
+        let Some(targets) = joint_origin_operand_targets(operand, frame) else {
+            assert!(!bound);
+            continue;
+        };
+        assert!(bound);
+        assert!(matches!(
+            &targets[0],
+            DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
+                component_insert_scope_record_index: 200,
+                ..
+            }
+        ));
+        assert_eq!(
+            targets[1],
+            DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin {
+                scope_record_index: 80
+            }
+        );
+    }
 }

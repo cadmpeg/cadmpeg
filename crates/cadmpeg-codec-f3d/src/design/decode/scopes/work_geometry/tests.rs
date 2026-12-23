@@ -379,6 +379,7 @@ fn a_joint_origin_carrier_with_the_identity_marker_reads_the_identity_frame() {
             (60, 1, None),
             (157, u8::try_from(inputs + 1).unwrap(), None),
             (161, 0, None),
+            (161 + 11 * (usize::try_from(inputs).unwrap() - 1), 0, None),
         ] {
             let mut other = bytes.clone();
             other[CARRIER_START + at] = value;

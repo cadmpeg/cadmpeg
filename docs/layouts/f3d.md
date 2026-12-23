@@ -17964,7 +17964,7 @@ The one-input form. Each further input reference adds 11 bytes after the first o
 | 68 | 1 | `identity_marker` | `u8` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix · value `1` |
 | 157 | 4 | `input_count` | `u32` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
 | 161 | 11 | `first_input_reference` | `bytes[11]` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
-| 249 | 11 | `scope_backlink` | `bytes[11]` | little | derived | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 249 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 249 + 11 minus 11. |
 
 Unstated regions:
 

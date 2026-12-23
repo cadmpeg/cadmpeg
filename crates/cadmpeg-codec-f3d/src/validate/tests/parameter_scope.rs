@@ -335,9 +335,14 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
             carrier_evidence(&mut invalid.design_parameter_scopes[1]).frame_length = frame_length;
             assert_invalid(&invalid);
         }
-        let mut invalid = identity.clone();
-        carrier_evidence(&mut invalid.design_parameter_scopes[1]).prefix[57] = 0;
-        assert_invalid(&invalid);
+        for (at, value) in [(57, 0), (57, 2), (56, 2)] {
+            let mut invalid = identity.clone();
+            carrier_evidence(&mut invalid.design_parameter_scopes[1]).prefix[at] = value;
+            assert_invalid(&invalid);
+        }
+        let mut flipped = identity.clone();
+        carrier_evidence(&mut flipped.design_parameter_scopes[1]).prefix[56] = 1;
+        assert!(findings(&flipped).is_empty());
         let mut invalid = identity.clone();
         set_frame(&mut invalid, carrier_start + 69, carrier_start + 50);
         assert_invalid(&invalid);
