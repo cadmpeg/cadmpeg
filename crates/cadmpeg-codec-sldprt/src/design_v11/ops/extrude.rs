@@ -241,6 +241,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                     } | Termination::Plane {
                         condition: FaceCondition::ToFace,
                         ..
+                    } | Termination::Body {
+                        condition: FaceCondition::ToFace,
+                        ..
                     }
                 )
                 | (
@@ -249,6 +252,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                         condition: FaceCondition::OffsetFromFace,
                         ..
                     } | Termination::Plane {
+                        condition: FaceCondition::OffsetFromFace,
+                        ..
+                    } | Termination::Body {
                         condition: FaceCondition::OffsetFromFace,
                         ..
                     }
@@ -1034,6 +1040,10 @@ impl Reader<'_> {
                                     condition: FaceCondition::OffsetFromFace,
                                     ..
                                 }
+                                | Termination::Body {
+                                    condition: FaceCondition::OffsetFromFace,
+                                    ..
+                                }
                         )
                     );
                     let start = self.end(second, 1, !sized, native_options);
@@ -1106,7 +1116,9 @@ impl Reader<'_> {
             Termination::Symmetric
             | Termination::ThroughAllBoth
             | Termination::BlindTwoDirections { .. } => return None,
-            Termination::Plane { condition, .. } | Termination::Face { condition, .. } => condition,
+            Termination::Plane { condition, .. }
+            | Termination::Face { condition, .. }
+            | Termination::Body { condition, .. } => condition,
         };
         if *condition == FaceCondition::OffsetFromFace {
             let offset = self
@@ -1138,6 +1150,13 @@ impl Reader<'_> {
                     None => self.unread_picks(ENDS_AT),
                 };
                 return Some(Limit::ToPlane(coincident(reference)));
+            }
+            Termination::Body { list, .. } => {
+                let body = self.entity(&WalkedEntity::Body(Some(list.clone())));
+                match named(std::iter::once(body)) {
+                    Some(picks) => self.selection(picks),
+                    None => self.unread_picks(ENDS_AT),
+                }
             }
             _ => return None,
         };

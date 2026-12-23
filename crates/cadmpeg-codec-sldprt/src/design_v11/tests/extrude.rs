@@ -249,6 +249,30 @@ fn ends(boss: &Boss) -> (&Limit<Length>, &Limit<Length>) {
     (start, end)
 }
 
+/// An end at a body picks the body of the feature that its list names. A body
+/// of an unknown feature leaves the end unread.
+#[test]
+fn an_extrude_ends_at_the_body_that_its_end_names() {
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+
+    for (producer, known) in [(8, true), (999, false)] {
+        let body = Termination::Body {
+            condition: FaceCondition::ToFace,
+            list: vec![74, producer, 7, 0, 1],
+        };
+        let boss = ended(&[], Some(body));
+        let (_, Limit::ToGeometry { target, .. }) = ends(&boss) else {
+            panic!("the extrude ends at geometry");
+        };
+        let named = matches!(&target.picks, Picks::Named(picks) if matches!(
+            &picks.as_slice()[0].target,
+            PickTarget::Entity(TopoName::Generated { kind: NameKind::Body, .. })
+        ));
+        assert_eq!(named, known);
+        assert_eq!(boss.unread("the face an extrude ends at"), !known);
+    }
+}
+
 #[test]
 fn an_extrude_picks_the_sketch_beside_it() {
     let boss = ended(&[("D1", "10")], None);
