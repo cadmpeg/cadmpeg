@@ -75,3 +75,18 @@ fn a_component_mirror_with_unread_options_is_no_represented_step() {
     );
     assert!(document(&ir, Encoding::Json, None).is_err());
 }
+
+#[test]
+fn a_component_mirror_whose_copy_has_no_right_handed_placement_is_no_represented_step() {
+    let left_handed = Transform::affine([
+        [-1.0, 0.0, 0.0, 30.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    assert!(left_handed.is_some());
+    for transform in [None, left_handed] {
+        let mut ir = mirrored_cube();
+        ir.model.occurrences[1].transform = transform;
+        assert!(document(&ir, Encoding::Json, None).is_err());
+    }
+}
