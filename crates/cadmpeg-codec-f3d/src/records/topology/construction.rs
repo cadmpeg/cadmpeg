@@ -318,6 +318,13 @@ impl DesignConstructionOperandGroup {
         &self.members
     }
 
+    /// Whether the operand references name `record_index`.
+    pub(crate) fn has_member(&self, record_index: u32) -> bool {
+        self.members
+            .iter()
+            .any(|member| member.value == record_index)
+    }
+
     /// Checked replacement of the operand-reference run.
     pub(crate) fn try_set_members(&mut self, members: Vec<Located<u32>>) -> Result<(), String> {
         Self::check_members(&members)?;

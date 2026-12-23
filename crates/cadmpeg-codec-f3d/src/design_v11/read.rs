@@ -2246,7 +2246,57 @@ impl<'a> Read<'a> {
             _ if selected.inferred => Some(Exactness::Inferred),
             _ => Some(Exactness::Derived),
         };
-        Some((self.selected_profile(profile)?, exactness))
+        let sketch = self.selected_profile(profile)?;
+        Some((self.with_profile_members(scope, sketch), exactness))
+    }
+
+    /// `sketch`, what the sketch-profile operands of the extrusion `scope`
+    /// select, with a pick of each other member of its profile groups that
+    /// selects no sketch entity. These members and the first sketch-profile
+    /// operand keep their stored order.
+    fn with_profile_members(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch: OrderedSelection,
+    ) -> OrderedSelection {
+        let operands = scope
+            .extrude_profile()
+            .into_iter()
+            .chain(scope.extrude_native_profiles().unwrap_or_default())
+            .map(|profile| profile.record_index)
+            .collect::<Vec<_>>();
+        let Picks::Named(picks) = &sketch.picks else {
+            return sketch;
+        };
+        if operands.is_empty() {
+            return sketch;
+        }
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let mut reached = false;
+        let groups = self.groups(scope).iter();
+        for member in groups
+            .filter(|group| group.role() == DesignOperandRole::PROFILE)
+            .flat_map(|group| group.members())
+        {
+            if operands.contains(&member.value) {
+                reached = true;
+            } else if self.group_at(scope, member.value).is_none()
+                && self.entity(scope, member.value).is_none()
+            {
+                let others = if reached { &mut after } else { &mut before };
+                others.push(self.pick(scope, member.value));
+            }
+        }
+        if before.is_empty() && after.is_empty() {
+            return sketch;
+        }
+        let picks = before
+            .into_iter()
+            .chain(picks.as_slice().iter().cloned())
+            .chain(after)
+            .collect();
+        Selection::named(sketch.at.clone(), picks).unwrap_or(sketch)
     }
 
     /// The profile of an extrusion or a revolution that its records store.
@@ -2262,11 +2312,19 @@ impl<'a> Read<'a> {
                 group.role() == DesignOperandRole::PROFILE && !group.members().is_empty()
             })
             .collect::<Vec<_>>();
-        if let [group] = groups.as_slice() {
-            return self.profile(scope, group, scope.extrude_profile());
+        let operand = scope.extrude_profile();
+        let listed = operand.filter(|operand| match groups.as_slice() {
+            [group] => group.has_member(operand.record_index),
+            _ => true,
+        });
+        if let Some(sketch) = listed.and_then(|operand| self.sketch_profile(scope, operand)) {
+            return Some(self.with_profile_members(scope, sketch));
         }
-        if let Some(profile) = scope.extrude_profile() {
-            return self.sketch_profile(scope, profile);
+        if let [group] = groups.as_slice() {
+            return self.profile(scope, group, operand);
+        }
+        if operand.is_some() {
+            return None;
         }
         let picks = match scope.extrude_native_profiles() {
             Some(profiles) => profiles

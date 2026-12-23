@@ -1198,6 +1198,66 @@ fn a_profile_names_the_regions_that_its_operand_selects() {
     assert_eq!(*stated, json::from_value(region).unwrap());
 }
 
+/// A body face that a profile group lists beside a sketch-profile operand is
+/// a source of the profile, at its place in the member order.
+#[test]
+fn a_profile_group_of_a_face_and_a_sketch_operand_names_both() {
+    for shown in [false, true] {
+        for face_first in [false, true] {
+            let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+            let sketch = add_sketch(&mut document);
+            let members: &[u32] = if face_first { &[121, 101] } else { &[101, 121] };
+            document.records.design_construction_operand_groups =
+                vec![group(0, 100, members, DesignOperandRole::PROFILE)];
+            document.records.design_parameter_scopes[0].swept_selection =
+                shown.then(|| DesignSweptSelection {
+                    profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
+                    axis: None,
+                    inferred: false,
+                });
+            let stated = document.stated();
+            let [first, second] = picks(&extrude(&stated).profile) else {
+                panic!("expected two picks")
+            };
+            let (face, region) = if face_first {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert_eq!(face.target, PickTarget::Native { within: None });
+            assert!(face.witness.is_some());
+            assert_eq!(region.target, PickTarget::Sketch(sketch));
+            assert!(stated.complete());
+        }
+    }
+}
+
+/// A member of a profile group whose record is not read stays a native pick.
+#[test]
+fn an_unread_member_beside_a_sketch_operand_is_a_native_pick() {
+    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+    let sketch = add_sketch(&mut document);
+    document.records.design_construction_operand_groups = vec![
+        group(0, 100, &[110, 101], DesignOperandRole::PROFILE),
+        group(1, 110, &[111], DesignOperandRole::PROFILE),
+    ];
+    document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+        profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
+        axis: None,
+        inferred: false,
+    });
+    let stated = document.stated();
+    let [sketch_pick, unread] = picks(&extrude(&stated).profile) else {
+        panic!("expected two picks")
+    };
+    assert_eq!(sketch_pick.target, PickTarget::Sketch(sketch));
+    assert_eq!(
+        *unread,
+        crate::design_v11::read::named(PickTarget::Native { within: None }, 111u32)
+    );
+    assert!(stated.native("profile"));
+}
+
 fn charged(stated: &Stated, code: F3dLossCode) -> bool {
     stated.losses.iter().any(|loss| loss.code == code.kind())
 }

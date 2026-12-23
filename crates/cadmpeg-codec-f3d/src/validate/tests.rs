@@ -1484,6 +1484,24 @@ fn validation_accepts_grouped_and_direct_extrude_profiles() {
         .iter()
         .any(|finding| finding.message.contains("no counted selection group")));
 
+    // A body face can stand before the sketch-profile operand in the group.
+    for (members, conflicts) in [(vec![21, 20], false), (vec![21], true)] {
+        let mut mixed = group.clone();
+        let offsets = (424..).step_by(11);
+        mixed
+            .try_set_members(
+                members
+                    .into_iter()
+                    .zip(offsets)
+                    .map(|(value, offset)| crate::records::identity::Located { value, offset })
+                    .collect(),
+            )
+            .unwrap();
+        f3d_native_mut(&mut ir).design_construction_operand_groups = vec![mixed];
+        assert_eq!(native_findings(&ir).iter().any(profile_message), conflicts);
+    }
+    f3d_native_mut(&mut ir).design_construction_operand_groups = vec![group.clone()];
+
     f3d_native_mut(&mut ir)
         .design_construction_operand_groups
         .push(group);
