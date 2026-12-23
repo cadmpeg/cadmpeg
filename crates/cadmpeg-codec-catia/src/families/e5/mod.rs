@@ -1,14 +1,19 @@
 //! `e5` family record decoders.
 
+mod conics;
+
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 use cadmpeg_ir::scalar::FiniteReal;
-
 pub(super) mod decode;
+pub(crate) mod early_form;
 pub(crate) mod graph;
 pub(crate) mod limit_program;
 mod parameters;
-pub(super) mod records;
+pub(in crate::families) mod records;
+mod ruled;
+mod select;
 pub(crate) mod support;
+mod sweeps;
 
 fn finite_f64_le(view: &mut View<'_>) -> Option<FiniteReal> {
     FiniteReal::new(view.f64_le()?)

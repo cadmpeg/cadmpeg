@@ -4,17 +4,14 @@
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
 
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
-type CirclePcurveFields = Option<(u32, [f64; 2], f64, [f64; 2], [f64; 2])>;
-type Class1aPcurveFields = Option<(u32, [f64; 2], [f64; 2], [f64; 2], f64, [f64; 2], [f64; 2])>;
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
-use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::nurbs_pcurve_uv;
+use cadmpeg_ir::eval::{nurbs_pcurve_uv, rolling_ball_jet_point};
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -22,31 +19,47 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
+use cadmpeg_ir::units::{
+    FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
+    COINCIDENCE_TOLERANCE,
+};
 
+/// Bodies that class-`5b` groups own.
+pub(in crate::families) mod body_groups;
+/// Geometry closure over every object run of a stream.
+pub(in crate::families) mod closure;
 /// Admitted topology control bytes.
 pub(in crate::families) mod controls;
+mod curve_wrapper;
+mod placement;
 /// Source-closed shell orientation for selected standard plane charts.
 pub(in crate::families) mod shell_orientation;
+mod spline_pcurve;
+/// Copies of a surface under a similarity.
+pub(in crate::families) mod surface_copy;
 /// Vertex tables and typed endpoint references.
 pub(in crate::families) mod vertex_refs;
 use vertex_refs::{B5VertexRef, B5Vertices};
 
+use body_groups::B5BodyGroup;
 use controls::{B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl};
+use placement::SurfacePlacement;
 
 use super::vecmath::{add, components, coordinates, scale};
-use crate::analytic::{periodic_angular_range_is_valid, sphere_angular_ranges_are_valid};
+use crate::analytic::{
+    periodic_angular_range_is_valid, sphere_angular_ranges_are_valid, torus_tube_range_is_valid,
+};
 use crate::checked::ExactUnitVector3;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
+use crate::families::knot_lane::{arc_start, limit_ordinals, KnotLane};
 use crate::layout::{
-    b5_arc_profile, b5_cone_payload, b5_cylinder_payload, b5_line_profile,
+    b5_arc_profile, b5_cone_payload, b5_cylinder_payload, b5_ellipse_pcurve_tail, b5_line_profile,
     b5_loop_numeric_terminal, b5_plane_payload, b5_revolution_carrier_tail, b5_sphere_payload,
-    b5_torus_payload,
+    b5_torus_payload, b5_wide_fillet_tail,
 };
 use crate::wire;
-use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
+use crate::wire::bytes::{f64_le, f64_point, read_f64_array};
 
 const EPS_B5_GRAPH_GEOMETRY: f64 = 1.0e-9;
 const EPS_B5_GRAPH_DEGENERATE: f64 = 1.0e-10;
@@ -89,16 +102,24 @@ pub(crate) struct B5Graph {
     pub(in crate::families) surfaces: BTreeMap<u32, B5Surface>,
     /// Resolved class-`2e`/`38` surface alias targets, keyed by alias identity.
     pub(in crate::families) surface_aliases: BTreeMap<u32, u32>,
+    /// Class-`3d` surfaces resolved by the placement of another surface.
+    pub(in crate::families) placed_surfaces: BTreeSet<u32>,
     /// `b5 03 30` offset constructions, keyed by their result surface id.
     pub(in crate::families) offset_surfaces: BTreeMap<u32, B5OffsetSurface>,
     /// `b5 03 2c` extrusion constructions, keyed by their result surface id.
     pub(in crate::families) extrusion_surfaces: BTreeMap<u32, B5ExtrusionSurface>,
+    /// Constructions of the revolution profiles that no line or arc record
+    /// states, keyed by their curve id.
+    pub(in crate::families) revolution_profiles: BTreeMap<u32, B5ExtrusionDirectrix>,
     /// `b5 03 37/3b` support-bound constructions, keyed by result surface id.
     pub(in crate::families) supported_surfaces: BTreeMap<u32, B5SupportedSurface>,
     /// Native class-`06` curve-parameter incidences, keyed by object id.
     pub(in crate::families) parameter_incidences: BTreeMap<u32, B5ParameterIncidence>,
     /// Native class-`5e` physical-edge records, keyed by object id.
     pub(in crate::families) edges: BTreeMap<u32, B5Edge>,
+    /// Sense of each face with one signed shell-roster member, relative to the
+    /// normal `∂P/∂U × ∂P/∂V` of its native surface chart.
+    pub(in crate::families) chart_senses: BTreeMap<u32, Sense>,
     /// Native class-`5d` vertex-to-incidence links, keyed by object id.
     pub(in crate::families) vertex_incidence_links: BTreeMap<u32, B5VertexIncidenceLink>,
     /// Vertex tables with bounds-checked edge bindings.
@@ -109,9 +130,24 @@ pub(crate) struct B5Graph {
     /// Maximum incident endpoint residual for each logical vertex, keyed by
     /// the combined vertex index used by `edge_vertices`.
     pub(in crate::families) vertex_residuals: BTreeMap<usize, PositiveReal>,
+    /// Greatest distance of a class-`06` station from its class-`5d` vertex,
+    /// by vertex object id, where it exceeds the coincidence bound.
+    pub(in crate::families) vertex_gaps: BTreeMap<u32, PositiveLength>,
     /// `b5 03 0e`/`0f` line and arc profile curves, keyed by `object_id`;
     /// referenced by `B5Surface::Revolution::profile_curve`.
     pub(in crate::families) profiles: BTreeMap<u32, B5Profile>,
+}
+
+/// The part of an object-stream graph that a caller reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::families) enum B5GraphScope {
+    /// The complete graph, absent without a face or a loop.
+    Topology,
+    /// The graph without its vertices, absent without a face or a loop. It is
+    /// not complete.
+    TopologyCarriers,
+    /// The graph of any construction records without its vertices.
+    Carriers,
 }
 
 /// One native `5d` logical vertex: its object id and resolved world-frame
@@ -131,27 +167,81 @@ impl B5Graph {
         canonical_surface_id(&self.surface_aliases, object_id)
     }
 
-    /// Return native edge identities proven to belong to the closed B-rep.
-    ///
-    /// A structurally parseable class-`5e` allocation is a physical edge only
-    /// when a resolved face loop references it.  An incomplete graph cannot
-    /// prove that the retained loop set is exhaustive, so callers must use
-    /// their unresolved-association fallback in that case.
-    pub(in crate::families) fn referenced_edge_vertex_references(
-        &self,
-    ) -> Option<BTreeMap<u32, [u32; 2]>> {
-        if !self.complete {
-            return None;
-        }
-        let mut referenced = BTreeMap::new();
-        for loop_ in self.loops.values() {
-            for member in &loop_.members {
-                if let Some(edge) = self.edges.get(&member.edge) {
-                    referenced.insert(member.edge, edge.vertices);
-                }
-            }
-        }
-        Some(referenced)
+    /// Return the length of the section coordinate of a rolling-ball surface.
+    pub(super) fn rolling_ball_width(&self, object_id: u32) -> Option<PositiveLength> {
+        rolling_ball_width(
+            &self.surfaces,
+            &self.supported_surfaces,
+            object_id,
+            self.canonical_surface_id(object_id),
+        )
+    }
+
+    /// Greatest vertex gap at the ends of one edge.
+    pub(super) fn edge_gap(&self, edge: u32) -> f64 {
+        self.edges.get(&edge).map_or(0.0, |edge| {
+            edge.vertices
+                .iter()
+                .filter_map(|vertex| self.vertex_gaps.get(vertex))
+                .map(|gap| gap.get())
+                .fold(0.0, f64::max)
+        })
+    }
+
+    /// Object ids of the vertices with a gap on the edges of the graph faces.
+    pub(in crate::families) fn gapped_vertices(&self) -> BTreeSet<u32> {
+        self.loops
+            .values()
+            .flat_map(|ring| &ring.members)
+            .filter_map(|member| self.edges.get(&member.edge))
+            .flat_map(|edge| edge.vertices)
+            .filter(|vertex| self.vertex_gaps.contains_key(vertex))
+            .collect()
+    }
+
+    /// Object ids of the faces whose surface is a placement of another surface.
+    pub(in crate::families) fn placed_faces(&self) -> HashSet<u32> {
+        self.faces
+            .iter()
+            .filter(|face| {
+                self.canonical_surface_id(face.surface)
+                    .is_some_and(|surface| self.placed_surfaces.contains(&surface))
+            })
+            .map(|face| face.object_id)
+            .collect()
+    }
+
+    /// Object ids of the faces whose sense no roster states.
+    pub(in crate::families) fn gauged_faces(&self) -> HashSet<u32> {
+        self.faces
+            .iter()
+            .map(|face| face.object_id)
+            .filter(|face| !self.chart_senses.contains_key(face))
+            .collect()
+    }
+
+    /// Return whether one face owns each loop, each loop member lies on the
+    /// surface of its loop, and the edges of each loop close.
+    pub(in crate::families) fn closes(&self) -> bool {
+        let owners = face_loop_owner_counts(&self.faces);
+        let edges = self.vertices.edges();
+        owners.iter().all(|(loop_id, count)| {
+            *count == 1
+                && self.loops.get(loop_id).is_some_and(|loop_| {
+                    loop_.members.iter().all(|member| {
+                        (self
+                            .pcurves
+                            .get(&member.pcurve)
+                            .is_some_and(|pcurve| pcurve.surface == loop_.surface)
+                            || self
+                                .opaque_pcurves
+                                .get(&member.pcurve)
+                                .is_some_and(|pcurve| pcurve.surface == loop_.surface)
+                            || self.implicit_pcurves.get(&member.pcurve) == Some(&loop_.surface))
+                            && edges.contains_key(&member.edge)
+                    }) && loop_chain_closes(loop_, edges)
+                })
+        })
     }
 }
 
@@ -163,6 +253,7 @@ pub(super) fn edge_pcurve_parameters(
     pcurve: u32,
 ) -> Option<[FiniteReal; 2]> {
     edge_pcurve_parameter_values(
+        &graph.pcurves,
         &graph.edge_parameter_incidences,
         &graph.parameter_incidences,
         edge,
@@ -171,6 +262,7 @@ pub(super) fn edge_pcurve_parameters(
 }
 
 fn edge_pcurve_parameter_values(
+    pcurves: &BTreeMap<u32, B5Pcurve>,
     edge_parameter_incidences: &BTreeMap<u32, [u32; 2]>,
     parameter_incidences: &BTreeMap<u32, B5ParameterIncidence>,
     edge: u32,
@@ -184,11 +276,130 @@ fn edge_pcurve_parameter_values(
             .iter()
             .filter_map(|lane| (lane.curve == pcurve).then_some((lane.parameter, lane.control)));
         let parameter = parameters.next()?;
-        parameters
-            .all(|other| other == parameter)
-            .then_some(parameter.0)
+        parameters.all(|other| other == parameter).then_some(())?;
+        pcurve_parameter(pcurves, pcurve, parameter)
     });
     Some([endpoints[0]?, endpoints[1]?])
+}
+
+/// Return the end of an interval that a station passes by at most the
+/// incidence tolerance.
+pub(super) fn interval_end(
+    station: FiniteReal,
+    [lower, upper]: [FiniteReal; 2],
+) -> Option<FiniteReal> {
+    let past = |over: f64| over > 0.0 && over <= POINT_TOLERANCE;
+    if past(lower.get() - station.get()) {
+        Some(lower)
+    } else if past(station.get() - upper.get()) {
+        Some(upper)
+    } else {
+        None
+    }
+}
+
+/// Return the curve parameter of one class-`06` station. An arc number that
+/// names no knot counts from arc 1. A station that passes an end of the curve
+/// interval by at most the incidence tolerance is that end.
+fn pcurve_parameter(
+    pcurves: &BTreeMap<u32, B5Pcurve>,
+    pcurve: u32,
+    (local, arc): (FiniteReal, u32),
+) -> Option<FiniteReal> {
+    match pcurves.get(&pcurve) {
+        Some(pcurve) => {
+            let parameter = |arc| {
+                pcurve
+                    .parameterization
+                    .parameter(&pcurve.distinct_knots, arc, local)
+            };
+            let station = parameter(arc).or_else(|| parameter(1))?;
+            Some(
+                pcurve_parameter_domain(pcurve)
+                    .and_then(|domain| interval_end(station, domain))
+                    .unwrap_or(station),
+            )
+        }
+        None => Some(local),
+    }
+}
+
+/// Return the section width of a rolling-ball surface. The pcurves of the
+/// surface run from zero at the first limit to this length at the second limit.
+fn rolling_ball_width(
+    surfaces: &BTreeMap<u32, B5Surface>,
+    supported: &BTreeMap<u32, B5SupportedSurface>,
+    object_id: u32,
+    canonical: Option<u32>,
+) -> Option<PositiveLength> {
+    let Some(B5Surface::RollingBall { definition, .. }) = surfaces.get(&object_id) else {
+        return None;
+    };
+    let entry = supported
+        .get(&object_id)
+        .or_else(|| supported.get(&canonical?));
+    if let Some(B5SupportedSurfaceParameters::Radius {
+        construction_radius,
+        ..
+    }) = entry.map(|entry| &entry.parameters)
+    {
+        return Some(*construction_radius);
+    }
+    constant_rolling_ball_radius(definition)
+}
+
+fn constant_rolling_ball_radius(
+    definition: &cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
+) -> Option<PositiveLength> {
+    const RELATIVE_TOLERANCE: f64 = 1.0e-5;
+    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RollingBallJet(jet) =
+        definition
+    else {
+        return None;
+    };
+    let first = &jet.stations().first()?.site;
+    let radius = first.first_limit.get().distance(first.center.get());
+    if !radius.is_finite() || radius <= 0.0 {
+        return None;
+    }
+    let matches = |distance: f64| {
+        distance.is_finite() && (distance - radius).abs() <= RELATIVE_TOLERANCE * radius
+    };
+    jet.stations()
+        .iter()
+        .all(|station| {
+            let center = station.site.center.get();
+            matches(station.site.first_limit.get().distance(center))
+                && matches(station.site.second_limit.get().distance(center))
+        })
+        .then(|| PositiveLength::new(radius))
+        .flatten()
+}
+
+/// Follow a functional chain of ids with memoized outcomes so each node is
+/// visited once; cycles resolve to `None`.
+fn follow_chain(
+    object_id: u32,
+    resolved: &mut HashMap<u32, Option<u32>>,
+    next: impl Fn(u32) -> Option<u32>,
+) -> Option<u32> {
+    let mut passed = Vec::new();
+    let mut current = object_id;
+    let target = loop {
+        match resolved.entry(current) {
+            Entry::Occupied(known) => break *known.get(),
+            Entry::Vacant(place) => place.insert(None),
+        };
+        passed.push(current);
+        let Some(step) = next(current) else {
+            break Some(current);
+        };
+        current = step;
+    };
+    for node in passed {
+        resolved.insert(node, target);
+    }
+    target
 }
 
 /// Follow one surface identity through a direct alias map.
@@ -203,6 +414,14 @@ pub(in crate::families) fn canonical_surface_id(
         }
     }
     None
+}
+
+fn canonical_surface_id_cached(
+    aliases: &BTreeMap<u32, u32>,
+    object_id: u32,
+    resolved: &mut HashMap<u32, Option<u32>>,
+) -> Option<u32> {
+    follow_chain(object_id, resolved, |id| aliases.get(&id).copied())
 }
 
 /// A profile curve swept by a `b5 03 2d` surface of revolution.
@@ -231,6 +450,19 @@ pub(in crate::families) enum B5Profile {
         /// Complete native arc-length parameter interval.
         parameter_range: IncreasingParameterInterval,
     },
+    /// `b5 03 24` over a circle or an ellipse pcurve of a plane: the point at
+    /// `t` is `center + scale·(cos(t/scale)·directions[0] +
+    /// sin(t/scale)·directions[1])`.
+    Conic {
+        /// Center of the conic.
+        center: FinitePoint3,
+        /// The two orthogonal semi-axes divided by `scale`.
+        directions: [FiniteVector3; 2],
+        /// Quotient of the native parameter and the conic angle.
+        scale: PositiveReal,
+        /// Native parameter interval of the wrapper.
+        parameter_range: IncreasingParameterInterval,
+    },
 }
 
 impl B5Profile {
@@ -240,6 +472,9 @@ impl B5Profile {
                 parameter_range, ..
             }
             | Self::Arc {
+                parameter_range, ..
+            }
+            | Self::Conic {
                 parameter_range, ..
             } => *parameter_range,
         }
@@ -367,7 +602,8 @@ pub(in crate::families) enum B5Surface {
         major_angular_domain: IncreasingParameterInterval,
         /// Active minor-angle interval.
         minor_angular_range: IncreasingParameterInterval,
-        /// Full-turn minor-angle chart domain.
+        /// Minor-angle chart domain: a full turn, or the arc of the tube outside
+        /// the axis when the minor radius is greater than the major radius.
         minor_angular_domain: IncreasingParameterInterval,
         /// Positive divisor mapping native U to the major angle.
         major_scale: PositiveReal,
@@ -465,7 +701,7 @@ pub(in crate::families) struct B5ExtrusionSurface {
     pub(super) object_id: u32,
     /// Unit world-space extrusion direction.
     pub(super) direction: UnitVector3,
-    /// Increasing native U and V intervals.
+    /// Directrix parameter interval, then signed extrusion distance interval.
     pub(super) parameter_bounds: [IncreasingParameterInterval; 2],
     /// Exact directrix construction.
     pub(super) directrix: B5ExtrusionDirectrix,
@@ -473,7 +709,7 @@ pub(in crate::families) struct B5ExtrusionSurface {
 
 /// Exact directrix construction selected by a `b5 03 2c` extrusion.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum B5ExtrusionDirectrix {
+pub(in crate::families) enum B5ExtrusionDirectrix {
     /// One-support lift selected by a surface-curve wrapper or sampled map.
     SurfaceCurve {
         /// Persistent directrix object id.
@@ -518,16 +754,11 @@ impl B5ExtrusionDirectrix {
         }
     }
 
-    fn reorigin_parameter_range(&mut self, range: IncreasingParameterInterval) {
+    /// The curve on one support that this construction starts from.
+    fn source(&self) -> &Self {
         match self {
-            Self::SurfaceCurve {
-                parameter_range, ..
-            }
-            | Self::Offset {
-                parameter_range, ..
-            } => {
-                *parameter_range = range;
-            }
+            Self::SurfaceCurve { .. } => self,
+            Self::Offset { source, .. } => source.source(),
         }
     }
 
@@ -639,8 +870,8 @@ pub(in crate::families) struct B5Pcurve {
     pub(super) parameter_range: Option<[FiniteReal; 2]>,
     /// Coordinate convention for evaluating the stored knot vector.
     pub(super) parameterization: B5PcurveParameterization,
-    /// Positive scalar stored in the exact class-`21` suffix. When a class-`21`
-    /// pcurve is present, it is the length of the zero-based occurrence interval.
+    /// Positive arc-local parameter that ends the active range of a class-`21`
+    /// pcurve.
     pub(in crate::families) class_21_suffix_scalar: Option<PositiveReal>,
     /// The curve's two clamped-end poles lifted through `surface` into
     /// world-frame 3D points, or `None` before [`parse`] resolves them or
@@ -649,17 +880,42 @@ pub(in crate::families) struct B5Pcurve {
     pub(super) lifted_endpoints: Option<[FinitePoint3; 2]>,
 }
 
+impl B5Pcurve {
+    /// The knots that the stored parameters of this curve count from.
+    fn lane(&self) -> Option<KnotLane> {
+        match self.parameterization {
+            B5PcurveParameterization::Native => None,
+            B5PcurveParameterization::Arcs { origin } => Some(KnotLane {
+                knots: self.distinct_knots.iter().map(|knot| knot.get()).collect(),
+                first_active: origin,
+            }),
+        }
+    }
+}
+
 /// Parameter coordinates used by one B5 pcurve record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum B5PcurveParameterization {
-    /// The pcurve's occurrence coordinate is its serialized knot coordinate.
+    /// The stored parameter is the curve parameter.
     Native,
-    /// The occurrence coordinate starts at zero while the serialized knot
-    /// vector starts at `native_origin`.
-    Translated {
-        /// Native knot coordinate corresponding to occurrence station zero.
-        native_origin: FiniteReal,
+    /// The stored parameter is local to a numbered arc between two knots.
+    Arcs {
+        /// Index of the distinct knot that starts arc 1.
+        origin: usize,
     },
+}
+
+impl B5PcurveParameterization {
+    /// Return the curve parameter of a stored arc number and local parameter.
+    fn parameter(self, knots: &[FiniteReal], arc: u32, local: FiniteReal) -> Option<FiniteReal> {
+        match self {
+            Self::Native => Some(local),
+            Self::Arcs { origin } => {
+                let start = knots.get(arc_start(origin, arc)?)?;
+                FiniteReal::new(start.get() + local.get())
+            }
+        }
+    }
 }
 
 /// Exact great-circle fields carried by a class-`1d` sphere pcurve.
@@ -678,6 +934,10 @@ pub(super) struct B5SphereGreatCirclePcurve {
     pub(super) slope: FiniteReal,
     /// Stored phase term. The geometric phase is `chart_shift / chart_scale + phase`.
     pub(super) phase: FiniteReal,
+    /// Intrinsic parameter direction and interval when the curve is
+    /// equator-reflected (`U = chart_shift + direction * t`); `None` selects
+    /// the principal branch where the station is `U`.
+    pub(super) reflected: Option<(FiniteReal, IncreasingParameterInterval)>,
 }
 
 /// An identity- and support-resolved pcurve whose native chart equation is
@@ -878,17 +1138,21 @@ fn parse_flat(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
     let frames = collect_object_stream_frames(bytes);
-    parse_from_frames(ctx, bytes, &frames, refusal)
+    let records = records_from_frames(bytes, &frames, None);
+    let scope = B5GraphScope::Topology;
+    parse_from_records(ctx, bytes, &records, &frames, scope, None, refusal)
 }
 
-pub(in crate::families) fn parse_from_frames(
+/// The topology graph of `frames` without its vertices.
+pub(in crate::families) fn topology_carriers_from_frames(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     frames: &[ObjectFrame],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
     let records = records_from_frames(bytes, frames, None);
-    parse_from_records(ctx, bytes, &records, frames, true, None, refusal)
+    let scope = B5GraphScope::TopologyCarriers;
+    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
 }
 
 pub(in crate::families) fn parse_from_records(
@@ -896,11 +1160,11 @@ pub(in crate::families) fn parse_from_records(
     bytes: &[u8],
     records: &[B5Record],
     frames: &[ObjectFrame],
-    require_topology: bool,
+    scope: B5GraphScope,
     budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
-    let mut by_id = HashMap::new();
+    let mut by_id = HashMap::with_capacity(records.len());
 
     for record in records {
         by_id.insert(record.object_id, record);
@@ -908,7 +1172,7 @@ pub(in crate::families) fn parse_from_records(
     if records.is_empty() || by_id.len() != records.len() {
         return Ok(None);
     }
-    let class21_candidates = a8_class21_pcurves_from_frames(ctx, bytes, frames)?;
+    let class21_candidates = spline_pcurve::a8_pcurves(bytes, frames);
     let object_stream_pcurve_jets = crate::families::a5a8::records::object_stream_pcurves(bytes);
     let mut object_stream_pcurve_candidates = Vec::new();
     for jet in &object_stream_pcurve_jets {
@@ -920,7 +1184,7 @@ pub(in crate::families) fn parse_from_records(
         ctx,
         bytes,
         (records, frames),
-        require_topology,
+        scope,
         budget,
         refusal,
         PreparedB5Graph {
@@ -941,7 +1205,7 @@ fn parse_from_records_with_class21(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     (records, frames): (&[B5Record], &[ObjectFrame]),
-    require_topology: bool,
+    scope: B5GraphScope,
     budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
     prepared: PreparedB5Graph<'_, '_>,
@@ -953,16 +1217,7 @@ fn parse_from_records_with_class21(
     } = prepared;
     let mut object_stream_pcurve_candidates = BTreeMap::new();
     let mut conflicting_object_stream_pcurves = HashSet::new();
-    let mut object_stream_pcurve_classes = HashMap::<u32, Option<u8>>::new();
     for candidate in object_stream_candidates {
-        object_stream_pcurve_classes
-            .entry(candidate.object_id)
-            .and_modify(|class| {
-                if *class != Some(0x20) {
-                    *class = None;
-                }
-            })
-            .or_insert(Some(0x20));
         merge_pcurve_candidate(
             &mut object_stream_pcurve_candidates,
             &mut conflicting_object_stream_pcurves,
@@ -970,14 +1225,6 @@ fn parse_from_records_with_class21(
         );
     }
     for candidate in class21_candidates {
-        object_stream_pcurve_classes
-            .entry(candidate.object_id)
-            .and_modify(|class| {
-                if *class != Some(0x21) {
-                    *class = None;
-                }
-            })
-            .or_insert(Some(0x21));
         merge_pcurve_candidate(
             &mut object_stream_pcurve_candidates,
             &mut conflicting_object_stream_pcurves,
@@ -1003,6 +1250,17 @@ fn parse_from_records_with_class21(
     for record in records {
         if let Some(surface) = surface_node(record, a8_headers.get(&record.object_id)) {
             surfaces.insert(record.object_id, surface);
+        }
+    }
+    for record in records {
+        if let Some(surface) = ruled_surface(record, |guide| by_id.get(&guide).copied()) {
+            surfaces.insert(record.object_id, surface);
+        }
+    }
+    for construction in records.iter().filter_map(parse_supported_surface) {
+        let carrier = construction.carrier_surface;
+        if let Some(surface) = by_id.get(&carrier).copied().and_then(guide_surface) {
+            surfaces.insert(carrier, surface);
         }
     }
     let mut conflicting_surfaces = HashSet::new();
@@ -1050,6 +1308,7 @@ fn parse_from_records_with_class21(
     for jet in crate::families::a5a8::records::a8_freeform_curves(bytes) {
         if let Some(definition) = crate::families::a5a8::records::rolling_ball_jet_definition(&jet)
         {
+            jet.charge_assumptions(refusal);
             merge_surface_candidate(
                 &mut surfaces,
                 &mut conflicting_surfaces,
@@ -1061,58 +1320,97 @@ fn parse_from_records_with_class21(
             );
         }
     }
-    let mut object_stream_pcurves = BTreeMap::new();
-    for (&object_id, pcurve) in &object_stream_pcurve_candidates {
-        let Some((class, parameter_range)) = object_stream_pcurve_classes
-            .get(&object_id)
-            .copied()
-            .flatten()
-            .zip(pcurve.parameter_range)
-        else {
-            continue;
-        };
-        let distinct_knots = pcurve.distinct_knots.clone();
-        object_stream_pcurves.insert(
-            object_id,
-            B5ObjectStreamPcurve {
-                class,
-                surface: pcurve.surface,
-                parameter_range,
-                class_21_suffix_scalar: pcurve.class_21_suffix_scalar,
-                distinct_knots,
-            },
-        );
+    let mut extrusion_surfaces = BTreeMap::new();
+    let mut revolution_profiles = BTreeMap::new();
+    let object_stream_pcurves = object_stream_curve_sides(&object_stream_pcurve_candidates);
+    if records
+        .iter()
+        .any(|record| record.family == 0xb5 && matches!(record.class, 0x2c | 0x2d))
+    {
+        if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
+            return Ok(None);
+        }
+        for record in records {
+            if let Some(extrusion) =
+                parse_extrusion_surface(ctx, record, by_id, &object_stream_pcurves)?
+            {
+                extrusion_surfaces.insert(record.object_id, extrusion);
+            }
+        }
+        for surface in surfaces.values_mut() {
+            let B5Surface::Revolution {
+                profile_curve,
+                profile_range,
+                ..
+            } = surface
+            else {
+                continue;
+            };
+            let Some(directrix) =
+                parse_swept_curve(ctx, *profile_curve, by_id, &object_stream_pcurves)?
+            else {
+                continue;
+            };
+            let Some(limits) = directrix_limits(
+                &directrix,
+                [1, 1],
+                profile_range.endpoints(),
+                by_id,
+                &object_stream_pcurves,
+            ) else {
+                continue;
+            };
+            *profile_range = limits;
+            revolution_profiles.insert(*profile_curve, directrix);
+        }
     }
-    let offset_constructions = records
+    let mut placed_profiles = BTreeMap::new();
+    let mut placed_surfaces = BTreeSet::new();
+    if records
         .iter()
-        .filter_map(parse_offset_surface_fields)
-        .collect::<Vec<_>>();
-    let mut extrusion_surfaces = BTreeMap::<u32, B5ExtrusionSurface>::new();
-    let has_extrusion_candidates = records
-        .iter()
-        .any(|record| record.family == 0xb5 && record.class == 0x2c);
-    if has_extrusion_candidates {
+        .any(|record| record.family == 0xb5 && record.class == 0x3d)
+    {
         loop {
             if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
                 return Ok(None);
             }
             let mut changed = false;
             for record in records {
-                if extrusion_surfaces.contains_key(&record.object_id) {
+                if placed_surfaces.contains(&record.object_id) {
                     continue;
                 }
-                let Some(extrusion) = parse_extrusion_surface_with_context(
-                    ctx,
-                    record,
-                    by_id,
-                    &object_stream_pcurves,
-                    &offset_constructions,
-                    &extrusion_surfaces,
-                )?
-                else {
+                let Some(placement) = SurfacePlacement::parse(record) else {
                     continue;
                 };
-                extrusion_surfaces.insert(record.object_id, extrusion);
+                let Some(source) = surfaces.get(&placement.source) else {
+                    continue;
+                };
+                let profile = match source {
+                    B5Surface::Revolution { profile_curve, .. } => {
+                        let Some(profile) = placed_profiles
+                            .get(&placement.source)
+                            .cloned()
+                            .or_else(|| {
+                                by_id.get(profile_curve).and_then(|record| {
+                                    swept_profile(record, by_id, &object_stream_pcurves)
+                                })
+                            })
+                            .and_then(|profile| placement.profile(&profile))
+                        else {
+                            continue;
+                        };
+                        Some(profile)
+                    }
+                    _ => None,
+                };
+                let Some(surface) = placement.surface(source, record.object_id) else {
+                    continue;
+                };
+                if let Some(profile) = profile {
+                    placed_profiles.insert(record.object_id, profile);
+                }
+                surfaces.insert(record.object_id, surface);
+                placed_surfaces.insert(record.object_id);
                 changed = true;
             }
             if !changed {
@@ -1120,17 +1418,19 @@ fn parse_from_records_with_class21(
             }
         }
     }
-    let mut extrusion_pcurves = HashSet::new();
-    for extrusion in extrusion_surfaces.values() {
-        let (_, pcurve, _) = extrusion.directrix.support();
-        extrusion_pcurves.insert(*pcurve);
-    }
+
+    let directrix_pcurves = extrusion_surfaces
+        .values()
+        .map(|extrusion| &extrusion.directrix)
+        .chain(revolution_profiles.values())
+        .map(|directrix| directrix.support().1)
+        .collect::<HashSet<_>>();
     let mut offset_surfaces = BTreeMap::new();
     let mut supported_surfaces = BTreeMap::new();
-    let has_surface_fixpoint_candidates = !offset_constructions.is_empty()
-        || records.iter().any(|record| {
-            record.family == 0xb5 && matches!(record.class, 0x2e | 0x30 | 0x37 | 0x38 | 0x3b)
-        });
+    let mut offset_supports = HashMap::new();
+    let has_surface_fixpoint_candidates = records.iter().any(|record| {
+        record.family == 0xb5 && matches!(record.class, 0x2e | 0x30 | 0x37 | 0x38 | 0x3b)
+    });
     if has_surface_fixpoint_candidates {
         loop {
             if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
@@ -1139,9 +1439,13 @@ fn parse_from_records_with_class21(
             let mut changed =
                 resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces)?;
             for record in records {
-                let Some(offset) =
-                    parse_offset_surface(record, &surfaces, &extrusion_surfaces, by_id)
-                else {
+                let Some(offset) = parse_offset_surface_cached(
+                    record,
+                    &surfaces,
+                    &extrusion_surfaces,
+                    by_id,
+                    &mut offset_supports,
+                ) else {
                     continue;
                 };
                 let carrier = if let Some(carrier) = surfaces.get(&offset.carrier_surface) {
@@ -1216,28 +1520,69 @@ fn parse_from_records_with_class21(
     supported_surfaces.retain(|object_id, construction| {
         surfaces.get(object_id) == surfaces.get(&construction.carrier_surface)
     });
-    let mut profiles = BTreeMap::new();
+    let mut profiles = placed_profiles;
     for record in records {
-        if let Some(profile) = parse_profile(record) {
+        if let Some(profile) = swept_profile(record, by_id, &object_stream_pcurves) {
             profiles.insert(record.object_id, profile);
         }
     }
-    let mut pcurves = BTreeMap::new();
+    let mut parameter_incidences = BTreeMap::new();
     for record in records {
-        let pcurve = match record.class {
-            0x18 => parse_line_pcurve(record),
-            0x19 => parse_circle_pcurve(record),
-            0x1a => parse_class_1a_pcurve(record),
-            0x21 => parse_pcurve(record),
-            _ => None,
-        };
-        if let Some(pcurve) = pcurve {
+        if let Some(incidence) = parameter_incidence(record) {
+            parameter_incidences.insert(record.object_id, incidence);
+        }
+    }
+    let mut pcurves = BTreeMap::new();
+    let mut conflicting_pcurves = HashSet::new();
+    for record in records.iter().filter(|record| record.class == 0x21) {
+        if let Some(pcurve) = record_pcurve(record, &[]) {
             pcurves.insert(record.object_id, pcurve);
         }
     }
-    let mut conflicting_pcurves = HashSet::new();
+    let parsed_loops = records
+        .iter()
+        .filter(|record| record.class == 0x62)
+        .filter_map(parse_loop_record)
+        .collect::<Vec<_>>();
+    let loop_pcurves = parsed_loops
+        .iter()
+        .flat_map(|parsed| &parsed.members)
+        .map(|member| member.pcurve)
+        .collect::<HashSet<_>>();
+    let mut edges = BTreeMap::new();
+    for record in records.iter().filter(|record| record.class == 0x5e) {
+        if let Some(edge) = parse_edge(record) {
+            edges.insert(record.object_id, edge);
+        }
+    }
+    let wrapper_pcurves = curve_wrapper::referenced_pcurves(&edges, by_id);
+    for candidate in object_stream_pcurve_candidates.into_values() {
+        if !directrix_pcurves.contains(&candidate.object_id)
+            && !loop_pcurves.contains(&candidate.object_id)
+            && !wrapper_pcurves.contains(&candidate.object_id)
+            && by_id
+                .get(&candidate.object_id)
+                .is_none_or(|record| record.class != 0x20)
+        {
+            continue;
+        }
+        merge_pcurve_candidate(&mut pcurves, &mut conflicting_pcurves, candidate);
+    }
+    curve_wrapper::complete_incidences(&edges, by_id, &pcurves, &mut parameter_incidences);
+    let stations = pcurve_stations(&parameter_incidences, by_id);
+    for record in records
+        .iter()
+        .filter(|record| matches!(record.class, 0x18..=0x1a))
+    {
+        let stations = stations
+            .get(&record.object_id)
+            .map_or(&[][..], Vec::as_slice);
+        if let Some(pcurve) = record_pcurve(record, stations) {
+            merge_pcurve_candidate(&mut pcurves, &mut conflicting_pcurves, pcurve);
+        }
+    }
     let mut circle_candidates = BTreeMap::<u32, Vec<B5Pcurve>>::new();
-    for pcurve in circle_pcurves_from_frames(bytes, frames) {
+    for pcurve in circle_pcurves_from_frames(bytes, frames, &stations) {
         if surfaces.contains_key(&pcurve.surface) {
             circle_candidates
                 .entry(pcurve.object_id)
@@ -1257,17 +1602,6 @@ fn parse_from_records_with_class21(
             conflicting_pcurves.insert(object_id);
         }
     }
-    for candidate in object_stream_pcurve_candidates.into_values() {
-        let directrix_reference = extrusion_pcurves.contains(&candidate.object_id);
-        if !directrix_reference
-            && by_id
-                .get(&candidate.object_id)
-                .is_none_or(|record| record.class != 0x20)
-        {
-            continue;
-        }
-        merge_pcurve_candidate(&mut pcurves, &mut conflicting_pcurves, candidate);
-    }
     let mut opaque_pcurves = BTreeMap::new();
     for record in records {
         if let Some(pcurve) = parse_opaque_pcurve(record) {
@@ -1281,18 +1615,6 @@ fn parse_from_records_with_class21(
         pcurve.sphere_great_circle = surfaces
             .get(&pcurve.surface)
             .and_then(|surface| parse_sphere_great_circle_pcurve(record, surface));
-    }
-    let mut parameter_incidences = BTreeMap::new();
-    for record in records {
-        if let Some(incidence) = parameter_incidence(record) {
-            parameter_incidences.insert(record.object_id, incidence);
-        }
-    }
-    let mut edges = BTreeMap::new();
-    for record in records.iter().filter(|record| record.class == 0x5e) {
-        if let Some(edge) = parse_edge(record) {
-            edges.insert(record.object_id, edge);
-        }
     }
     let mut edge_parameter_incidences = BTreeMap::new();
     for (&object_id, edge) in &edges {
@@ -1317,38 +1639,6 @@ fn parse_from_records_with_class21(
             None
         };
     }
-    let geometry = B5PcurveContext {
-        pcurves: &pcurves,
-        opaque_pcurves: &opaque_pcurves,
-        surfaces: &surfaces,
-        profiles: &profiles,
-        edge_parameter_incidences: &edge_parameter_incidences,
-        parameter_incidences: &parameter_incidences,
-    };
-    let source_face_count = records.iter().filter(|record| record.class == 0x5f).count();
-    let mut loops = BTreeMap::new();
-    for record in records.iter().filter(|record| record.class == 0x62) {
-        let Some(parsed) = parse_loop_record(record) else {
-            continue;
-        };
-        let Some(loop_) = parse_loop(
-            &parsed,
-            by_id,
-            &pcurves,
-            &opaque_pcurves,
-            &implicit_pcurves,
-            &surfaces,
-        ) else {
-            continue;
-        };
-        loops.insert(record.object_id, loop_);
-    }
-    let mut face_records = BTreeMap::new();
-    for record in records.iter().filter(|record| record.class == 0x5f) {
-        if let Some(face) = parse_face_record(record) {
-            face_records.insert(record.object_id, face);
-        }
-    }
     let mut surface_aliases = BTreeMap::new();
     for record in records
         .iter()
@@ -1358,49 +1648,107 @@ fn parse_from_records_with_class21(
             surface_aliases.insert(record.object_id, target);
         }
     }
+    let mut canonical_aliases = HashMap::new();
+    let extrusions = surfaces
+        .keys()
+        .filter_map(|&surface| {
+            let construction =
+                canonical_surface_id_cached(&surface_aliases, surface, &mut canonical_aliases)?;
+            Some((surface, extrusion_surfaces.get(&construction)?))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let rolling_ball_widths = surfaces
+        .keys()
+        .filter_map(|&surface| {
+            let canonical =
+                canonical_surface_id_cached(&surface_aliases, surface, &mut canonical_aliases);
+            let width = rolling_ball_width(&surfaces, &supported_surfaces, surface, canonical)?;
+            Some((surface, width))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let geometry = B5PcurveContext {
+        pcurves: &pcurves,
+        opaque_pcurves: &opaque_pcurves,
+        surfaces: &surfaces,
+        profiles: &profiles,
+        extrusions: &extrusions,
+        rolling_ball_widths: &rolling_ball_widths,
+        edge_parameter_incidences: &edge_parameter_incidences,
+        parameter_incidences: &parameter_incidences,
+    };
+    let source_face_count = records.iter().filter(|record| record.class == 0x5f).count();
+    let mut loops = BTreeMap::new();
+    for parsed in &parsed_loops {
+        let Some(loop_) = parse_loop(
+            parsed,
+            by_id,
+            &pcurves,
+            &opaque_pcurves,
+            &implicit_pcurves,
+            &surfaces,
+        ) else {
+            continue;
+        };
+        loops.insert(parsed.object_id, loop_);
+    }
+    for loop_ in loops.values_mut() {
+        settle_occurrence_senses(
+            loop_,
+            &edges,
+            &pcurves,
+            &edge_parameter_incidences,
+            &parameter_incidences,
+        );
+    }
+    let mut face_records = BTreeMap::new();
+    for record in records.iter().filter(|record| record.class == 0x5f) {
+        if let Some(face) = parse_face_record(record) {
+            face_records.insert(record.object_id, face);
+        }
+    }
     let mut faces = Vec::new();
     for record in records
         .iter()
         .filter_map(|record| face_records.get(&record.object_id))
     {
-        if let Some(face) = parse_face(record, &loops, &surfaces, &surface_aliases) {
+        if let Some(face) = parse_face(
+            record,
+            &loops,
+            &surfaces,
+            &mut canonical_aliases,
+            &surface_aliases,
+        ) {
             faces.push(face);
         }
     }
-    if require_topology && (faces.is_empty() || loops.is_empty()) {
+    if scope != B5GraphScope::Carriers && (faces.is_empty() || loops.is_empty()) {
         return Ok(None);
     }
-    let vertex_points = crate::families::consolidated::records::object_stream_vertices(bytes)?;
-    let geometric_edge_vertices = bind_edge_vertices(ctx, &loops, &geometry, &vertex_points)?;
     let mut vertex_incidence_links = BTreeMap::new();
     for record in records.iter().filter(|record| record.class == 0x5d) {
         if let Some(link) = parse_vertex_incidence_link(record) {
             vertex_incidence_links.insert(record.object_id, link);
         }
     }
-    let mut native_edge_vertices = BTreeMap::new();
-    for (&object_id, edge) in &edges {
-        native_edge_vertices.insert(object_id, edge.vertices);
+    let mut bound = BoundVertices::default();
+    if scope == B5GraphScope::Topology {
+        bound = bind_vertices(
+            ctx,
+            bytes,
+            &loops,
+            &edges,
+            &vertex_incidence_links,
+            by_id,
+            &geometry,
+        )?;
     }
-    let native_vertex_coordinates = incidence_vertex_coordinates(
-        ctx,
-        &native_edge_vertices,
-        &vertex_incidence_links,
-        by_id,
-        &geometry,
-    )?;
-    let bound_vertices = bind_native_vertices(
-        ctx,
-        &loops,
-        &geometry,
-        &native_edge_vertices,
-        &geometric_edge_vertices,
-        &native_vertex_coordinates,
-        &vertex_points,
-    )?;
-    let edge_vertices = bound_vertices.edges;
-    let logical_vertices = bound_vertices.vertices;
-    let vertex_residuals = bound_vertices.tolerances;
+    let BoundVertices {
+        points: vertex_points,
+        edges: edge_vertices,
+        vertices: logical_vertices,
+        tolerances: vertex_residuals,
+        gaps: vertex_gaps,
+    } = bound;
     let mut referenced_loops = HashSet::new();
     for face in &faces {
         for &loop_id in &face.loops {
@@ -1408,30 +1756,12 @@ fn parse_from_records_with_class21(
         }
     }
     loops.retain(|loop_id, _| referenced_loops.contains(loop_id));
-    let complete = faces.len() == source_face_count
-        && face_loop_owner_counts(&faces)
-            .values()
-            .all(|count| *count == 1)
-        && referenced_loops.iter().all(|loop_id| {
-            loops.get(loop_id).is_some_and(|loop_| {
-                loop_.members.iter().all(|member| {
-                    (pcurves
-                        .get(&member.pcurve)
-                        .is_some_and(|pcurve| pcurve.surface == loop_.surface)
-                        || opaque_pcurves
-                            .get(&member.pcurve)
-                            .is_some_and(|pcurve| pcurve.surface == loop_.surface)
-                        || implicit_pcurves.get(&member.pcurve) == Some(&loop_.surface))
-                        && edge_vertices.contains_key(&member.edge)
-                }) && loop_chain_closes(loop_, &edge_vertices)
-            })
-        });
     let Some(vertices) = B5Vertices::try_new(vertex_points, logical_vertices, edge_vertices).ok()
     else {
         return Ok(None);
     };
-    Ok(Some(B5Graph {
-        complete,
+    let mut graph = B5Graph {
+        complete: false,
         faces,
         face_records,
         loops,
@@ -1440,17 +1770,43 @@ fn parse_from_records_with_class21(
         implicit_pcurves,
         surfaces,
         surface_aliases,
+        placed_surfaces,
         offset_surfaces,
         extrusion_surfaces,
+        revolution_profiles,
         supported_surfaces,
         parameter_incidences,
         edges,
+        chart_senses: shell_orientation::chart_senses(bytes, frames),
         vertex_incidence_links,
         vertices,
         edge_parameter_incidences,
         vertex_residuals,
+        vertex_gaps,
         profiles,
-    }))
+    };
+    graph.complete = graph.faces.len() == source_face_count && graph.closes();
+    Ok(Some(graph))
+}
+
+/// Increasing vertex parameters of each line, circle, and ellipse pcurve record.
+fn pcurve_stations(
+    incidences: &BTreeMap<u32, B5ParameterIncidence>,
+    by_id: &HashMap<u32, &B5Record>,
+) -> HashMap<u32, Vec<FiniteReal>> {
+    let mut stations = HashMap::<u32, Vec<FiniteReal>>::new();
+    for lane in incidences.values().flat_map(|incidence| &incidence.lanes) {
+        if by_id
+            .get(&lane.curve)
+            .is_some_and(|record| matches!(record.class, 0x18..=0x1a))
+        {
+            stations.entry(lane.curve).or_default().push(lane.parameter);
+        }
+    }
+    for parameters in stations.values_mut() {
+        parameters.sort_by(|left, right| left.get().total_cmp(&right.get()));
+    }
+    stations
 }
 
 fn merge_pcurve_candidate(
@@ -1553,47 +1909,61 @@ fn resolve_surface_aliases(
     conflicts: &mut HashSet<u32>,
 ) -> Result<bool, CodecError> {
     let mut changed = false;
+    let mut resolved = HashMap::new();
     for record in records {
         if surface_alias_target(record).is_none() {
             continue;
         }
-        let Some(candidate) = surface_alias_carrier(record.object_id, by_id, surfaces)? else {
+        let Some(target) = surface_alias_carrier_id(record.object_id, by_id, &mut resolved) else {
             continue;
         };
-        let unchanged = surfaces.get(&record.object_id) == Some(&candidate);
-        if merge_surface_candidate(surfaces, conflicts, record.object_id, candidate) && !unchanged {
+        let Some(surface) = surfaces
+            .get(&target)
+            .filter(|surface| !unresolved_surface_candidate(surface))
+        else {
+            continue;
+        };
+        if surfaces.get(&record.object_id) == Some(surface) || conflicts.contains(&record.object_id)
+        {
+            continue;
+        }
+        let candidate = copy_surface(surface)?;
+        if merge_surface_candidate(surfaces, conflicts, record.object_id, candidate) {
             changed = true;
         }
     }
     Ok(changed)
 }
 
+/// The non-alias record at the end of the alias chain from `object_id`.
+/// `resolved` stores the outcome of every visited record so each record is
+/// followed once.
+fn surface_alias_carrier_id(
+    object_id: u32,
+    by_id: &HashMap<u32, &B5Record>,
+    resolved: &mut HashMap<u32, Option<u32>>,
+) -> Option<u32> {
+    follow_chain(object_id, resolved, |id| {
+        by_id
+            .get(&id)
+            .and_then(|record| surface_alias_target(record))
+    })
+}
+
+#[cfg(test)]
 fn surface_alias_carrier(
-    mut object_id: u32,
+    object_id: u32,
     by_id: &HashMap<u32, &B5Record>,
     surfaces: &BTreeMap<u32, B5Surface>,
 ) -> Result<Option<B5Surface>, CodecError> {
-    let mut visited = HashSet::new();
-    loop {
-        if !visited.insert(object_id) {
-            return Ok(None);
-        }
-        let Some(record) = by_id.get(&object_id) else {
-            return surfaces
-                .get(&object_id)
-                .filter(|surface| !unresolved_surface_candidate(surface))
-                .map(copy_surface)
-                .transpose();
-        };
-        let Some(target) = surface_alias_target(record) else {
-            return surfaces
-                .get(&object_id)
-                .filter(|surface| !unresolved_surface_candidate(surface))
-                .map(copy_surface)
-                .transpose();
-        };
-        object_id = target;
-    }
+    let Some(target) = surface_alias_carrier_id(object_id, by_id, &mut HashMap::new()) else {
+        return Ok(None);
+    };
+    surfaces
+        .get(&target)
+        .filter(|surface| !unresolved_surface_candidate(surface))
+        .map(copy_surface)
+        .transpose()
 }
 
 fn object_stream_pcurve_candidate(
@@ -1616,181 +1986,10 @@ fn object_stream_pcurve_candidate(
         control_points,
         weights: None,
         parameter_range: Some(jet.range),
-        parameterization: B5PcurveParameterization::Native,
+        parameterization: B5PcurveParameterization::Arcs { origin: jet.origin },
         class_21_suffix_scalar: None,
         lifted_endpoints: None,
     }))
-}
-
-#[cfg(test)]
-fn a8_class21_pcurves(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<B5Pcurve>, CodecError> {
-    let frames = collect_object_stream_frames(bytes);
-    a8_class21_pcurves_from_frames(ctx, bytes, &frames)
-}
-
-fn a8_class21_pcurves_from_frames(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    frames: &[ObjectFrame],
-) -> Result<Vec<B5Pcurve>, CodecError> {
-    let mut pcurves = Vec::new();
-    for frame in frames {
-        if frame.family != 0xa8 || frame.class != 0x21 {
-            continue;
-        }
-        if let Some(pcurve) =
-            parse_a8_class21_pcurve(ctx, frame.object_id, &bytes[frame.start + 11..frame.end])?
-        {
-            pcurves.push(pcurve);
-        }
-    }
-    Ok(pcurves)
-}
-
-fn parse_a8_class21_pcurve(
-    ctx: &DecodeContext<'_>,
-    object_id: u32,
-    payload: &[u8],
-) -> Result<Option<B5Pcurve>, CodecError> {
-    (|| -> Option<Result<B5Pcurve, CodecError>> {
-        (payload.first() == Some(&0x81)).then_some(())?;
-        let mut position = 1;
-        let surface = wire::tokens::object_ref(payload, &mut position, true)?;
-        (payload.get(position) == Some(&0x01)).then_some(())?;
-        position += 1;
-        let degree = compact_int(payload, &mut position)?;
-        (degree == 5 && payload.get(position..position + 2) == Some(&[0x01, 0x01])).then_some(())?;
-        position += 2;
-        let knot_count = usize::try_from(compact_int(payload, &mut position)?).ok()?;
-        (knot_count >= 2).then_some(())?;
-        matches!(payload.get(position), Some(0x01 | 0x11 | 0x19)).then_some(())?;
-        position += 1;
-        let scalar_bytes = knot_count.checked_mul(8)?;
-        let minimum_known_bytes = scalar_bytes
-            .checked_mul(7)?
-            .checked_add(knot_count)?
-            .checked_add(36)?;
-        if position.checked_add(minimum_known_bytes)? > payload.len() {
-            return None;
-        }
-        let read_values = |position: &mut usize, values: &mut Vec<FiniteReal>| -> Option<()> {
-            for _ in 0..knot_count {
-                values.push(f64_le(payload, *position)?);
-                *position = position.checked_add(8)?;
-            }
-            Some(())
-        };
-        let mut distinct_knots = Vec::new();
-        read_values(&mut position, &mut distinct_knots)?;
-        let mut knot_values = Vec::new();
-        knot_values.extend(distinct_knots.iter().copied().map(FiniteReal::get));
-        if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&knot_values) {
-            return None;
-        }
-        let mut multiplicities_valid = true;
-        for index in 0..knot_count {
-            let multiplicity = compact_int(payload, &mut position)?;
-            multiplicities_valid &= multiplicity
-                == if index == 0 || index + 1 == knot_count {
-                    degree + 1
-                } else {
-                    3
-                };
-        }
-        multiplicities_valid.then_some(())?;
-        let read_lane = |position: &mut usize, values: &mut Vec<f64>| -> Option<()> {
-            for _ in 0..knot_count {
-                values.push(f64_le(payload, *position)?.get());
-                *position = position.checked_add(8)?;
-            }
-            Some(())
-        };
-        let mut u = Vec::new();
-        read_lane(&mut position, &mut u)?;
-        let mut v = Vec::new();
-        read_lane(&mut position, &mut v)?;
-        let mut du = Vec::new();
-        read_lane(&mut position, &mut du)?;
-        let mut dv = Vec::new();
-        read_lane(&mut position, &mut dv)?;
-        let mut ddu = Vec::new();
-        read_lane(&mut position, &mut ddu)?;
-        let mut ddv = Vec::new();
-        read_lane(&mut position, &mut ddv)?;
-        let mut points = Vec::new();
-        points.extend(u.into_iter().zip(v).map(|(u, v)| [u, v]));
-        let mut first = Vec::new();
-        first.extend(du.into_iter().zip(dv).map(|(u, v)| [u, v]));
-        let mut second = Vec::new();
-        second.extend(ddu.into_iter().zip(ddv).map(|(u, v)| [u, v]));
-        let (_, control_points) =
-            crate::nurbs::quintic_jet_bspline(degree, &knot_values, &points, &first, &second)?;
-        let tail = payload.get(position..)?;
-        let tail_control = tail.get(..2);
-        let extension_control = tail.get(34..36);
-        (matches!(tail.len(), 36 | 38)
-            && (tail_control == Some(&[0x05, 0x05]) || tail_control == Some(&[0x05, 0x11]))
-            && f64_le(tail, 2)?.get() == 0.0
-            && f64_le(tail, 18)?.get() == 1.0
-            && f64_le(tail, 26)?.get() == 0.0
-            && (tail.len() == 36
-                || extension_control == Some(&[0x01, 0x11])
-                || extension_control == Some(&[0x01, 0x19]))
-            && tail.get(tail.len() - 2..) == Some(&[0x00, 0x07]))
-        .then_some(())?;
-        let parameter_range = [*distinct_knots.first()?, *distinct_knots.last()?];
-        let multiplicities =
-            match ctx.alloc_filled(knot_count, degree + 1, "catia B5 pcurve multiplicities") {
-                Ok(multiplicities) => multiplicities,
-                Err(error) => return Some(Err(error)),
-            };
-        Some(Ok(B5Pcurve {
-            object_id,
-            surface,
-            degree,
-            distinct_knots,
-            multiplicities,
-            control_points,
-            weights: None,
-            parameter_range: Some(parameter_range),
-            parameterization: B5PcurveParameterization::Native,
-            class_21_suffix_scalar: Some(PositiveReal::new(f64_le(tail, 10)?.get())?),
-            lifted_endpoints: None,
-        }))
-    })()
-    .transpose()
-}
-
-/// Return native start/end vertex identities for every framed `b5 03 5e`
-/// edge, keyed by the edge object id.
-pub(in crate::families) fn edge_vertex_references(bytes: &[u8]) -> BTreeMap<u32, [u32; 2]> {
-    let mut edges = BTreeMap::new();
-    let mut ambiguous = HashSet::new();
-
-    for frame in object_stream_frames(bytes) {
-        if frame.family != 0xb5 || frame.class != 0x5e {
-            continue;
-        }
-        let record = B5Record {
-            offset: frame.start,
-            family: 0xb5,
-            class: 0x5e,
-            object_id: frame.object_id,
-            payload: bytes[frame.start + 8..frame.end].to_vec(),
-        };
-        let Some(edge) = parse_edge(&record) else {
-            continue;
-        };
-        let vertices = edge.vertices;
-        if edges
-            .insert(frame.object_id, vertices)
-            .is_some_and(|existing| existing != vertices)
-        {
-            ambiguous.insert(frame.object_id);
-        }
-    }
-    edges.retain(|object_id, _| !ambiguous.contains(object_id));
-    edges
 }
 
 /// Return the ordered pcurve pair owned by each requested native edge's
@@ -1818,27 +2017,26 @@ pub(in crate::families) fn edge_support_pcurve_references_from_frames(
         {
             continue;
         }
-        let header = if frame.family == 0xa8 { 11 } else { 8 };
+        let Some(payload) = frame_payload(bytes, frame) else {
+            continue;
+        };
         let record = B5Record {
             offset: frame.start,
             family: frame.family,
             class: frame.class,
             object_id: frame.object_id,
-            payload: bytes[frame.start + header..frame.end].to_vec(),
+            payload: payload.to_vec(),
         };
         if frame.class == 0x5e && edge_ids.contains(&frame.object_id) {
             let Some(wrapper) = parse_edge(&record).map(|edge| edge.support) else {
                 continue;
             };
 
-            edge_wrappers
-                .entry(frame.object_id)
-                .and_modify(|stored| {
-                    if stored.is_some_and(|stored| stored != wrapper) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(wrapper));
+            cadmpeg_core::collections::insert_consistent(
+                &mut edge_wrappers,
+                frame.object_id,
+                wrapper,
+            );
         } else if frame.family == 0xb5 && frame.class == 0x23 {
             let mut references = record_references(&record);
             let (Some(first), Some(second), None) =
@@ -1848,14 +2046,11 @@ pub(in crate::families) fn edge_support_pcurve_references_from_frames(
             };
             let references = [first, second];
 
-            wrappers
-                .entry(frame.object_id)
-                .and_modify(|stored| {
-                    if stored.is_some_and(|stored| stored != references) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(references));
+            cadmpeg_core::collections::insert_consistent(
+                &mut wrappers,
+                frame.object_id,
+                references,
+            );
         }
     }
     let mut resolved = BTreeMap::new();
@@ -1892,7 +2087,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
         let Some(object_id) = surface.object_id() else {
             continue;
         };
-        insert_consistent(&mut resolved, object_id, B5Surface::Nurbs(surface.geometry));
+        merge_targeted_surface(&mut resolved, object_id, B5Surface::Nurbs(surface.geometry));
     }
     let mut headers = HashMap::new();
     for frame in frames {
@@ -1907,7 +2102,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
     }
     let mut records = HashMap::<u32, Option<B5Record>>::new();
     for frame in frames {
-        if !is_surface_class(frame.class) {
+        if !is_surface_class(frame.class) && !is_guide_class(frame.family, frame.class) {
             continue;
         }
         let Some(record) = record_from_frame(bytes, frame) else {
@@ -1928,12 +2123,13 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
             .or_insert(Some(record));
     }
     let mut rolling = HashMap::<u32, Option<B5Surface>>::new();
-    for jet in crate::families::a5a8::records::a8_freeform_curves(bytes) {
-        let Some(definition) = crate::families::a5a8::records::rolling_ball_jet_definition(&jet)
+    let jets = crate::families::a5a8::records::a8_freeform_curves(bytes);
+    for jet in &jets {
+        let Some(definition) = crate::families::a5a8::records::rolling_ball_jet_definition(jet)
         else {
             continue;
         };
-        insert_consistent(
+        merge_targeted_surface(
             &mut rolling,
             jet.object_id,
             B5Surface::RollingBall {
@@ -1953,6 +2149,18 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
         } else if let Some(surface) = surface {
             surfaces.insert(object_id, surface);
         }
+    }
+    let stated = surfaces
+        .values()
+        .filter_map(|surface| match surface {
+            B5Surface::RollingBall {
+                carrier_object_id, ..
+            } => Some(*carrier_object_id),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+    for jet in jets.iter().filter(|jet| stated.contains(&jet.object_id)) {
+        jet.charge_assumptions(refusal);
     }
     if bounded > 0 {
         refusal.push_standard_search_bounded(format_args!(
@@ -2008,7 +2216,8 @@ pub(in crate::families) fn targeted_geometry_graph_from_frames(
         records.push(record);
     }
     records.sort_by_key(|left| left.offset);
-    parse_from_records(ctx, bytes, &records, frames, false, None, refusal)
+    let scope = B5GraphScope::Carriers;
+    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
 }
 
 fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
@@ -2027,6 +2236,7 @@ fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
                 | 0x28
                 | 0x29
                 | 0x2a
+                | 0x2b
                 | 0x2c
                 | 0x2d
                 | 0x2e
@@ -2035,10 +2245,26 @@ fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
                 | 0x37
                 | 0x38
                 | 0x3b
+                | 0x40
         ),
-        0xa8 => matches!(class, 0x20 | 0x21 | 0x25 | 0x32 | 0x34),
+        0xa8 => matches!(class, 0x20 | 0x21 | 0x25 | 0x32 | 0x34 | 0x39),
         _ => false,
     }
+}
+
+fn merge_targeted_surface(
+    candidates: &mut HashMap<u32, Option<B5Surface>>,
+    object_id: u32,
+    surface: B5Surface,
+) {
+    candidates
+        .entry(object_id)
+        .and_modify(|stored| {
+            if stored.as_ref().is_some_and(|stored| stored != &surface) {
+                *stored = None;
+            }
+        })
+        .or_insert(Some(surface));
 }
 
 /// Resolution calls for one requested surface. An analytic offset resolves
@@ -2138,7 +2364,9 @@ impl TargetedSurfaceResolver<'_> {
             if record.family == 0xb5 && record.class == 0x30 {
                 return self.resolve_analytic_offset(record, depth);
             }
-            return Ok(surface_node(record, self.headers.get(&object_id)));
+            let ruled = ruled_surface(record, |guide| self.records.get(&guide)?.as_ref())
+                .or_else(|| guide_surface(record));
+            return Ok(ruled.or_else(|| surface_node(record, self.headers.get(&object_id))));
         }
     }
 
@@ -2151,11 +2379,10 @@ impl TargetedSurfaceResolver<'_> {
             return Ok(None);
         }
         let mut position = 1;
-        let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position, true)
-        else {
+        let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
             return Ok(None);
         };
-        let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position, true) else {
+        let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
             return Ok(None);
         };
         let Some(carrier) = self.resolve(carrier_id, depth + 1)? else {
@@ -2181,11 +2408,11 @@ fn parse_edge(record: &B5Record) -> Option<B5Edge> {
     (record.class == 0x5e && record.payload.first() == Some(&0x85)).then_some(())?;
     let mut position = 1;
     let references = [
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
     ];
     let &[terminal_control] = record.payload.get(position..)? else {
         return None;
@@ -2205,19 +2432,50 @@ struct B5PcurveContext<'a> {
     opaque_pcurves: &'a BTreeMap<u32, B5OpaquePcurve>,
     surfaces: &'a BTreeMap<u32, B5Surface>,
     profiles: &'a BTreeMap<u32, B5Profile>,
+    /// Extrusions by the object id of the surface and of each of its aliases.
+    extrusions: &'a BTreeMap<u32, &'a B5ExtrusionSurface>,
+    /// Section widths by the object id of the surface and of each of its
+    /// aliases.
+    rolling_ball_widths: &'a BTreeMap<u32, PositiveLength>,
     edge_parameter_incidences: &'a BTreeMap<u32, [u32; 2]>,
     parameter_incidences: &'a BTreeMap<u32, B5ParameterIncidence>,
 }
 
+impl B5PcurveContext<'_> {
+    /// Whether the curve has a reader and a carrier that lifts its endpoints.
+    fn evaluates(&self, curve: u32) -> bool {
+        self.pcurves
+            .get(&curve)
+            .is_some_and(|pcurve| pcurve.lifted_endpoints.is_some())
+            || self
+                .opaque_pcurves
+                .get(&curve)
+                .is_some_and(|pcurve| pcurve.sphere_great_circle.is_some())
+    }
+}
+
+/// Coordinates of class-`5d` vertices, by object id.
+#[derive(Debug, Default, PartialEq)]
+struct IncidenceVertices {
+    points: BTreeMap<u32, FinitePoint3>,
+    /// Greatest distance of a station from the vertex, where it exceeds the
+    /// coincidence bound of the topology contract.
+    gaps: BTreeMap<u32, PositiveLength>,
+}
+
+/// Return the coordinate of each vertex of `native_edges` whose class-`05`
+/// roster has an evaluated member and whose evaluated members lie within
+/// [`MAX_VERTEX_GAP_MM`] of it. The coordinate is the point that most members
+/// share. A member on a curve without a reader states no coordinate.
 fn incidence_vertex_coordinates(
     ctx: &DecodeContext<'_>,
     native_edges: &BTreeMap<u32, [u32; 2]>,
     vertex_incidence_links: &BTreeMap<u32, B5VertexIncidenceLink>,
     by_id: &HashMap<u32, &B5Record>,
     geometry: &B5PcurveContext<'_>,
-) -> Result<BTreeMap<u32, FinitePoint3>, CodecError> {
+) -> Result<IncidenceVertices, CodecError> {
     let mut seen = HashSet::new();
-    let mut coordinates_by_vertex = BTreeMap::new();
+    let mut vertices = IncidenceVertices::default();
     for vertex in native_edges.values().flatten().copied() {
         if !seen.insert(vertex) {
             continue;
@@ -2231,92 +2489,206 @@ fn incidence_vertex_coordinates(
         let Some(incidence_records) = counted_references(roster_record, 0x05) else {
             continue;
         };
-        let mut first = None;
-        let mut valid = true;
-        let tolerance_squared = POINT_TOLERANCE * POINT_TOLERANCE;
-        'incidences: for incidence_record in incidence_records {
-            let Some(record) = by_id.get(&incidence_record) else {
-                valid = false;
-                break;
-            };
-            let Some(incidence) = parameter_incidence(record) else {
-                valid = false;
-                break;
-            };
-            if incidence.lanes.is_empty() {
-                valid = false;
-                break;
+        let Some(incidences) = incidence_records
+            .iter()
+            .map(|incidence| parameter_incidence(by_id.get(incidence)?))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let mut stations = Vec::new();
+        let mut complete = true;
+        for lane in incidences.iter().flat_map(|incidence| &incidence.lanes) {
+            match lift_parameter_incidence_status(ctx, lane, geometry)? {
+                IncidenceLift::Point(point) => stations.push(point),
+                IncidenceLift::NoCarrier => {}
+                IncidenceLift::Failed => complete = false,
             }
-            for lane in incidence.lanes {
-                let Some(point) =
-                    lift_parameter_incidence(ctx, lane.curve, lane.parameter, geometry)?
-                else {
-                    valid = false;
-                    break 'incidences;
-                };
-                if let Some(reference) = first {
-                    if distance_squared(coordinates(point), coordinates(reference))
-                        > tolerance_squared
-                    {
-                        valid = false;
-                        break 'incidences;
+        }
+        if !complete {
+            continue;
+        }
+        let Some((point, gap)) = shared_point(&stations) else {
+            continue;
+        };
+        if gap > COINCIDENCE_TOLERANCE {
+            let Some(gap) = PositiveLength::new(gap + EPS_B5_GRAPH_GEOMETRY)
+                .filter(|_| gap <= MAX_VERTEX_GAP_MM)
+            else {
+                continue;
+            };
+            vertices.gaps.insert(vertex, gap);
+        }
+        vertices.points.insert(vertex, point);
+    }
+    Ok(vertices)
+}
+
+/// Return the first point that the most points share, and the distance of the
+/// farthest point from it.
+fn shared_point(points: &[FinitePoint3]) -> Option<(FinitePoint3, f64)> {
+    let distances = |from: FinitePoint3| {
+        points
+            .iter()
+            .map(move |&to| distance_squared(coordinates(from), coordinates(to)).sqrt())
+    };
+    let gap = |from| distances(from).fold(0.0, f64::max);
+    let first = *points.first()?;
+    let first_gap = gap(first);
+    if first_gap <= POINT_TOLERANCE {
+        return Some((first, first_gap));
+    }
+    let linear = || {
+        let shares = |from| {
+            distances(from)
+                .filter(|&far| far <= POINT_TOLERANCE)
+                .count()
+        };
+        points
+            .iter()
+            .rev()
+            .copied()
+            .max_by_key(|&point| shares(point))
+    };
+    let shared = if points.len() > 32 {
+        let bin = |value: f64| {
+            cadmpeg_core::convert::truncate_f64_to_i64((value / POINT_TOLERANCE).floor())
+        };
+        let mut grid = HashMap::<[i64; 3], Vec<usize>>::new();
+        let mut cells = Vec::with_capacity(points.len());
+        let mut indexed = true;
+        for (index, &point) in points.iter().enumerate() {
+            let [x, y, z] = coordinates(point);
+            let (Some(cx), Some(cy), Some(cz)) = (bin(x), bin(y), bin(z)) else {
+                indexed = false;
+                break;
+            };
+            grid.entry([cx, cy, cz]).or_default().push(index);
+            cells.push([cx, cy, cz]);
+        }
+        if indexed {
+            let mut best = (0usize, first);
+            for (index, (&point, &key)) in points.iter().zip(&cells).enumerate() {
+                let from = coordinates(point);
+                let mut count = 0usize;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            let (Some(cx), Some(cy), Some(cz)) = (
+                                key[0].checked_add(dx),
+                                key[1].checked_add(dy),
+                                key[2].checked_add(dz),
+                            ) else {
+                                continue;
+                            };
+                            if let Some(bucket) = grid.get(&[cx, cy, cz]) {
+                                count += bucket
+                                    .iter()
+                                    .filter(|&&other| {
+                                        distance_squared(from, coordinates(points[other])).sqrt()
+                                            <= POINT_TOLERANCE
+                                    })
+                                    .count();
+                            }
+                        }
                     }
-                } else {
-                    first = Some(point);
+                }
+                if index == 0 || count > best.0 {
+                    best = (count, point);
                 }
             }
+            best.1
+        } else {
+            linear()?
         }
-        if let (true, Some(point)) = (valid, first) {
-            coordinates_by_vertex.insert(vertex, point);
-        }
-    }
-    Ok(coordinates_by_vertex)
+    } else {
+        linear()?
+    };
+    Some((shared, gap(shared)))
+}
+
+enum IncidenceLift {
+    Point(FinitePoint3),
+    NoCarrier,
+    Failed,
 }
 
 /// Evaluate one class-`06` curve/parameter pair at its native parameter
-/// domain. A vertex roster is valid only when every pair evaluates, so one
-/// unsupported, malformed, or out-of-domain member withholds the identity
-/// coordinate instead of allowing an earlier member to win.
+/// domain. `None` means that the pair names a curve without a reader, a curve
+/// on a surface without a carrier, or a parameter outside the curve.
+#[cfg(test)]
 fn lift_parameter_incidence(
     ctx: &DecodeContext<'_>,
-    pcurve_id: u32,
-    parameter: FiniteReal,
+    lane: &B5IncidenceLane,
     geometry: &B5PcurveContext<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
+    Ok(
+        match lift_parameter_incidence_status(ctx, lane, geometry)? {
+            IncidenceLift::Point(point) => Some(point),
+            IncidenceLift::NoCarrier | IncidenceLift::Failed => None,
+        },
+    )
+}
+
+fn lift_parameter_incidence_status(
+    ctx: &DecodeContext<'_>,
+    lane: &B5IncidenceLane,
+    geometry: &B5PcurveContext<'_>,
+) -> Result<IncidenceLift, CodecError> {
+    let pcurve_id = lane.curve;
+    let Some(parameter) =
+        pcurve_parameter(geometry.pcurves, pcurve_id, (lane.parameter, lane.control))
+    else {
+        return Ok(
+            if geometry.evaluates(pcurve_id) || geometry.pcurves.contains_key(&pcurve_id) {
+                IncidenceLift::Failed
+            } else {
+                IncidenceLift::NoCarrier
+            },
+        );
+    };
     if let Some(pcurve) = geometry.pcurves.get(&pcurve_id) {
-        let Some(domain) = pcurve_parameter_domain(pcurve) else {
-            return Ok(None);
+        let Some(parameter) = pcurve_parameter_domain(pcurve)
+            .and_then(|domain| parameter_in_occurrence_domain(parameter, domain))
+        else {
+            return Ok(IncidenceLift::Failed);
         };
-        if parameter < domain[0] || parameter > domain[1] {
-            return Ok(None);
-        }
         let Some(uv) = evaluate_pcurve(ctx, pcurve, parameter.get())? else {
-            return Ok(None);
-        };
-        let Some(surface) = geometry.surfaces.get(&pcurve.surface) else {
-            return Ok(None);
+            return Ok(if pcurve.lifted_endpoints.is_some() {
+                IncidenceLift::Failed
+            } else {
+                IncidenceLift::NoCarrier
+            });
         };
         return Ok(
-            lift_pcurve_endpoints(ctx, surface, geometry.profiles, [uv, uv])?
-                .map(|[point, _]| point),
+            match lift_surface_points(ctx, pcurve.surface, [uv, uv], geometry)? {
+                Some([point, _]) => IncidenceLift::Point(point),
+                None if pcurve.lifted_endpoints.is_some() => IncidenceLift::Failed,
+                None => IncidenceLift::NoCarrier,
+            },
         );
     }
     let Some(opaque) = geometry.opaque_pcurves.get(&pcurve_id) else {
-        return Ok(None);
+        return Ok(IncidenceLift::NoCarrier);
     };
     let Some(pcurve) = opaque.sphere_great_circle.as_ref() else {
-        return Ok(None);
+        return Ok(IncidenceLift::NoCarrier);
     };
     let Some(surface) = geometry.surfaces.get(&opaque.surface) else {
-        return Ok(None);
+        return Ok(IncidenceLift::NoCarrier);
     };
-    Ok(sphere_great_circle_point(pcurve, surface, parameter))
+    Ok(
+        match sphere_great_circle_point(pcurve, surface, parameter) {
+            Some(point) => IncidenceLift::Point(point),
+            None => IncidenceLift::Failed,
+        },
+    )
 }
 
 fn parse_vertex_incidence_link(record: &B5Record) -> Option<B5VertexIncidenceLink> {
     (record.class == 0x5d && record.payload.first() == Some(&0x81)).then_some(())?;
     let mut position = 1;
-    let incidence = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+    let incidence = wire::tokens::object_ref(&record.payload, &mut position)?;
     let &[terminal_control] = record.payload.get(position..)? else {
         return None;
     };
@@ -2332,7 +2704,7 @@ fn counted_references(record: &B5Record, class: u8) -> Option<Vec<u32>> {
     if record.class != class {
         return None;
     }
-    let (references, position) = wire::tokens::counted_refs(&record.payload, true)?;
+    let (references, position) = wire::tokens::counted_refs(&record.payload)?;
     (position == record.payload.len()).then_some(references)
 }
 
@@ -2347,7 +2719,7 @@ fn parameter_incidence(record: &B5Record) -> Option<B5ParameterIncidence> {
     let count = usize::from(count);
     let mut position = 1;
     let references = (0..count)
-        .map(|_| wire::tokens::object_ref(&record.payload, &mut position, true))
+        .map(|_| wire::tokens::object_ref(&record.payload, &mut position))
         .collect::<Option<Vec<_>>>()?;
     let expected = u8::try_from(count)
         .ok()
@@ -2361,7 +2733,7 @@ fn parameter_incidence(record: &B5Record) -> Option<B5ParameterIncidence> {
         let parameter = f64_le(&record.payload, position)?;
         let next = position.checked_add(8)?;
         position = next;
-        let control = compact_int(&record.payload, &mut position)?;
+        let control = wire::bytes::compact_int(&record.payload, &mut position)?;
         lanes.push(B5IncidenceLane {
             curve,
             parameter,
@@ -2467,28 +2839,13 @@ pub(super) fn evaluate_pcurve(
     Ok(point.map(|point| [point.u, point.v]))
 }
 
-fn pcurve_knots(pcurve: &B5Pcurve) -> Option<Vec<FiniteReal>> {
+/// Return the knot vector with each distinct knot at its multiplicity.
+pub(super) fn pcurve_nurbs_knots(pcurve: &B5Pcurve) -> Option<Vec<FiniteReal>> {
     let mut knots = Vec::new();
 
     for (&knot, &multiplicity) in pcurve.distinct_knots.iter().zip(&pcurve.multiplicities) {
         let multiplicity = usize::try_from(multiplicity).ok()?;
         knots.extend(std::iter::repeat_with(|| knot).take(multiplicity));
-    }
-    Some(knots)
-}
-
-/// Return the knot vector in the pcurve's occurrence coordinate system. A
-/// translated knot is admitted finite, since the translation can overflow.
-pub(super) fn pcurve_nurbs_knots(pcurve: &B5Pcurve) -> Option<Vec<FiniteReal>> {
-    let mut knots = pcurve_knots(pcurve)?;
-    match pcurve.parameterization {
-        B5PcurveParameterization::Native => {}
-        B5PcurveParameterization::Translated { native_origin } => {
-            for knot in &mut knots {
-                let value = FiniteReal::new(knot.get() - native_origin.get())?;
-                *knot = value;
-            }
-        }
     }
     Some(knots)
 }
@@ -2509,12 +2866,6 @@ pub(super) fn pcurve_parameter_domain(pcurve: &B5Pcurve) -> Option<[FiniteReal; 
     for (&knot, &multiplicity) in pcurve.distinct_knots.iter().zip(&pcurve.multiplicities) {
         let next = index.checked_add(usize::try_from(multiplicity).ok()?)?;
         if index < next {
-            let knot = match pcurve.parameterization {
-                B5PcurveParameterization::Native => knot,
-                B5PcurveParameterization::Translated { native_origin } => {
-                    FiniteReal::new(knot.get() - native_origin.get())?
-                }
-            };
             if index <= degree && degree < next {
                 first_knot = Some(knot);
             }
@@ -2539,45 +2890,106 @@ pub(super) fn bounded_occurrence_range(
     parameters: [FiniteReal; 2],
     domain: [FiniteReal; 2],
 ) -> Option<[FiniteReal; 2]> {
-    const RELATIVE_PARAMETER_TOLERANCE: f64 = EPS_B5_GRAPH_DEGENERATE;
-
-    let [lower, upper] = domain;
-    let domain_span = upper.get() - lower.get();
-    if !domain_span.is_finite() || domain_span <= 0.0 || parameters[0] == parameters[1] {
+    if parameters[0] == parameters[1] {
         return None;
     }
-    let tolerance = RELATIVE_PARAMETER_TOLERANCE * domain_span;
-    if parameters.iter().any(|parameter| {
-        parameter.get() < lower.get() - tolerance || parameter.get() > upper.get() + tolerance
-    }) {
-        return None;
-    }
-    Some(parameters.map(|parameter| {
-        if parameter < lower {
-            lower
-        } else if parameter > upper {
-            upper
-        } else {
-            parameter
-        }
-    }))
+    let [start, end] =
+        parameters.map(|parameter| parameter_in_occurrence_domain(parameter, domain));
+    Some([start?, end?])
 }
 
-struct BoundNativeVertices {
+/// Clamp one parameter to an increasing native domain that contains it.
+fn parameter_in_occurrence_domain(
+    parameter: FiniteReal,
+    [lower, upper]: [FiniteReal; 2],
+) -> Option<FiniteReal> {
+    const RELATIVE_PARAMETER_TOLERANCE: f64 = EPS_B5_GRAPH_DEGENERATE;
+
+    let span = upper.get() - lower.get();
+    let tolerance = RELATIVE_PARAMETER_TOLERANCE * span;
+    (span.is_finite()
+        && span > 0.0
+        && parameter.get() >= lower.get() - tolerance
+        && parameter.get() <= upper.get() + tolerance)
+        .then_some(())?;
+    Some(if parameter < lower {
+        lower
+    } else if parameter > upper {
+        upper
+    } else {
+        parameter
+    })
+}
+
+#[derive(Default)]
+struct BoundVertices {
+    points: Vec<FinitePoint3>,
     edges: BTreeMap<u32, [B5VertexRef; 2]>,
     vertices: Vec<B5LogicalVertex>,
     tolerances: BTreeMap<usize, PositiveReal>,
+    /// The gaps of the native vertices ([`IncidenceVertices`]).
+    gaps: BTreeMap<u32, PositiveLength>,
 }
 
-fn bind_native_vertices(
+/// The lifted endpoints of each loop member, by its edge and its pcurve.
+type MemberEndpoints = HashMap<(u32, u32), [FinitePoint3; 2]>;
+
+fn member_endpoints(
     ctx: &DecodeContext<'_>,
     loops: &BTreeMap<u32, B5Loop>,
     geometry: &B5PcurveContext<'_>,
+) -> Result<MemberEndpoints, CodecError> {
+    let mut endpoints = MemberEndpoints::new();
+    for member in loops.values().flat_map(|loop_| &loop_.members) {
+        let key = (member.edge, member.pcurve);
+        if endpoints.contains_key(&key) {
+            continue;
+        }
+        if let Some(ends) = pcurve_endpoints(ctx, member.pcurve, member.edge, geometry)? {
+            endpoints.insert(key, ends);
+        }
+    }
+    Ok(endpoints)
+}
+
+fn bind_vertices(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    loops: &BTreeMap<u32, B5Loop>,
+    edges: &BTreeMap<u32, B5Edge>,
+    links: &BTreeMap<u32, B5VertexIncidenceLink>,
+    by_id: &HashMap<u32, &B5Record>,
+    geometry: &B5PcurveContext<'_>,
+) -> Result<BoundVertices, CodecError> {
+    let points = crate::families::consolidated::records::object_stream_vertices(bytes)?;
+    let endpoints = member_endpoints(ctx, loops, geometry)?;
+    let geometric_edges = bind_edge_vertices(loops, &endpoints, &points)?;
+    let native_edges = edges
+        .iter()
+        .map(|(&object_id, edge)| (object_id, edge.vertices))
+        .collect();
+    let native = incidence_vertex_coordinates(ctx, &native_edges, links, by_id, geometry)?;
+    Ok(BoundVertices {
+        gaps: native.gaps,
+        ..bind_native_vertices(
+            loops,
+            &endpoints,
+            &native_edges,
+            &geometric_edges,
+            &native.points,
+            points,
+        )
+    })
+}
+
+fn bind_native_vertices(
+    loops: &BTreeMap<u32, B5Loop>,
+    endpoints: &MemberEndpoints,
     native_edges: &BTreeMap<u32, [u32; 2]>,
     geometric_edges: &BTreeMap<u32, [usize; 2]>,
     native_coordinates: &BTreeMap<u32, FinitePoint3>,
-    points: &[FinitePoint3],
-) -> Result<BoundNativeVertices, CodecError> {
+    points: Vec<FinitePoint3>,
+) -> BoundVertices {
     let mut constraints = Vec::new();
     for (edge, vertices) in native_edges {
         if let Some(points) = geometric_edges.get(edge) {
@@ -2590,7 +3002,7 @@ fn bind_native_vertices(
             adjacency.entry(*vertex).or_default().push(index);
         }
     }
-    let vertex_points = propagate_vertex_points(&constraints, &adjacency, points);
+    let vertex_points = propagate_vertex_points(&constraints, &adjacency, &points);
     let mut logical_coordinates = HashMap::new();
     for (vertex, point) in vertex_points {
         logical_coordinates.insert(vertex, points[point]);
@@ -2605,7 +3017,7 @@ fn bind_native_vertices(
         for member in &loop_.members {
             let (Some(vertices), Some(lifted)) = (
                 native_edges.get(&member.edge),
-                pcurve_endpoints(ctx, member.pcurve, member.edge, geometry)?,
+                endpoints.get(&(member.edge, member.pcurve)),
             ) else {
                 continue;
             };
@@ -2639,7 +3051,7 @@ fn bind_native_vertices(
     let mut tolerances = BTreeMap::<usize, PositiveReal>::new();
     for loop_ in loops.values() {
         for member in &loop_.members {
-            let Some(lifted) = pcurve_endpoints(ctx, member.pcurve, member.edge, geometry)? else {
+            let Some(lifted) = endpoints.get(&(member.edge, member.pcurve)) else {
                 continue;
             };
             let lifted = lifted.map(coordinates);
@@ -2650,7 +3062,7 @@ fn bind_native_vertices(
                 (
                     loci[0],
                     distance_squared(
-                        vertex_coordinate(points, &logical_vertices, loci[0]),
+                        vertex_coordinate(&points, &logical_vertices, loci[0]),
                         lifted[0],
                     )
                     .sqrt(),
@@ -2658,7 +3070,7 @@ fn bind_native_vertices(
                 (
                     loci[1],
                     distance_squared(
-                        vertex_coordinate(points, &logical_vertices, loci[1]),
+                        vertex_coordinate(&points, &logical_vertices, loci[1]),
                         lifted[1],
                     )
                     .sqrt(),
@@ -2683,11 +3095,13 @@ fn bind_native_vertices(
             }
         }
     }
-    Ok(BoundNativeVertices {
+    BoundVertices {
+        points,
         edges: edge_vertices,
         vertices: logical_vertices,
         tolerances,
-    })
+        gaps: BTreeMap::new(),
+    }
 }
 
 fn propagate_vertex_points(
@@ -2789,6 +3203,64 @@ fn vertex_coordinate(
     })
 }
 
+/// Read the edge occurrence senses of one loop against the stored endpoint
+/// order of its edges.
+///
+/// The member order and the pcurve occurrence senses are common to every loop.
+/// The edge occurrence senses of a loop agree with them or oppose them as a
+/// whole. The native vertex chain selects the reading. When the chain closes
+/// under both, the pcurve occurrence senses select it.
+fn settle_occurrence_senses(
+    loop_: &mut B5Loop,
+    edges: &BTreeMap<u32, B5Edge>,
+    pcurves: &BTreeMap<u32, B5Pcurve>,
+    edge_parameter_incidences: &BTreeMap<u32, [u32; 2]>,
+    parameter_incidences: &BTreeMap<u32, B5ParameterIncidence>,
+) {
+    let chain = |opposed: bool| {
+        let ends = loop_
+            .members
+            .iter()
+            .map(|member| {
+                let [start, end] = edges.get(&member.edge)?.vertices;
+                Some(if (member.controls[0] == -1) == opposed {
+                    [start, end]
+                } else {
+                    [end, start]
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((0..ends.len()).all(|member| ends[member][1] == ends[(member + 1) % ends.len()][0]))
+    };
+    let opposed = match (chain(false), chain(true)) {
+        (Some(false), Some(true)) => true,
+        (Some(true), Some(true)) => {
+            let mut occurrences = loop_
+                .members
+                .iter()
+                .filter_map(|member| {
+                    let [start, end] = edge_pcurve_parameter_values(
+                        pcurves,
+                        edge_parameter_incidences,
+                        parameter_incidences,
+                        member.edge,
+                        member.pcurve,
+                    )?;
+                    (start != end)
+                        .then_some((start < end) == (member.controls[0] == member.controls[2]))
+                })
+                .peekable();
+            occurrences.peek().is_some() && occurrences.all(|agrees| !agrees)
+        }
+        _ => false,
+    };
+    if opposed {
+        for member in &mut loop_.members {
+            member.controls[0] = -member.controls[0];
+        }
+    }
+}
+
 pub(super) fn loop_chain_closes(
     loop_: &B5Loop,
     edge_vertices: &BTreeMap<u32, [B5VertexRef; 2]>,
@@ -2814,6 +3286,16 @@ pub(super) fn loop_chain_closes(
         current = endpoints[1 - reversed];
     }
     current == initial
+}
+
+/// Read a line, an arc, or a plane conic that a revolution names as its
+/// profile.
+fn swept_profile(
+    record: &B5Record,
+    by_id: &HashMap<u32, &B5Record>,
+    object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
+) -> Option<B5Profile> {
+    parse_profile(record).or_else(|| plane_conic_profile(record, by_id, object_stream_pcurves))
 }
 
 fn parse_profile(record: &B5Record) -> Option<B5Profile> {
@@ -2886,10 +3368,58 @@ fn parse_profile(record: &B5Record) -> Option<B5Profile> {
     }
 }
 
+/// Read the class-`24` curve over a circle or an ellipse pcurve of a plane.
+fn plane_conic_profile(
+    record: &B5Record,
+    by_id: &HashMap<u32, &B5Record>,
+    object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
+) -> Option<B5Profile> {
+    (record.family == 0xb5 && record.class == 0x24).then_some(())?;
+    let B5ExtrusionDirectrix::SurfaceCurve {
+        support: (surface, pcurve, _),
+        parameter_range,
+        ..
+    } = parse_surface_curve_directrix(record, by_id, object_stream_pcurves)?
+    else {
+        return None;
+    };
+    let pcurve = by_id.get(&pcurve)?;
+    let conic =
+        parse_circle_pcurve_fields(pcurve).or_else(|| parse_class_1a_pcurve_fields(pcurve))?;
+    let B5Surface::Plane {
+        origin,
+        frame,
+        direction_v,
+        ..
+    } = parse_surface(by_id.get(&surface)?)?
+    else {
+        return None;
+    };
+    let along = |[u, v]: [f64; 2]| {
+        add(
+            scale(super::vecmath::components(frame.reference()), u),
+            scale(direction_v.get(), v),
+        )
+    };
+    let extent = conic.radius / conic.angle_scale.abs();
+    let sense = conic.angle_scale.signum();
+    Some(B5Profile::Conic {
+        center: FinitePoint3::new(Point3::from(add(coordinates(origin), along(conic.center))))?,
+        directions: [
+            FiniteVector3::new(Vector3::from(scale(along(conic.directions[0]), extent)))?,
+            FiniteVector3::new(Vector3::from(scale(
+                along(conic.directions[1]),
+                extent * sense,
+            )))?,
+        ],
+        scale: PositiveReal::new(conic.angle_scale.abs())?,
+        parameter_range,
+    })
+}
+
 fn bind_edge_vertices(
-    ctx: &DecodeContext<'_>,
     loops: &BTreeMap<u32, B5Loop>,
-    geometry: &B5PcurveContext<'_>,
+    member_endpoints: &MemberEndpoints,
     points: &[FinitePoint3],
 ) -> Result<BTreeMap<u32, [usize; 2]>, CodecError> {
     let point_index = point_index(points)?;
@@ -2900,8 +3430,7 @@ fn bind_edge_vertices(
             if conflicts.contains(&member.edge) {
                 continue;
             }
-            let Some(endpoints) = pcurve_endpoints(ctx, member.pcurve, member.edge, geometry)?
-            else {
+            let Some(endpoints) = member_endpoints.get(&(member.edge, member.pcurve)) else {
                 continue;
             };
             let [Some(start), Some(end)] = endpoints
@@ -2935,6 +3464,7 @@ fn pcurve_endpoints(
 ) -> Result<Option<[FinitePoint3; 2]>, CodecError> {
     if let Some(pcurve) = geometry.pcurves.get(&pcurve_id) {
         let parameters = edge_pcurve_parameter_values(
+            geometry.pcurves,
             geometry.edge_parameter_incidences,
             geometry.parameter_incidences,
             edge_id,
@@ -2957,11 +3487,8 @@ fn pcurve_endpoints(
             return Ok(None);
         };
         let uv = [first, second];
-        let Some(surface) = geometry.surfaces.get(&pcurve.surface) else {
-            return Ok(pcurve.lifted_endpoints);
-        };
         return Ok(
-            lift_pcurve_endpoints(ctx, surface, geometry.profiles, uv)?.or(pcurve.lifted_endpoints)
+            lift_surface_points(ctx, pcurve.surface, uv, geometry)?.or(pcurve.lifted_endpoints)
         );
     }
     let Some(opaque) = geometry.opaque_pcurves.get(&pcurve_id) else {
@@ -2974,6 +3501,7 @@ fn pcurve_endpoints(
         return Ok(None);
     };
     let [start, end] = edge_pcurve_parameter_values(
+        geometry.pcurves,
         geometry.edge_parameter_incidences,
         geometry.parameter_incidences,
         edge_id,
@@ -2988,6 +3516,10 @@ fn pcurve_endpoints(
 
 /// CATIA's object-stream on-carrier incidence tolerance, in millimetres.
 const POINT_TOLERANCE: f64 = 1e-3;
+
+/// Greatest distance between a vertex and a station that names it.
+// resource-cap: MAX_VERTEX_GAP_MM = N
+const MAX_VERTEX_GAP_MM: f64 = 0.1;
 
 fn point_cell(point: [f64; 3]) -> Option<[i64; 3]> {
     let [x, y, z] =
@@ -3089,10 +3621,14 @@ fn completed_frame(first: [f64; 3], second: ExactUnitVector3) -> Option<Orthonor
     )
 }
 
+/// Largest distance of a stored cone axis from the normal of its two
+/// transverse directions.
+const CONE_AXIS_DEVIATION: f64 = 1.0e-7;
+
 /// Admit a `b5 03 29` cone frame: the directions are unit length, the two
 /// transverse directions are perpendicular, and `direction_x × direction_y`
-/// lies within `2e-12` of the axis or of its reverse. The frame holds the
-/// stored axis and `direction_x`.
+/// lies near the axis or its reverse. The frame holds `direction_x` and the
+/// stored axis within `2e-12` of that product, and otherwise the product.
 fn cone_frame(
     axis: [f64; 3],
     direction_x: [f64; 3],
@@ -3101,8 +3637,8 @@ fn cone_frame(
     let axis = UnitVector3::new(Vector3::from(axis))?;
     let direction_x = ExactUnitVector3::new(direction_x)?.into();
     let direction_y = ExactUnitVector3::new(direction_y)?.into();
-    let frame = OrthonormalFrame3::right_handed_euclidean(axis, direction_x, direction_y).or_else(
-        || {
+    let frame =
+        OrthonormalFrame3::right_handed_euclidean(axis, direction_x, direction_y).or_else(|| {
             let mut frame = OrthonormalFrame3::right_handed_euclidean(
                 axis.reversed(),
                 direction_x,
@@ -3110,8 +3646,24 @@ fn cone_frame(
             )?;
             frame.reverse_axis();
             Some(frame)
-        },
-    )?;
+        });
+    let frame = frame.or_else(|| {
+        let mut frame =
+            OrthonormalFrame3::completing_by_largest_component(direction_x, direction_y)?;
+        let normal = components(frame.axis());
+        let stored = components(&axis);
+        if normal
+            .into_iter()
+            .zip(stored)
+            .map(|(x, a)| x * a)
+            .sum::<f64>()
+            < 0.0
+        {
+            frame.reverse_axis();
+        }
+        let deviation = distance_squared(components(frame.axis()), stored);
+        (deviation <= CONE_AXIS_DEVIATION * CONE_AXIS_DEVIATION).then_some(frame)
+    })?;
     Some((frame, direction_y))
 }
 
@@ -3242,7 +3794,10 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             let slant_range = IncreasingParameterInterval::new(slant_range)?;
             let origin = add(
                 coordinates(chart_origin),
-                scale(axis, slant_range.lower() * radial_angle.get().sin()),
+                scale(
+                    components(frame.axis()),
+                    slant_range.lower() * radial_angle.get().sin(),
+                ),
             );
             let radius = NonNegativeLength::new(
                 reference_radius.get() + slant_range.lower() * radial_angle.get().cos(),
@@ -3332,12 +3887,12 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
         }
         0x2b => {
             (record.payload.len() == b5_torus_payload::LEN
-                && record.payload.get(b5_torus_payload::LEAD) == Some(&0x80)
-                && record
-                    .payload
-                    .get(b5_torus_payload::RESERVED..b5_torus_payload::LEN)
-                    == Some(&[0; 8]))
+                && record.payload.get(b5_torus_payload::LEAD) == Some(&0x80))
             .then_some(())?;
+            let major_shift = f64_le(&record.payload, b5_torus_payload::MAJOR_SHIFT)?.get();
+            [0.0, -std::f64::consts::TAU]
+                .contains(&major_shift)
+                .then_some(())?;
             let direction_x = read_f64_array::<3>(&record.payload, b5_torus_payload::DIRECTION_X)?
                 .map(FiniteReal::get);
             let direction_y = read_f64_array::<3>(&record.payload, b5_torus_payload::DIRECTION_Y)?
@@ -3366,14 +3921,24 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 PositiveReal::new(f64_le(&record.payload, b5_torus_payload::MAJOR_SCALE)?.get())?;
             let minor_scale =
                 PositiveReal::new(f64_le(&record.payload, b5_torus_payload::MINOR_SCALE)?.get())?;
-            let (frame, direction_y) = right_handed_frame(axis, direction_x, direction_y)?;
+            let (frame, direction_y) =
+                right_handed_frame(axis, direction_x, direction_y).or_else(|| {
+                    let (mut frame, direction_y) =
+                        right_handed_frame(scale(axis, -1.0), direction_x, direction_y)?;
+                    frame.reverse_axis();
+                    Some((frame, direction_y))
+                })?;
             let admitted_major_radius = PositiveLength::new(major_radius)?;
             let admitted_minor_radius = PositiveLength::new(minor_radius)?;
             (periodic_angular_range_is_valid(major_angular_range, major_angular_domain)
-                && periodic_angular_range_is_valid(minor_angular_range, minor_angular_domain))
+                && torus_tube_range_is_valid(
+                    [major_radius, minor_radius],
+                    minor_angular_range,
+                    minor_angular_domain,
+                ))
             .then_some(())?;
             // Each angular check admits a strictly increasing range inside a
-            // strictly increasing full-turn domain.
+            // strictly increasing domain.
             Some(B5Surface::Torus {
                 center: f64_point(&record.payload, b5_torus_payload::CENTER)?,
                 frame,
@@ -3390,7 +3955,7 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
         }
         0x2d => {
             let mut position = 1;
-            let profile_curve = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+            let profile_curve = wire::tokens::object_ref(&record.payload, &mut position)?;
             (record.payload.len() == position.checked_add(b5_revolution_carrier_tail::LEN)?
                 && record.payload.first() == Some(&0x81))
             .then_some(())?;
@@ -3429,11 +3994,6 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 )?
                 .get(),
             )?;
-            let angular_half_turn = f64_le(
-                &record.payload,
-                position.checked_add(b5_revolution_carrier_tail::HALF_TURN)?,
-            )?
-            .get();
             let reference_x = read_f64_array::<3>(
                 &record.payload,
                 position.checked_add(b5_revolution_carrier_tail::REFERENCE_X)?,
@@ -3457,8 +4017,9 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             let (frame, _) = right_handed_frame(axis_direction, reference_x, reference_y)?;
             let angular_range = IncreasingParameterInterval::new(angular_range)?;
             let profile_range = IncreasingParameterInterval::new(profile_range)?;
-            (angular_range.lower() >= 0.0
-                && angular_range.upper() <= 2.0 * angular_half_turn
+            let [lower, upper] = angular_range.endpoints();
+            (upper / angular_scale.get() - lower / angular_scale.get()
+                <= std::f64::consts::TAU + REVOLUTION_SPAN_TOLERANCE
                 && f64_le(&record.payload, position + b5_revolution_carrier_tail::ONE0)?.get()
                     == 1.0
                 && f64_le(&record.payload, position + b5_revolution_carrier_tail::ONE1)?.get()
@@ -3468,9 +4029,7 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 && record
                     .payload
                     .get(position + b5_revolution_carrier_tail::TERMINAL)
-                    == Some(&0x01)
-                && angular_half_turn.to_bits()
-                    == (std::f64::consts::PI * angular_scale.get()).to_bits())
+                    == Some(&0x01))
             .then_some(B5Surface::Revolution {
                 profile_curve,
                 axis_origin: f64_point(&record.payload, position)?,
@@ -3483,6 +4042,9 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
         _ => None,
     }
 }
+
+/// Angle in radians over one turn at which a revolution still counts as closed.
+const REVOLUTION_SPAN_TOLERANCE: f64 = 1.0e-6;
 
 fn surface_node(
     record: &B5Record,
@@ -3508,13 +4070,58 @@ fn surface_node(
     })
 }
 
+/// Build the surface of a class-`40` record over the guide that it names.
+fn ruled_surface<'a>(
+    record: &B5Record,
+    resolve: impl FnOnce(u32) -> Option<&'a B5Record>,
+) -> Option<B5Surface> {
+    (record.family == 0xb5 && record.class == 0x40).then_some(())?;
+    let (references, position) = wire::tokens::counted_refs(&record.payload)?;
+    let [guide, _profile] = references[..] else {
+        return None;
+    };
+    let (guide, limits) = guide_and_limits(resolve(guide)?)?;
+    crate::families::freeform::standard_carriers::ruled_carrier(
+        &guide,
+        limits,
+        record.payload.get(position..)?,
+    )
+    .map(B5Surface::Nurbs)
+}
+
+/// Build the ruled surface of a class-`39` guide jet that a construction names
+/// as its result.
+fn guide_surface(record: &B5Record) -> Option<B5Surface> {
+    let (guide, limits) = guide_and_limits(record)?;
+    crate::families::freeform::standard_carriers::guide_surface(&guide, limits)
+        .map(B5Surface::Nurbs)
+}
+
+fn guide_and_limits(
+    record: &B5Record,
+) -> Option<(
+    crate::families::a5a8::records::A5GuideCurve,
+    crate::families::a5a8::records::GuideLimits,
+)> {
+    is_guide_class(record.family, record.class).then_some(())?;
+    crate::families::a5a8::records::a8_guide_and_limits(
+        &record.payload,
+        record.offset,
+        record.object_id,
+    )
+}
+
+/// The surface that a wrapper record names as its own geometry.
 fn surface_alias_target(record: &B5Record) -> Option<u32> {
+    if record.class == 0x37 {
+        return extended_fillet_result(record);
+    }
     (record.family == 0xb5 && matches!(record.class, 0x2e | 0x38)).then_some(())?;
     let mut position = 0;
     if record.payload.first() == Some(&0x81) {
         position += 1;
     }
-    let target = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+    let target = wire::tokens::object_ref(&record.payload, &mut position)?;
     if record.class == 0x38 {
         (record.payload.get(position..) == Some(&[0x05, 0x05, 0x09])).then_some(())?;
         position += 3;
@@ -3522,12 +4129,31 @@ fn surface_alias_target(record: &B5Record) -> Option<u32> {
     (position == record.payload.len()).then_some(target)
 }
 
+/// The result surface of a class-`37` record with seven or eight references.
+/// Such a record states no radius.
+fn extended_fillet_result(record: &B5Record) -> Option<u32> {
+    (record.family == 0xb5).then_some(())?;
+    let (references, position) = wire::tokens::counted_refs(&record.payload)?;
+    let (literal, sides) = match references.len() {
+        7 => (0x0d, 3),
+        8 => (0x09, 2),
+        _ => return None,
+    };
+    let (selector, tail) = record.payload.get(position..)?.split_first()?;
+    let (sides, tail) = tail.strip_prefix(&[literal])?.split_at_checked(sides)?;
+    let terminal = tail.strip_prefix(&[0; 8])?;
+    (matches!(selector, 0x05 | 0x09 | 0x0d | 0x11)
+        && sides.iter().all(|side| matches!(side, 0x03 | 0x05))
+        && matches!(terminal, [0x01 | 0x05, 0x05 | 0x09 | 0x11 | 0x81]))
+    .then(|| references.first().copied())?
+}
+
 fn parse_offset_surface_fields(record: &B5Record) -> Option<B5OffsetSurface> {
     (record.family == 0xb5 && record.class == 0x30 && record.payload.first() == Some(&0x82))
         .then_some(())?;
     let mut position = 1;
-    let carrier_surface = wire::tokens::object_ref(&record.payload, &mut position, true)?;
-    let source_surface = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+    let carrier_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
+    let source_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let distance = f64_le(&record.payload, position)?;
     position += 8;
     let carrier_kind = B5OffsetCarrierKind::from_byte(*record.payload.get(position)?)?;
@@ -3553,6 +4179,22 @@ fn parse_offset_surface(
     surfaces: &BTreeMap<u32, B5Surface>,
     extrusion_surfaces: &BTreeMap<u32, B5ExtrusionSurface>,
     records: &HashMap<u32, &B5Record>,
+) -> Option<B5OffsetSurface> {
+    parse_offset_surface_cached(
+        record,
+        surfaces,
+        extrusion_surfaces,
+        records,
+        &mut HashMap::new(),
+    )
+}
+
+fn parse_offset_surface_cached(
+    record: &B5Record,
+    surfaces: &BTreeMap<u32, B5Surface>,
+    extrusion_surfaces: &BTreeMap<u32, B5ExtrusionSurface>,
+    records: &HashMap<u32, &B5Record>,
+    offset_supports: &mut HashMap<u32, Option<(u32, FiniteReal)>>,
 ) -> Option<B5OffsetSurface> {
     let fields = parse_offset_surface_fields(record)?;
     let B5OffsetSurface {
@@ -3624,20 +4266,25 @@ fn parse_offset_surface(
                     .and_then(|record| extrusion_carrier(record)),
             ) {
                 if carrier.direction != source.direction
-                    || carrier.u_bounds != v_bounds
-                    || !matches!(carrier.chart, B5ExtrusionChart::Direct { bounds, .. } if bounds == u_bounds)
+                    || carrier.sweep != v_bounds
+                    || carrier.ordinals != [1, 1]
+                    || carrier.offsets != u_bounds.endpoints()
                 {
                     return None;
                 }
                 return (carrier_kind == B5OffsetCarrierKind::Extrusion).then_some(fields);
             }
             let cache = parse_offset_cache(records.get(&carrier_surface)?)?;
-            let source = surfaces.get(&source_surface)?;
             let cached_source = surfaces.get(&cache.source_surface)?;
+            let states = |(source, distance): (u32, FiniteReal)| {
+                surfaces.get(&source) == Some(cached_source)
+                    && distance.get().to_bits() == cache.distance.get().to_bits()
+            };
             let [u0, u1] = u_bounds.endpoints();
             let [v0, v1] = v_bounds.endpoints();
-            if source != cached_source
-                || distance.get().to_bits() != cache.distance.get().to_bits()
+            if !(states((source_surface, distance))
+                || first_offset_support(source_surface, distance, records, offset_supports)
+                    .is_some_and(states))
                 || [u0, v0, u1, v1]
                     .into_iter()
                     .zip(cache.interleaved_bounds)
@@ -3649,6 +4296,60 @@ fn parse_offset_surface(
         }
     };
     (carrier_kind == expected_kind).then_some(fields)
+}
+
+/// The first support of a chain of offsets that starts at `surface`, and the
+/// sum of `distance` and the distances of the chain. `resolved` stores the
+/// outcome of every visited record so each record is followed once.
+fn first_offset_support(
+    surface: u32,
+    distance: FiniteReal,
+    records: &HashMap<u32, &B5Record>,
+    resolved: &mut HashMap<u32, Option<(u32, FiniteReal)>>,
+) -> Option<(u32, FiniteReal)> {
+    let (root, delta) = offset_support_root(surface, records, resolved)?;
+    if delta.get() == 0.0 {
+        return Some((root, distance));
+    }
+    Some((root, FiniteReal::new(distance.get() + delta.get())?))
+}
+
+fn offset_support_root(
+    surface: u32,
+    records: &HashMap<u32, &B5Record>,
+    resolved: &mut HashMap<u32, Option<(u32, FiniteReal)>>,
+) -> Option<(u32, FiniteReal)> {
+    let mut passed = Vec::<(u32, Option<f64>)>::new();
+    let mut current = surface;
+    let base = loop {
+        match resolved.entry(current) {
+            Entry::Occupied(known) => break *known.get(),
+            Entry::Vacant(place) => place.insert(None),
+        };
+        let record = records.get(&current);
+        if let Some(target) = record.and_then(|record| surface_alias_target(record)) {
+            passed.push((current, None));
+            current = target;
+        } else if let Some(layer) = record.and_then(|record| parse_offset_surface_fields(record)) {
+            passed.push((current, Some(layer.distance.get())));
+            current = layer.source_surface;
+        } else {
+            passed.push((current, None));
+            break FiniteReal::new(0.0).map(|zero| (current, zero));
+        }
+    };
+    if let Some((root, mut total)) = base {
+        for (id, step) in passed.into_iter().rev() {
+            if let Some(step) = step {
+                let Some(next) = FiniteReal::new(step + total.get()) else {
+                    break;
+                };
+                total = next;
+            }
+            resolved.insert(id, Some((root, total)));
+        }
+    }
+    resolved.get(&surface).copied().flatten()
 }
 
 fn cone_offset_construction_agrees(
@@ -3767,7 +4468,14 @@ fn extrusion_offset_construction_agrees(
         ..
     } = &carrier.directrix
     else {
-        return carrier.parameter_bounds == [v_bounds, u_bounds];
+        return carrier
+            .parameter_bounds
+            .into_iter()
+            .zip([u_bounds, v_bounds])
+            .all(|(left, right)| {
+                parameters_agree(left.lower(), right.lower())
+                    && parameters_agree(left.upper(), right.upper())
+            });
     };
     offset_source.object_id() == source.directrix.object_id()
         && source_parameter_range
@@ -3777,7 +4485,7 @@ fn extrusion_offset_construction_agrees(
             .all(|(left, right)| left.to_bits() == right.to_bits())
         && curve_distance.get().to_bits() == distance.get().to_bits()
         && *direction == source.direction
-        && carrier.parameter_bounds[0]
+        && carrier.parameter_bounds[1]
             .endpoints()
             .into_iter()
             .zip(v_bounds.endpoints())
@@ -3939,19 +4647,35 @@ struct B5OffsetCache {
     interleaved_bounds: [FiniteReal; 4],
 }
 
+/// A class-`20` or class-`21` pcurve as one side of a model curve.
 struct B5ObjectStreamPcurve {
-    class: u8,
     surface: u32,
     parameter_range: [FiniteReal; 2],
-    class_21_suffix_scalar: Option<PositiveReal>,
-    distinct_knots: Vec<FiniteReal>,
+    lane: KnotLane,
+}
+
+/// The object-stream pcurves that state knots, by object id.
+fn object_stream_curve_sides(
+    pcurves: &BTreeMap<u32, B5Pcurve>,
+) -> BTreeMap<u32, B5ObjectStreamPcurve> {
+    pcurves
+        .values()
+        .filter_map(|pcurve| {
+            let side = B5ObjectStreamPcurve {
+                surface: pcurve.surface,
+                parameter_range: pcurve.parameter_range?,
+                lane: pcurve.lane()?,
+            };
+            Some((pcurve.object_id, side))
+        })
+        .collect()
 }
 
 fn parse_offset_cache(record: &B5Record) -> Option<B5OffsetCache> {
     (record.family == 0xb5 && record.class == 0x31 && record.payload.first() == Some(&0x81))
         .then_some(())?;
     let mut position = 1;
-    let source_surface = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+    let source_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let [distance, u0, v0, u1, v1] = read_f64_array::<5>(&record.payload, position)?;
     position += 40;
     (position == record.payload.len() && u0 < u1 && v0 < v1).then_some(B5OffsetCache {
@@ -3961,356 +4685,130 @@ fn parse_offset_cache(record: &B5Record) -> Option<B5OffsetCache> {
     })
 }
 
-#[cfg(test)]
 fn parse_extrusion_surface(
-    record: &B5Record,
-    records: &HashMap<u32, &B5Record>,
-    object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
-) -> Option<B5ExtrusionSurface> {
-    crate::test_support::with_service_context(|ctx| {
-        parse_extrusion_surface_with_context(
-            ctx,
-            record,
-            records,
-            object_stream_pcurves,
-            &[],
-            &BTreeMap::new(),
-        )
-    })
-    .expect("parse extrusion surface")
-}
-
-fn parse_extrusion_surface_with_context(
     ctx: &DecodeContext<'_>,
     record: &B5Record,
     records: &HashMap<u32, &B5Record>,
     object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
-    offset_constructions: &[B5OffsetSurface],
-    extrusion_surfaces: &BTreeMap<u32, B5ExtrusionSurface>,
 ) -> Result<Option<B5ExtrusionSurface>, CodecError> {
     let Some(carrier) = extrusion_carrier(record) else {
         return Ok(None);
     };
-    let (active_bounds, controls) = match carrier.chart {
-        B5ExtrusionChart::Direct { bounds, controls } => (bounds, controls),
-        B5ExtrusionChart::OffsetLimits { .. } => {
-            let Some(directrix_record) = records.get(&carrier.directrix_id) else {
-                return Ok(None);
-            };
-            let Some(directrix) =
-                parse_extrusion_directrix(ctx, directrix_record, records, object_stream_pcurves)?
-            else {
-                return Ok(None);
-            };
-            let B5ExtrusionDirectrix::Offset { source, .. } = &directrix else {
-                return Ok(None);
-            };
-            if !records
-                .get(&source.object_id())
-                .is_some_and(|record| record.family == 0xb5 && record.class == 0x24)
-            {
-                return Ok(None);
-            }
-            let Some(parameter_bounds) = contextual_offset_extrusion_bounds(
-                record.object_id,
-                &carrier,
-                &directrix,
-                offset_constructions,
-                extrusion_surfaces,
-                object_stream_pcurves,
-            ) else {
-                return Ok(None);
-            };
-            return Ok(Some(B5ExtrusionSurface {
-                object_id: record.object_id,
-                direction: carrier.direction,
-                parameter_bounds,
-                directrix,
-            }));
-        }
-    };
-    let active = active_bounds.endpoints();
-    let terminal_span_chart = matches!(controls, [0x05, 0x15 | 0x19]);
-    let directrix = if terminal_span_chart {
-        terminal_span_directrix(
-            carrier.directrix_id,
-            active_bounds,
-            controls,
-            object_stream_pcurves,
-        )
-    } else {
-        let Some(directrix_record) = records.get(&carrier.directrix_id) else {
-            return Ok(None);
-        };
-        parse_extrusion_directrix(ctx, directrix_record, records, object_stream_pcurves)?
-    };
-    let Some(mut directrix) = directrix else {
+    let Some(directrix) =
+        parse_swept_curve(ctx, carrier.directrix_id, records, object_stream_pcurves)?
+    else {
         return Ok(None);
     };
-    let directrix_contains_active = active.into_iter().all(|value| {
-        cadmpeg_ir::math::parameter_in_domain(
-            value,
-            directrix.parameter_range().endpoints(),
-            64.0 * f64::EPSILON,
-        )
-    });
-    let translated_chart = controls == [0x05, 0x11];
-    if records
-        .get(&carrier.directrix_id)
-        .is_some_and(|record| record.family == 0xa8 && record.class == 0x25)
-        && (translated_chart || !directrix_contains_active)
-    {
-        return Ok(None);
-    }
-    if translated_chart {
-        if translated_directrix_span_count(&directrix, active, controls, object_stream_pcurves)
-            .is_none()
-        {
-            return Ok(None);
-        }
-        directrix.reorigin_parameter_range(active_bounds);
-    } else if !directrix_contains_active {
-        let source_range = directrix.parameter_range().endpoints();
-        let active_span = active[1] - active[0];
-        let suffix_span = object_stream_pcurves
-            .get(&directrix.support().1)
-            .and_then(|candidate| candidate.class_21_suffix_scalar);
-        if !parameter_range_spans_agree(source_range, active)
-            || !suffix_span.is_some_and(|span| parameter_spans_agree(span.get(), active_span))
-        {
-            return Ok(None);
-        }
-        directrix.reorigin_parameter_range(active_bounds);
-    }
-    Ok(Some(B5ExtrusionSurface {
+    Ok(directrix_limits(
+        &directrix,
+        carrier.ordinals,
+        carrier.offsets,
+        records,
+        object_stream_pcurves,
+    )
+    .map(|limits| B5ExtrusionSurface {
         object_id: record.object_id,
         direction: carrier.direction,
-        parameter_bounds: [carrier.u_bounds, active_bounds],
+        parameter_bounds: [limits, carrier.sweep],
         directrix,
     }))
 }
 
-fn contextual_offset_extrusion_bounds(
-    carrier_surface: u32,
-    carrier: &B5ExtrusionCarrier,
-    directrix: &B5ExtrusionDirectrix,
-    offset_constructions: &[B5OffsetSurface],
-    extrusion_surfaces: &BTreeMap<u32, B5ExtrusionSurface>,
+/// Resolve the curve that a swept surface names: a curve construction, or one
+/// pcurve.
+fn parse_swept_curve(
+    ctx: &DecodeContext<'_>,
+    object_id: u32,
+    records: &HashMap<u32, &B5Record>,
     object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
-) -> Option<[IncreasingParameterInterval; 2]> {
-    let B5ExtrusionDirectrix::Offset {
-        source,
-        source_parameter_range,
-        distance,
-        direction,
-        parameter_range,
-        ..
-    } = directrix
-    else {
-        return None;
-    };
-    let B5ExtrusionChart::OffsetLimits {
-        values,
-        source_knot_count,
-    } = carrier.chart
-    else {
-        return None;
-    };
-    let B5ExtrusionDirectrix::SurfaceCurve { support, .. } = source.as_ref() else {
-        return None;
-    };
-    let pcurve = object_stream_pcurves.get(&support.1)?;
-    (pcurve.class == 0x21).then_some(())?;
-    let active = source_parameter_range.endpoints();
-    let first = pcurve
-        .distinct_knots
-        .iter()
-        .position(|knot| knot.get().to_bits() == active[0].to_bits())?;
-    let last = pcurve
-        .distinct_knots
-        .iter()
-        .position(|knot| knot.get().to_bits() == active[1].to_bits())?;
-    (last.checked_sub(first)?.checked_add(1)? == source_knot_count).then_some(())?;
-    let lower_origin = pcurve.distinct_knots.get(first.checked_sub(1)?)?.get();
-    let upper_origin = pcurve.distinct_knots.get(last)?.get();
-    let upper_flank = pcurve.distinct_knots.get(last.checked_add(1)?)?.get();
-    let result = parameter_range.endpoints();
-    (lower_origin < result[0]
-        && result[0] < active[0]
-        && active[1] < result[1]
-        && result[1] < upper_flank
-        && (result[0] - lower_origin).to_bits() == values[0].get().to_bits()
-        && (result[1] - upper_origin).to_bits() == values[1].get().to_bits())
-    .then_some(())?;
-    let mut resolved = None;
-    for construction in offset_constructions.iter().filter(|construction| {
-        construction.carrier_surface == carrier_surface
-            && construction.carrier_kind == B5OffsetCarrierKind::Extrusion
-    }) {
-        let source_extrusion = extrusion_surfaces.get(&construction.source_surface)?;
-        let bounds = [
-            construction.parameter_bounds[1],
-            construction.parameter_bounds[0],
-        ];
-        if source.object_id() != source_extrusion.directrix.object_id()
-            || carrier.direction != source_extrusion.direction
-            || *direction != source_extrusion.direction
-            || distance.get().to_bits() != construction.distance.get().to_bits()
-            || carrier.u_bounds != bounds[0]
-            || *parameter_range != bounds[1]
-        {
-            return None;
-        }
-        if resolved.is_some_and(|previous| previous != bounds) {
-            return None;
-        }
-        resolved = Some(bounds);
+) -> Result<Option<B5ExtrusionDirectrix>, CodecError> {
+    if let Some(record) = records
+        .get(&object_id)
+        .filter(|record| matches!(record.class, 0x14 | 0x24 | 0x25))
+    {
+        return parse_extrusion_directrix(ctx, record, records, object_stream_pcurves);
     }
-    resolved
+    Ok((|| {
+        let support = pcurve_side(object_id, records, object_stream_pcurves)?;
+        Some(B5ExtrusionDirectrix::SurfaceCurve {
+            object_id,
+            support,
+            parameter_range: IncreasingParameterInterval::between(support.2[0], support.2[1])?,
+        })
+    })())
 }
 
-fn terminal_span_directrix(
-    directrix_id: u32,
-    active: IncreasingParameterInterval,
-    controls: [u8; 2],
-    object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
-) -> Option<B5ExtrusionDirectrix> {
-    let mut first_position = 0;
-    let target_span_count = compact_int(&controls[..1], &mut first_position)?;
-    let mut second_position = 0;
-    let source_span_count =
-        usize::try_from(compact_int(&controls[1..], &mut second_position)?).ok()?;
-    (target_span_count == 1 && matches!(source_span_count, 5 | 6)).then_some(())?;
-    let pcurve = object_stream_pcurves.get(&directrix_id)?;
-    (pcurve.class == 0x20 && pcurve.distinct_knots.len() == source_span_count + 1).then_some(())?;
-    let source_range = [
-        *pcurve.distinct_knots.get(source_span_count - 1)?,
-        *pcurve.distinct_knots.get(source_span_count)?,
-    ];
-    pcurve
-        .parameter_range
-        .into_iter()
-        .zip([
-            *pcurve.distinct_knots.first()?,
-            *pcurve.distinct_knots.last()?,
-        ])
-        .all(|(left, right)| left.get().to_bits() == right.get().to_bits())
-        .then_some(())?;
-    parameter_range_spans_agree(source_range.map(FiniteReal::get), active.endpoints()).then_some(
-        B5ExtrusionDirectrix::SurfaceCurve {
-            object_id: directrix_id,
-            support: (pcurve.surface, directrix_id, source_range),
-            parameter_range: active,
-        },
-    )
-}
-
-fn translated_directrix_span_count(
+/// Resolve the limits of a swept surface to parameters of its directrix.
+///
+/// A spline states knots, and each limit counts from the knot that its
+/// ordinal selects. The limits on a line, an arc, or a sampled parameter map
+/// are parameters. Ordinals other than one on such a curve name arcs that the
+/// record of the curve does not state, and the limits are then its complete
+/// interval.
+fn directrix_limits(
     directrix: &B5ExtrusionDirectrix,
-    active: [f64; 2],
-    controls: [u8; 2],
+    ordinals: [u32; 2],
+    offsets: [f64; 2],
+    records: &HashMap<u32, &B5Record>,
     object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
-) -> Option<usize> {
-    let mut first_position = 0;
-    let target_span_count = compact_int(&controls[..1], &mut first_position)?;
-    let mut second_position = 0;
-    let source_span_count =
-        usize::try_from(compact_int(&controls[1..], &mut second_position)?).ok()?;
-    (target_span_count == 1 && source_span_count > 1).then_some(())?;
-    let support = directrix.support();
-    let pcurve = object_stream_pcurves.get(&support.1)?;
-    (pcurve.class == 0x21).then_some(())?;
-    let suffix_span = pcurve.class_21_suffix_scalar?.get();
-    let active_span = active[1] - active[0];
-    parameter_spans_agree(suffix_span, active_span).then_some(())?;
-    let source = directrix.parameter_range().endpoints();
-    let start = pcurve
-        .distinct_knots
-        .iter()
-        .position(|knot| knot.get().to_bits() == source[0].to_bits())?;
-    let end = pcurve
-        .distinct_knots
-        .iter()
-        .position(|knot| knot.get().to_bits() == source[1].to_bits())?;
-    (end.checked_sub(start)? == source_span_count).then_some(())?;
-    pcurve.distinct_knots[start..=end]
-        .windows(2)
-        .all(|knots| parameter_spans_agree(knots[1].get() - knots[0].get(), suffix_span))
-        .then_some(source_span_count)
+) -> Option<IncreasingParameterInterval> {
+    let mapped = records
+        .get(&directrix.source().object_id())
+        .is_some_and(|record| record.family == 0xa8 && record.class == 0x25);
+    if !mapped {
+        let pcurve = directrix.support().1;
+        if let Some(side) = object_stream_pcurves.get(&pcurve) {
+            return IncreasingParameterInterval::new(side.lane.limits(ordinals, offsets)?);
+        }
+        if let Some(lane) = records
+            .get(&pcurve)
+            .and_then(|record| spline_pcurve::parse(record)?.lane())
+        {
+            return IncreasingParameterInterval::new(lane.limits(ordinals, offsets)?);
+        }
+    }
+    let domain = directrix.parameter_range();
+    let limits = IncreasingParameterInterval::new(offsets)
+        .and_then(|limits| {
+            bounded_occurrence_range(limits.finite_endpoints(), domain.finite_endpoints())
+        })
+        .and_then(|limits| IncreasingParameterInterval::between(limits[0], limits[1]));
+    match ordinals {
+        [1, 1] => limits,
+        [start, end] => (start <= end).then_some(domain),
+    }
 }
 
-fn parameter_spans_agree(left: f64, right: f64) -> bool {
+fn parameters_agree(left: f64, right: f64) -> bool {
     let scale = left.abs().max(right.abs()).max(1.0);
     (left - right).abs() <= 64.0 * f64::EPSILON * scale
-}
-
-fn parameter_range_spans_agree(left: [f64; 2], right: [f64; 2]) -> bool {
-    let left_span = left[1] - left[0];
-    let right_span = right[1] - right[0];
-    if left_span.is_finite() && right_span.is_finite() {
-        parameter_spans_agree(left_span, right_span)
-    } else {
-        parameter_spans_agree(
-            left[1] * 0.5 - left[0] * 0.5,
-            right[1] * 0.5 - right[0] * 0.5,
-        )
-    }
 }
 
 struct B5ExtrusionCarrier {
     directrix_id: u32,
     direction: UnitVector3,
-    u_bounds: IncreasingParameterInterval,
-    chart: B5ExtrusionChart,
-}
-
-#[derive(Clone, Copy)]
-enum B5ExtrusionChart {
-    Direct {
-        bounds: IncreasingParameterInterval,
-        controls: [u8; 2],
-    },
-    /// Two result limits measured from distinct source-knot origins.
-    OffsetLimits {
-        values: [FiniteReal; 2],
-        source_knot_count: usize,
-    },
+    /// Signed distances along `direction` that bound the surface.
+    sweep: IncreasingParameterInterval,
+    /// Directrix limits, each an offset from the knot that `ordinals` selects.
+    offsets: [f64; 2],
+    ordinals: [u32; 2],
 }
 
 fn extrusion_carrier(record: &B5Record) -> Option<B5ExtrusionCarrier> {
     (record.family == 0xb5 && record.class == 0x2c && record.payload.first() == Some(&0x81))
         .then_some(())?;
     let mut position = 1;
-    let directrix_id = wire::tokens::object_ref(&record.payload, &mut position, true)?;
-    let values = read_f64_array::<9>(&record.payload, position)?;
+    let directrix_id = wire::tokens::object_ref(&record.payload, &mut position)?;
+    let values = read_f64_array::<9>(&record.payload, position)?.map(FiniteReal::get);
     position += 72;
-    let controls: [u8; 2] = record.payload.get(position..)?.try_into().ok()?;
-    let values = values.map(FiniteReal::get);
-    let contextual_offset_chart = matches!(controls, [0x01, 0x09 | 0x15]);
-    ((matches!(controls, [0x05, 0x05 | 0x11 | 0x15 | 0x19])
-        || contextual_offset_chart
-        || (matches!(controls[0], 0x01 | 0x05) && controls[1] == 0x29))
-        && values[5].to_bits() == 1.0f64.to_bits()
-        && values[6].to_bits() == 0.0f64.to_bits())
-    .then_some(())?;
-    let direction = ExactUnitVector3::new([values[0], values[1], values[2]])?.into();
-    let u_bounds = IncreasingParameterInterval::new([values[3], values[4]])?;
-    let chart = if contextual_offset_chart {
-        B5ExtrusionChart::OffsetLimits {
-            values: [FiniteReal::new(values[7])?, FiniteReal::new(values[8])?],
-            source_knot_count: if controls[1] == 0x09 { 2 } else { 5 },
-        }
-    } else {
-        B5ExtrusionChart::Direct {
-            bounds: IncreasingParameterInterval::new([values[7], values[8]])?,
-            controls,
-        }
-    };
+    (values[5].to_bits() == 1.0f64.to_bits() && values[6].to_bits() == 0.0f64.to_bits())
+        .then_some(())?;
     Some(B5ExtrusionCarrier {
         directrix_id,
-        direction,
-        u_bounds,
-        chart,
+        direction: ExactUnitVector3::new([values[0], values[1], values[2]])?.into(),
+        sweep: IncreasingParameterInterval::new([values[3], values[4]])?,
+        offsets: [values[7], values[8]],
+        ordinals: limit_ordinals(record.payload.get(position..)?)?,
     })
 }
 
@@ -4370,18 +4868,30 @@ fn parameter_map_support(
     records: &HashMap<u32, &B5Record>,
     object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
 ) -> Option<(u32, u32, [FiniteReal; 2])> {
-    if let Some(pcurve) = object_stream_pcurves.get(&object_id) {
-        return Some((pcurve.surface, object_id, pcurve.parameter_range));
-    }
-    let record = records.get(&object_id)?;
-    if record.family == 0xb5 && record.class == 0x24 {
+    if let Some(record) = records
+        .get(&object_id)
+        .filter(|record| record.family == 0xb5 && record.class == 0x24)
+    {
         return match parse_surface_curve_directrix(record, records, object_stream_pcurves) {
             Some(B5ExtrusionDirectrix::SurfaceCurve { support, .. }) => Some(support),
             _ => None,
         };
     }
+    pcurve_side(object_id, records, object_stream_pcurves)
+}
+
+/// The support surface, identity, and native range of one pcurve.
+fn pcurve_side(
+    object_id: u32,
+    records: &HashMap<u32, &B5Record>,
+    object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
+) -> Option<(u32, u32, [FiniteReal; 2])> {
+    if let Some(pcurve) = object_stream_pcurves.get(&object_id) {
+        return Some((pcurve.surface, object_id, pcurve.parameter_range));
+    }
+    let record = records.get(&object_id)?;
     let surface = pcurve_surface_reference(record)?;
-    analytic_pcurve_range(record).map(|range| (surface, object_id, range))
+    record_pcurve_range(record).map(|range| (surface, object_id, range))
 }
 
 fn parse_surface_curve_directrix(
@@ -4393,7 +4903,7 @@ fn parse_surface_curve_directrix(
         (record.family == 0xb5 && record.class == 0x24 && record.payload.first() == Some(&0x81))
             .then_some(())?;
         let mut position = 1;
-        let pcurve = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+        let pcurve = wire::tokens::object_ref(&record.payload, &mut position)?;
         if record.payload.get(position..position + 2) != Some(&[0x81, 0x01]) {
             return None;
         }
@@ -4409,14 +4919,7 @@ fn parse_surface_curve_directrix(
         Some((pcurve, start, end, interval))
     })();
     let (pcurve, start, end, interval) = parsed?;
-    let (surface, pcurve_range) = if let Some(candidate) = object_stream_pcurves.get(&pcurve) {
-        (candidate.surface, candidate.parameter_range)
-    } else {
-        let pcurve_record = records.get(&pcurve)?;
-        let surface = pcurve_surface_reference(pcurve_record)?;
-        let range = analytic_pcurve_range(pcurve_record)?;
-        (surface, range)
-    };
+    let (surface, _, pcurve_range) = pcurve_side(pcurve, records, object_stream_pcurves)?;
     let parameter_range = [start, end];
     parameter_range
         .into_iter()
@@ -4444,7 +4947,7 @@ fn parse_offset_curve_directrix(
         (record.family == 0xb5 && record.class == 0x14 && record.payload.first() == Some(&0x81))
             .then_some(())?;
         let mut position = 1;
-        let source_id = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+        let source_id = wire::tokens::object_ref(&record.payload, &mut position)?;
         let source_parameter_range = IncreasingParameterInterval::new(
             read_f64_array::<2>(&record.payload, position)?.map(FiniteReal::get),
         )?;
@@ -4508,21 +5011,25 @@ fn parse_offset_curve_directrix(
 fn pcurve_surface_reference(record: &B5Record) -> Option<u32> {
     (matches!(record.class, 0x18..=0x21)).then_some(())?;
     let mut position = usize::from(record.payload.first() == Some(&0x81));
-    wire::tokens::object_ref(&record.payload, &mut position, true)
+    wire::tokens::object_ref(&record.payload, &mut position)
 }
 
-fn analytic_pcurve_range(record: &B5Record) -> Option<[FiniteReal; 2]> {
-    let pcurve = match record.class {
-        0x18 => parse_line_pcurve(record),
-        0x19 => parse_circle_pcurve(record),
+fn record_pcurve(record: &B5Record, stations: &[FiniteReal]) -> Option<B5Pcurve> {
+    match record.class {
+        0x18 => parse_line_pcurve(record, stations),
+        0x19 => parse_circle_pcurve(record, stations),
+        0x1a => parse_class_1a_pcurve(record, stations),
+        0x21 => spline_pcurve::parse(record),
         _ => None,
-    };
-    pcurve.and_then(|pcurve| {
-        Some([
-            *pcurve.distinct_knots.first()?,
-            *pcurve.distinct_knots.last()?,
-        ])
-    })
+    }
+}
+
+fn record_pcurve_range(record: &B5Record) -> Option<[FiniteReal; 2]> {
+    let pcurve = record_pcurve(record, &[])?;
+    Some([
+        *pcurve.distinct_knots.first()?,
+        *pcurve.distinct_knots.last()?,
+    ])
 }
 
 fn parse_supported_surface(record: &B5Record) -> Option<B5SupportedSurface> {
@@ -4540,23 +5047,15 @@ fn parse_supported_surface(record: &B5Record) -> Option<B5SupportedSurface> {
     }
     let mut position = 1;
     let references = [
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
-        wire::tokens::object_ref(&record.payload, &mut position, true)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
+        wire::tokens::object_ref(&record.payload, &mut position)?,
     ];
-    (record.payload.len() == position.checked_add(22)?).then_some(())?;
     let parameters = match record.class {
         0x37 => {
-            let controls = [
-                record.payload[position],
-                record.payload[position + 1],
-                record.payload[position + 10],
-                record.payload[position + 11],
-                record.payload[position + 20],
-                record.payload[position + 21],
-            ];
+            let (controls, radius, zero) = fillet_tail(record.payload.get(position..)?)?;
             (matches!(controls[0], 0x05 | 0x09 | 0x0d | 0x11)
                 && controls[1] == 0x05
                 && matches!(controls[2], 0x03 | 0x05)
@@ -4571,10 +5070,8 @@ fn parse_supported_surface(record: &B5Record) -> Option<B5SupportedSurface> {
                     controls[5] == 0x05
                 })
             .then_some(())?;
-            let construction_radius =
-                PositiveLength::new(f64_le(&record.payload, position + 2)?.get())?;
-            (f64_le(&record.payload, position + 12)?.get().to_bits() == 0.0f64.to_bits())
-                .then_some(())?;
+            let construction_radius = PositiveLength::new(radius.get())?;
+            (zero.get().to_bits() == 0.0f64.to_bits()).then_some(())?;
             B5SupportedSurfaceParameters::Radius {
                 controls,
                 construction_radius,
@@ -4591,12 +5088,45 @@ fn parse_supported_surface(record: &B5Record) -> Option<B5SupportedSurface> {
     })
 }
 
+/// Read the controls, the radius, and the zero of a class-`37` tail. The wide
+/// form stores the integers as `u16le`; they return in compact form.
+fn fillet_tail(tail: &[u8]) -> Option<([u8; 6], FiniteReal, FiniteReal)> {
+    if tail.len() == b5_wide_fillet_tail::LEN {
+        let word = |at: usize| View::u16_le_at(tail, at);
+        let compact = |at: usize| u8::try_from(word(at)?.checked_mul(4)?.checked_add(1)?).ok();
+        let side = |at: usize| match word(at)? {
+            1 => Some(0x05),
+            0xffff => Some(0x03),
+            _ => None,
+        };
+        return Some((
+            [
+                compact(b5_wide_fillet_tail::RESULT)?,
+                compact(b5_wide_fillet_tail::LITERAL)?,
+                side(b5_wide_fillet_tail::SUPPORT0_SIDE)?,
+                side(b5_wide_fillet_tail::SUPPORT1_SIDE)?,
+                compact(b5_wide_fillet_tail::CONTACT_ORDER)?,
+                compact(b5_wide_fillet_tail::CLOSURE)?,
+            ],
+            f64_le(tail, b5_wide_fillet_tail::RADIUS)?,
+            f64_le(tail, b5_wide_fillet_tail::ZERO)?,
+        ));
+    }
+    (tail.len() == 22).then_some(())?;
+    Some((
+        [tail[0], tail[1], tail[10], tail[11], tail[20], tail[21]],
+        f64_le(tail, 2)?,
+        f64_le(tail, 12)?,
+    ))
+}
+
 fn supported_surface_parameters_match_carrier(
     parameters: &B5SupportedSurfaceParameters,
     carrier: &B5Surface,
 ) -> bool {
-    let relative_close = |left: f64, right: f64| {
-        (left - right).abs() <= EPS_B5_GRAPH_EXACT_GEOMETRY * left.abs().max(right.abs())
+    const SPHERE_RADIUS_RELATIVE_TOLERANCE: f64 = 1.0e-5;
+    let relative_close = |left: f64, right: f64, tolerance: f64| {
+        (left - right).abs() <= tolerance * left.abs().max(right.abs())
     };
     match (parameters, carrier) {
         (
@@ -4605,14 +5135,28 @@ fn supported_surface_parameters_match_carrier(
                 controls,
             },
             B5Surface::Cylinder { radius, .. },
-        ) => controls[0] == 0x05 && relative_close(construction_radius.get(), radius.get()),
+        ) => {
+            controls[0] == 0x05
+                && relative_close(
+                    construction_radius.get(),
+                    radius.get(),
+                    EPS_B5_GRAPH_EXACT_GEOMETRY,
+                )
+        }
         (
             B5SupportedSurfaceParameters::Radius {
                 construction_radius,
                 controls,
             },
             B5Surface::Torus { minor_radius, .. },
-        ) => controls[0] == 0x09 && relative_close(construction_radius.get(), minor_radius.get()),
+        ) => {
+            controls[0] == 0x09
+                && relative_close(
+                    construction_radius.get(),
+                    minor_radius.get(),
+                    EPS_B5_GRAPH_EXACT_GEOMETRY,
+                )
+        }
         (
             B5SupportedSurfaceParameters::Radius {
                 construction_radius,
@@ -4626,7 +5170,9 @@ fn supported_surface_parameters_match_carrier(
         ) => {
             let [lower, upper] = latitude_range.endpoints();
             let pole = std::f64::consts::FRAC_PI_2;
-            let closure = if lower == -pole {
+            let both_poles = lower == -pole && upper == pole;
+            let one_pole = lower == -pole || upper == pole;
+            let closure = if both_poles {
                 0x81
             } else if controls[4] == 0x01 {
                 0x11
@@ -4634,9 +5180,13 @@ fn supported_surface_parameters_match_carrier(
                 0x09
             };
             controls[0] == 0x0d
-                && upper == pole
+                && one_pole
                 && controls[5] == closure
-                && relative_close(construction_radius.get(), carrier_radius.get())
+                && relative_close(
+                    construction_radius.get(),
+                    carrier_radius.get(),
+                    SPHERE_RADIUS_RELATIVE_TOLERANCE,
+                )
         }
         (B5SupportedSurfaceParameters::Radius { controls, .. }, B5Surface::RollingBall { .. }) => {
             controls[0] == 0x11
@@ -4646,6 +5196,9 @@ fn supported_surface_parameters_match_carrier(
         }
         (B5SupportedSurfaceParameters::Chamfer(parameters), B5Surface::Cone { .. }) => {
             parameters.result_kind == ChamferResultKind::Cone
+        }
+        (B5SupportedSurfaceParameters::Chamfer(parameters), B5Surface::Nurbs(_)) => {
+            parameters.result_kind == ChamferResultKind::Ruled
         }
         _ => false,
     }
@@ -4669,9 +5222,75 @@ fn supported_surface_pcurves_match(
             }
             let mut position = 1;
             pcurve.payload.first() == Some(&0x81)
-                && wire::tokens::object_ref(&pcurve.payload, &mut position, true)
-                    == Some(support_id)
+                && wire::tokens::object_ref(&pcurve.payload, &mut position) == Some(support_id)
         })
+}
+
+/// Evaluate two parameter points of a surface, or of the surface that an
+/// extrusion sweeps from a curve on one support surface.
+fn lift_surface_points(
+    ctx: &DecodeContext<'_>,
+    surface_id: u32,
+    points: [[f64; 2]; 2],
+    geometry: &B5PcurveContext<'_>,
+) -> Result<Option<[FinitePoint3; 2]>, CodecError> {
+    let Some(extrusion) = geometry.extrusions.get(&surface_id) else {
+        let Some(surface) = geometry.surfaces.get(&surface_id) else {
+            return Ok(None);
+        };
+        if let (B5Surface::RollingBall { definition, .. }, Some(width)) =
+            (surface, geometry.rolling_ball_widths.get(&surface_id))
+        {
+            let mut lifted = [None; 2];
+            for (lift, [station, section]) in lifted.iter_mut().zip(points) {
+                *lift = cadmpeg_ir::eval::finite_or_refusal(rolling_ball_jet_point(
+                    definition,
+                    station,
+                    section / width.get(),
+                ))?;
+            }
+            return Ok(lifted[0]
+                .zip(lifted[1])
+                .map(|(first, second)| [first, second]));
+        }
+        return Ok(lift_pcurve_endpoints(
+            ctx,
+            surface,
+            geometry.profiles,
+            points,
+        )?);
+    };
+    let B5ExtrusionDirectrix::SurfaceCurve {
+        support: (support, pcurve, _),
+        ..
+    } = &extrusion.directrix
+    else {
+        return Ok(None);
+    };
+    let (Some(support), Some(pcurve)) =
+        (geometry.surfaces.get(support), geometry.pcurves.get(pcurve))
+    else {
+        return Ok(None);
+    };
+    let mut directrix = [[0.0; 2]; 2];
+    for (uv, [parameter, _]) in directrix.iter_mut().zip(points) {
+        let Some(point) = evaluate_pcurve(ctx, pcurve, parameter)? else {
+            return Ok(None);
+        };
+        *uv = point;
+    }
+    let Some(directrix) = lift_pcurve_endpoints(ctx, support, geometry.profiles, directrix)? else {
+        return Ok(None);
+    };
+    let swept = |lane: usize| {
+        FinitePoint3::new(Point3::from(add(
+            coordinates(directrix[lane]),
+            scale(components(&extrusion.direction), points[lane][1]),
+        )))
+    };
+    Ok(swept(0)
+        .zip(swept(1))
+        .map(|(first, second)| [first, second]))
 }
 
 fn lift_pcurve_endpoints(
@@ -4693,6 +5312,9 @@ fn lift_pcurve_endpoints(
         else {
             return Ok(None);
         };
+        if endpoints[0] == endpoints[1] {
+            return Ok(Some([start, start]));
+        }
         let Some(end) =
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::nurbs_surface_point(
@@ -4818,7 +5440,31 @@ fn lift_pcurve_endpoints(
                     )
                 }))
             }
-            B5Surface::Sphere { .. } => None,
+            B5Surface::Sphere {
+                center,
+                frame,
+                direction_y,
+                radius,
+                construction_radius,
+                ..
+            } => Some(endpoints.map(|[u, v]| {
+                let azimuth = u / construction_radius.get();
+                let latitude = v / construction_radius.get();
+                let radial = add(
+                    scale(components(frame.reference()), azimuth.cos()),
+                    scale(components(direction_y), azimuth.sin()),
+                );
+                add(
+                    coordinates(*center),
+                    scale(
+                        add(
+                            scale(radial, latitude.cos()),
+                            scale(components(frame.axis()), latitude.sin()),
+                        ),
+                        radius.get(),
+                    ),
+                )
+            })),
             B5Surface::Revolution {
                 profile_curve,
                 axis_origin,
@@ -4840,6 +5486,23 @@ fn lift_pcurve_endpoints(
                         B5Profile::Line {
                             point, direction, ..
                         } => add(coordinates(*point), scale(direction.get(), u)),
+                        B5Profile::Conic {
+                            center,
+                            directions,
+                            scale: angle_scale,
+                            ..
+                        } => {
+                            let angle = u / angle_scale.get();
+                            let [x, y] =
+                                directions.map(|direction| <[f64; 3]>::from(direction.get()));
+                            add(
+                                coordinates(*center),
+                                scale(
+                                    add(scale(x, angle.cos()), scale(y, angle.sin())),
+                                    angle_scale.get(),
+                                ),
+                            )
+                        }
                         B5Profile::Arc {
                             center,
                             direction_x,
@@ -4898,107 +5561,46 @@ fn rotate_about_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f
     )
 }
 
-fn parse_pcurve(record: &B5Record) -> Option<B5Pcurve> {
-    if record.family != 0xb5 || record.class != 0x21 || record.payload.first() != Some(&0x81) {
-        return None;
-    }
-    let mut position = 1;
-    let surface = wire::tokens::object_ref(&record.payload, &mut position, true)?;
-    if record.payload.get(position) != Some(&0x01) {
-        return None;
-    }
-    position += 1;
-    let degree = compact_int(&record.payload, &mut position)?;
-    if !matches!(degree, 1 | 2 | 5)
-        || record.payload.get(position..position + 2) != Some(&[0x01, 0x01])
-    {
-        return None;
-    }
-    position += 2;
-    let knot_count = usize::try_from(compact_int(&record.payload, &mut position)?).ok()?;
-    if knot_count != 2 || record.payload.get(position) != Some(&0x01) {
-        return None;
-    }
-    position += 1;
-    let mut view = View::over_retained(&record.payload);
-    view.seek(position)?;
-    let mut distinct_knots = Vec::new();
-    for _ in 0..knot_count {
-        let knot = FiniteReal::new(view.f64_le()?)?;
-        distinct_knots.push(knot);
-    }
-    position = view.position();
-    if !distinct_knots.windows(2).all(|pair| pair[0] < pair[1]) {
-        return None;
-    }
-    let mut multiplicities = Vec::new();
-    for _ in 0..knot_count {
-        let multiplicity = compact_int(&record.payload, &mut position)?;
-        multiplicities.push(multiplicity);
-    }
-    let endpoint_multiplicity = degree + 1;
-    if multiplicities != [endpoint_multiplicity; 2] {
-        return None;
-    }
-    let pole_count = endpoint_multiplicity;
-    view.seek(position)?;
-    let mut control_points = Vec::new();
-    for _ in 0..pole_count {
-        let u = view.f64_le()?;
-        let v = view.f64_le()?;
-        let point = FiniteVector::new([u, v])?;
-        control_points.push(point);
-    }
-    position = view.position();
-    let tail = record.payload.get(position..)?;
-    let suffix_scalar = PositiveReal::new(f64_le(tail, 10)?.get())?;
-    let native_origin = *distinct_knots.first()?;
-    let native_span = distinct_knots[1].get() - native_origin.get();
-    if tail.len() != 36
-        || tail.get(..2) != Some(&[0x05, 0x05])
-        || f64_le(tail, 2)?.get() != 0.0
-        || suffix_scalar.get().to_bits() != native_span.to_bits()
-        || f64_le(tail, 18)?.get() != 1.0
-        || f64_le(tail, 26)?.get() != 0.0
-        || tail.get(34..) != Some(&[0x00, 0x07])
-    {
-        return None;
-    }
-    Some(B5Pcurve {
-        object_id: record.object_id,
-        surface,
-        degree,
-        distinct_knots,
-        multiplicities,
-        control_points,
-        weights: None,
-        parameter_range: None,
-        parameterization: B5PcurveParameterization::Translated { native_origin },
-        class_21_suffix_scalar: Some(suffix_scalar),
-        lifted_endpoints: None,
-    })
+/// A class-`19` circle or class-`1a` ellipse pcurve: the point at parameter `t`
+/// is `center + radius·(cos(a)·directions[0] + sin(a)·directions[1])` with
+/// `a = t/angle_scale`.
+struct ConicPcurve {
+    surface: u32,
+    center: [f64; 2],
+    directions: [[f64; 2]; 2],
+    radius: f64,
+    angle_scale: f64,
+    range: [f64; 2],
 }
 
-fn parse_circle_pcurve(record: &B5Record) -> Option<B5Pcurve> {
-    let (surface, center, radius, range, angles) = parse_circle_pcurve_fields(record)?;
-    rational_arc_pcurve(crate::families::b5::graph::RationalArcPcurveInputs {
+fn parse_circle_pcurve(record: &B5Record, stations: &[FiniteReal]) -> Option<B5Pcurve> {
+    conic_pcurve(record, &parse_circle_pcurve_fields(record)?, stations)
+}
+
+fn conic_pcurve(
+    record: &B5Record,
+    conic: &ConicPcurve,
+    stations: &[FiniteReal],
+) -> Option<B5Pcurve> {
+    rational_arc_pcurve(RationalArcPcurveInputs {
         record,
-        surface,
-        center,
-        reference_x: [1.0, 0.0],
-        reference_y: [0.0, 1.0],
-        radius,
-        parameter_range: range,
-        angle_range: angles,
+        surface: conic.surface,
+        center: conic.center,
+        reference_x: conic.directions[0],
+        reference_y: conic.directions[1],
+        radius: conic.radius,
+        parameter_range: conic.range,
+        angle_range: conic.range.map(|parameter| parameter / conic.angle_scale),
+        stations,
     })
 }
 
-fn parse_circle_pcurve_fields(record: &B5Record) -> CirclePcurveFields {
+fn parse_circle_pcurve_fields(record: &B5Record) -> Option<ConicPcurve> {
     if record.family != 0xb5 || record.class != 0x19 || record.payload.first() != Some(&0x81) {
         return None;
     }
     let mut position = 1;
-    let surface = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+    let surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     if record.payload.len() != position.checked_add(58)? {
         return None;
     }
@@ -5013,76 +5615,68 @@ fn parse_circle_pcurve_fields(record: &B5Record) -> CirclePcurveFields {
     if radius <= 0.0 || start >= end || !matches!(orientation, -1.0 | 1.0) {
         return None;
     }
-    let start_angle = orientation * start / radius;
-    let end_angle = orientation * end / radius;
-    Some((
+    Some(ConicPcurve {
         surface,
         center,
+        directions: [[1.0, 0.0], [0.0, 1.0]],
         radius,
-        [start, end],
-        [start_angle, end_angle],
-    ))
-}
-
-fn parse_class_1a_pcurve(record: &B5Record) -> Option<B5Pcurve> {
-    let (surface, center, reference_x, reference_y, radius, range, angles) =
-        parse_class_1a_pcurve_fields(record)?;
-    rational_arc_pcurve(crate::families::b5::graph::RationalArcPcurveInputs {
-        record,
-        surface,
-        center,
-        reference_x,
-        reference_y,
-        radius,
-        parameter_range: range,
-        angle_range: angles,
+        angle_scale: orientation * radius,
+        range: [start, end],
     })
 }
 
-fn parse_class_1a_pcurve_fields(record: &B5Record) -> Class1aPcurveFields {
+fn parse_class_1a_pcurve(record: &B5Record, stations: &[FiniteReal]) -> Option<B5Pcurve> {
+    conic_pcurve(record, &parse_class_1a_pcurve_fields(record)?, stations)
+}
+
+fn parse_class_1a_pcurve_fields(record: &B5Record) -> Option<ConicPcurve> {
     if record.family != 0xb5 || record.class != 0x1a || record.payload.first() != Some(&0x81) {
         return None;
     }
     let mut position = 1;
-    let surface = wire::tokens::object_ref(&record.payload, &mut position, true)?;
-    if record.payload.len() != position.checked_add(74)? {
-        return None;
-    }
-    let center = read_f64_array::<2>(&record.payload, position)?.map(FiniteReal::get);
-    position += 16;
-    if record.payload.get(position..position + 2) != Some(&[0x05, 0x05]) {
-        return None;
-    }
-    let [diameter_u, diameter_v, conjugate_angle, start, end, orientation, period] =
-        read_f64_array::<7>(&record.payload, position + 2)?.map(FiniteReal::get);
-    let diameter = diameter_u.hypot(diameter_v);
-    let relative_period = period / (std::f64::consts::PI * diameter);
-    if diameter <= 0.0
-        || start >= end
-        || period <= 0.0
-        || !matches!(orientation, -1.0 | 1.0)
-        || (conjugate_angle - std::f64::consts::FRAC_PI_2).abs() > EPS_B5_GRAPH_EXACT_GEOMETRY
-        || !relative_period.is_finite()
-        || (relative_period - 1.0).abs() > EPS_B5_GRAPH_EXACT_GEOMETRY
+    let surface = wire::tokens::object_ref(&record.payload, &mut position)?;
+    let tail = record.payload.get(position..)?;
+    if tail.len() != b5_ellipse_pcurve_tail::LEN
+        || !tail[b5_ellipse_pcurve_tail::CONTROLS..].starts_with(&[0x05, 0x05])
     {
         return None;
     }
-    let reference_x = [diameter_u / diameter, diameter_v / diameter];
-    let reference_y = [-reference_x[1], reference_x[0]];
-    let angles = [
-        orientation * std::f64::consts::TAU * start / period,
-        orientation * std::f64::consts::TAU * end / period,
-    ];
-    Some((
+    let center = read_f64_array::<2>(tail, b5_ellipse_pcurve_tail::CENTER)?.map(FiniteReal::get);
+    let [major_radius, minor_radius] =
+        read_f64_array::<2>(tail, b5_ellipse_pcurve_tail::SEMI_AXES)?.map(FiniteReal::get);
+    let rotation = f64_le(tail, b5_ellipse_pcurve_tail::ROTATION)?.get();
+    let [start, end] =
+        read_f64_array::<2>(tail, b5_ellipse_pcurve_tail::STATIONS)?.map(FiniteReal::get);
+    let orientation = f64_le(tail, b5_ellipse_pcurve_tail::ORIENTATION)?.get();
+    let period_origin = f64_le(tail, b5_ellipse_pcurve_tail::PERIOD_ORIGIN)?.get();
+    let scale = major_radius.hypot(minor_radius);
+    let half_period = std::f64::consts::PI * scale;
+    let middle = start + (end - start) * 0.5;
+    let tolerance = EPS_B5_GRAPH_GEOMETRY * half_period.max(middle.abs());
+    if major_radius <= 0.0
+        || minor_radius <= 0.0
+        || !half_period.is_finite()
+        || start >= end
+        || (end - start) * 0.5 > half_period + tolerance
+        || !matches!(orientation, -1.0 | 1.0)
+        || (middle - half_period - period_origin).abs() > tolerance
+    {
+        return None;
+    }
+    let (sine, cosine) = rotation.sin_cos();
+    Some(ConicPcurve {
         surface,
         center,
-        reference_x,
-        reference_y,
-        diameter * 0.5,
-        [start, end],
-        angles,
-    ))
+        directions: [
+            [major_radius * cosine, major_radius * sine],
+            [-minor_radius * sine, minor_radius * cosine],
+        ],
+        radius: 1.0,
+        angle_scale: orientation * scale,
+        range: [start, end],
+    })
 }
+
 #[derive(Clone, Copy)]
 struct RationalArcPcurveInputs<'input0> {
     record: &'input0 B5Record,
@@ -5093,6 +5687,9 @@ struct RationalArcPcurveInputs<'input0> {
     radius: f64,
     parameter_range: [f64; 2],
     angle_range: [f64; 2],
+    /// Parameters of the vertices on the curve in increasing order. A rational
+    /// span has the native parameterization only at its two ends.
+    stations: &'input0 [FiniteReal],
 }
 
 fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> {
@@ -5105,19 +5702,27 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
         radius,
         parameter_range,
         angle_range,
+        stations,
     } = inputs;
 
     let [start, end] = parameter_range;
     let [start_angle, end_angle] = angle_range;
-    let span_count = ((end_angle - start_angle).abs() / std::f64::consts::FRAC_PI_2).ceil();
-    if !span_count.is_finite() || span_count > crate::MAX_EXACT_ARC_SPANS {
-        return None;
+    let angle_at = |parameter: f64| {
+        if parameter == end {
+            end_angle
+        } else {
+            start_angle + (end_angle - start_angle) * ((parameter - start) / (end - start))
+        }
+    };
+    let mut breaks = vec![start];
+    for &station in stations {
+        let last = *breaks.last()?;
+        let closest = EPS_B5_GRAPH_GEOMETRY * (end - start);
+        if station.get() - last > closest && end - station.get() > closest {
+            breaks.push(station.get());
+        }
     }
-    // `ceil` answers zero only for an angular span of exactly zero: an arc that
-    // sweeps no angle states no span, which this route refuses as it refuses
-    // every other degeneracy.
-    let span_count = truncate_f64_to_usize(span_count).and_then(std::num::NonZeroUsize::new)?;
-    let span_count = span_count.get();
+    breaks.push(end);
     let mut control_points = Vec::new();
     let mut weights = Vec::new();
     let mut distinct_knots = Vec::new();
@@ -5125,48 +5730,55 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
 
     distinct_knots.push(start);
     multiplicities.push(3);
-    for span in 0..span_count {
-        let fraction0 = f64_from_index(span)? / f64_from_index(span_count)?;
-        let fraction1 = f64_from_index(span + 1)? / f64_from_index(span_count)?;
-        let angle0 = start_angle + (end_angle - start_angle) * fraction0;
-        let angle1 = start_angle + (end_angle - start_angle) * fraction1;
-        let middle = (angle0 + angle1) * 0.5;
-        let middle_weight = ((angle1 - angle0) * 0.5).cos();
-        if middle_weight <= f64::EPSILON {
+    let point = |scale: f64, angle: f64| {
+        [0, 1].map(|axis| {
+            center[axis]
+                + scale * (reference_x[axis] * angle.cos() + reference_y[axis] * angle.sin())
+        })
+    };
+    control_points.push(point(radius, start_angle));
+    weights.push(1.0);
+    let mut total_spans = 0.0;
+    for section in breaks.windows(2) {
+        let &[first, last] = section else {
+            return None;
+        };
+        let [first_angle, last_angle] = [angle_at(first), angle_at(last)];
+        let span_count = ((last_angle - first_angle).abs() / std::f64::consts::FRAC_PI_2).ceil();
+        total_spans += span_count;
+        if !total_spans.is_finite() || total_spans > crate::MAX_EXACT_ARC_SPANS {
             return None;
         }
-        if span == 0 {
-            control_points.push([
-                center[0]
-                    + radius * (reference_x[0] * angle0.cos() + reference_y[0] * angle0.sin()),
-                center[1]
-                    + radius * (reference_x[1] * angle0.cos() + reference_y[1] * angle0.sin()),
-            ]);
-            weights.push(1.0);
-        }
-        control_points.push([
-            center[0]
-                + radius / middle_weight
-                    * (reference_x[0] * middle.cos() + reference_y[0] * middle.sin()),
-            center[1]
-                + radius / middle_weight
-                    * (reference_x[1] * middle.cos() + reference_y[1] * middle.sin()),
-        ]);
-        control_points.push([
-            center[0] + radius * (reference_x[0] * angle1.cos() + reference_y[0] * angle1.sin()),
-            center[1] + radius * (reference_x[1] * angle1.cos() + reference_y[1] * angle1.sin()),
-        ]);
-        weights.extend([middle_weight, 1.0]);
-        if span + 1 < span_count {
-            let ordinary = start + (end - start) * fraction1;
-            let knot = if ordinary.is_finite() {
-                ordinary
-            } else {
-                let knot = cadmpeg_ir::math::interpolate(start, end, fraction1)?;
-                knot.get()
-            };
-            distinct_knots.push(knot);
-            multiplicities.push(2);
+        // `ceil` answers zero only for an angular span of exactly zero: an arc
+        // that sweeps no angle states no span, which this route refuses as it
+        // refuses every other degeneracy.
+        let span_count = truncate_f64_to_usize(span_count).and_then(std::num::NonZeroUsize::new)?;
+        let span_count = span_count.get();
+        for span in 0..span_count {
+            let fraction0 = f64_from_index(span)? / f64_from_index(span_count)?;
+            let fraction1 = f64_from_index(span + 1)? / f64_from_index(span_count)?;
+            let angle0 = first_angle + (last_angle - first_angle) * fraction0;
+            let angle1 = first_angle + (last_angle - first_angle) * fraction1;
+            let middle_weight = ((angle1 - angle0) * 0.5).cos();
+            if middle_weight <= f64::EPSILON {
+                return None;
+            }
+            control_points.push(point(radius / middle_weight, (angle0 + angle1) * 0.5));
+            control_points.push(point(radius, angle1));
+            weights.extend([middle_weight, 1.0]);
+            if span + 1 < span_count {
+                let ordinary = first + (last - first) * fraction1;
+                let knot = if ordinary.is_finite() {
+                    ordinary
+                } else {
+                    cadmpeg_ir::math::interpolate(first, last, fraction1)?.get()
+                };
+                distinct_knots.push(knot);
+                multiplicities.push(2);
+            } else if last != end {
+                distinct_knots.push(last);
+                multiplicities.push(2);
+            }
         }
     }
     distinct_knots.push(end);
@@ -5199,7 +5811,7 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
 }
 
 fn parse_opaque_pcurve(record: &B5Record) -> Option<B5OpaquePcurve> {
-    if parse_class_1a_pcurve(record).is_some() {
+    if parse_class_1a_pcurve(record, &[]).is_some() {
         return None;
     }
     let surface = parse_opaque_pcurve_surface(record)?;
@@ -5212,12 +5824,56 @@ fn parse_opaque_pcurve(record: &B5Record) -> Option<B5OpaquePcurve> {
     })
 }
 
+/// The scalars that follow the support reference of a class-`1d` pcurve.
+struct GreatCircleFields {
+    bounds: [FiniteReal; 4],
+    affine: [FiniteReal; 3],
+    circle: [FiniteReal; 5],
+    /// The latitude is the opposite of the latitude that `circle` states.
+    reflected: bool,
+}
+
+/// Read the principal form, or the form of two coordinate expressions whose
+/// second selector reverses the latitude.
+fn great_circle_fields(bytes: &[u8]) -> Option<GreatCircleFields> {
+    use crate::layout::b5_great_circle_pcurve_tail as principal;
+    use crate::layout::b5_reflected_great_circle_pcurve_tail as reflected;
+
+    let expression = match bytes.len() {
+        principal::LEN => bytes.get(principal::AFFINE_TAG..)?,
+        reflected::LEN => {
+            let u = bytes.get(reflected::U_EXPRESSION..reflected::V_SELECTOR_TAG)?;
+            let v = bytes.get(reflected::V_EXPRESSION..)?;
+            let selector = |tag: usize, values: [f64; 3]| {
+                bytes.get(tag..tag + 2) == Some(&reflected::U_SELECTOR_TAG_VALUE)
+                    && read_f64_array::<3>(bytes, tag + 2)
+                        .is_some_and(|stored| stored.map(FiniteReal::get) == values)
+            };
+            (u == v
+                && selector(reflected::U_SELECTOR_TAG, [1.0, 0.0, 0.0])
+                && selector(reflected::V_SELECTOR_TAG, [0.0, -1.0, 0.0]))
+            .then_some(u)?
+        }
+        _ => return None,
+    };
+    let circle_tag = principal::CIRCLE_TAG - principal::AFFINE_TAG;
+    (expression.get(..2) == Some(&principal::AFFINE_TAG_VALUE)
+        && expression.get(circle_tag..circle_tag + 1) == Some(&principal::CIRCLE_TAG_VALUE))
+    .then_some(())?;
+    Some(GreatCircleFields {
+        bounds: read_f64_array::<4>(bytes, 0)?,
+        affine: read_f64_array::<3>(expression, 2)?,
+        circle: read_f64_array::<5>(expression, circle_tag + 1)?,
+        reflected: bytes.len() == reflected::LEN,
+    })
+}
+
 fn parse_opaque_pcurve_surface(record: &B5Record) -> Option<u32> {
     if record.family != 0xb5 || record.payload.first() != Some(&0x81) {
         return None;
     }
     let mut position = 1;
-    let surface = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+    let surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     match record.class {
         0x1a => {
             (record.payload.len() == position.checked_add(74)?).then_some(())?;
@@ -5227,14 +5883,7 @@ fn parse_opaque_pcurve_surface(record: &B5Record) -> Option<u32> {
             read_f64_array::<7>(&record.payload, position + 2)?;
         }
         0x1d => {
-            (record.payload.len() == position.checked_add(99)?).then_some(())?;
-            read_f64_array::<4>(&record.payload, position)?;
-            position += 32;
-            (record.payload.get(position..position + 2) == Some(&[0x05, 0x81])).then_some(())?;
-            read_f64_array::<3>(&record.payload, position + 2)?;
-            position += 26;
-            (record.payload.get(position) == Some(&0x1d)).then_some(())?;
-            read_f64_array::<5>(&record.payload, position + 1)?;
+            great_circle_fields(record.payload.get(position..)?)?;
         }
         _ => return None,
     }
@@ -5257,17 +5906,19 @@ fn parse_sphere_great_circle_pcurve(
     (record.family == 0xb5 && record.class == 0x1d && record.payload.first() == Some(&0x81))
         .then_some(())?;
     let mut position = 1;
-    wire::tokens::object_ref(&record.payload, &mut position, true)?;
-    (record.payload.len() == position.checked_add(99)?).then_some(())?;
-    let [u0, u1, v0, v1] = read_f64_array::<4>(&record.payload, position)?;
-    position += 32;
-    (record.payload.get(position..position + 2) == Some(&[0x05, 0x81])).then_some(())?;
-    let [chart_shift, direction, zero0] = read_f64_array::<3>(&record.payload, position + 2)?;
+    wire::tokens::object_ref(&record.payload, &mut position)?;
+    let GreatCircleFields {
+        bounds: [u0, u1, v0, v1],
+        affine: [chart_shift, direction, zero0],
+        circle: [chart_scale, slope, reciprocal_scale, phase, zero1],
+        reflected,
+    } = great_circle_fields(record.payload.get(position..)?)?;
+    let slope = if reflected {
+        FiniteReal::new(-slope.get())?
+    } else {
+        slope
+    };
     let (direction, zero0) = (direction.get(), zero0.get());
-    position += 26;
-    (record.payload.get(position) == Some(&0x1d)).then_some(())?;
-    let [chart_scale, slope, reciprocal_scale, phase, zero1] =
-        read_f64_array::<5>(&record.payload, position + 1)?;
     let u_bounds = IncreasingParameterInterval::new([u0.get(), u1.get()])?;
     let v_bounds = [v0, v1];
     let chart_scale = PositiveReal::new(chart_scale.get())?;
@@ -5283,6 +5934,18 @@ fn parse_sphere_great_circle_pcurve(
         .map(f64::abs)
         .fold(1.0, f64::max);
     let u_tolerance = EPS_B5_GRAPH_EXACT_GEOMETRY * u_scale;
+    let reflected_state = if reflected {
+        let shift = chart_shift.get();
+        let [t0, t1] = if direction < 0.0 {
+            [(u1 - shift) * direction, (u0 - shift) * direction]
+        } else {
+            [(u0 - shift) * direction, (u1 - shift) * direction]
+        };
+        let t_bounds = IncreasingParameterInterval::new([t0, t1])?;
+        Some((FiniteReal::new(direction)?, t_bounds))
+    } else {
+        None
+    };
     (direction.abs() == 1.0
         && zero0 == 0.0
         && zero1 == 0.0
@@ -5299,6 +5962,7 @@ fn parse_sphere_great_circle_pcurve(
         chart_scale,
         slope,
         phase,
+        reflected: reflected_state,
     })
 }
 
@@ -5327,13 +5991,24 @@ fn sphere_great_circle_point(
     );
     let parameter = parameter.get();
     let chart_scale = pcurve.chart_scale.get();
-    if parameter < pcurve.u_bounds.lower()
-        || parameter > pcurve.u_bounds.upper()
-        || chart_scale != construction_radius.get()
-    {
+    let u = match pcurve.reflected {
+        Some((direction, t_bounds)) => {
+            if parameter < t_bounds.lower() || parameter > t_bounds.upper() {
+                return None;
+            }
+            pcurve.chart_shift.get() + direction.get() * parameter
+        }
+        None => {
+            if parameter < pcurve.u_bounds.lower() || parameter > pcurve.u_bounds.upper() {
+                return None;
+            }
+            parameter
+        }
+    };
+    if !u.is_finite() || chart_scale != construction_radius.get() {
         return None;
     }
-    let azimuth = parameter / chart_scale;
+    let azimuth = u / chart_scale;
     let phase = pcurve.chart_shift.get() / chart_scale + pcurve.phase.get();
     let latitude = (pcurve.slope.get() * (azimuth - phase).cos()).atan();
     let cos_latitude = latitude.cos();
@@ -5357,39 +6032,63 @@ fn sphere_great_circle_point(
     FinitePoint3::new(Point3::from(point))
 }
 
-fn circle_pcurves_from_frames(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Pcurve> {
+fn circle_pcurves_from_frames(
+    bytes: &[u8],
+    frames: &[ObjectFrame],
+    stations: &HashMap<u32, Vec<FiniteReal>>,
+) -> Vec<B5Pcurve> {
     let mut pcurves = Vec::new();
     for frame in frames {
         if frame.family != 0xb5 || frame.class != 0x19 {
             continue;
         }
+        let Some(payload) = frame_payload(bytes, frame) else {
+            continue;
+        };
         let record = B5Record {
             offset: frame.start,
             family: 0xb5,
             class: 0x19,
             object_id: frame.object_id,
-            payload: bytes[frame.start + 8..frame.end].to_vec(),
+            payload: payload.to_vec(),
         };
-        if let Some(pcurve) = parse_circle_pcurve(&record) {
+        let stations = stations
+            .get(&frame.object_id)
+            .map_or(&[][..], Vec::as_slice);
+        if let Some(pcurve) = parse_circle_pcurve(&record, stations) {
             pcurves.push(pcurve);
         }
     }
     pcurves
 }
 
-fn parse_line_pcurve(record: &B5Record) -> Option<B5Pcurve> {
-    let Some((surface, start, end, [Some(start_point), Some(end_point)])) =
-        parse_line_pcurve_fields(record)
-    else {
-        return None;
+/// Read a line pcurve. The line has no end: a vertex station outside the stored
+/// interval widens it.
+fn parse_line_pcurve(record: &B5Record, stations: &[FiniteReal]) -> Option<B5Pcurve> {
+    let line = parse_line_pcurve_fields(record)?;
+    let mut range = line.range;
+    for &station in stations {
+        if parameter_in_occurrence_domain(station, line.range).is_some() {
+            continue;
+        }
+        if station < range[0] {
+            range[0] = station;
+        } else if station > range[1] {
+            range[1] = station;
+        }
+    }
+    let point = |parameter: FiniteReal| {
+        FiniteVector::new(
+            [0, 1].map(|axis| line.origin[axis] + parameter.get() * line.direction[axis]),
+        )
     };
     Some(B5Pcurve {
         object_id: record.object_id,
-        surface,
+        surface: line.surface,
         degree: 1,
-        distinct_knots: vec![start, end],
+        distinct_knots: range.to_vec(),
         multiplicities: vec![2, 2],
-        control_points: vec![start_point, end_point],
+        control_points: vec![point(range[0])?, point(range[1])?],
         weights: None,
         parameter_range: None,
         parameterization: B5PcurveParameterization::Native,
@@ -5398,60 +6097,42 @@ fn parse_line_pcurve(record: &B5Record) -> Option<B5Pcurve> {
     })
 }
 
-fn parse_line_pcurve_fields(
-    record: &B5Record,
-) -> Option<(u32, FiniteReal, FiniteReal, [Option<FiniteVector<2>>; 2])> {
+struct LinePcurve {
+    surface: u32,
+    origin: [f64; 2],
+    direction: [f64; 2],
+    range: [FiniteReal; 2],
+}
+
+fn parse_line_pcurve_fields(record: &B5Record) -> Option<LinePcurve> {
     if record.family != 0xb5 || record.class != 0x18 || record.payload.first() != Some(&0x81) {
         return None;
     }
     let mut position = 1;
-    let surface = wire::tokens::object_ref(&record.payload, &mut position, true)?;
+    let surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let mode = *record.payload.get(position)?;
     position += 1;
-    let (start, end, control_points) = match mode {
+    let (origin, direction, range) = match mode {
         0x01 if record.payload.len() == position.checked_add(48)? => {
             let [u, v, du, dv, start, end] = read_f64_array::<6>(&record.payload, position)?;
-            let [u, v, du, dv] = [u, v, du, dv].map(FiniteReal::get);
-            if du == 0.0 && dv == 0.0 {
-                return None;
-            }
-            (
-                start,
-                end,
-                [
-                    FiniteVector::new([u + start.get() * du, v + start.get() * dv]),
-                    FiniteVector::new([u + end.get() * du, v + end.get() * dv]),
-                ],
-            )
+            ([u.get(), v.get()], [du.get(), dv.get()], [start, end])
         }
         0x05 if record.payload.len() == position.checked_add(24)? => {
             let [constant, start, end] = read_f64_array::<3>(&record.payload, position)?;
-            (
-                start,
-                end,
-                [
-                    Some(FiniteVector::from([constant, start])),
-                    Some(FiniteVector::from([constant, end])),
-                ],
-            )
+            ([constant.get(), 0.0], [0.0, 1.0], [start, end])
         }
         0x09 if record.payload.len() == position.checked_add(24)? => {
             let [constant, start, end] = read_f64_array::<3>(&record.payload, position)?;
-            (
-                start,
-                end,
-                [
-                    Some(FiniteVector::from([start, constant])),
-                    Some(FiniteVector::from([end, constant])),
-                ],
-            )
+            ([0.0, constant.get()], [1.0, 0.0], [start, end])
         }
         _ => return None,
     };
-    if start >= end {
-        return None;
-    }
-    Some((surface, start, end, control_points))
+    (direction != [0.0, 0.0] && range[0] < range[1]).then_some(LinePcurve {
+        surface,
+        origin,
+        direction,
+        range,
+    })
 }
 
 #[cfg(test)]
@@ -5555,63 +6236,6 @@ fn admit_dependency_records(
     std::mem::take(records)
 }
 
-/// The topology records and exact dependency index of one frame pass.
-#[derive(Default)]
-struct TopologyScan {
-    records: Vec<(usize, B5Record)>,
-    seen: HashMap<u32, ObjectFrame>,
-    candidates: DependencyCandidates,
-}
-
-impl TopologyScan {
-    /// Index `frame` as a dependency candidate and report whether it carries a
-    /// topology record.
-    fn index(&mut self, bytes: &[u8], frame: &ObjectFrame) -> bool {
-        if is_reference_dependency_class(frame.family, frame.class)
-            && frame_payload(bytes, frame).is_some()
-        {
-            if let Some(slot) = self.candidates.get_mut(&frame.object_id) {
-                if slot
-                    .as_ref()
-                    .is_some_and(|existing| !same_object_frame(bytes, existing, frame))
-                {
-                    *slot = None;
-                }
-            } else {
-                self.candidates.insert(frame.object_id, Some(*frame));
-            }
-        }
-        (frame.family == 0xb5 && is_topology_class(frame.class))
-            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62))
-    }
-
-    fn repeats_admitted(&self, bytes: &[u8], frame: &ObjectFrame) -> bool {
-        self.seen.get(&frame.object_id).is_some_and(|previous| {
-            previous.class == frame.class
-                && frame_payload(bytes, previous) == frame_payload(bytes, frame)
-        })
-    }
-
-    fn admit(&mut self, frame: &ObjectFrame, record: B5Record) {
-        self.seen.insert(frame.object_id, *frame);
-        self.records.push((frame.end, record));
-    }
-
-    fn finish(mut self) -> (Vec<B5Record>, DependencyCandidates) {
-        self.records
-            .sort_unstable_by(|(left_end, left), (right_end, right)| {
-                left_end
-                    .cmp(right_end)
-                    .then_with(|| right.offset.cmp(&left.offset))
-            });
-        let mut ordered = Vec::new();
-        for (_, record) in self.records {
-            ordered.push(record);
-        }
-        (ordered, self.candidates)
-    }
-}
-
 /// Build the topology records and the exact dependency index in one frame
 /// pass. The two views used to scan the same frame slice independently, which
 /// spent the bounded selection budget twice before dependency closure began.
@@ -5624,17 +6248,55 @@ fn framed_records_and_dependency_candidates(
         return (Vec::new(), HashMap::new());
     }
 
-    let mut scan = TopologyScan::default();
+    let mut records = Vec::<(usize, B5Record)>::new();
+    let mut seen = HashMap::<u32, ObjectFrame>::new();
+    let mut candidates = DependencyCandidates::with_capacity(frames.len());
     for frame in frames {
-        if !scan.index(bytes, frame) || scan.repeats_admitted(bytes, frame) {
+        if is_reference_dependency_class(frame.family, frame.class)
+            && frame_payload(bytes, frame).is_some()
+        {
+            if let Some(slot) = candidates.get_mut(&frame.object_id) {
+                if slot
+                    .as_ref()
+                    .is_some_and(|existing| !same_object_frame(bytes, existing, frame))
+                {
+                    *slot = None;
+                }
+            } else {
+                candidates.insert(frame.object_id, Some(*frame));
+            }
+        }
+        if !((frame.family == 0xb5 && is_topology_class(frame.class))
+            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
+        {
             continue;
+        }
+        if let Some(previous) = seen.get(&frame.object_id) {
+            if previous.class == frame.class {
+                let left = frame_payload(bytes, previous);
+                let right = frame_payload(bytes, frame);
+
+                if left == right {
+                    continue;
+                }
+            }
         }
         let Some(record) = record_from_frame(bytes, frame) else {
             continue;
         };
-        scan.admit(frame, record);
+        seen.insert(frame.object_id, *frame);
+        records.push((frame.end, record));
     }
-    scan.finish()
+    records.sort_unstable_by(|(left_end, left), (right_end, right)| {
+        left_end
+            .cmp(right_end)
+            .then_with(|| right.offset.cmp(&left.offset))
+    });
+    let mut ordered = Vec::new();
+    for (_, record) in records {
+        ordered.push(record);
+    }
+    (ordered, candidates)
 }
 
 /// Build topology records and dependency candidates from an existing frame
@@ -5645,24 +6307,59 @@ fn indexed_topology_records_and_dependency_candidates(
     frames: &[ObjectFrame],
     budget: Option<&WorkBudget>,
 ) -> Option<(Vec<B5Record>, DependencyCandidates)> {
-    let mut scan = TopologyScan::default();
+    let mut records = Vec::<(usize, B5Record)>::new();
+    let mut seen = HashMap::<u32, ObjectFrame>::new();
+    let mut candidates = DependencyCandidates::new();
     for frame in frames {
-        if !scan.index(bytes, frame) {
+        if is_reference_dependency_class(frame.family, frame.class)
+            && frame_payload(bytes, frame).is_some()
+        {
+            if let Some(slot) = candidates.get_mut(&frame.object_id) {
+                if slot
+                    .as_ref()
+                    .is_some_and(|existing| !same_object_frame(bytes, existing, frame))
+                {
+                    *slot = None;
+                }
+            } else {
+                candidates.insert(frame.object_id, Some(*frame));
+            }
+        }
+        if !((frame.family == 0xb5 && is_topology_class(frame.class))
+            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
+        {
             continue;
         }
         if budget.is_some_and(|budget| !budget.charge()) {
             return None;
         }
-        if scan.repeats_admitted(bytes, frame) {
-            continue;
+        if let Some(previous) = seen.get(&frame.object_id) {
+            if previous.class == frame.class {
+                let left = frame_payload(bytes, previous);
+                let right = frame_payload(bytes, frame);
+
+                if left == right {
+                    continue;
+                }
+            }
         }
         let record = record_from_frame(bytes, frame)?;
-        scan.admit(frame, record);
+        seen.insert(frame.object_id, *frame);
+        records.push((frame.end, record));
     }
-    Some(scan.finish())
+    records.sort_unstable_by(|(left_end, left), (right_end, right)| {
+        left_end
+            .cmp(right_end)
+            .then_with(|| right.offset.cmp(&left.offset))
+    });
+    let mut ordered = Vec::new();
+    for (_, record) in records {
+        ordered.push(record);
+    }
+    Some((ordered, candidates))
 }
 
-fn same_object_frame(bytes: &[u8], left: &ObjectFrame, right: &ObjectFrame) -> bool {
+pub(super) fn same_object_frame(bytes: &[u8], left: &ObjectFrame, right: &ObjectFrame) -> bool {
     left.family == right.family
         && left.class == right.class
         && bytes
@@ -5672,12 +6369,16 @@ fn same_object_frame(bytes: &[u8], left: &ObjectFrame, right: &ObjectFrame) -> b
 }
 
 fn frame_payload<'a>(bytes: &'a [u8], frame: &ObjectFrame) -> Option<&'a [u8]> {
-    let header = object_frame_header_len(frame.family);
+    let header = match (frame.family, *bytes.get(frame.start)?) {
+        (0xa8, _) => 11,
+        (_, WORD_LEAD) => 10,
+        _ => 8,
+    };
     bytes.get(frame.start.checked_add(header)?..frame.end)
 }
 
 fn record_from_frame(bytes: &[u8], frame: &ObjectFrame) -> Option<B5Record> {
-    if frame.family == 0xa8 && frame.class == 0x25 && bytes.get(frame.start + 1) != Some(&0x03) {
+    if !record_from_frame_accepts(bytes, frame) {
         return None;
     }
     let payload = frame_payload(bytes, frame)?;
@@ -5746,6 +6447,8 @@ pub(in crate::families) fn framed_ranges(bytes: &[u8]) -> impl Iterator<Item = R
 struct ObjectFrames<'a> {
     bytes: &'a [u8],
     position: usize,
+    /// The position is the end of a frame.
+    joined: bool,
     child: Option<(usize, usize, usize)>,
 }
 
@@ -5778,14 +6481,19 @@ impl Iterator for ObjectFrames<'_> {
                 }
                 self.child = None;
             }
-            if self
-                .position
-                .checked_add(8)
-                .is_none_or(|next| next > self.bytes.len())
-            {
-                return None;
-            }
-            let position = self.position;
+            let joined = std::mem::take(&mut self.joined)
+                .then(|| after_coordinates(self.bytes, self.position))
+                .filter(|&position| object_frame(self.bytes, position).is_some());
+            let position = if let Some(position) = joined {
+                position
+            } else {
+                crate::families::a5a8::records::next_flagged_object_start(
+                    self.bytes,
+                    self.position,
+                    self.bytes.len(),
+                )?
+            };
+            self.position = position;
             let Some((end, family, class, object_id)) = object_frame(self.bytes, position) else {
                 self.position += 1;
                 continue;
@@ -5807,6 +6515,7 @@ impl Iterator for ObjectFrames<'_> {
                     continue;
                 }
             }
+            self.joined = true;
             return Some(ObjectFrame {
                 start: position,
                 end,
@@ -5825,12 +6534,25 @@ pub(in crate::families) fn object_stream_frames(
     ObjectFrames {
         bytes,
         position: 0,
+        joined: false,
         child: None,
     }
 }
 
 pub(in crate::families) fn collect_object_stream_frames(bytes: &[u8]) -> Vec<ObjectFrame> {
     object_stream_frames(bytes).collect::<Vec<_>>()
+}
+
+/// The end of the complete coordinate allocations that start at `position`.
+fn after_coordinates(bytes: &[u8], mut position: usize) -> usize {
+    while let Some(end) = position.checked_add(15).filter(|&end| {
+        bytes.get(position..end).is_some_and(|row| {
+            crate::wire::records::scan_vertex_record_ranges(row).eq(std::iter::once(0..15))
+        })
+    }) {
+        position = end;
+    }
+    position
 }
 
 /// Return maximal contiguous top-level A8/B5 object-frame runs.
@@ -5840,24 +6562,21 @@ fn object_stream_run_ranges(bytes: &[u8]) -> Vec<Range<usize>> {
     while position + 8 <= bytes.len() {
         let Some((end, _, _, _)) = object_frame(bytes, position) else {
             position += 1;
+            let Some(next) = crate::families::a5a8::records::next_flagged_object_start(
+                bytes,
+                position,
+                bytes.len(),
+            ) else {
+                break;
+            };
+            position = next;
             continue;
         };
         let start = position;
         position = end;
         loop {
-            if let Some((end, _, _, _)) = object_frame(bytes, position) {
-                position = end;
-                continue;
-            }
-            let coordinate_end = position.checked_add(15).filter(|&end| end <= bytes.len());
-            let allocation_end = if let Some(end) = coordinate_end {
-                crate::wire::records::scan_vertex_record_ranges(&bytes[position..end])
-                    .eq(std::iter::once(0..15))
-                    .then_some(end)
-            } else {
-                None
-            };
-            let Some(end) = allocation_end else {
+            position = after_coordinates(bytes, position);
+            let Some((end, _, _, _)) = object_frame(bytes, position) else {
                 break;
             };
             position = end;
@@ -5884,6 +6603,153 @@ fn topology_root_run_ranges_from_runs(bytes: &[u8], runs: &[Range<usize>]) -> Ve
     roots
 }
 
+/// Flag bit of a class-`5f` face that bounds a datum plane.
+const DATUM_FACE_FLAG: u8 = 0x80;
+
+/// Classes of the frames that precede the class-`5b` group of an axis system:
+/// its three planes, then its three axes.
+pub(in crate::families) const AXIS_SYSTEM_CARRIERS: [u8; 6] = [0x27, 0x27, 0x27, 0x0e, 0x0e, 0x0e];
+
+/// Whether `faces`, the members of a class-`61` sheet, are the coordinate
+/// planes of an axis system: `planes` are the first three carriers before the
+/// group of the sheet, and each of them is the surface of one face.
+pub(in crate::families) fn one_face_on_each_plane<Plane, Face>(
+    planes: &[Plane; 3],
+    faces: &[Face],
+    mut lies_on: impl FnMut(&Face, &Plane) -> bool,
+) -> bool {
+    faces.len() == planes.len()
+        && planes
+            .iter()
+            .all(|plane| faces.iter().filter(|face| lies_on(face, plane)).count() == 1)
+}
+
+/// The class-`5f` face of `frame`.
+fn frame_face(stream: &[u8], frame: &ObjectFrame) -> Option<B5FaceRecord> {
+    if frame.family != 0xb5 || frame.class != 0x5f {
+        return None;
+    }
+    parse_face_payload(frame.object_id, frame_payload(stream, frame)?)
+}
+
+/// The face and surface identities of the axis systems in `frames`, or `None`
+/// when `budget` ends.
+fn axis_system_faces(
+    stream: &[u8],
+    frames: &[ObjectFrame],
+    budget: Option<&WorkBudget>,
+) -> Option<HashSet<(u32, u32)>> {
+    let affords = |work: usize| budget.is_none_or(|budget| budget.charge_by(work));
+    let members = |frame: &ObjectFrame| leading_references(frame_payload(stream, frame)?);
+    let mut groups = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        if frame.family != 0xb5 || frame.class != 0x5b {
+            continue;
+        }
+        let Some(carriers) = index
+            .checked_sub(AXIS_SYSTEM_CARRIERS.len())
+            .and_then(|start| frames.get(start..index))
+        else {
+            continue;
+        };
+        if carriers
+            .iter()
+            .map(|carrier| carrier.class)
+            .eq(AXIS_SYSTEM_CARRIERS)
+        {
+            let planes = [0, 1, 2].map(|plane: usize| carriers[plane].object_id);
+            groups.push((frame, planes));
+        }
+    }
+    let mut axis_faces = HashSet::new();
+    if groups.is_empty() {
+        return Some(axis_faces);
+    }
+    if !affords(frames.len()) {
+        return None;
+    }
+    let mut sheets = HashMap::<u32, Vec<Vec<u32>>>::new();
+    let mut supports = HashSet::new();
+    for frame in frames {
+        if let Some(face) = frame_face(stream, frame) {
+            supports.extend(
+                face.references
+                    .first()
+                    .map(|&plane| (face.object_id, plane)),
+            );
+        } else if frame.family == 0xb5 && frame.class == 0x61 {
+            if let Some(faces) = members(frame) {
+                sheets.entry(frame.object_id).or_default().push(faces);
+            }
+        }
+    }
+    for (group, planes) in groups {
+        for sheet in members(group).unwrap_or_default() {
+            for faces in sheets.get(&sheet).into_iter().flatten() {
+                if !affords(1) {
+                    return None;
+                }
+                let on_plane = |&face: &u32, &plane: &u32| supports.contains(&(face, plane));
+                if one_face_on_each_plane(&planes, faces, on_plane) {
+                    axis_faces.extend(
+                        faces
+                            .iter()
+                            .flat_map(|&face| planes.map(|plane| (face, plane))),
+                    );
+                }
+            }
+        }
+    }
+    Some(axis_faces)
+}
+
+/// Drop the faces of datum planes and axis systems from the frames of
+/// `stream`, with the loops that bound them. Return the object ids of those
+/// faces, or `None` when `budget` ends.
+fn retain_result_faces(
+    stream: &[u8],
+    frames: &mut Vec<ObjectFrame>,
+    budget: Option<&WorkBudget>,
+) -> Option<HashSet<u32>> {
+    let axis_faces = axis_system_faces(stream, frames, budget)?;
+    let mut dropped = HashSet::new();
+    let mut dropped_ids = HashSet::new();
+    let mut loops = HashSet::new();
+    for frame in frames.iter() {
+        let Some(face) = frame_face(stream, frame) else {
+            continue;
+        };
+        let Some((&surface, bounds)) = face.references.split_first() else {
+            continue;
+        };
+        if stream
+            .get(frame.start + 1)
+            .is_some_and(|flag| flag & DATUM_FACE_FLAG != 0)
+            || axis_faces.contains(&(frame.object_id, surface))
+        {
+            dropped.insert(frame.start);
+            dropped_ids.insert(frame.object_id);
+            loops.extend(bounds.iter().copied());
+        }
+    }
+    if !dropped.is_empty() {
+        frames.retain(|frame| {
+            let loop_of_dropped = frame.class == 0x62 && loops.contains(&frame.object_id);
+            !dropped.contains(&frame.start) && !loop_of_dropped
+        });
+    }
+    Some(dropped_ids)
+}
+
+/// The counted references that start a payload.
+fn leading_references(payload: &[u8]) -> Option<Vec<u32>> {
+    let mut position = 0;
+    let count = counted_cardinality(payload, &mut position)?;
+    (0..count)
+        .map(|_| wire::tokens::object_ref(payload, &mut position))
+        .collect()
+}
+
 fn is_topology_root_frame(frame: ObjectFrame) -> bool {
     (frame.family == 0xb5 && frame.class == 0x5f)
         || ((frame.family == 0xb5 || frame.family == 0xa8) && frame.class == 0x62)
@@ -5891,14 +6757,8 @@ fn is_topology_root_frame(frame: ObjectFrame) -> bool {
 
 fn is_valid_topology_root_frame(stream: &[u8], frame: ObjectFrame) -> bool {
     if frame.family == 0xb5 && frame.class == 0x5f {
-        let Some(payload) = frame
-            .start
-            .checked_add(8)
-            .and_then(|start| stream.get(start..frame.end))
-        else {
-            return false;
-        };
-        return parse_face_payload(frame.object_id, payload).is_some();
+        return frame_payload(stream, &frame)
+            .is_some_and(|payload| parse_face_payload(frame.object_id, payload).is_some());
     }
     is_topology_root_frame(frame)
 }
@@ -5970,6 +6830,10 @@ pub(in crate::families) enum ObjectStreamSelection {
         frames: Vec<ObjectFrame>,
         /// Records of the selected population, rebased to `source`.
         records: Vec<B5Record>,
+        /// Bodies that the visible-body list selects in the population.
+        groups: Vec<B5BodyGroup>,
+        /// Closed class-`5b` body groups omitted because the visible-body list does not name them.
+        excluded_groups: usize,
         /// Records scanned across every run for census.
         census_records: Vec<B5Record>,
         /// Number of object runs in the reconstructed streams.
@@ -6027,9 +6891,14 @@ struct IndexedObjectRun {
 }
 
 /// Select one topology-root population, or one unrooted run when it is the
-/// only object run in the reconstructed logical streams.
+/// only object run in the reconstructed logical streams. The faces of datum
+/// planes and axis systems are in no population and in no census.
+///
+/// Between several topology-root runs, the run that holds a group of `shown`
+/// is the population.
 pub(in crate::families) fn select_object_stream_population(
     streams: &[impl AsRef<[u8]>],
+    shown: &HashSet<u32>,
     budget: Option<&WorkBudget>,
 ) -> ObjectStreamSelection {
     let mut stream_ranges = Vec::new();
@@ -6040,14 +6909,19 @@ pub(in crate::families) fn select_object_stream_population(
     let run_count = stream_ranges.iter().map(Vec::len).sum();
     let exhausted = || ObjectStreamSelection::Exhausted { run_count };
     let mut stream_frames = Vec::new();
+    let mut stream_datum_faces = Vec::new();
 
     let mut runs = Vec::new();
     for (stream_index, (stream, ranges)) in streams.iter().zip(stream_ranges).enumerate() {
         let stream = stream.as_ref();
-        let frames = collect_object_stream_frames(stream);
+        let mut frames = collect_object_stream_frames(stream);
         if budget.is_some_and(|budget| !budget.charge_by(frames.len())) {
             return exhausted();
         }
+        let Some(datum_faces) = retain_result_faces(stream, &mut frames, budget) else {
+            return exhausted();
+        };
+        stream_datum_faces.push(datum_faces);
         let mut frame_cursor = 0;
         for range in ranges {
             while frame_cursor < frames.len() && frames[frame_cursor].start < range.start {
@@ -6077,15 +6951,25 @@ pub(in crate::families) fn select_object_stream_population(
             topology_runs.push(index);
         }
     }
+    let run_frames =
+        |run: &IndexedObjectRun| &stream_frames[run.stream_index][run.frame_range.clone()];
     let selected_run = match topology_runs.as_slice() {
         [index] => Some((*index, true)),
         [] if runs.len() == 1 => Some((0, false)),
-        _ => None,
+        _ => {
+            let mut shown_runs = topology_runs
+                .iter()
+                .filter(|&&index| body_groups::holds_group(run_frames(&runs[index]), shown));
+            shown_runs
+                .next()
+                .filter(|_| shown_runs.next().is_none())
+                .map(|&index| (index, true))
+        }
     };
     let Some((selected_index, topology)) = selected_run else {
         let mut census_records = Vec::new();
         for run in &runs {
-            let frames = &stream_frames[run.stream_index][run.frame_range.clone()];
+            let frames = run_frames(run);
             let records = records_from_frames(streams[run.stream_index].as_ref(), frames, budget);
             if budget.is_some_and(WorkBudget::exhausted) {
                 return exhausted();
@@ -6100,7 +6984,7 @@ pub(in crate::families) fn select_object_stream_population(
     };
     let selected = &runs[selected_index];
     let selected_stream = streams[selected.stream_index].as_ref();
-    let selected_frames = &stream_frames[selected.stream_index][selected.frame_range.clone()];
+    let selected_frames = run_frames(selected);
     let Some(selected_records) =
         records_from_indexed_frames(selected_stream, selected_frames, budget)
     else {
@@ -6121,7 +7005,7 @@ pub(in crate::families) fn select_object_stream_population(
         if index == selected_index {
             continue;
         }
-        let frames = &stream_frames[run.stream_index][run.frame_range.clone()];
+        let frames = run_frames(run);
         let records = records_from_frames(streams[run.stream_index].as_ref(), frames, budget);
         if budget.is_some_and(WorkBudget::exhausted) {
             return exhausted();
@@ -6129,6 +7013,12 @@ pub(in crate::families) fn select_object_stream_population(
 
         census_records.extend(records);
     }
+    let groups = body_groups::body_groups(
+        selected_stream,
+        selected_frames,
+        &stream_datum_faces[selected.stream_index],
+        shown,
+    );
     let mut source = selected_stream[selected.range.clone()].to_vec();
     let mut frames = Vec::new();
     for frame in selected_frames {
@@ -6192,7 +7082,7 @@ pub(in crate::families) fn select_object_stream_population(
         for index in isolated {
             let run = &runs[index];
             let stream = streams[run.stream_index].as_ref();
-            let run_frames = &stream_frames[run.stream_index][run.frame_range.clone()];
+            let run_frames = run_frames(run);
             let destination = source.len();
             source.extend_from_slice(&stream[run.range.clone()]);
             for frame in run_frames {
@@ -6210,6 +7100,8 @@ pub(in crate::families) fn select_object_stream_population(
         source,
         frames,
         records,
+        groups: groups.groups,
+        excluded_groups: groups.excluded,
         census_records,
         run_count,
     }
@@ -6278,16 +7170,29 @@ impl<'stream> StreamPopulations<'stream> {
     /// run is read alone and counted in `bounded_runs`.
     fn population(&mut self, topology_run: Range<usize>) -> std::borrow::Cow<'stream, [u8]> {
         let run = &self.stream[topology_run];
-        let run_frames = collect_object_stream_frames(run);
-        let run_records = records_from_frames(run, &run_frames, None);
-        let referenced = topology_surface_references(&run_records);
-        let mut owned_ids = HashSet::new();
-        for record in &run_records {
-            owned_ids.insert(record.object_id);
+        let mut referenced = HashSet::<u32, cadmpeg_ir::index::FastBuildHasher>::default();
+        for frame in object_stream_frames(run) {
+            if let Some(reference) = population_surface_reference(run, &frame) {
+                referenced.insert(reference);
+            }
+        }
+        let mut owned =
+            HashMap::<u32, PopulationOwner, cadmpeg_ir::index::FastBuildHasher>::default();
+        if !referenced.is_empty() {
+            for frame in object_stream_frames(run) {
+                if !referenced.contains(&frame.object_id) {
+                    continue;
+                }
+                let owner = owned.entry(frame.object_id).or_default();
+                if population_topology_record(run, &frame) {
+                    owner.topology = true;
+                }
+                owner.note_dependency(run, &frame);
+            }
         }
         let mut isolated = Vec::new();
         for object_id in &referenced {
-            if owned_ids.contains(object_id) {
+            if owned.get(object_id).is_some_and(|owner| owner.owns(run)) {
                 continue;
             }
             if let Some(Some(range)) = self.isolated.get(object_id) {
@@ -6313,10 +7218,82 @@ impl<'stream> StreamPopulations<'stream> {
     }
 }
 
+#[derive(Default)]
+struct PopulationOwner {
+    topology: bool,
+    dependency: Option<ObjectFrame>,
+    conflict: bool,
+}
+
+impl PopulationOwner {
+    fn note_dependency(&mut self, bytes: &[u8], frame: &ObjectFrame) {
+        if self.conflict
+            || !is_reference_dependency_class(frame.family, frame.class)
+            || frame_payload(bytes, frame).is_none()
+        {
+            return;
+        }
+        match self.dependency {
+            Some(existing) if !same_object_frame(bytes, &existing, frame) => {
+                self.dependency = None;
+                self.conflict = true;
+            }
+            Some(_) => {}
+            None => self.dependency = Some(*frame),
+        }
+    }
+
+    fn owns(&self, bytes: &[u8]) -> bool {
+        self.topology
+            || self
+                .dependency
+                .is_some_and(|frame| record_from_frame_accepts(bytes, &frame))
+    }
+}
+
+fn population_topology_record(bytes: &[u8], frame: &ObjectFrame) -> bool {
+    let topology = (frame.family == 0xb5 && is_topology_class(frame.class))
+        || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62));
+    topology && record_from_frame_accepts(bytes, frame)
+}
+
+fn population_surface_reference(bytes: &[u8], frame: &ObjectFrame) -> Option<u32> {
+    if !population_topology_record(bytes, frame) {
+        return None;
+    }
+    if !matches!(frame.class, 0x5f | 0x62) {
+        return None;
+    }
+    let payload = frame_payload(bytes, frame)?;
+    let mut position = 0usize;
+    let count = counted_cardinality(payload, &mut position).unwrap_or(0);
+    if count == 0 {
+        return None;
+    }
+    if frame.class == 0x5f {
+        return wire::tokens::object_ref(payload, &mut position);
+    }
+    let mut chosen = None;
+    for _ in 0..count {
+        let Some(reference) = wire::tokens::object_ref(payload, &mut position) else {
+            break;
+        };
+        chosen = Some(reference);
+    }
+    chosen
+}
+
+fn record_from_frame_accepts(bytes: &[u8], frame: &ObjectFrame) -> bool {
+    if frame.family == 0xa8 && frame.class == 0x25 && bytes.get(frame.start + 1) != Some(&0x03) {
+        return false;
+    }
+    frame_payload(bytes, frame).is_some()
+}
+
 fn record_references(record: &B5Record) -> impl Iterator<Item = u32> + '_ {
     let mut position = 0;
     let count = counted_cardinality(&record.payload, &mut position).unwrap_or_default();
-    (0..count).map_while(move |_| wire::tokens::object_ref(&record.payload, &mut position, true))
+    (0..count).map_while(move |_| wire::tokens::object_ref(&record.payload, &mut position))
 }
 
 fn topology_surface_references(records: &[B5Record]) -> HashSet<u32> {
@@ -6341,7 +7318,12 @@ fn is_referenced_geometry_class(family: u8, class: u8) -> bool {
 
 fn is_reference_dependency_class(family: u8, class: u8) -> bool {
     is_referenced_geometry_class(family, class)
+        || is_guide_class(family, class)
         || (family == 0xb5 && matches!(class, 0x05 | 0x06 | 0x14 | 0x23..=0x25 | 0x5d))
+}
+
+fn is_guide_class(family: u8, class: u8) -> bool {
+    family == 0xa8 && class == 0x39
 }
 
 fn is_surface_class(class: u8) -> bool {
@@ -6360,47 +7342,43 @@ fn is_surface_class(class: u8) -> bool {
             | 0x37
             | 0x38
             | 0x3b
+            | 0x3d
+            | 0x40
     )
 }
 
 fn is_opaque_surface_class(class: u8) -> bool {
-    matches!(class, 0x2c | 0x2e | 0x30 | 0x37 | 0x38 | 0x3b)
+    matches!(class, 0x2c | 0x2e | 0x30 | 0x37 | 0x38 | 0x3b | 0x3d | 0x40)
 }
 
-/// The accepted second byte of an `A8` or `B5` object frame.
-pub(in crate::families) fn object_frame_flag(flag: u8) -> bool {
-    matches!(flag, 0x03 | 0x13 | 0x83)
+/// Lead byte of a B5 frame that stores a two-byte word after its object id.
+pub(in crate::families) const WORD_LEAD: u8 = 0xb7;
+
+/// Whether `byte` can be the first byte of an object frame.
+pub(crate) fn object_frame_lead(byte: u8) -> bool {
+    matches!(byte, 0xa8 | 0xb5 | WORD_LEAD)
 }
 
-/// Bytes between an object frame's start and its payload.
-pub(in crate::families) fn object_frame_header_len(family: u8) -> usize {
-    if family == 0xa8 {
-        11
-    } else {
-        8
-    }
-}
-
+/// The end, family, class, and object id of the frame at `start`. A frame with
+/// a two-byte word has the family of the frame without that word.
 pub(crate) fn object_frame(bytes: &[u8], start: usize) -> Option<(usize, u8, u8, u32)> {
-    if !object_frame_flag(*bytes.get(start + 1)?) {
-        return None;
-    }
-    let family = *bytes.get(start)?;
     let class = *bytes.get(start + 2)?;
-    let (length, object_id) = match family {
-        0xb5 => (
+    let (family, header, length, object_id) = match (*bytes.get(start)?, *bytes.get(start + 1)?) {
+        (lead @ 0xb5, 0x03 | 0x13 | 0x83 | 0x93) | (lead @ WORD_LEAD, 0x0b) => (
+            0xb5,
+            if lead == WORD_LEAD { 10usize } else { 8 },
             usize::from(*bytes.get(start + 3)?),
             View::u32_le_at(bytes, start + 4)?,
         ),
-        0xa8 => (
+        (0xa8, 0x03 | 0x13 | 0x83 | 0x93) => (
+            0xa8,
+            11,
             usize::try_from(View::u32_le_at(bytes, start + 3)?).ok()?,
             View::u32_le_at(bytes, start + 7)?,
         ),
         _ => return None,
     };
-    let end = start
-        .checked_add(object_frame_header_len(family))?
-        .checked_add(length)?;
+    let end = start.checked_add(header)?.checked_add(length)?;
     (end <= bytes.len()).then_some((end, family, class, object_id))
 }
 
@@ -6415,6 +7393,7 @@ fn parse_face(
     record: &B5FaceRecord,
     loops: &BTreeMap<u32, B5Loop>,
     surfaces: &BTreeMap<u32, B5Surface>,
+    canonical_aliases: &mut HashMap<u32, Option<u32>>,
     surface_aliases: &BTreeMap<u32, u32>,
 ) -> Option<B5Face> {
     let references = &record.references;
@@ -6422,7 +7401,7 @@ fn parse_face(
     if !surfaces.contains_key(&surface) {
         return None;
     }
-    canonical_surface_id(surface_aliases, surface)?;
+    canonical_surface_id_cached(surface_aliases, surface, canonical_aliases)?;
     let mut loop_ids = Vec::new();
     for &reference in &references[1..] {
         if loops
@@ -6464,7 +7443,7 @@ fn parse_face_payload(object_id: u32, payload: &[u8]) -> Option<B5FaceRecord> {
         }
         let mut position = 1;
         let references = (0..count)
-            .map(|_| wire::tokens::object_ref(payload, &mut position, true))
+            .map(|_| wire::tokens::object_ref(payload, &mut position))
             .collect::<Option<Vec<_>>>()?;
         let Some(&[terminal_control]) = payload.get(position..) else {
             return None;
@@ -6485,20 +7464,6 @@ fn parse_face_payload(object_id: u32, payload: &[u8]) -> Option<B5FaceRecord> {
     }
 }
 
-/// Every record that `parse` admits, keyed by its object identity.
-fn typed_by_object_id<T>(
-    records: &[B5Record],
-    parse: impl Fn(&B5Record) -> Option<T>,
-) -> BTreeMap<u32, T> {
-    let mut typed = BTreeMap::new();
-    for record in records {
-        if let Some(value) = parse(record) {
-            typed.insert(record.object_id, value);
-        }
-    }
-    typed
-}
-
 /// Read every structurally complete face record independently of target
 /// resolution.
 #[cfg(test)]
@@ -6511,7 +7476,13 @@ fn typed_face_records(bytes: &[u8]) -> BTreeMap<u32, B5FaceRecord> {
 pub(in crate::families) fn typed_face_records_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5FaceRecord> {
-    typed_by_object_id(records, parse_face_record)
+    let mut faces = BTreeMap::new();
+    for record in records {
+        if let Some(face) = parse_face_record(record) {
+            faces.insert(record.object_id, face);
+        }
+    }
+    faces
 }
 
 /// Read every structurally complete loop record independently of target
@@ -6526,7 +7497,13 @@ fn typed_loop_records(bytes: &[u8]) -> BTreeMap<u32, B5Loop> {
 pub(in crate::families) fn typed_loop_records_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5Loop> {
-    typed_by_object_id(records, parse_loop_record)
+    let mut loops = BTreeMap::new();
+    for record in records {
+        if let Some(loop_) = parse_loop_record(record) {
+            loops.insert(record.object_id, loop_);
+        }
+    }
+    loops
 }
 
 /// Read every structurally complete physical-edge record independently of
@@ -6541,7 +7518,13 @@ fn typed_edge_records(bytes: &[u8]) -> BTreeMap<u32, B5Edge> {
 pub(in crate::families) fn typed_edge_records_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5Edge> {
-    typed_by_object_id(records, parse_edge)
+    let mut edges = BTreeMap::new();
+    for record in records {
+        if let Some(edge) = parse_edge(record) {
+            edges.insert(record.object_id, edge);
+        }
+    }
+    edges
 }
 
 /// Read every structurally complete vertex-incidence link independently of
@@ -6556,7 +7539,13 @@ fn typed_vertex_incidence_links(bytes: &[u8]) -> BTreeMap<u32, B5VertexIncidence
 pub(in crate::families) fn typed_vertex_incidence_links_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5VertexIncidenceLink> {
-    typed_by_object_id(records, parse_vertex_incidence_link)
+    let mut links = BTreeMap::new();
+    for record in records {
+        if let Some(link) = parse_vertex_incidence_link(record) {
+            links.insert(record.object_id, link);
+        }
+    }
+    links
 }
 
 /// Read every structurally complete class-`21` pcurve independently of
@@ -6571,7 +7560,13 @@ fn typed_class_21_pcurves(bytes: &[u8]) -> BTreeMap<u32, B5Pcurve> {
 pub(in crate::families) fn typed_class_21_pcurves_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5Pcurve> {
-    typed_by_object_id(records, parse_pcurve)
+    let mut pcurves = BTreeMap::new();
+    for record in records {
+        if let Some(pcurve) = spline_pcurve::parse(record) {
+            pcurves.insert(record.object_id, pcurve);
+        }
+    }
+    pcurves
 }
 
 /// Read every structurally complete parameter incidence independently of
@@ -6586,7 +7581,13 @@ fn typed_parameter_incidences(bytes: &[u8]) -> BTreeMap<u32, B5ParameterIncidenc
 pub(in crate::families) fn typed_parameter_incidences_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5ParameterIncidence> {
-    typed_by_object_id(records, parameter_incidence)
+    let mut incidences = BTreeMap::new();
+    for record in records {
+        if let Some(incidence) = parameter_incidence(record) {
+            incidences.insert(record.object_id, incidence);
+        }
+    }
+    incidences
 }
 
 /// Read every structurally complete vertex-incidence roster independently of
@@ -6601,7 +7602,13 @@ fn typed_vertex_incidence_rosters(bytes: &[u8]) -> BTreeMap<u32, Vec<u32>> {
 pub(in crate::families) fn typed_vertex_incidence_rosters_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, Vec<u32>> {
-    typed_by_object_id(records, |record| counted_references(record, 0x05))
+    let mut rosters = BTreeMap::new();
+    for record in records {
+        if let Some(members) = counted_references(record, 0x05) {
+            rosters.insert(record.object_id, members);
+        }
+    }
+    rosters
 }
 
 /// Read each face's leading surface reference independently of its loop grammar.
@@ -6620,7 +7627,9 @@ pub(in crate::families) fn face_surface_references_from_frames(
         if frame.family != 0xb5 || frame.class != 0x5f {
             continue;
         }
-        let payload = &bytes[frame.start + 8..frame.end];
+        let Some(payload) = frame_payload(bytes, frame) else {
+            continue;
+        };
         let Some(&lead) = payload.first() else {
             continue;
         };
@@ -6628,44 +7637,12 @@ pub(in crate::families) fn face_surface_references_from_frames(
         if position == 1 && lead == 0x80 {
             continue;
         }
-        let Some(surface) = wire::tokens::object_ref(payload, &mut position, true) else {
+        let Some(surface) = wire::tokens::object_ref(payload, &mut position) else {
             continue;
         };
         references.push((frame.object_id, surface));
     }
     references
-}
-
-/// Return positive face-to-edge ownership from structurally complete face and
-/// loop records, without requiring their referenced surfaces or p-curves to
-/// resolve into a transferable graph.
-pub(in crate::families) fn edge_face_references_from_frames(
-    bytes: &[u8],
-    frames: &[ObjectFrame],
-) -> HashMap<u32, HashSet<u32>> {
-    let records = records_from_frames(bytes, frames, None);
-    let mut edge_ids = HashSet::new();
-    for record in records
-        .iter()
-        .filter(|record| record.family == 0xb5 && record.class == 0x5e)
-    {
-        edge_ids.insert(record.object_id);
-    }
-    let loops = typed_loop_records_from_records(&records);
-    let mut owners = HashMap::<u32, HashSet<u32>>::new();
-    for (face, record) in typed_face_records_from_records(&records) {
-        for loop_id in record.references.iter().skip(1) {
-            let Some(loop_record) = loops.get(loop_id) else {
-                continue;
-            };
-            for member in &loop_record.members {
-                if edge_ids.contains(&member.edge) {
-                    owners.entry(member.edge).or_default().insert(face);
-                }
-            }
-        }
-    }
-    owners
 }
 
 fn parse_loop(
@@ -6735,7 +7712,7 @@ fn loop_references_and_metadata(record: &B5Record) -> LoopReferencesOutput {
         return None;
     }
     let references = (0..count)
-        .map(|_| wire::tokens::object_ref(&record.payload, &mut position, true))
+        .map(|_| wire::tokens::object_ref(&record.payload, &mut position))
         .collect::<Option<Vec<_>>>()?;
     let edge_count = (count - 1) / 2;
     if counted_cardinality(&record.payload, &mut position) != Some(edge_count) {
@@ -6835,7 +7812,7 @@ fn counted_cardinality(bytes: &[u8], position: &mut usize) -> Option<usize> {
         *position += 1;
         Some(usize::from(lead - 0x80))
     } else {
-        usize::try_from(wire::tokens::object_ref(bytes, position, true)?).ok()
+        usize::try_from(wire::tokens::object_ref(bytes, position)?).ok()
     }
 }
 
@@ -6843,7 +7820,7 @@ fn uncounted_references(bytes: &[u8]) -> Option<Vec<u32>> {
     let mut position = 0;
     let mut references = Vec::new();
     while position < bytes.len() {
-        let reference = wire::tokens::object_ref(bytes, &mut position, true)?;
+        let reference = wire::tokens::object_ref(bytes, &mut position)?;
         references.push(reference);
     }
     Some(references)
