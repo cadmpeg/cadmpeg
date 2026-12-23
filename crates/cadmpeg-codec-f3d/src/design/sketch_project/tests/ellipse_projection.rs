@@ -5,6 +5,8 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
+const LINEAR_TOLERANCE: f64 = 1.0e-6;
+
 fn radii() -> [PositiveLength; 2] {
     [
         PositiveLength::new(20.0).expect("major radius"),
@@ -34,6 +36,7 @@ fn a_counterclockwise_elliptical_arc_keeps_its_parameter_range() {
         [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)],
         radii(),
         [0.5, 1.5],
+        LINEAR_TOLERANCE,
     );
     assert_eq!(ellipse_range(geometry.as_ref()), Some([0.5, 1.5]));
 }
@@ -45,6 +48,7 @@ fn a_clockwise_elliptical_arc_takes_the_negated_parameter_range() {
         [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, -1.0, 0.0)],
         radii(),
         [0.5, 1.5],
+        LINEAR_TOLERANCE,
     );
     assert_eq!(ellipse_range(geometry.as_ref()), Some([-1.5, -0.5]));
 }
@@ -56,6 +60,7 @@ fn a_full_turn_projects_the_whole_ellipse() {
         [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, -1.0, 0.0)],
         radii(),
         [0.0, std::f64::consts::TAU],
+        LINEAR_TOLERANCE,
     );
     assert_eq!(ellipse_range(geometry.as_ref()), None);
 }
@@ -85,6 +90,13 @@ fn an_ellipse_off_the_sketch_plane_has_no_planar_geometry() {
             Vector3::new(-half, half, 1.0e-9),
         ),
     ] {
-        assert!(planar_ellipse(center, [major, minor], radii(), [0.0, 1.0]).is_none());
+        assert!(planar_ellipse(
+            center,
+            [major, minor],
+            radii(),
+            [0.0, 1.0],
+            LINEAR_TOLERANCE
+        )
+        .is_none());
     }
 }

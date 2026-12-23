@@ -50,8 +50,9 @@ use super::fixed_parameters::exact_fixed_extrude_parameters;
 use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
-    exact_path_feature_construction, loft_lists_loss, marker_one_revolve_assumed_length,
-    referenced_revolve_reference_loss, three_flag_loft_settings_loss,
+    exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
+    loft_merge_flag_loss, marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
+    three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -62,7 +63,7 @@ use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
 use super::sheet_metal::flange_side;
 use super::solid_primitive::exact_solid_primitive;
-use super::surfaces::exact_ruled_surface_operation;
+use super::surface_ruled::exact_ruled_surface_operation;
 use super::surfaces::exact_surface_extend_operation;
 use super::surfaces::exact_surface_offset_operation;
 use super::surfaces::exact_surface_stitch_operation;
@@ -70,8 +71,8 @@ use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
 use super::thread::{
-    exact_thread_construction, thread_construction_loss, thread_modeled_entries_loss,
-    thread_modeled_flag_loss,
+    exact_thread_construction, thread_construction_loss, thread_full_length_loss,
+    thread_modeled_entries_loss, thread_modeled_flag_loss,
 };
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
@@ -579,6 +580,11 @@ fn decode_header_chunk(
             type_guid,
             stream_types,
         ));
+        losses.extend(super::assembly_v3::assumed_tail_state(
+            bytes,
+            &scope,
+            stream_types,
+        ));
         // Alignment and component-pattern scopes prove their occurrence
         // paths with parameter-owner backlinks. Read those headers only
         // when the model has carriers that can use them.
@@ -644,6 +650,19 @@ fn decode_header_chunk(
                 super::silhouette_split::decode(ctx, bytes, records, &scope, stream_types, losses)?;
             if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
                 *slot = operation;
+            }
+        }
+        if let scope::DesignScopePayload::SurfaceRuled(operation) = scope.payload() {
+            let direction = super::surface_ruled::direction(
+                ctx,
+                bytes,
+                records,
+                &scope,
+                operation,
+                stream_types,
+            )?;
+            if let Some(operation) = scope.ruled_surface_operation_mut() {
+                operation.direction = direction;
             }
         }
         if matches!(
@@ -751,6 +770,7 @@ fn decode_header_chunk(
                         }),
                         work_plane_construction: None,
                         input_selections: None,
+                        work_plane_entity: None,
                     });
                 }
             }
@@ -1061,6 +1081,11 @@ fn decode_header_chunk(
             {
                 losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
                 losses.extend(loft_lists_loss(&scope, value));
+                let type_version = class_types
+                    .get(&scope.class_tag.code())
+                    .map(|row| row.version);
+                losses.extend(loft_merge_flag_loss(&scope, value, type_version));
+                losses.extend(loft_end_condition_loss(&scope, value, type_version));
             }
             if let crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
                 value,
@@ -1139,6 +1164,11 @@ fn decode_header_chunk(
                 construction
                     .as_ref()
                     .and_then(|construction| thread_modeled_flag_loss(&scope, construction)),
+            );
+            losses.extend(
+                construction
+                    .as_ref()
+                    .and_then(|construction| thread_full_length_loss(&scope, construction)),
             );
             losses.extend(
                 construction.as_ref().and_then(|construction| {
@@ -2770,16 +2800,13 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             None
         };
         let ruled_surface_operation = if kind == scope::DesignFeatureKind::SurfaceRuled {
-            match exact_ruled_surface_operation(
+            exact_ruled_surface_operation(
                 bytes,
                 start,
                 paired_at,
                 *reference_count_at,
                 reference_members,
-            ) {
-                Ok(operation) => operation,
-                Err(error) => return Some(Err(error)),
-            }
+            )
         } else {
             None
         };

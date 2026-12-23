@@ -33,14 +33,9 @@ fn root(parent: &mut [usize], mut index: usize) -> usize {
 
 /// The classes of the bodies whose sides are `sides` (`false` for the first
 /// document), whose comparability is `measurable`, connected by the
-/// compatible pairs `edges` and tested for cleanness by `compatible`.
+/// compatible pairs `edges`, each stated once between two distinct bodies.
 /// Indices of each side are in ID order.
-pub(super) fn classes(
-    sides: &[bool],
-    measurable: &[bool],
-    edges: &[(usize, usize)],
-    compatible: &dyn Fn(usize, usize) -> bool,
-) -> Vec<Class> {
+pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usize)]) -> Vec<Class> {
     let count = sides.len();
     let mut parent: Vec<usize> = (0..count).collect();
     let mut found = Vec::new();
@@ -55,6 +50,14 @@ pub(super) fn classes(
             if from != to {
                 parent[to.max(from)] = to.min(from);
             }
+        }
+    }
+    // Every two of `n` members are compatible where their pairs number
+    // n(n - 1)/2.
+    let mut pairs: BTreeMap<usize, usize> = BTreeMap::new();
+    for &(first, second) in edges {
+        if measurable[first] && measurable[second] {
+            *pairs.entry(root(&mut parent, first)).or_default() += 1;
         }
     }
     let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -74,13 +77,9 @@ pub(super) fn classes(
         let Some(members) = components.remove(&label) else {
             continue;
         };
-        let clean = members.iter().enumerate().all(|(position, first)| {
-            members
-                .iter()
-                .skip(position + 1)
-                .all(|second| compatible(*first, *second))
-        });
-        if !clean {
+        let distinct = members.len().checked_mul(members.len() - 1);
+        let compatible = pairs.get(&label).copied().unwrap_or_default();
+        if distinct.map(|ordered| ordered / 2) != Some(compatible) {
             found.push(Class::Ambiguous(members));
             continue;
         }
@@ -123,7 +122,7 @@ mod tests {
             .flat_map(|first| (first + 1..count).map(move |second| (first, second)))
             .filter(|(first, second)| compatible(*first, *second))
             .collect();
-        super::classes(sides, measurable, &edges, compatible)
+        super::classes(sides, measurable, &edges)
     }
 
     #[test]

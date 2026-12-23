@@ -722,6 +722,31 @@ fn a_chamfer_distance_read_from_its_only_dimension_row_is_charged_by_feature() {
 }
 
 #[test]
+fn a_hole_direction_read_from_the_axis_sign_is_charged_by_feature() {
+    use crate::decode::operation::{Hole, HoleForm};
+    let hole = |direction_from_axis| {
+        Operation::Hole(Hole {
+            entry: None,
+            placements: Vec::new(),
+            direction_from_axis,
+            form: HoleForm::Simple,
+            diameter: None,
+            depth: None,
+            flat_bottom: true,
+        })
+    };
+    let kind = crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.kind();
+    let (_, none) = project_model(vec![record(50, hole(false))], Vec::new());
+    assert!(none.iter().all(|loss| loss.code != kind));
+    let (ir, losses) = project_model(vec![record(50, hole(true))], Vec::new());
+    let charged: Vec<_> = losses.iter().filter(|loss| loss.code == kind).collect();
+    assert_eq!(charged.len(), 1);
+    assert!(charged[0]
+        .message
+        .contains(ir.design.features[0].id.as_str()));
+}
+
+#[test]
 fn a_shell_states_its_inferred_side_and_its_unread_selection_apart() {
     use crate::decode::operation::Operand;
     use cadmpeg_ir::design::options::WallSide;

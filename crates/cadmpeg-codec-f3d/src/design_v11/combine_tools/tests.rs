@@ -157,6 +157,7 @@ fn visibility(body: &str, selector: u64, browser_node_entity: u64) -> BodyVisibi
         entity_suffix: 297,
         browser_node_entity,
         visible: true,
+        display: None,
     })
     .unwrap()
 }

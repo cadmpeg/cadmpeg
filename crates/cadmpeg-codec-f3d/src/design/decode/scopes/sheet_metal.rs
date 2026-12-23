@@ -228,7 +228,7 @@ struct LegacyEdgeFlangeLayout {
     height_datum_offset: usize,
     angle_owner_offset: usize,
     height_owner_offset: usize,
-    bend_radius_offset: usize,
+    thickness_copy_offset: usize,
     result_count_offset: usize,
     result_reference_start: usize,
     result_trailer_start: usize,
@@ -268,7 +268,7 @@ const LEGACY_SINGLE_EDGE_FLANGE_LAYOUT: LegacyEdgeFlangeLayout = LegacyEdgeFlang
     height_datum_offset: edge_flange_legacy::HEIGHT_DATUM,
     angle_owner_offset: edge_flange_legacy::ANGLE_OWNER_REFERENCE,
     height_owner_offset: edge_flange_legacy::HEIGHT_OWNER_REFERENCE,
-    bend_radius_offset: edge_flange_legacy::INSIDE_BEND_RADIUS,
+    thickness_copy_offset: edge_flange_legacy::THICKNESS_COPY,
     result_count_offset: edge_flange_legacy::RESULT_COUNT,
     result_reference_start: edge_flange_legacy::RESULT_ONE_REFERENCE,
     result_trailer_start: edge_flange_legacy::RESULT_ONE_TRAILER,
@@ -298,7 +298,7 @@ const LEGACY_MULTI_EDGE_FLANGE_LAYOUT: LegacyEdgeFlangeLayout = LegacyEdgeFlange
     height_datum_offset: edge_flange_multi::HEIGHT_DATUM,
     angle_owner_offset: edge_flange_multi::ANGLE_OWNER_REFERENCE,
     height_owner_offset: edge_flange_multi::HEIGHT_OWNER_REFERENCE,
-    bend_radius_offset: edge_flange_multi::INSIDE_BEND_RADIUS,
+    thickness_copy_offset: edge_flange_multi::THICKNESS_COPY,
     result_count_offset: edge_flange_multi::RESULT_COUNT,
     result_reference_start: edge_flange_multi::RESULT_ONE_REFERENCE,
     result_trailer_start: edge_flange_multi::RESULT_ONE_TRAILER,
@@ -328,7 +328,7 @@ const LEGACY_CLASS325_TWO_SIDED_PER_EDGE_LAYOUT: LegacyEdgeFlangeLayout = Legacy
     height_datum_offset: edge_flange_325_per_edge::HEIGHT_DATUM,
     angle_owner_offset: edge_flange_325_per_edge::ANGLE_OWNER_REFERENCE,
     height_owner_offset: edge_flange_325_per_edge::HEIGHT_OWNER_REFERENCE,
-    bend_radius_offset: edge_flange_325_per_edge::INSIDE_BEND_RADIUS,
+    thickness_copy_offset: edge_flange_325_per_edge::THICKNESS_COPY,
     result_count_offset: edge_flange_325_per_edge::RESULT_COUNT,
     result_reference_start: edge_flange_325_per_edge::RESULT_ONE_REFERENCE,
     result_trailer_start: edge_flange_325_per_edge::RESULT_ONE_TRAILER,
@@ -358,7 +358,7 @@ const LEGACY_CLASS364_PER_EDGE_WIDTH_LAYOUT: LegacyEdgeFlangeLayout = LegacyEdge
     height_datum_offset: edge_flange_364_width::HEIGHT_DATUM,
     angle_owner_offset: edge_flange_364_width::ANGLE_OWNER_REFERENCE,
     height_owner_offset: edge_flange_364_width::HEIGHT_OWNER_REFERENCE,
-    bend_radius_offset: edge_flange_364_width::INSIDE_BEND_RADIUS,
+    thickness_copy_offset: edge_flange_364_width::THICKNESS_COPY,
     result_count_offset: edge_flange_364_width::RESULT_COUNT,
     result_reference_start: edge_flange_364_width::RESULT_ONE_REFERENCE,
     result_trailer_start: edge_flange_364_width::RESULT_ONE_TRAILER,
@@ -388,7 +388,7 @@ const LEGACY_CLASS286_TWO_SIDED_PER_EDGE_LAYOUT: LegacyEdgeFlangeLayout = Legacy
     height_datum_offset: edge_flange_286_per_edge::HEIGHT_DATUM,
     angle_owner_offset: edge_flange_286_per_edge::ANGLE_OWNER_REFERENCE,
     height_owner_offset: edge_flange_286_per_edge::HEIGHT_OWNER_REFERENCE,
-    bend_radius_offset: edge_flange_286_per_edge::INSIDE_BEND_RADIUS,
+    thickness_copy_offset: edge_flange_286_per_edge::THICKNESS_COPY,
     result_count_offset: edge_flange_286_per_edge::RESULT_COUNT,
     result_reference_start: edge_flange_286_per_edge::RESULT_ONE_REFERENCE,
     result_trailer_start: edge_flange_286_per_edge::RESULT_ONE_TRAILER,
@@ -409,7 +409,7 @@ const LEGACY_CLASS286_SINGLE_EDGE_FLANGE_LAYOUT: LegacyEdgeFlangeLayout = Legacy
     height_datum_offset: 110,
     angle_owner_offset: 114,
     height_owner_offset: 125,
-    bend_radius_offset: 142,
+    thickness_copy_offset: 142,
     result_count_offset: 150,
     result_reference_start: 154,
     result_trailer_start: 165,
@@ -469,9 +469,9 @@ fn legacy_edge_flange_operation_at(
         marked_record_reference(bytes, start.checked_add(layout.height_owner_offset)?)?,
         &mut unclaimed,
     )?;
-    let bend_radius_offset = start.checked_add(layout.bend_radius_offset)?;
-    let bend_radius =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, bend_radius_offset)?)?;
+    let thickness_copy_offset = start.checked_add(layout.thickness_copy_offset)?;
+    let thickness_copy =
+        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
     if View::u32_le_at(bytes, start.checked_add(layout.result_count_offset)?)?
         != u32::try_from(layout.result_trailers.len()).ok()?
         || View::u32_le_at(bytes, start.checked_add(layout.result_separator_offset)?)? != 1
@@ -545,8 +545,8 @@ fn legacy_edge_flange_operation_at(
         angle_owner_record_index,
         auxiliary_reference_record_indices,
         settings_record_index,
-        bend_radius,
-        bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        thickness_copy,
+        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
         resolved_bend_radius: None,
         height_datum,
         bend_position: DesignBendPosition::from_code(View::u32_le_at(
@@ -621,14 +621,17 @@ fn edge_flange_operation_at(
         cursor = common.checked_add(edge_flange::HEIGHT_OWNER_REFERENCE)?;
         let height_owner_record_index =
             claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-        let bend_radius_offset = common.checked_add(edge_flange::INSIDE_BEND_RADIUS)?;
-        let bend_radius =
-            cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, bend_radius_offset)?)?;
-        let result_count =
-            usize::try_from(View::u32_le_at(bytes, bend_radius_offset.checked_add(14)?)?).ok()?;
+        let thickness_copy_offset = common.checked_add(edge_flange::THICKNESS_COPY)?;
+        let thickness_copy =
+            cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
+        let result_count = usize::try_from(View::u32_le_at(
+            bytes,
+            thickness_copy_offset.checked_add(14)?,
+        )?)
+        .ok()?;
         // The aggregate-group and role-`0x08` group slots close the section after the
         // result-record run, so they also confirm the recovered result count.
-        let aggregate_slot = bend_radius_offset
+        let aggregate_slot = thickness_copy_offset
             .checked_add(22)?
             .checked_add(result_count.checked_mul(15)?)?;
         let aggregate_group_record_index = claim(
@@ -661,8 +664,8 @@ fn edge_flange_operation_at(
             angle_owner_record_index,
             auxiliary_reference_record_indices: Vec::new(),
             settings_record_index,
-            bend_radius,
-            bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+            thickness_copy,
+            thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
             resolved_bend_radius: None,
             height_datum,
             bend_position,
@@ -726,12 +729,13 @@ fn edge_flange_to_object_operation_at(
     let angle_owner_record_index = claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
     cursor = common.checked_add(edge_flange::HEIGHT_OWNER_REFERENCE)?;
     let height_owner_record_index = claim(marked_record_reference(bytes, cursor)?, &mut unclaimed)?;
-    let bend_radius_offset = common.checked_add(edge_flange::INSIDE_BEND_RADIUS)?;
-    let bend_radius =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, bend_radius_offset)?)?;
-    let result_count = View::u32_le_at(bytes, bend_radius_offset.checked_add(14)?)?;
+    let thickness_copy_offset = common.checked_add(edge_flange::THICKNESS_COPY)?;
+    let thickness_copy =
+        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
+    let result_count = View::u32_le_at(bytes, thickness_copy_offset.checked_add(14)?)?;
     if result_count != 1
-        || bytes.get(bend_radius_offset.checked_add(18)?..bend_radius_offset.checked_add(22)?)?
+        || bytes
+            .get(thickness_copy_offset.checked_add(18)?..thickness_copy_offset.checked_add(22)?)?
             != [0; 4]
     {
         return None;
@@ -820,8 +824,8 @@ fn edge_flange_to_object_operation_at(
         angle_owner_record_index,
         auxiliary_reference_record_indices: Vec::new(),
         settings_record_index,
-        bend_radius,
-        bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        thickness_copy,
+        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
         resolved_bend_radius: None,
         height_datum,
         bend_position,
@@ -1018,9 +1022,9 @@ fn hem_gap_length_operation_at(
     let gap_owner_record_index = slot(hem_gap::GAP_OWNER_REFERENCE, &mut unclaimed)?;
     let length_owner_record_index = slot(hem_gap::LENGTH_OWNER_REFERENCE, &mut unclaimed)?;
 
-    let bend_radius_offset = common.checked_add(hem_gap::INSIDE_BEND_RADIUS)?;
-    let bend_radius =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, bend_radius_offset)?)?;
+    let thickness_copy_offset = common.checked_add(hem_gap::THICKNESS_COPY)?;
+    let thickness_copy =
+        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
 
     let aggregate_group_record_index = slot(108, &mut unclaimed)?;
     let edge_group_record_index = slot(135, &mut unclaimed)?;
@@ -1041,8 +1045,8 @@ fn hem_gap_length_operation_at(
             length_owner_record_index,
         },
         settings_record_index,
-        bend_radius,
-        bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        thickness_copy,
+        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
         gap_form: None,
     })
 }
@@ -1089,9 +1093,9 @@ fn hem_radius_angle_operation_at(
     let settings_record_index = slot(hem_gap::SETTINGS_REFERENCE, &mut unclaimed)?;
     let angle_owner_record_index = slot(hem_rolled::ANGLE_OWNER_REFERENCE, &mut unclaimed)?;
     let radius_owner_record_index = slot(hem_rolled::RADIUS_OWNER_REFERENCE, &mut unclaimed)?;
-    let bend_radius_offset = common.checked_add(hem_rolled::INSIDE_BEND_RADIUS)?;
-    let bend_radius =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, bend_radius_offset)?)?;
+    let thickness_copy_offset = common.checked_add(hem_rolled::THICKNESS_COPY)?;
+    let thickness_copy =
+        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
     let aggregate_group_record_index = slot(108, &mut unclaimed)?;
     let edge_group_record_index = slot(135, &mut unclaimed)?;
     claim(aggregate_group_record_index.checked_add(3)?, &mut unclaimed)?;
@@ -1111,8 +1115,8 @@ fn hem_radius_angle_operation_at(
             angle_owner_record_index,
         },
         settings_record_index,
-        bend_radius,
-        bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        thickness_copy,
+        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
         gap_form: None,
     })
 }
@@ -1155,9 +1159,9 @@ fn hem_gap_length_radius_operation_at(
     let gap_owner_record_index = slot(hem_teardrop::GAP_OWNER_REFERENCE, &mut unclaimed)?;
     let length_owner_record_index = slot(hem_teardrop::LENGTH_OWNER_REFERENCE, &mut unclaimed)?;
     let radius_owner_record_index = slot(hem_teardrop::RADIUS_OWNER_REFERENCE, &mut unclaimed)?;
-    let bend_radius_offset = common.checked_add(hem_teardrop::INSIDE_BEND_RADIUS)?;
-    let bend_radius =
-        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, bend_radius_offset)?)?;
+    let thickness_copy_offset = common.checked_add(hem_teardrop::THICKNESS_COPY)?;
+    let thickness_copy =
+        cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, thickness_copy_offset)?)?;
     let aggregate_group_record_index = slot(118, &mut unclaimed)?;
     let edge_group_record_index = slot(145, &mut unclaimed)?;
     claim(aggregate_group_record_index.checked_add(3)?, &mut unclaimed)?;
@@ -1178,8 +1182,8 @@ fn hem_gap_length_radius_operation_at(
             radius_owner_record_index,
         },
         settings_record_index,
-        bend_radius,
-        bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        thickness_copy,
+        thickness_copy_offset: u64::try_from(thickness_copy_offset).ok()?,
         gap_form: None,
     })
 }
