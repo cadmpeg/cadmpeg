@@ -322,27 +322,34 @@ fn a_capture_position_has_an_evaluation_that_a_following_sketch_reads() {
     );
 }
 
-/// The save `bytes` with the offsets of the first two entries of the ACT
-/// secondary record index exchanged, so that they do not increase.
+/// The save `bytes`, whose ACT stream has no secondary record index entry, with
+/// secondary entries inside its first two primary records whose offsets do not
+/// increase.
 fn with_unordered_act_index(bytes: &[u8]) -> Vec<u8> {
     const ACT_META: &str = "FusionAssetName[Active]/FusionACTSegmentType1/MetaStream.dat";
     with_edited_member(bytes, ACT_META, |mut payload| {
         let meta = crate::metastream::parse(&payload, ACT_META).unwrap();
-        let [first, second, ..] = meta.secondary_records.as_slice() else {
-            panic!("two secondary records");
+        assert!(meta.secondary_records.is_empty());
+        let [first, second, ..] = meta.records.as_slice() else {
+            panic!("two primary records");
         };
-        let index = |offsets: [u64; 2]| {
-            [first.entity_id, offsets[0], second.entity_id, offsets[1]]
-                .map(u64::to_le_bytes)
-                .concat()
-        };
-        let stored = index([first.bulk_offset, second.bulk_offset]);
-        let at = payload
-            .windows(stored.len())
-            .position(|window| window == stored)
-            .expect("the secondary index");
-        payload[at..at + stored.len()]
-            .copy_from_slice(&index([second.bulk_offset, first.bulk_offset]));
+        let primary = meta
+            .records
+            .iter()
+            .flat_map(|record| [record.entity_id, record.bulk_offset])
+            .flat_map(u64::to_le_bytes)
+            .collect::<Vec<_>>();
+        let count = primary.len()
+            + payload
+                .windows(primary.len())
+                .position(|window| window == primary)
+                .expect("the primary index");
+        let mut secondary = 2_u32.to_le_bytes().to_vec();
+        for record in [second, first] {
+            secondary.extend_from_slice(&record.entity_id.to_le_bytes());
+            secondary.extend_from_slice(&(record.bulk_offset + 1).to_le_bytes());
+        }
+        payload.splice(count..count + 4, secondary);
         payload
     })
 }
