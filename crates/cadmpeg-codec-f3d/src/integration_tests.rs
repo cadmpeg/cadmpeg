@@ -67,6 +67,7 @@ mod fusion_rigid_as_built;
 mod fusion_sheet_metal_convert;
 mod fusion_sheet_metal_rule;
 mod fusion_sheet_metal_seams;
+mod fusion_sheet_metal_unfold;
 mod fusion_shell_removed_faces;
 mod fusion_sketch_origins;
 mod fusion_surface_loft;
