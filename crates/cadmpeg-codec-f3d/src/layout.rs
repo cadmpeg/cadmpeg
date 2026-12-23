@@ -15205,6 +15205,20 @@ pub(crate) mod joint_origin_direct_carrier_v16 {
     pub(crate) const SCOPE_BACKLINK: usize = 377;
 }
 
+/// Byte offsets for the `joint_origin_identity_carrier_v16` record.
+///
+/// Spec §3.1. Record length 260 B.
+///
+/// ```text
+/// The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+/// ```
+pub(crate) mod joint_origin_identity_carrier_v16 {
+    /// Offset of `identity_marker` (`u8`). Spec §3.1.
+    pub(crate) const IDENTITY_MARKER: usize = 68;
+    /// Offset of `input_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INPUT_COUNT: usize = 157;
+}
+
 /// Byte offsets for the `coordinate_system_direct_carrier_v16` record.
 ///
 /// Spec §3.1. Record length 410 B.
