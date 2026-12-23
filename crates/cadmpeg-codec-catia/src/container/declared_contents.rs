@@ -7,6 +7,9 @@ use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 
 use std::collections::BTreeMap;
 
+/// The prefix of a content stream's name.
+const CONTENT_PREFIX: &str = "Cont_";
+
 pub(super) struct DirectoryNames {
     directory: usize,
     preceding_ends: BTreeMap<usize, usize>,
@@ -134,25 +137,25 @@ fn printable_name(text: &[u8]) -> Option<String> {
     })
 }
 
-fn content_name(data: &[u8]) -> Option<String> {
-    let texts = text_records(data)?;
-    let (target, properties) = texts.split_last()?;
-    let (storage, leading) = properties.split_last()?;
-    if !is_property(storage, "CATStorageProperty") {
-        return None;
-    }
-    if let Some((sets, leading)) = leading.split_last() {
-        if !is_property(sets, "CATPropertySets")
-            || !leading.iter().all(|text| {
-                printable_name(text)
-                    .and_then(|name| name.strip_prefix("Cont_").map(str::len))
-                    .is_some_and(|identifier| identifier > 0)
-            })
-        {
-            return None;
+/// The content stream of the declaration `uuid_name`: the one name in its table
+/// that carries the declaration's own identifier. The other names are other
+/// containers.
+fn content_name(data: &[u8], uuid_name: &str) -> Option<String> {
+    let own = format!("{CONTENT_PREFIX}{uuid_name}");
+    let (mut storages, mut sets, mut contents) = (0, 0, 0);
+    for text in text_records(data)? {
+        if is_property(text, "CATStorageProperty") {
+            storages += 1;
+        } else if is_property(text, "CATPropertySets") {
+            sets += 1;
+        } else {
+            let name = printable_name(text)?;
+            name.strip_prefix(CONTENT_PREFIX)
+                .filter(|identifier| !identifier.is_empty())?;
+            contents += usize::from(name == own);
         }
     }
-    printable_name(target)
+    (storages == 1 && sets <= 1 && contents == 1).then_some(own)
 }
 
 pub(super) fn resolve(
@@ -170,7 +173,7 @@ pub(super) fn resolve(
         return None;
     }
     let range = contiguous_descriptor_range(descriptor, outer.inner, data.len())?;
-    let target = content_name(data.get(range)?)?;
+    let target = content_name(data.get(range)?, uuid_name)?;
     let mut streams = outer
         .descriptors
         .iter()

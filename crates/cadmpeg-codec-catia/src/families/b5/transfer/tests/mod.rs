@@ -2,41 +2,8 @@
 
 mod closure;
 mod decode;
+mod groups;
 mod pcurves;
-
-mod parameter_ranges;
-
-use crate::families::b5::graph::B5Graph;
-use crate::families::FamilyEntityAdmission;
-
-fn closed_triangle_graph() -> B5Graph {
-    crate::test_support::test_b5::parsed_graph(
-        &crate::test_support::test_b5::b5_closed_triangle_stream(),
-    )
-}
-
-fn payload_id() -> cadmpeg_ir::ids::UnknownId {
-    cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
-        .expect("identity grammar")
-}
-
-#[track_caller]
-fn complete_plan(graph: &B5Graph) -> super::TransferPlan {
-    crate::test_support::with_service_context(|ctx| {
-        super::build_plan(
-            ctx,
-            graph,
-            &payload_id(),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("build plan")
-    .expect("complete B5 plan")
-}
-
-fn with_service_admission<T>(run: impl FnOnce(&mut FamilyEntityAdmission<'_, '_>) -> T) -> T {
-    crate::test_support::with_service_context(|ctx| run(&mut FamilyEntityAdmission::new(ctx)))
-}
 
 #[test]
 fn b5_derived_field_records_exactness() {
@@ -53,7 +20,12 @@ fn b5_derived_field_records_exactness() {
 
 #[test]
 fn b5_topology_entity_limit_refuses_before_first_model_append() {
-    let graph = closed_triangle_graph();
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
     crate::test_support::with_entity_limit(0, |ctx| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -62,7 +34,8 @@ fn b5_topology_entity_limit_refuses_before_first_model_append() {
             &mut ir,
             &mut annotations,
             &graph,
-            &payload_id(),
+            &cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+                .expect("identity grammar"),
             &mut crate::nurbs::LaneRefusals::new(),
             &mut admission,
         )
@@ -80,7 +53,12 @@ fn b5_topology_entity_limit_refuses_before_first_model_append() {
 #[test]
 fn b5_unsupported_face_carrier_reports_the_withheld_face() {
     use crate::families::b5::graph::B5Surface;
-    let mut graph = closed_triangle_graph();
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let mut graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
     let face = graph.faces[0].object_id;
     let surface = graph.faces[0].surface;
     let Some(B5Surface::Plane { direction_v, .. }) = graph.surfaces.get_mut(&surface) else {
@@ -89,14 +67,16 @@ fn b5_unsupported_face_carrier_reports_the_withheld_face() {
     let [x, y, z] = direction_v.get();
     *direction_v = crate::checked::ExactUnitVector3::new([-x, -y, -z]).expect("unit vector");
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    let transferred = with_service_admission(|admission| {
+    let transferred = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
         super::transfer(
             &mut cadmpeg_ir::CadIr::empty(),
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &graph,
-            &payload_id(),
+            &cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+                .expect("identity grammar"),
             &mut refusal,
-            admission,
+            &mut admission,
         )
     })
     .expect("source limits admit the graph");
@@ -114,16 +94,33 @@ fn b5_unsupported_face_carrier_reports_the_withheld_face() {
 
 #[test]
 fn b5_closed_triangle_emits_its_vertex_points() {
-    let graph = closed_triangle_graph();
-    let plan = complete_plan(&graph);
-    let admitted = with_service_admission(|admission| {
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
+    let payload = cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+        .expect("identity grammar");
+    let plan = crate::test_support::with_service_context(|ctx| {
+        super::build_plan(
+            ctx,
+            &graph,
+            &payload,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("build plan")
+    .expect("complete B5 plan");
+    let admitted = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
         let mut ir = cadmpeg_ir::CadIr::empty();
         super::vertices::emit_vertices(
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &graph,
             &plan,
-            admission,
+            &mut admission,
         )?;
         Ok::<_, cadmpeg_core::CodecError>(ir.geometry.points.len())
     })
@@ -133,32 +130,71 @@ fn b5_closed_triangle_emits_its_vertex_points() {
 
 #[test]
 fn b5_closed_triangle_emits_its_pcurves() {
-    let graph = closed_triangle_graph();
-    let plan = complete_plan(&graph);
-    let admitted = with_service_admission(|admission| {
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
+    let payload = cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+        .expect("identity grammar");
+    let plan = crate::test_support::with_service_context(|ctx| {
+        super::build_plan(
+            ctx,
+            &graph,
+            &payload,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("build plan")
+    .expect("complete B5 plan");
+    let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut ir = cadmpeg_ir::CadIr::empty();
         super::pcurves::emit_pcurves(
-            &mut cadmpeg_ir::CadIr::empty(),
+            &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &graph,
             &plan,
-            admission,
+            &mut admission,
         )
-    })
-    .expect("emit pcurves");
+    };
+    let admitted = crate::test_support::with_service_context(run).expect("emit pcurves");
     assert!(!admitted.is_empty());
 }
 
 #[test]
 fn b5_closed_triangle_emits_its_surfaces() {
-    let graph = closed_triangle_graph();
-    let mut plan = complete_plan(&graph);
-    let admitted = with_service_admission(|admission| {
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
+    let payload = cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+        .expect("identity grammar");
+    let make_plan = || {
+        crate::test_support::with_service_context(|ctx| {
+            super::build_plan(
+                ctx,
+                &graph,
+                &payload,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        })
+        .expect("build plan")
+        .expect("complete B5 plan")
+    };
+
+    let mut service_plan = make_plan();
+    let admitted = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
         super::surfaces::emit_surfaces(
             &mut cadmpeg_ir::CadIr::empty(),
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &graph,
-            &mut plan,
-            admission,
+            &mut service_plan,
+            &mut admission,
         )
     })
     .expect("emit surfaces");
@@ -167,21 +203,42 @@ fn b5_closed_triangle_emits_its_surfaces() {
 
 #[test]
 fn b5_triangle_edges_emit_without_exact_support_plans() {
-    let graph = closed_triangle_graph();
-    let mut plan = complete_plan(&graph);
-    plan.exact_support_edges.clear();
-    plan.exact_support_curves.clear();
-    plan.edge_helix_plan.clear();
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
+    let payload = cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+        .expect("identity grammar");
+    let make_plan = || {
+        let mut plan = crate::test_support::with_service_context(|ctx| {
+            super::build_plan(
+                ctx,
+                &graph,
+                &payload,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        })
+        .expect("build plan")
+        .expect("complete B5 plan");
+        plan.exact_support_edges.clear();
+        plan.exact_support_curves.clear();
+        plan.edge_helix_plan.clear();
+        plan
+    };
     let surfaces = std::collections::HashMap::new();
-    let emitted = with_service_admission(|admission| {
+    let mut service_plan = make_plan();
+    let emitted = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
         super::edges::emit_edges(
             &mut cadmpeg_ir::CadIr::empty(),
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &graph,
-            &payload_id(),
-            &mut plan,
+            &payload,
+            &mut service_plan,
             &surfaces,
-            admission,
+            &mut admission,
         )
     })
     .expect("emit edges");
@@ -190,15 +247,24 @@ fn b5_triangle_edges_emit_without_exact_support_plans() {
 
 #[test]
 fn b5_closed_triangle_transfers_into_an_empty_model() {
-    let graph = closed_triangle_graph();
-    let admitted = with_service_admission(|admission| {
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
+    let payload = cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+        .expect("identity grammar");
+
+    let admitted = crate::test_support::with_service_context(|ctx| {
+        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
         super::transfer(
             &mut cadmpeg_ir::CadIr::empty(),
             &mut cadmpeg_ir::AnnotationBuilder::new(),
             &graph,
-            &payload_id(),
+            &payload,
             &mut crate::nurbs::LaneRefusals::new(),
-            admission,
+            &mut admission,
         )
     })
     .expect("transfer the B5 graph");
@@ -207,7 +273,12 @@ fn b5_closed_triangle_transfers_into_an_empty_model() {
 
 #[test]
 fn b5_closed_triangle_has_a_face_ownership_plan() {
-    let graph = closed_triangle_graph();
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
     crate::test_support::with_service_context(|ctx| {
         assert!(super::faces::ownership_plan(ctx, &graph)
             .expect("build the ownership plan")
@@ -218,7 +289,12 @@ fn b5_closed_triangle_has_a_face_ownership_plan() {
 #[test]
 fn b5_closed_triangle_loops_orient_from_their_edge_senses() {
     use std::collections::BTreeMap;
-    let graph = closed_triangle_graph();
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
     let reversed = graph
         .loops
         .iter()
@@ -231,4 +307,40 @@ fn b5_closed_triangle_loops_orient_from_their_edge_senses() {
                 .is_some()
         );
     });
+}
+
+#[test]
+fn oversized_support_pcurve_does_not_mark_edge_exact() {
+    let bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    let mut graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("closed B5 triangle graph");
+    let member = graph
+        .loops
+        .values()
+        .flat_map(|loop_| &loop_.members)
+        .next()
+        .expect("loop member");
+    let edge = member.edge;
+    let pcurve_id = member.pcurve;
+    graph.edge_parameter_incidences.remove(&edge);
+    let pcurve = graph.pcurves.get_mut(&pcurve_id).expect("pcurve");
+    let last = pcurve.control_points.last_mut().expect("last pole");
+    let [u, v] = last.get();
+    *last = crate::test_support::test_b5::finite_vector([u + 10.0, v]);
+    let payload = cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#test".to_string())
+        .expect("identity grammar");
+    let plan = crate::test_support::with_service_context(|ctx| {
+        super::build_plan(
+            ctx,
+            &graph,
+            &payload,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("build plan")
+    .expect("complete B5 plan");
+    assert!(!plan.exact_support_edges.contains(&edge));
 }

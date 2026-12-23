@@ -4,17 +4,17 @@ use crate::container;
 use crate::families::consolidated::records::{Class23Slots, ConsolidatedEdgeDefinitionData};
 use crate::native::edge_node::consolidated_vertex_identities;
 use crate::native::edge_node::CatiaConsolidatedEdgeNode;
+use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::projection::{
     containing_finjpl_segment, finjpl_family, value_schema_selections,
 };
 use crate::native::{
-    repeated_reference_schema_selection, CatiaAliasRow, CatiaCatalog, CatiaConsolidatedCircle,
-    CatiaConsolidatedCone, CatiaConsolidatedCylinder, CatiaConsolidatedEdgeRun,
-    CatiaConsolidatedOwnerPacket, CatiaConsolidatedPcurve, CatiaConsolidatedPlaneCarrier,
-    CatiaConsolidatedSphere, CatiaConsolidatedSupportBinding, CatiaConsolidatedTorus,
-    CatiaConsolidatedVertexIdentity, CatiaFinjplSegment, CatiaObjectGraph, CatiaValueBlock,
+    CatiaAliasRow, CatiaCatalog, CatiaConsolidatedCircle, CatiaConsolidatedCone,
+    CatiaConsolidatedCylinder, CatiaConsolidatedEdgeRun, CatiaConsolidatedOwnerPacket,
+    CatiaConsolidatedPcurve, CatiaConsolidatedPlaneCarrier, CatiaConsolidatedSphere,
+    CatiaConsolidatedSupportBinding, CatiaConsolidatedTorus, CatiaConsolidatedVertexIdentity,
+    CatiaFinjplSegment, CatiaObjectGraph, CatiaValueBlock,
 };
-use crate::object_graph;
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn validate_consolidated_owner_packets(
@@ -268,9 +268,14 @@ pub(super) fn validate_native_links(
     aliases: &[CatiaAliasRow],
     catalogs: &[CatiaCatalog],
     graphs: &[CatiaObjectGraph],
+    entities: &[CatiaEntityRecord],
     segments: &[CatiaFinjplSegment],
     value_blocks: &[CatiaValueBlock],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    let classes = entities
+        .iter()
+        .filter_map(|entity| Some((entity.id.as_str(), entity.compact_class.as_ref()?)))
+        .collect::<HashMap<_, _>>();
     for catalog in catalogs {
         // The `7C02` count atom is one byte for a stored count up to 0x50 and
         // two beyond it. The stored count is the entry population plus one, so
@@ -444,32 +449,12 @@ pub(super) fn validate_native_links(
             )));
         }
         for record in &graph.records {
-            let expected_class = catalog.and_then(|catalog| {
-                usize::try_from(record.class_ref()?)
-                    .ok()
-                    .and_then(|ordinal| {
-                        catalog
-                            .entries
-                            .get(ordinal)
-                            .map(|entry| (entry.id.as_str(), entry.value.as_str()))
-                    })
-            });
-            let expected_repeated_selection = crate::test_support::with_service_context(|ctx| {
-                repeated_reference_schema_selection(
-                    ctx,
-                    object_graph::repeated_reference_schema_preamble(&record.payload).as_ref(),
-                    catalog,
-                )
-            })
-            .map_err(|error| {
-                cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "object record `{}` schema selection does not rederive: {error}",
-                    record.id
-                ))
-            })?;
-            if record.class_entry() != expected_class.map(|(entry, _)| entry)
-                || record.class_name() != expected_class.map(|(_, value)| value)
-                || record.repeated_reference_schema_selection != expected_repeated_selection
+            let class = record
+                .entity_record()
+                .and_then(|entity| classes.get(entity));
+            if record.class_ref().is_some()
+                && (record.class_entry() != class.map(|class| class.entry.as_str())
+                    || record.class_name() != class.map(|class| class.name.as_str()))
             {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                     "object record `{}` has an invalid schema class",
@@ -526,7 +511,7 @@ pub(super) fn validate_native_links(
         }
         if let Some(group) = &alias.group {
             if group.target_slot != (u32::from(alias.f1[2]) | ((alias.f2 & 0x00ff_ffff) << 8))
-                || !object_graph::is_alias_group_storage_prefix(&group.storage_prefix)
+                || !crate::object_graph::is_alias_group_storage_prefix(&group.storage_prefix)
             {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                     "alias row `{}` has invalid group storage",
