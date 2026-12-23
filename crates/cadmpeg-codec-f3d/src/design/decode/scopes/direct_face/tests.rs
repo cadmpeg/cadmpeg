@@ -95,7 +95,13 @@ fn legacy_scale_with_extended_tail_requires_a_guid_and_a_zero_separator() {
     assert!(no_losses.is_empty());
     assert_eq!(
         decode_scale_with_losses(&linked, 0, &HashMap::new()),
-        (null, vec!["feature.scale-layout-assumed".to_owned()])
+        (
+            null,
+            vec![crate::loss::F3dLossCode::FeatureScaleLayoutAssumed
+                .kind()
+                .local_code()
+                .to_owned()]
+        )
     );
 }
 
