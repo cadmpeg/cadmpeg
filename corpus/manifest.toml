@@ -1670,6 +1670,18 @@ sha256 = "718b3939db9458dedf9dd737d4bff8c8bb05ba76b981267a11e19b420dd28563"
 notes = "CC0 Fusion API save. Circular pattern of a cut feature, quantity 2 over 180 degrees, about the circular top edge of a boss."
 
 [[file]]
+filename = "f3d/circular_axis_sketch_arc.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "09970f87e921162086cfd5d6b80e0a5a6219519d6d6b7dbe208bc07506b11ed9"
+notes = "CC0 Fusion API save. Circular pattern of a cut feature, quantity 2 over 180 degrees, about a sketch arc."
+
+[[file]]
 filename = "f3d/circular_negative_angle.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

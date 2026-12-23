@@ -281,6 +281,8 @@ const PLAIN_REFERENCE_LEN: usize = 11;
 const AXIS_OF_FACE: u32 = 6;
 /// Entity kind of a circular-pattern axis that a circular edge supplies.
 const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
+/// Entity kind of a circular-pattern axis that a sketch circle or arc supplies.
+const AXIS_OF_CIRCULAR_SKETCH_CURVE: u32 = 11;
 
 fn exact_pattern_direction_frame(
     bytes: &[u8],
@@ -314,7 +316,7 @@ fn exact_pattern_direction_frame(
             1
         }
         (spacing::LEN, 7 | 8 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
-        (spacing::LEN, AXIS_OF_FACE | AXIS_OF_CIRCULAR_EDGE)
+        (spacing::LEN, AXIS_OF_FACE | AXIS_OF_CIRCULAR_EDGE | AXIS_OF_CIRCULAR_SKETCH_CURVE)
             if circular_axis && bytes.get(start + spacing::SPACING_FLAG) == Some(&0) =>
         {
             1

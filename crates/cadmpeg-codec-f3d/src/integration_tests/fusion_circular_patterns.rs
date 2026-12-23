@@ -203,6 +203,19 @@ fn a_circular_pattern_about_a_circular_edge_states_its_axis() {
     assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
 }
 
+/// The axis is that of a sketch arc about (40, 40) mm on the top face of the
+/// 5 mm plate. The hole at (20, 40) mm repeats at (60, 40).
+#[test]
+fn a_circular_pattern_about_a_sketch_arc_states_its_axis() {
+    let (ir, _) = decoded(include_bytes!(
+        "../../../../corpus/f3d/circular_axis_sketch_arc.f3d"
+    ));
+    let pattern = circular_pattern(&ir);
+    assert_near(axis(pattern), [[0.0, 0.0, 1.0], [40.0, 40.0, 5.0]]);
+    assert_eq!(angular(&ir, pattern), (2.0, std::f64::consts::PI, false));
+    assert!(feature(&ir, "C-Pattern1")["unstated"].is_null());
+}
+
 /// The hole at (20, 40) mm repeats three times over -90 degrees about the
 /// upward axis through (40, 40) mm: the last hole lies at (40, 60) mm, a
 /// positive quarter turn about the downward axis.
