@@ -1300,7 +1300,7 @@ pub(crate) enum F3dLossCode {
     FeatureSplitBodyFaceToolGroupAssumed,
     /// A Split tool stays native when its face or WorkPlane selection is unresolved.
     FeatureSplitToolFaceUnresolved,
-    /// The Sketch curves of a Split Body or Split Face tool cut along the Sketch normal.
+    /// The Sketch curves of a Split Body tool, or the spatial Sketch curves of a Split Face tool, cut along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
     /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
     FeatureSelectionSketchOrBodyAssumed,

@@ -1034,6 +1034,18 @@ sha256 = "7b060414f47f28a3cc9b33a4c5d8ab2a7d0a1142e1b89ecdc7a5ca70535742cd"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block; a Split Face of its top face with a Sketch line on that face at x = 15 mm, method Surface Intersection."
 
 [[file]]
+filename = "f3d/split_face_spatial_line.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "b4dd3fab860d0e54cc0043cf50eb18eb11d376334e176e4593fdccbbef8bac3d"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block and an inclined body above it; a Split Face of the top face of the block with an edge of that body, included as 3D geometry in a Sketch on the XY plane, method Surface Intersection without tool extension."
+
+[[file]]
 filename = "f3d/mirror_component_with_removed_child.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -1540,15 +1540,15 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** The operand takes the slot on which the operands with its recipe identity agree, and reports `history.body-recipe-history-inferred` with the histories of these operands.
 
-### DR-4065G. `SplitFace` surface intersection with other Sketch curves
+### DR-4065G. `SplitFace` surface intersection with a curve of a spatial Sketch
 
-**Question.** Which surface does a `SplitFace` scope with the surface-intersection method cut with when its tool is a Sketch curve that is no full circle or ellipse and does not lie in a Sketch plane that is the plane of the target face?
+**Question.** Along which direction does a `SplitFace` scope with the surface-intersection method sweep a curve of a spatial Sketch?
 
-**Known.** `f3d.md` §3.1 "A `SplitFace` scope stores its u32 ordered-reference count" gives the cut of a full circle or ellipse, which is the sweep along its own Sketch normal, and the cut of a curve in the plane of the target face. The most likely reading uses the same sweep for another curve. A line that lies on the target face in a Sketch whose plane is not parallel to that face sweeps a surface in the plane of the face, and this surface does not divide the face.
+**Known.** `f3d.md` §3.1 "A `SplitFace` scope stores its u32 ordered-reference count" gives the cut of a curve of a planar Sketch, which is the sweep along its own Sketch normal. An included line that is inclined to its stored Sketch plane cuts a target face that is parallel to that plane along the projection of the line in the direction of the common normal. The most likely reading is the sweep along the normal of the stored Sketch plane.
 
-**Need.** Saves of `SplitFace` with the surface-intersection method, without tool extension, and with the resulting faces: a line and an arc on a Sketch plane that is offset from the target face and inclined to it, a line on the target face in a Sketch whose plane is perpendicular to that face, and a projected or included curve that does not lie in its Sketch plane.
+**Need.** A save of `SplitFace` with the surface-intersection method, without tool extension, with an included 3D line as the tool, a target face that is inclined to the stored Sketch plane, and the edges of the resulting faces.
 
-**Note.** The decoder states the projection along the Sketch normal and reports `feature.split-sketch-normal-assumed`.
+**Note.** The decoder states the projection along the normal of the stored Sketch plane and reports `feature.split-sketch-normal-assumed`. When that plane is unread, it reports `feature.split-tool-face-unresolved`.
 
 ### DR-4065H. `CoilPrimitive` placement selection identity
 

@@ -100,9 +100,47 @@ fn body_split_reads_a_two_member_sketch_curve_tool_group() {
     );
 }
 
+/// [`with_sketch_lines`] with the entities in a spatial Sketch that has no
+/// placement.
+fn with_spatial_entities(document: Document) -> Document {
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
+    let mut document = with_sketch_lines(document);
+    for (record, entity) in (101..).zip(std::mem::take(&mut document.sketches.entities)) {
+        document.sketches.spatial_entities.push(SketchEntity {
+            id: SpatialSketchEntityId::mint(format!("synthetic:test:spatial-entity#{record}"))
+                .unwrap(),
+            sketch: SpatialSketchId::mint("synthetic:test:spatial-sketch#tool").unwrap(),
+            definition: EntityDefinition::Free(SpatialCurve::Point(
+                FinitePoint3::new(Point3::new(0.0, 0.0, 1.0)).unwrap(),
+            )),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: entity.native_ref,
+        });
+    }
+    document
+}
+
 /// The operation of a Split Face by two lines of a Sketch, with the method that
 /// `family`, `projection`, and `direction` store.
 fn face_split(
+    family: u32,
+    projection: u8,
+    direction: Option<Option<[f64; 3]>>,
+) -> (Stated, SplitMethod) {
+    face_split_of(with_sketch_lines, family, projection, direction)
+}
+
+/// [`face_split`] by the Sketch entities that `with_tools` adds.
+fn face_split_of(
+    with_tools: fn(Document) -> Document,
     family: u32,
     projection: u8,
     direction: Option<Option<[f64; 3]>>,
@@ -139,7 +177,7 @@ fn face_split(
         group(0, 100, &[101, 102], DesignOperandRole::ROLE_0X21),
         group(3, 103, &[104], DesignOperandRole::ROLE_0X10),
     ]);
-    let stated = with_sketch_lines(document).stated();
+    let stated = with_tools(document).stated();
     let FeatureOperation::Split(split) = &stated.operation else {
         panic!("split")
     };
@@ -160,12 +198,23 @@ fn a_surface_intersection_cuts_with_the_sweep_of_a_sketch_curve_along_its_sketch
     let normal = SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal));
     assert_eq!(method, normal);
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
-    assert!(stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
 
     let (stated, method) = face_split(1, 1, None);
     let closest = SplitMethod::Project(Box::new(ProjectionDirection::SurfaceNormal));
     assert_eq!(method, closest);
     assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+}
+
+#[test]
+fn a_curve_of_a_spatial_sketch_without_a_read_plane_leaves_the_cut_unread() {
+    let (stated, method) = face_split_of(with_spatial_entities, 1, 0, None);
+    assert_eq!(method, SplitMethod::Intersect);
+    assert!(stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+    assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
+
+    let (stated, _) = face_split_of(with_spatial_entities, 1, 1, None);
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
 }
 
