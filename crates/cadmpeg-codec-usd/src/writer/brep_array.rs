@@ -95,6 +95,12 @@ fn outward(value: f64, upper: bool) -> f32 {
     f32::from_bits(step)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct QueuedBody<'ir> {
+    pub(super) body: &'ir Body,
+    pub(super) parent_depth: usize,
+}
+
 struct Job<'ir> {
     body: &'ir Body,
     display: cadmpeg_tessellate::Options,
@@ -104,7 +110,7 @@ struct Job<'ir> {
         bool,
     )>,
     meshes: Vec<&'ir cadmpeg_ir::tessellation::Tessellation>,
-    base_depth: usize,
+    parent_depth: usize,
     has_wires: bool,
 }
 
@@ -154,11 +160,12 @@ impl<'ir> Prepared<'ir> {
                     }
                 }
                 meshes = std::mem::take(&mut exported.meshes);
+                let has_fallback = !job.meshes.is_empty() || !job.faces.is_empty();
                 let brep_depth = if holding {
                     0
                 } else {
-                    job.base_depth
-                        + if body.transform.is_none() && !job.has_wires {
+                    job.parent_depth
+                        + if body.transform.is_none() && !job.has_wires && !has_fallback {
                             1
                         } else {
                             2
@@ -194,7 +201,7 @@ impl<'ir> Prepared<'ir> {
                     let target_depth = if holding {
                         0
                     } else {
-                        job.base_depth
+                        job.parent_depth
                             + if body.transform.is_none() && prim_count == 1 {
                                 1
                             } else {
@@ -289,18 +296,18 @@ impl<'ir> Prepared<'ir> {
 
 struct BodyJobPrep<'w, 'ir> {
     index: &'w cadmpeg_ir::index::ModelIndex<'ir>,
-    positions: &'w std::collections::BTreeMap<&'ir str, usize>,
+    positions: &'w super::FastMap<&'ir str, u32>,
     body_tessellations: &'w std::collections::BTreeMap<
         &'ir cadmpeg_ir::ids::BodyId,
         Vec<&'ir cadmpeg_ir::tessellation::Tessellation>,
     >,
     mesh_options:
         &'w std::collections::BTreeMap<cadmpeg_ir::ids::BodyId, cadmpeg_tessellate::Options>,
-    base_depth: usize,
 }
 
 impl<'ir> BodyJobPrep<'_, 'ir> {
-    fn prepare(&self, body: &'ir Body) -> Job<'ir> {
+    fn prepare(&self, queued: QueuedBody<'ir>) -> Job<'ir> {
+        let body = queued.body;
         let meshes = self
             .body_tessellations
             .get(&body.id)
@@ -341,7 +348,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
             display,
             faces,
             meshes,
-            base_depth: self.base_depth,
+            parent_depth: queued.parent_depth,
             has_wires,
         }
     }
@@ -349,35 +356,33 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
 
 impl<'ir> Writer<'ir> {
     /// Batch whole bodies up to and including the one that reaches the face target.
-    pub(super) fn mesh_ahead(&mut self, bodies: &[&'ir Body], target: usize) -> usize {
+    pub(super) fn mesh_ahead(&mut self, bodies: &[QueuedBody<'ir>], target: usize) -> usize {
         self.mesh_ahead_with_workers(bodies, target, cadmpeg_core::parallelism::parallelism())
     }
 
     pub(super) fn mesh_ahead_with_workers(
         &mut self,
-        bodies: &[&'ir Body],
+        bodies: &[QueuedBody<'ir>],
         target: usize,
         workers: usize,
     ) -> usize {
         // Every body of a batch may run at once, a large one beside others.
         const IN_FLIGHT: u64 = 256 << 20;
         const FACE_WEIGHT: u64 = 64 << 10;
-        let base_depth = self.out.current_depth();
         let mut jobs = Vec::new();
         let mut face_count = 0;
         if workers <= 1 || bodies.len() < 4 {
-            for &body in bodies {
+            for &queued in bodies {
                 let job = BodyJobPrep {
                     index: &self.index,
                     positions: &self.positions,
                     body_tessellations: &self.body_tessellations,
                     mesh_options: &self.mesh_options,
-                    base_depth,
                 }
-                .prepare(body);
+                .prepare(queued);
                 face_count += job.faces.len();
                 self.mesh_options
-                    .entry(body.id.clone())
+                    .entry(queued.body.id.clone())
                     .or_insert(job.display);
                 jobs.push(job);
                 if face_count >= target {
@@ -395,16 +400,15 @@ impl<'ir> Writer<'ir> {
                     positions: &self.positions,
                     body_tessellations: &self.body_tessellations,
                     mesh_options: &self.mesh_options,
-                    base_depth,
                 };
                 let worker = || {
                     let mut local = Vec::new();
                     loop {
                         let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&body) = chunk.get(idx) else {
+                        let Some(&queued) = chunk.get(idx) else {
                             break;
                         };
-                        local.push((idx, prep.prepare(body)));
+                        local.push((idx, prep.prepare(queued)));
                     }
                     collected
                         .lock()
