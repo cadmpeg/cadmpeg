@@ -342,7 +342,7 @@ pub(in super::super) fn schema_operation(
                 .and_then(|value| PositiveLength::new(value.get()));
         let side = super::shell::wall_side(scan, feature_id, ir, source_carriers, thickness);
         return Ok(Operation::Shell {
-            removed: super::selections::feature_face_selection(scan, feature_id)?,
+            removed: super::shell::removed_faces(scan, feature_id)?,
             thickness,
             side,
         });

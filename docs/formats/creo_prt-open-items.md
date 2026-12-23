@@ -1265,15 +1265,19 @@ linked source/result surfaces. Repeat with a curved wall to bind the control
 independently of planar offset reconstruction and to establish which source
 face sense belongs to the state before the shell.
 
-**Known (removed faces).** A class-928 row whose bytes carry no
-`geoms_affected` roster states no removed surface identifier. The shell then
-keeps its removed-face selection unread, although the open face of the result
-body is visible in the transferred geometry. Choosing the removed face from the
-result body is a selection by geometry and is not made.
+**Known (removed faces).** A class-928 row can store no `geoms_affected`
+roster. The shell's feature entity table then holds class-210 links from each
+result surface to its preceding surface, and a related-form class-214 entry
+with a non-surface entity whose related identifier names one unlinked preceding
+surface. The decoder reads one such entry as the removed face. The form that
+states two or more removed faces is not known, and neither is the form of a
+shell whose named or linked surfaces have a producer with another unlinked result
+surface.
 
-**Need (removed faces).** Save one shell of the same body with the removed face
-changed between saves, in a version whose row stores no `geoms_affected`
-roster. The changed bytes show which field holds the removed-face identifier.
+**Need (removed faces).** In a version whose row stores no `geoms_affected`
+roster, save one shell of a rectangular block with one removed face, then the
+same shell with two removed faces. Compare the class-214 entries of the shell's
+table and their related identifiers with the class-210 links.
 
 ### DE-46. Material side of a flat sheet wall
 
