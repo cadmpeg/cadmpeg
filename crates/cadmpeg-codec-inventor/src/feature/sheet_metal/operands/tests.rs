@@ -902,8 +902,10 @@ fn a_bend_with_another_operand_or_a_stored_attachment_has_no_unattached_plate() 
     use crate::test_support::sheet_metal::feature;
     assert_eq!(shared_attachment(&Fixture::new()), None);
     for plate in [
-        // A joined edge, a selection list, and a relief of the plate.
+        // A joined edge, a slot-6 reference, a selection list, and a relief of
+        // the plate.
         [1, 2, 3, 4, 5, 6, 0, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
+        [1, 2, 3, 4, 5, 0, 46, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
         [1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 0, 0, 11, 0, 0, 13, 14],
         [1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 9, 0, 0, 0, 0, 13, 14],
     ] {

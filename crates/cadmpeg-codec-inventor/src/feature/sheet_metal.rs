@@ -1226,7 +1226,10 @@ pub(crate) fn relief_form_losses(
     nodes.stated().filter_map(|(node, operation)| {
         let mut losses = Vec::new();
         let (attachment, relief) = match operation {
-            super::operation::Operation::Bend(_) => (3, 4),
+            super::operation::Operation::Bend(_)
+            | super::operation::Operation::BendWithUnreadLine {
+                controls: Some(_), ..
+            } => (3, 4),
             super::operation::Operation::Contour { .. } => (4, 10),
             _ => return None,
         };

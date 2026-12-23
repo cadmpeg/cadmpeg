@@ -450,9 +450,9 @@ pub(crate) fn corner<'a>(
 
 /// The attachment control that `plate` and `bend` share, where the plate
 /// stores no attachment selection and the bend joins its wall to the sheet:
-/// plate slots 5 and 9 to 14 are null, and the bend repeats the edge collection,
-/// thickness, attachment control, and result of the plate and the radius of
-/// that control.
+/// plate slots 5 and 9 to 14, and slot 6 of the 17-property form, are null, and
+/// the bend repeats the edge collection, thickness, attachment control, and
+/// result of the plate and the radius of that control.
 pub(crate) fn unattached_bend<'a>(
     plate: &PmDcFeature,
     bend: &PmDcFeature,
@@ -470,6 +470,7 @@ pub(crate) fn unattached_bend<'a>(
     if b.len() != form.bend_count()
         || plate.identity.segment_token != bend.identity.segment_token
         || p[JOINED_EDGE_SLOT].index() != 0
+        || (form == PlateForm::Collection && p[6].index() != 0)
         || p[9..=14].iter().any(|slot| slot.index() != 0)
         || !shared
             .iter()

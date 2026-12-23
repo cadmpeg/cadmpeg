@@ -1706,6 +1706,75 @@ fn an_attachment_that_names_the_seam_gap_charges_the_width_assumption() {
     );
 }
 
+/// The codes that a bend with an unread line charges for its relief record.
+fn unread_line_relief_losses(fixture: &Fixture, controls: bool) -> Vec<String> {
+    use super::super::operands::bend_controls;
+    let controls = controls.then(|| {
+        bend_controls(
+            &fixture.bend,
+            Some(&fixture.style),
+            |reference| fixture.property(reference),
+            Fixture::length,
+        )
+        .expect("controls")
+    });
+    let operation = Operation::BendWithUnreadLine {
+        native: fixture.bend.id(),
+        inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("radius"),
+        plate: None,
+        controls,
+    };
+    let node = Node::feature(&fixture.bend.identity, fixture.bend.id(), 0, None).expect("node");
+    let inventory = FeatureInventory {
+        features: vec![fixture.bend.clone()],
+        properties: fixture.properties.clone(),
+        sheet_metal_styles: vec![fixture.style.clone()],
+        ..Default::default()
+    };
+    let operations = Operations::from([(fixture.bend.id(), operation)]);
+    let losses = super::super::relief_form_losses(
+        &inventory,
+        Nodes {
+            nodes: &[node],
+            operations: &operations,
+        },
+    );
+    losses
+        .iter()
+        .map(|loss| loss.code.local_code().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_bend_with_an_unread_line_charges_the_assumptions_of_its_relief() {
+    let mut fixture = Fixture::unattached();
+    assert!(unread_line_relief_losses(&fixture, true).is_empty());
+    fixture.edit(31, |kind| {
+        if let crate::feature::PmDcFeaturePropertyKind::SheetMetal {
+            definition: super::super::SheetMetalProperty::Enumeration { value, .. },
+        } = kind
+        {
+            *value = 0;
+        }
+    });
+    fixture.edit(5, |kind| {
+        if let crate::feature::PmDcFeaturePropertyKind::SheetMetal {
+            definition: super::super::SheetMetalProperty::Attachment { relief_width, .. },
+        } = kind
+        {
+            *relief_width = crate::test_support::sheet_metal::reference(30);
+        }
+    });
+    assert_eq!(
+        unread_line_relief_losses(&fixture, true),
+        [
+            "feature.sheet-metal-relief-style-assumed",
+            "feature.sheet-metal-relief-width-assumed"
+        ]
+    );
+    assert!(unread_line_relief_losses(&fixture, false).is_empty());
+}
+
 #[test]
 fn a_bend_pairs_with_the_one_unattached_plate_that_precedes_it() {
     let fixture = Fixture::unattached();
