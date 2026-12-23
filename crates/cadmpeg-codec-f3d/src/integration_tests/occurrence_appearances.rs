@@ -294,28 +294,28 @@ fn the_appearance_of_a_body_holds_in_every_instance() {
 }
 
 /// The record of the body names it through the body map that selects it, in
-/// each form of the map.
+/// each form of the map. Its visual token names no decoded appearance.
 #[test]
 fn an_appearance_of_a_body_holds_over_that_of_an_occurrence_in_each_body_map_form() {
-    let appearances = [Record::set(&[401], RED), Record::set(&[404], BLUE)];
+    let appearances = [Record::set(&[401], RED)];
     for map in [BodyMapForm::Modern, BodyMapForm::Snapshot] {
-        let shown = |own| {
-            let archive = f3d_with_body_map_and_occurrence_appearances(map, own, &appearances);
-            bound(&decode(archive))
+        let design = |own| {
+            decode(f3d_with_body_map_and_occurrence_appearances(
+                map,
+                own,
+                &appearances,
+            ))
         };
-        let own = BodyRecord {
+        let without = design(None);
+        let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];
+        assert_eq!(bound(&without), shown, "{map:?}");
+        let own = design(Some(BodyRecord {
             material: "PrismMaterial-018",
             visual: BLUE,
             library: APPEARANCE_LIBRARY_ID,
-        };
-        assert_eq!(shown(Some(own)), [at(&[], BLUE)], "{map:?}");
-        let of_occurrences = [
-            at(&["401", "402"], RED),
-            at(&["401", "403"], RED),
-            at(&["404", "402"], BLUE),
-            at(&["404", "403"], BLUE),
-        ];
-        assert_eq!(shown(None), of_occurrences, "{map:?}");
+        }));
+        assert!(bound(&own).is_empty(), "{map:?}");
+        assert_eq!(count_losses(&own, "material.body-appearance-unread"), 1);
     }
 }
 
