@@ -1719,9 +1719,9 @@ The first closing reference run identifies a direct contained child by its local
 
 ### DR-114. Body-container Fusion owners
 
-**Question.** Does the component definition of the owner roster own the bodies of a Body container that names an owner record of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, and what does that owner record group?
+**Question.** Does the component definition of the owner roster own the bodies of a Body container that names an owner record of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`?
 
-**Known.** `f3d.md` §3.1 "A paired or single untyped membership can name a Body-container owner record" gives the records and their references. Single memberships that name such an owner occur, and one paired membership that names two Body entities and such an owner. Each 126-byte owner record names its own Body container, sketch collection, and construction collection. The roster and the component definition name each other. A document with no such container stores a roster that lists only the 67-byte record.
+**Known.** `f3d.md` §3.1 "A paired or single untyped membership can name a Body-container owner record" gives the records and their references. A single membership and a paired membership can name such an owner. Each 126-byte owner record names its own Body container, sketch collection, and construction collection. The roster and the component definition name each other. A document with no such container stores a roster that lists only the 67-byte record.
 
 **Need.** A document that stores a body in such a container and has at least two component definitions, with the Fusion browser tree that shows the component of that body.
 

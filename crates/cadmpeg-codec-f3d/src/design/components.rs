@@ -1800,6 +1800,14 @@ impl<'a> Projector<'a> {
             .values()
             .flat_map(|definition| &definition.bodies)
             .collect::<BTreeSet<_>>();
+        let held = self
+            .definitions
+            .values()
+            .flat_map(|definition| {
+                let id = definition.id.as_str();
+                definition.bodies.iter().map(move |body| (id, body))
+            })
+            .collect::<BTreeSet<_>>();
         let mut unbound = BTreeMap::<&str, BTreeSet<BodyId>>::new();
         let mut roster_owners = 0_usize;
         let mut undefined_roster_owners = 0_usize;
@@ -1815,11 +1823,20 @@ impl<'a> Projector<'a> {
                 .as_ref()
                 .filter(|owner| owner.roster.is_some());
             let undefined = through_roster.is_some_and(|owner| {
-                !owned_bodies.contains(body)
-                    && !owner
-                        .component_for(binding.entity_suffix)
-                        .zip(self.sources.components.get(stream))
-                        .is_some_and(|(record, components)| components.roots.contains_key(&record))
+                let Some(record) = owner.component_for(binding.entity_suffix) else {
+                    return true;
+                };
+                let root = self
+                    .sources
+                    .components
+                    .get(stream)
+                    .and_then(|components| components.roots.get(&record));
+                let id = root.map_or_else(
+                    || crate::ids::neutral_component_record_id(stream, record),
+                    |root| crate::record_ids::neutral_component_id(&root.context_uuid),
+                );
+                let implicit = root.is_some() && !self.definitions.contains_key(id.as_str());
+                !implicit && !held.contains(&(id.as_str(), body))
             });
             undefined_roster_owners += usize::from(undefined);
             roster_owners += usize::from(through_roster.is_some() && !undefined);
@@ -2010,7 +2027,7 @@ impl<'a> Projector<'a> {
         }
         if roster_owners != 0 {
             losses.push(F3dLossCode::ComponentBodyOwnerRosterAssumed.note(format!(
-                "{roster_owners} solved body binding(s) are in a Body container whose owner is not a component definition; the component definition of the roster that lists that owner is assumed to own them (DR-114)"
+                "{roster_owners} solved body binding(s) are in a Body container whose owner is not a component definition; the component definition of the roster that lists that owner is assumed to own them and its occurrences place them (DR-114)"
             )));
         }
         if stored_frame_occurrences != 0 {

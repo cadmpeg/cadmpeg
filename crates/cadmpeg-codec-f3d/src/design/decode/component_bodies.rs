@@ -186,7 +186,7 @@ fn owner_rosters(
 
 /// Give each body without a direct owner the component definition that the
 /// roster of its container's owner record names. `named` holds the memberships
-/// that name no component definition.
+/// without an admitted direct owner.
 fn join_rosters(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -259,6 +259,58 @@ fn join_rosters(
             .is_none_or(|previous| previous.roster.is_some())
         {
             existing.merge(OwnerResolution::Admitted(owner), body);
+        }
+    }
+}
+
+/// Leave the roster owner of each binding unresolved whose solved body another
+/// binding gives to no component definition or to a different one.
+pub(crate) fn release_contested_roster_owners(
+    bindings: &mut [crate::records::bodies::DesignBodyBinding],
+) {
+    let through_roster = |binding: &crate::records::bodies::DesignBodyBinding| {
+        binding
+            .component_owner
+            .as_ref()
+            .is_some_and(|owner| owner.roster.is_some())
+    };
+    if !bindings.iter().any(through_roster) {
+        return;
+    }
+    let mut components = std::collections::HashMap::new();
+    for binding in bindings.iter() {
+        let Some(body) = binding.body.as_ref() else {
+            continue;
+        };
+        let component = binding.component_owner.as_ref().and_then(|owner| {
+            Some((
+                crate::ids::native_stream(binding.id())?,
+                owner.component_for(binding.entity_suffix)?,
+            ))
+        });
+        components
+            .entry(body)
+            .and_modify(|entry| {
+                if *entry != component {
+                    *entry = None;
+                }
+            })
+            .or_insert(component);
+    }
+    let contested = bindings
+        .iter()
+        .map(|binding| {
+            through_roster(binding)
+                && binding
+                    .body
+                    .as_ref()
+                    .is_some_and(|body| components.get(body).copied().flatten().is_none())
+        })
+        .collect::<Vec<_>>();
+    for (binding, contested) in bindings.iter_mut().zip(contested) {
+        if contested {
+            binding.component_owner = None;
+            binding.component_owner_unresolved = true;
         }
     }
 }

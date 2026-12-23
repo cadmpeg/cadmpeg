@@ -107,7 +107,7 @@ pub(crate) enum F3dLossCode {
     ScopeOwnerUnresolved,
     /// A history output body belongs to another product definition.
     ScopeOutputOwnerMismatch,
-    /// Unadmitted output membership prevents a unique history product owner.
+    /// Unadmitted or assumed output membership prevents a unique history product owner.
     ScopeOutputOwnerUnresolved,
     /// A bound sketch collection belongs to another product definition.
     ScopeSketchOwnerMismatch,

@@ -216,7 +216,7 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     features
 }
 
-/// The hidden body without an admitted or ambiguous component owner whose
+/// The hidden body without an admitted, assumed, or ambiguous component owner whose
 /// body-visibility browser-node member the one source record of an `UnStitch`
 /// scope names in its stream. The table of the scope holds the face group,
 /// followed by one member for each separated body or by the one member of a
@@ -379,7 +379,7 @@ fn read(
                 moved.push((index, holder));
             } else if outside != 0 && unresolved {
                 losses.push(F3dLossCode::ScopeOutputOwnerUnresolved.note(format!(
-                    "Feature {} retains all output body links; its product ownership is unresolved because output body membership is unadmitted.",
+                    "Feature {} retains all output body links; its product ownership is unresolved because output body membership is unadmitted or assumed.",
                     feature.id
                 )));
                 feature.owner = None;

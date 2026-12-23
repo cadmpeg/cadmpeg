@@ -1355,6 +1355,7 @@ pub(crate) fn decode_design_body_bindings(
             }
         }
     }
+    super::component_bodies::release_contested_roster_owners(&mut out);
     out.sort_by(|a, b| a.id().cmp(b.id()));
     Ok(out)
 }

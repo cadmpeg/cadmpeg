@@ -637,11 +637,19 @@ fn a_body_owned_through_a_roster_takes_its_definition_with_an_assumed_owner() {
     let bodies = BTreeSet::from([body.clone()]);
     let direct = super::binding(1000, 194, super::COMPONENT_BODY);
     let through_roster = through_roster(direct.clone(), None);
+    let mut transform = super::super::IDENTITY;
+    transform[0][3] = 20.0;
+    let carriers = [carrier(
+        100,
+        "00000000-0000-4000-8000-000000000001",
+        super::placed(1, transform),
+        DOCUMENT_ROOT,
+    )];
     let project = |binding: crate::records::bodies::DesignBodyBinding| {
         super::super::project_local_components(&super::super::LocalComponentSources {
             hidden_bodies: None,
             scopes: &[],
-            occurrences: &[],
+            occurrences: &carriers,
             paths: &[],
             components: &components,
             body_bindings: &[binding],
@@ -652,6 +660,7 @@ fn a_body_owned_through_a_roster_takes_its_definition_with_an_assumed_owner() {
     };
     let (direct, through_roster) = (project(direct), project(through_roster));
     assert_eq!(through_roster.definitions, direct.definitions);
+    assert_eq!(through_roster.occurrences, direct.occurrences);
     assert!(through_roster
         .definitions
         .iter()
@@ -670,4 +679,62 @@ fn a_body_owned_through_a_roster_takes_its_definition_with_an_assumed_owner() {
             F3dLossCode::ComponentBodyOwnerFallback
         ));
     }
+}
+
+#[test]
+fn a_roster_component_that_a_derived_occurrence_defines_by_its_record_owns_its_body() {
+    use crate::loss::F3dLossCode;
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#385",
+        crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
+        385,
+    );
+    let native_occurrence = carrier(
+        382,
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        super::placed(1, super::super::IDENTITY),
+        0,
+    );
+    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
+        scope.payload_mut()
+    {
+        *slot = Some(super::derived_construction(
+            &native_occurrence,
+            383,
+            385,
+            super::super::IDENTITY,
+        ));
+    }
+    let record = native_occurrence.component_record_index;
+    let body = cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap();
+    let bodies = BTreeSet::from([body.clone()]);
+    let binding = through_roster(
+        super::binding(1000, 194, super::COMPONENT_BODY),
+        Some(record),
+    );
+    let components = std::collections::BTreeMap::new();
+    let projection = super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[scope],
+        occurrences: &[],
+        paths: &[],
+        components: &components,
+        body_bindings: &[binding],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap();
+    let definition = crate::ids::neutral_component_record_id(super::STREAM, record);
+    assert!(projection
+        .definitions
+        .iter()
+        .any(|row| row.id == definition && row.bodies.contains(&body)));
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerRosterAssumed
+    ));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerUnresolved
+    ));
 }
