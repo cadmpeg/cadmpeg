@@ -15,19 +15,18 @@ const MEMBER: u32 = 92;
 const INSIDE: u32 = 93;
 const OUTSIDE: u32 = 94;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone)]
 enum Prefix {
     Cornered,
     Compact,
+    CompactTwelveZero,
+    Marked,
+    Counted(Vec<u32>),
 }
 
 #[derive(Clone)]
 struct Fixture {
     prefix: Prefix,
-    shifted: bool,
-    /// Zero bytes between the slots and the auxiliary-reference count.
-    slot_gap: usize,
-    auxiliary: Vec<u32>,
     flag: u8,
     class_tag: [u8; 3],
     tangent_chain: u8,
@@ -37,6 +36,8 @@ struct Fixture {
     table: Vec<u32>,
     group_reference: u32,
     zeros_before_table: usize,
+    /// Counted references after the slots of a prefix other than `Counted`.
+    auxiliary: Vec<u32>,
     scalars: Vec<(u32, f64)>,
     corrupt: Option<(usize, u8)>,
     lead: usize,
@@ -50,9 +51,6 @@ impl Fixture {
         table.extend(outside);
         Self {
             prefix: Prefix::Cornered,
-            shifted: false,
-            slot_gap: 4,
-            auxiliary: Vec::new(),
             flag: 0,
             class_tag: *b"412",
             tangent_chain: 0,
@@ -62,6 +60,7 @@ impl Fixture {
             table,
             group_reference: GROUP,
             zeros_before_table: 3,
+            auxiliary: Vec::new(),
             scalars: vec![(INSIDE, 0.25), (OUTSIDE, 0.5)],
             corrupt: None,
             lead: 0,
@@ -87,18 +86,25 @@ impl Fixture {
         };
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, self.class_tag, 90);
-        if self.shifted {
-            bytes.extend_from_slice(&[0; 9]);
-            bytes.push(1);
-            bytes.extend_from_slice(&[0; 4]);
-        } else {
-            bytes.extend_from_slice(&[0; 10]);
-        }
         match self.prefix {
             Prefix::Cornered => {
-                bytes.extend_from_slice(&[self.tangent_chain, self.rounded_corners]);
+                bytes.extend_from_slice(&[0; 10]);
+                bytes.push(self.tangent_chain);
+                bytes.push(self.rounded_corners);
             }
-            Prefix::Compact => bytes.push(self.flag),
+            Prefix::Compact | Prefix::CompactTwelveZero => {
+                bytes.extend_from_slice(&[0; 10]);
+                bytes.push(self.flag);
+            }
+            Prefix::Marked | Prefix::Counted(_) => {
+                bytes.extend_from_slice(&[0; 9]);
+                bytes.push(1);
+                bytes.push(self.flag);
+                bytes.extend_from_slice(&[0, 0, 0, 1]);
+            }
+        }
+        if matches!(self.prefix, Prefix::Counted(_)) {
+            bytes.push(0);
         }
         for slot in [self.inside, self.outside] {
             match slot {
@@ -106,9 +112,15 @@ impl Fixture {
                 None => bytes.push(0),
             }
         }
-        bytes.resize(bytes.len() + self.slot_gap, 0);
-        bytes.extend_from_slice(&u32::try_from(self.auxiliary.len()).unwrap().to_le_bytes());
-        for record in &self.auxiliary {
+        if !matches!(self.prefix, Prefix::Compact | Prefix::Marked) {
+            bytes.extend_from_slice(&[0; 4]);
+        }
+        let auxiliary = match &self.prefix {
+            Prefix::Counted(auxiliary) => auxiliary,
+            _ => &self.auxiliary,
+        };
+        bytes.extend_from_slice(&u32::try_from(auxiliary.len()).unwrap().to_le_bytes());
+        for record in auxiliary {
             marked(&mut bytes, *record);
         }
         bytes.extend_from_slice(&[0; 4]);
@@ -189,8 +201,12 @@ impl Fixture {
     }
 
     fn decode_with_losses(&self) -> (Option<DesignShellOperation>, Vec<LossNote>) {
+        self.decode_bytes(self.bytes())
+    }
+
+    fn decode_bytes(&self, frame: Vec<u8>) -> (Option<DesignShellOperation>, Vec<LossNote>) {
         let mut bytes = vec![0; self.lead];
-        bytes.extend(self.bytes());
+        bytes.extend(frame);
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         let class_tag =
             DesignClassTag::try_from(String::from_utf8(self.class_tag.to_vec()).unwrap()).unwrap();
@@ -220,7 +236,6 @@ fn typed_references_read_as_the_plain_slots_group_and_table() {
     let decode = |typed: bool| {
         let mut fixture = Fixture::new(Some(INSIDE), None);
         fixture.prefix = Prefix::Compact;
-        fixture.slot_gap = 0;
         fixture.flag = 1;
         fixture.typed = typed;
         let (bytes, table_at) = fixture.encode();
@@ -386,62 +401,21 @@ fn a_frame_outside_the_grammar_is_not_this_form() {
     let mut gap = Fixture::new(Some(INSIDE), None);
     gap.zeros_before_table = 4;
     assert_eq!(gap.decode(), None);
-
-    let mut short = Fixture::new(Some(INSIDE), None);
-    short.zeros_before_table = 1;
-    assert_eq!(short.decode(), None);
 }
 
 #[test]
-fn the_table_names_the_group_every_wall_and_a_member() {
-    for (prefix, shifted) in FORMS {
-        for (table, group) in [
-            (vec![GROUP, MEMBER, 95], GROUP),
-            (vec![95, MEMBER, INSIDE], GROUP),
-            (vec![GROUP, INSIDE], GROUP),
-            (vec![GROUP, MEMBER, INSIDE], INSIDE),
-        ] {
-            let mut fixture = prefixed(prefix, shifted, Some(INSIDE), None);
-            fixture.table = table;
-            fixture.group_reference = group;
-            assert_eq!(fixture.decode(), None);
-        }
-    }
-    for shifted in [false, true] {
-        let mut one_listed = prefixed(Prefix::Cornered, shifted, Some(INSIDE), Some(OUTSIDE));
-        one_listed.table = vec![GROUP, MEMBER, 95, INSIDE];
-        assert_eq!(one_listed.decode(), None);
-    }
-}
+fn the_table_must_end_with_every_wall_in_slot_order() {
+    let mut swapped = Fixture::new(Some(INSIDE), Some(OUTSIDE));
+    swapped.table = vec![GROUP, MEMBER, OUTSIDE, INSIDE];
+    assert_eq!(swapped.decode(), None);
 
-#[test]
-fn only_the_unshifted_cornered_prefix_fixes_the_order_of_the_table() {
-    for (prefix, shifted) in FORMS {
-        let fixed = prefix == Prefix::Cornered && !shifted;
-        for (table, in_order) in [
-            (vec![GROUP, MEMBER, INSIDE], true),
-            (vec![INSIDE, GROUP, MEMBER], false),
-            (vec![GROUP, INSIDE, MEMBER], false),
-            (vec![MEMBER, GROUP, INSIDE], false),
-        ] {
-            let mut fixture = prefixed(prefix, shifted, Some(INSIDE), None);
-            fixture.table = table;
-            let actual = fixture.decode();
-            assert_eq!(actual.is_some(), in_order || !fixed);
-            assert!(actual.is_none_or(|shell| shell.thickness_record_index == INSIDE));
-        }
-    }
-    for shifted in [false, true] {
-        let mut swapped = prefixed(Prefix::Cornered, shifted, Some(INSIDE), Some(OUTSIDE));
-        swapped.table = vec![GROUP, MEMBER, OUTSIDE, INSIDE];
-        let actual = swapped.decode();
-        assert_eq!(actual.is_some(), shifted);
-        if let Some(actual) = actual {
-            assert_eq!(actual.thickness_record_index, INSIDE);
-            let outside = actual.wall_slots.unwrap().outside.unwrap();
-            assert_eq!(outside.thickness_record_index, OUTSIDE);
-        }
-    }
+    let mut one_listed = Fixture::new(Some(INSIDE), Some(OUTSIDE));
+    one_listed.table = vec![GROUP, MEMBER, 95, INSIDE];
+    assert_eq!(one_listed.decode(), None);
+
+    let mut no_selection = Fixture::new(Some(INSIDE), None);
+    no_selection.table = vec![GROUP, INSIDE];
+    assert_eq!(no_selection.decode(), None);
 }
 
 #[test]
@@ -463,39 +437,30 @@ fn every_present_wall_needs_a_positive_scalar() {
     assert_eq!(negative_inside.decode(), None);
 }
 
-const FORMS: [(Prefix, bool); 4] = [
-    (Prefix::Cornered, false),
-    (Prefix::Compact, false),
-    (Prefix::Cornered, true),
-    (Prefix::Compact, true),
-];
-
-fn prefixed(prefix: Prefix, shifted: bool, inside: Option<u32>, outside: Option<u32>) -> Fixture {
+fn prefixed(prefix: Prefix, inside: Option<u32>, outside: Option<u32>) -> Fixture {
     let mut fixture = Fixture::new(inside, outside);
     fixture.prefix = prefix;
-    fixture.shifted = shifted;
-    if prefix == Prefix::Compact {
-        fixture.slot_gap = 0;
-    }
     fixture
 }
 
 #[test]
 fn each_prefix_starts_its_slots_at_its_offset() {
-    for ((prefix, shifted), slots_at) in FORMS.into_iter().zip([23, 22, 27, 26]) {
-        let inside = prefixed(prefix, shifted, Some(INSIDE), None)
+    for (prefix, slots_at) in [
+        (Prefix::Compact, 22),
+        (Prefix::Marked, 26),
+        (Prefix::Counted(Vec::new()), 27),
+    ] {
+        let inside = prefixed(prefix.clone(), Some(INSIDE), None)
             .decode()
             .unwrap();
         assert_eq!(inside.thickness.get(), 0.25);
         assert_eq!(inside.thickness_record_index, INSIDE);
         assert!(!inside.outward);
         assert_eq!(inside.outward_offset, slots_at);
-        assert_eq!(inside.wall_slots.is_some(), prefix == Prefix::Cornered);
+        assert_eq!(inside.wall_slots, None);
         assert!(inside.auxiliary_references.is_empty());
 
-        let outside = prefixed(prefix, shifted, None, Some(OUTSIDE))
-            .decode()
-            .unwrap();
+        let outside = prefixed(prefix, None, Some(OUTSIDE)).decode().unwrap();
         assert_eq!(outside.thickness.get(), 0.5);
         assert_eq!(outside.thickness_record_index, OUTSIDE);
         assert!(outside.outward);
@@ -504,150 +469,37 @@ fn each_prefix_starts_its_slots_at_its_offset() {
 }
 
 #[test]
-fn the_shifted_cornered_prefix_reads_its_flags_by_position_with_a_loss() {
-    use crate::loss::F3dLossCode;
-    for head_flag in [0, 1] {
-        for (tangent_chain, rounded_corners) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            let mut fixture = prefixed(Prefix::Cornered, true, Some(INSIDE), Some(OUTSIDE));
-            fixture.tangent_chain = tangent_chain;
-            fixture.rounded_corners = rounded_corners;
-            fixture.corrupt = Some((21, head_flag));
-            let (operation, losses) = fixture.decode_with_losses();
-            let operation = operation.unwrap();
-            assert_eq!(
-                operation.prefix_flag,
-                Some(DesignShellPrefixFlag {
-                    value: head_flag == 1,
-                    offset: 21,
-                })
-            );
-            let mut expected = vec![F3dLossCode::FeatureShellPrefixFlagAssumed.kind()];
-            if rounded_corners == 1 {
-                expected.push(F3dLossCode::FeatureShellSlotOrderAssumed.kind());
-            }
-            assert_eq!(
-                losses
-                    .iter()
-                    .map(|loss| loss.code.clone())
-                    .collect::<Vec<_>>(),
-                expected
-            );
-            let message = &losses[0].message;
-            assert!(
-                message.contains(&format!(
-                    "byte {tangent_chain} at primary-header offset 25 and byte {rounded_corners} at offset 26"
-                )),
-                "{message}"
-            );
-            assert!(
-                message.contains(&format!("Boolean {head_flag} at primary-header offset 21")),
-                "{message}"
-            );
-            let slots = operation.wall_slots.unwrap();
-            assert_eq!(slots.tangent_chain, tangent_chain == 1);
-            assert_eq!(slots.rounded_corners, rounded_corners == 1);
-            assert_eq!(slots.outside.unwrap().thickness_record_index, OUTSIDE);
+fn the_offset_21_boolean_leaves_the_wall_direction_to_the_slot() {
+    for prefix in [Prefix::Compact, Prefix::Marked, Prefix::Counted(Vec::new())] {
+        for flag in [0, 1] {
+            let mut fixture = prefixed(prefix.clone(), Some(INSIDE), None);
+            fixture.flag = flag;
+            assert!(!fixture.decode().unwrap().outward);
         }
+        let mut invalid = prefixed(prefix, Some(INSIDE), None);
+        invalid.flag = 2;
+        assert_eq!(invalid.decode(), None);
     }
-    for (offset, value) in [
-        (11, 1),
-        (20, 0),
-        (20, 2),
-        (21, 2),
-        (22, 1),
-        (24, 1),
-        (25, 2),
-        (26, 2),
+}
+
+#[test]
+fn the_offset_21_boolean_is_stored_and_reported() {
+    for (prefix, name) in [
+        (Prefix::Compact, "compact"),
+        (Prefix::Marked, "marked"),
+        (Prefix::Counted(Vec::new()), "counted"),
     ] {
-        let mut fixture = prefixed(Prefix::Cornered, true, Some(INSIDE), None);
-        fixture.corrupt = Some((offset, value));
-        assert_eq!(fixture.decode(), None, "offset {offset}");
-    }
-}
-
-#[test]
-fn the_shifted_compact_prefix_keeps_both_of_its_booleans() {
-    for head_flag in [0, 1] {
+        let mut stored = Vec::new();
         for flag in [0, 1] {
-            let mut fixture = prefixed(Prefix::Compact, true, Some(INSIDE), None);
+            let mut fixture = prefixed(prefix.clone(), Some(INSIDE), None);
             fixture.flag = flag;
-            fixture.corrupt = Some((21, head_flag));
             let (operation, losses) = fixture.decode_with_losses();
             let operation = operation.unwrap();
-            assert_eq!(operation.thickness_record_index, INSIDE);
             assert_eq!(
                 operation.prefix_flag,
                 Some(DesignShellPrefixFlag {
-                    value: head_flag == 1,
+                    value: flag == 1,
                     offset: 21,
-                })
-            );
-            assert_eq!(losses.len(), 1);
-            let message = &losses[0].message;
-            for stored in [
-                format!("Boolean {flag} at byte 25 (primary-header offset 25"),
-                format!("Boolean {head_flag} at primary-header offset 21"),
-            ] {
-                assert!(message.contains(&stored), "{message}");
-            }
-        }
-    }
-}
-
-#[test]
-fn the_unshifted_cornered_prefix_assumes_nothing() {
-    for tangent_chain in [0, 1] {
-        for rounded_corners in [0, 1] {
-            let mut fixture = Fixture::new(Some(INSIDE), Some(OUTSIDE));
-            fixture.tangent_chain = tangent_chain;
-            fixture.rounded_corners = rounded_corners;
-            let (operation, losses) = fixture.decode_with_losses();
-            assert_eq!(operation.unwrap().prefix_flag, None);
-            assert!(losses.is_empty(), "{losses:?}");
-        }
-    }
-}
-
-#[test]
-fn two_walls_of_one_scalar_read_only_in_the_unshifted_prefix() {
-    for shifted in [false, true] {
-        let mut same = prefixed(Prefix::Cornered, shifted, Some(INSIDE), Some(INSIDE));
-        same.table = vec![GROUP, MEMBER, INSIDE, INSIDE];
-        let actual = same.decode();
-        assert_eq!(actual.is_some(), !shifted);
-        if let Some(actual) = actual {
-            assert_eq!(actual.thickness.get(), 0.25);
-            let outside = actual.wall_slots.unwrap().outside.unwrap();
-            assert_eq!(outside.thickness.get(), 0.25);
-        }
-    }
-}
-
-#[test]
-fn two_walls_need_a_further_reference() {
-    for shifted in [false, true] {
-        let mut no_other = prefixed(Prefix::Cornered, shifted, Some(INSIDE), Some(OUTSIDE));
-        no_other.table = vec![GROUP, INSIDE, OUTSIDE];
-        assert_eq!(no_other.decode(), None);
-    }
-}
-
-#[test]
-fn the_compact_boolean_is_stored_reported_and_leaves_the_wall_direction() {
-    for (shifted, header_offset) in [(false, 21), (true, 25)] {
-        for flag in [0, 1] {
-            let mut fixture = prefixed(Prefix::Compact, shifted, Some(INSIDE), None);
-            fixture.flag = flag;
-            fixture.lead = 48_192;
-            let (operation, losses) = fixture.decode_with_losses();
-            let operation = operation.unwrap();
-            let offset = 48_192 + header_offset;
-            assert!(!operation.outward);
-            assert_eq!(
-                operation.prefix_flag,
-                Some(DesignShellPrefixFlag {
-                    value: flag == 1 && !shifted,
-                    offset: 48_192 + 21,
                 })
             );
             assert_eq!(losses.len(), 1);
@@ -657,36 +509,170 @@ fn the_compact_boolean_is_stored_reported_and_leaves_the_wall_direction() {
             );
             assert!(
                 losses[0].message.contains(&format!(
-                    "Boolean {flag} at byte {offset} (primary-header offset {header_offset} of its compact prefix)"
+                    "Boolean {flag} at byte 21 (primary-header offset 21 of its {name} prefix)"
                 )),
                 "{}",
                 losses[0].message
             );
             assert!(losses[0].message.contains("DR-315"));
+            stored.push(operation);
         }
-        let mut invalid = prefixed(Prefix::Compact, shifted, Some(INSIDE), None);
-        invalid.flag = 2;
-        assert_eq!(invalid.decode(), None);
+        assert_ne!(stored[0], stored[1]);
+
+        let mut placed = prefixed(prefix, Some(INSIDE), None);
+        placed.flag = 1;
+        placed.lead = 48_192;
+        let (operation, losses) = placed.decode_with_losses();
+        assert_eq!(operation.unwrap().prefix_flag.unwrap().offset, 48_213);
+        assert!(
+            losses[0].message.contains(&format!(
+                "Boolean 1 at byte 48213 (primary-header offset 21 of its {name} prefix)"
+            )),
+            "{}",
+            losses[0].message
+        );
+    }
+
+    let (cornered, losses) = Fixture::new(Some(INSIDE), None).decode_with_losses();
+    assert_eq!(cornered.unwrap().prefix_flag, None);
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn the_counted_prefix_keeps_its_auxiliary_references() {
+    let fixture = prefixed(Prefix::Counted(vec![95, 96]), Some(INSIDE), None);
+    let operation = fixture.decode().unwrap();
+    assert_eq!(operation.auxiliary_references, vec![95, 96]);
+    assert_eq!(operation.thickness_record_index, INSIDE);
+    assert_eq!(operation.outward_offset, 27);
+
+    let mut unmarked = prefixed(Prefix::Counted(vec![95]), Some(INSIDE), None);
+    unmarked.corrupt = Some((47, 2));
+    assert_eq!(unmarked.decode(), None);
+
+    let mut trailing = prefixed(Prefix::Counted(vec![95]), Some(INSIDE), None);
+    trailing.corrupt = Some((58, 1));
+    assert_eq!(trailing.decode(), None);
+}
+
+#[test]
+fn the_wall_scalar_can_be_any_ordered_reference_but_the_group() {
+    for table in [
+        vec![INSIDE, GROUP, MEMBER],
+        vec![GROUP, MEMBER, INSIDE],
+        vec![GROUP, MEMBER, 95, INSIDE],
+    ] {
+        let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
+        fixture.table = table;
+        assert_eq!(fixture.decode().unwrap().thickness_record_index, INSIDE);
+    }
+
+    let mut unlisted_wall = prefixed(Prefix::Marked, Some(INSIDE), None);
+    unlisted_wall.table = vec![GROUP, MEMBER, 95];
+    assert_eq!(unlisted_wall.decode(), None);
+
+    let mut unlisted_group = prefixed(Prefix::Marked, Some(INSIDE), None);
+    unlisted_group.table = vec![95, MEMBER, INSIDE];
+    assert_eq!(unlisted_group.decode(), None);
+
+    let mut two_references = prefixed(Prefix::Marked, Some(INSIDE), None);
+    two_references.table = vec![GROUP, INSIDE];
+    assert_eq!(two_references.decode(), None);
+
+    let mut wall_is_group = prefixed(Prefix::Marked, Some(INSIDE), None);
+    wall_is_group.group_reference = INSIDE;
+    assert_eq!(wall_is_group.decode(), None);
+}
+
+#[test]
+fn a_prefix_without_the_cornered_flags_stores_one_wall() {
+    for prefix in [Prefix::Compact, Prefix::Marked, Prefix::Counted(Vec::new())] {
+        let both = prefixed(prefix.clone(), Some(INSIDE), Some(OUTSIDE));
+        assert_eq!(both.decode(), None);
+        let mut none = prefixed(prefix, None, None);
+        none.table = vec![GROUP, MEMBER, INSIDE];
+        assert_eq!(none.decode(), None);
     }
 }
 
 #[test]
-fn every_prefix_keeps_its_auxiliary_references() {
-    for (prefix, shifted) in FORMS {
-        for typed in [false, true] {
-            let mut fixture = prefixed(prefix, shifted, Some(INSIDE), None);
-            fixture.auxiliary = vec![95, 96];
-            fixture.typed = typed;
-            let operation = fixture.decode().unwrap();
-            assert_eq!(operation.auxiliary_references, vec![95, 96]);
-            assert_eq!(operation.thickness_record_index, INSIDE);
+fn the_marked_prefix_constants_admit_the_form() {
+    for class_tag in [*b"369", *b"396", *b"430"] {
+        let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
+        fixture.class_tag = class_tag;
+        assert_eq!(fixture.decode().unwrap().thickness_record_index, INSIDE);
+    }
+    for (offset, value) in [(11, 1), (20, 0), (22, 1), (25, 2), (37, 1)] {
+        let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
+        fixture.corrupt = Some((offset, value));
+        assert_eq!(fixture.decode(), None, "offset {offset}");
+    }
+    let mut marked_zero = prefixed(Prefix::Marked, Some(INSIDE), None);
+    marked_zero.corrupt = Some((25, 0));
+    assert_eq!(marked_zero.decode().unwrap().thickness_record_index, INSIDE);
+
+    let mut counted_separator = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
+    counted_separator.corrupt = Some((26, 2));
+    assert_eq!(counted_separator.decode(), None);
+}
+
+#[test]
+fn the_option_bytes_are_reported_and_state_no_option() {
+    for (prefix, offsets) in [
+        (Prefix::Marked, &[25][..]),
+        (Prefix::Counted(Vec::new()), &[25, 26][..]),
+    ] {
+        let mut operations = Vec::new();
+        for values in [[0, 0], [0, 1], [1, 0], [1, 1]] {
+            let mut fixture = prefixed(prefix.clone(), Some(INSIDE), None);
+            fixture.lead = 48_192;
+            let mut bytes = fixture.bytes();
+            for (offset, value) in offsets.iter().zip(values) {
+                bytes[*offset] = value;
+            }
+            let (operation, losses) = fixture.decode_bytes(bytes);
+            let operation = operation.unwrap();
+            assert_eq!(operation.wall_slots, None);
+            let note = losses
+                .iter()
+                .find(|loss| loss.code.local_code() == "feature.shell-prefix-flag-assumed")
+                .unwrap();
+            for (offset, value) in offsets.iter().zip(values) {
+                let stored = format!(
+                    "byte {value} at byte {} (primary-header offset {offset})",
+                    48_192 + offset
+                );
+                assert!(note.message.contains(&stored), "{}", note.message);
+            }
+            operations.push(operation);
         }
+        assert!(operations
+            .iter()
+            .all(|operation| *operation == operations[0]));
     }
 
-    // The zero run at 39, the count at 43, its reference at 47 and the zero
-    // run at 58.
-    for (offset, value) in [(42, 1), (43, 2), (47, 2), (58, 1)] {
-        let mut fixture = prefixed(Prefix::Cornered, true, Some(INSIDE), None);
+    for (offset, value) in [(11, 1), (20, 0), (22, 1), (24, 1), (25, 2), (26, 2)] {
+        let mut fixture = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
+        fixture.corrupt = Some((offset, value));
+        assert_eq!(fixture.decode(), None, "offset {offset}");
+    }
+}
+
+#[test]
+fn the_marked_prefix_keeps_its_auxiliary_references() {
+    for typed in [false, true] {
+        let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
+        fixture.auxiliary = vec![95, 96];
+        fixture.typed = typed;
+        let operation = fixture.decode().unwrap();
+        assert_eq!(operation.auxiliary_references, vec![95, 96]);
+        assert_eq!(operation.thickness_record_index, INSIDE);
+        assert_eq!(operation.outward_offset, 26);
+    }
+
+    // The count at 37, its reference at 41 and the zero run at 52.
+    for (offset, value) in [(37, 2), (41, 2), (52, 1), (55, 1)] {
+        let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
         fixture.auxiliary = vec![95];
         fixture.corrupt = Some((offset, value));
         assert_eq!(fixture.decode(), None, "offset {offset}");
@@ -694,52 +680,80 @@ fn every_prefix_keeps_its_auxiliary_references() {
 }
 
 #[test]
-fn a_prefix_without_the_corner_boolean_stores_one_wall() {
-    for shifted in [false, true] {
-        let both = prefixed(Prefix::Compact, shifted, Some(INSIDE), Some(OUTSIDE));
-        assert_eq!(both.decode(), None);
-    }
-    for (prefix, shifted) in FORMS {
-        let mut none = prefixed(prefix, shifted, None, None);
-        none.table = vec![GROUP, MEMBER, INSIDE];
-        assert_eq!(none.decode(), None);
+fn a_reference_count_in_the_cornered_or_compact_prefix_is_not_this_form() {
+    for prefix in [Prefix::Cornered, Prefix::Compact, Prefix::CompactTwelveZero] {
+        let mut fixture = prefixed(prefix, Some(INSIDE), None);
+        assert!(fixture.decode().is_some());
+        fixture.auxiliary = vec![95];
+        assert_eq!(fixture.decode(), None);
     }
 }
 
 #[test]
-fn the_compact_prefix_admits_four_zero_bytes_before_the_auxiliary_count() {
-    for shifted in [false, true] {
-        for outside in [None, Some(OUTSIDE)] {
-            let inside = outside.is_none().then_some(INSIDE);
-            let mut fixture = prefixed(Prefix::Compact, shifted, inside, outside);
-            fixture.slot_gap = 4;
-            fixture.class_tag = *b"511";
-            let actual = fixture.decode().expect("compact Shell with a zero run");
-            assert_eq!(actual.outward, outside.is_some());
-            assert_eq!(actual.thickness_record_index, outside.or(inside).unwrap());
-            fixture.slot_gap = 8;
-            assert_eq!(fixture.decode(), None);
-        }
-    }
-    let mut cornered = Fixture::new(Some(INSIDE), None);
-    cornered.slot_gap = 0;
-    assert_eq!(cornered.decode(), None);
-}
-
-#[test]
-fn typed_references_admit_one_or_three_zero_bytes_before_the_table() {
-    for (prefix, shifted) in FORMS {
-        for (zeros, decodes) in [(1, true), (2, false), (3, true), (4, false)] {
-            let mut fixture = prefixed(prefix, shifted, Some(INSIDE), None);
-            fixture.typed = true;
-            fixture.zeros_before_table = zeros;
-            let actual = fixture.decode();
-            assert_eq!(actual.is_some(), decodes, "{zeros} zero bytes");
-            if let Some(actual) = actual {
-                assert_eq!(actual.thickness.get(), 0.25);
-                assert_eq!(actual.thickness_record_index, INSIDE);
-                assert!(!actual.outward);
+fn typed_compact_and_marked_scopes_admit_one_zero_byte_before_the_table() {
+    for (prefix, admits_one) in [
+        (Prefix::Cornered, false),
+        (Prefix::Compact, true),
+        (Prefix::Marked, true),
+        (Prefix::Counted(Vec::new()), false),
+    ] {
+        for typed in [false, true] {
+            for (zeros, admitted) in [(1, typed && admits_one), (2, false), (3, true), (4, false)] {
+                let mut fixture = prefixed(prefix.clone(), Some(INSIDE), None);
+                fixture.typed = typed;
+                fixture.zeros_before_table = zeros;
+                let operation = fixture.decode();
+                assert_eq!(operation.is_some(), admitted, "{zeros} zero bytes");
+                assert!(operation.is_none_or(|shell| shell.thickness_record_index == INSIDE));
             }
         }
     }
+}
+
+#[test]
+fn compact_shell_prefix_admits_twelve_zero_tail() {
+    for outside in [None, Some(OUTSIDE)] {
+        let inside = outside.is_none().then_some(INSIDE);
+        let mut fixture = prefixed(Prefix::CompactTwelveZero, inside, outside);
+        fixture.class_tag = *b"511";
+        let actual = fixture.decode().expect("compact 12-zero shell");
+        assert_eq!(actual.outward, outside.is_some());
+        assert_eq!(
+            actual.thickness_record_index,
+            if outside.is_some() { OUTSIDE } else { INSIDE }
+        );
+    }
+}
+
+#[test]
+fn shell_wall_slots_accept_typed_local_references() {
+    for prefix in [
+        Prefix::Cornered,
+        Prefix::Compact,
+        Prefix::Marked,
+        Prefix::Counted(vec![97]),
+    ] {
+        let mut fixture = Fixture::new(Some(INSIDE), None);
+        fixture.prefix = prefix;
+        fixture.typed = true;
+        let actual = fixture.decode().expect("typed wall slots");
+        assert_eq!(actual.thickness.get(), 0.25);
+        assert_eq!(actual.thickness_record_index, INSIDE);
+        assert!(!actual.outward);
+    }
+}
+
+#[test]
+fn counted_shell_nonzero_prefix_keeps_inside_first_wall() {
+    let mut fixture = Fixture::new(Some(INSIDE), None);
+    fixture.prefix = Prefix::Counted(Vec::new());
+    fixture.corrupt = Some((26, 1));
+    let (operation, losses) = fixture.decode_with_losses();
+    let operation = operation.expect("counted Shell with a nonzero prefix byte");
+    assert_eq!(operation.thickness.get(), 0.25);
+    assert_eq!(operation.thickness_record_index, INSIDE);
+    assert!(!operation.outward);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.shell-slot-order-assumed"));
 }

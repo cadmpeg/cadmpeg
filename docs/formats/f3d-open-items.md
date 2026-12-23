@@ -2664,7 +2664,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Do the fixed-length `Shell` frames with a Boolean at offset 21 store the fields of the wall-slot form?
 
-**Known.** `f3d.md` §3.1 reads offset 21 as the outward convention in the class-369/261 frame, and the decoder reads the same offset that way in the other fixed-length frames. The unshifted cornered wall-slot form stores the tangent-chain Boolean at offset 21, and each wall-slot form states the wall direction by which slot is present.
+**Known.** `f3d.md` §3.1 reads offset 21 as the outward convention in the class-369/261 frame, and the decoder reads the same offset that way in the other fixed-length frames. The wall-slot form stores the tangent-chain Boolean at offset 21 and states the wall direction by which slot is present.
 
 **Need.** Controlled frames of the fixed-length forms that vary the wall direction and the tangent chain independently, with result volumes.
 
@@ -3599,31 +3599,31 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The decoder projects the scope from its ordered reference table and keeps these lanes in the native scope bytes.
 
-### DR-315. Boolean of the compact Shell prefix
+### DR-315. Offset-21 Boolean of the compact, marked, and counted Shell prefixes
 
-**Question.** Which `Shell` option does the Boolean before the wall slots of the compact prefix store, and where does this prefix store the corner type?
+**Question.** Which `Shell` option does the Boolean at primary-header offset 21 of the compact, marked, and counted prefixes store?
 
-**Known.** `f3d.md` §3.1 "One of two prefixes precedes the slots" defines the prefix and its shifted form. The byte is `0` or `1`. The present wall slot sets the wall direction: inside-slot scopes with either value of the byte add their walls inside the kept faces. The unshifted cornered prefix stores the tangent-chain Boolean at offset 21, where the unshifted compact prefix stores this byte. The decoder reports `feature.shell-prefix-flag-assumed` with the value and offset of the byte for each such scope. The `prefix_flag` field of the native `Shell` operation stores the Boolean at offset 21 and its offset; in the shifted form that is the Boolean of DR-625, and the report alone gives this byte. The neutral `Shell` states no corner type.
+**Known.** `f3d.md` §3.1 "One of four prefixes precedes the slots" defines the four prefixes. The byte is `0` or `1`. The present wall slot sets the wall direction: inside-slot scopes with either value of the byte add their walls inside the kept faces. The cornered prefix stores the tangent-chain Boolean at the same offset. In the candidate reading of DR-625, the marked prefix stores the option of the compact Boolean at offset 25. The decoder stores the byte and its offset in the `prefix_flag` field of the native `Shell` operation and reports `feature.shell-prefix-flag-assumed` with the value and offset for each such scope.
 
-**Need.** Controlled saves of one `Shell` in the compact prefix that change only the tangent-chain option, and saves that change only the corner type.
+**Need.** Controlled saves of one `Shell` in each prefix that change only the tangent-chain option, and saves that change only the corner type, with the byte compared across each pair.
 
 **Conflict.** None.
 
-### DR-316. Auxiliary references of the Shell prefixes
+### DR-316. Auxiliary references of the marked and counted Shell prefixes
 
-**Question.** What do the counted auxiliary references after the wall slots of a `Shell` prefix name, and do they change the walls?
+**Question.** What do the counted auxiliary references after the wall slots of the marked and counted `Shell` prefixes name, and do they change the walls?
 
-**Known.** `f3d.md` §3.1 "After the slots and their zero bytes" defines the count and the marked references, which are outside the ordered reference table. Each referenced record stores a 36-code-unit LP-UTF16 GUID, a marked reference, and a marked reference to the owning `Shell` scope. The decoder keeps their record indices in `auxiliary_references`, projects the `Shell` from its wall slot and face group, and reports `feature.shell-auxiliary-references-native`.
+**Known.** `f3d.md` §3.1 "One of four prefixes precedes the slots" defines the count and the marked references, which are outside the ordered reference table. Each record that a counted prefix references stores a 36-code-unit LP-UTF16 GUID, a marked reference, and a marked reference to the owning `Shell` scope. The decoder keeps their record indices in `auxiliary_references`, projects the `Shell` from its wall slot and face group, and reports `feature.shell-auxiliary-references-native`.
 
-**Need.** Controlled saves of one `Shell` with zero, one, and two auxiliary references, with the result bodies, that show the user action which adds each reference, and a save of an unshifted prefix with a nonzero count.
+**Need.** Controlled saves of one `Shell` with zero, one, and two auxiliary references, with the result bodies, that show the user action which adds each reference.
 
 **Conflict.** None.
 
 ### DR-330. Shell table references outside the face-group members
 
-**Question.** What does an ordered reference of a compact or shifted `Shell` scope name when it is neither the face group, the wall scalar, nor a member of the face group?
+**Question.** What does an ordered reference of a compact, marked, or counted `Shell` scope name when it is neither the face group, the wall scalar, nor a member of the face group?
 
-**Known.** `f3d.md` §3.1 "A u32 group count, that many marked group references" states that the table names the face group, the wall scalars, and at least one other reference. The decoder projects such a `Shell` from its wall slot and face group and reports `feature.shell-table-members-assumed` with the remaining references and the group members.
+**Known.** `f3d.md` §3.1 "A u32 group count, that many marked group references" states that in the compact, marked, and counted prefixes the remaining ordered references are the members of the face group. The decoder projects such a `Shell` from its wall slot and face group and reports `feature.shell-table-members-assumed` with the remaining references and the group members.
 
 **Need.** A `Shell` scope whose remaining ordered references differ from its face-group members, with the result body that shows whether those references change the walls.
 
@@ -3649,17 +3649,17 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** `feature.surface-untrim-negative-extension-assumed` retains a negative scalar as signed neutral extension. `feature.surface-untrim-extension-unresolved` preserves the parsed frame when its scalar owner does not resolve uniquely. `feature.design-operand-omitted` reports a value whose millimetre conversion overflows.
 
-### DR-625. Option bytes of the shifted Shell prefixes
+### DR-625. Option bytes of the marked and counted Shell prefixes, and partial envelopes
 
-**Question.** Do the bytes at offsets 25 and 26 of the shifted cornered `Shell` prefix store the tangent-chain and corner Booleans, is the inside slot first when offset 26 is `1`, what does the Boolean at offset 21 of the shifted prefixes select, and which fields preserve the wall direction when the envelope tail is incomplete?
+**Question.** Which options do the byte at offset 25 of the marked and counted Shell prefixes and the counted prefix byte at offset 26 select, and which fields preserve the wall-slot direction when the counted prefix byte is nonzero or the envelope tail is incomplete?
 
-**Known.** `f3d.md` §3.1 "Both prefixes have a shifted form" gives the offsets. The bytes at offsets 25 and 26 lie four bytes after the tangent-chain and corner Booleans of the unshifted cornered prefix, and the slots follow them as in that prefix, inside first when offset 26 is `0`. The unshifted prefix stores `1` for rounded corners. A new `Shell` with rounded corners uses the unshifted form, also after an edit of its thickness, of the timeline position, of its suppression, or of a feature before it.
+**Known.** The counted prefix has a byte between its fixed marked prefix and its aligned optional wall references. The references can join finite positive wall scalars independently of the prefix byte. The scalar owner and its source location remain available. The zero-byte form has inside-first slots. The byte at offset 25 is `0` or `1` in both prefixes. A candidate reading goes by position: the counted prefix stores the two Booleans of the cornered prefix four bytes later, so offset 25 is the tangent-chain Boolean and offset 26 the corner Boolean, and offset 25 of the marked prefix is the offset-21 Boolean of the compact prefix. No save proves it: a new `Shell` with rounded corners uses the cornered prefix, also after an edit of its thickness, of the timeline position, of its suppression, or of a feature before it.
 
-**Need.** Saves of one `Shell` in the shifted cornered form that change only the tangent chain and only the corner type, the condition that makes a save use the shifted form, and scopes with an incomplete tail.
+**Need.** Controlled saves of the marked and counted prefixes that vary the tangent chain, the corner type, and the inside and outside walls separately, with complete prefix, auxiliary-reference, group and GUID runs.
 
 **Conflict.** None.
 
-**Note.** The decoder reads offsets 25 and 26 of the shifted cornered prefix by their positions and reports `feature.shell-prefix-flag-assumed`. It keeps the Boolean at offset 21 in the `prefix_flag` field of the native `Shell` operation. When offset 26 is `1`, it reads the slots inside first and also reports `feature.shell-slot-order-assumed`. In the shifted compact prefix, the `feature.shell-prefix-flag-assumed` note and the `prefix_flag` field also give the Boolean at offset 21. A shifted cornered scope whose two slots name one scalar stays native. Partial Shell projection reports `feature.native-value-omitted`. Unresolved values and selections remain in `shell:source` with their references and byte locations.
+**Note.** A nonzero counted-prefix byte emits `feature.shell-slot-order-assumed`. The decoder does not apply the candidate reading: the note of `feature.shell-prefix-flag-assumed` gives the bytes at offsets 25 and 26, and the neutral `Shell` states no corner type and no tangent chain from them. Decoded counted shells project to `FeatureOperation::Shell`; partial Shell projection reports `feature.native-value-omitted`. Unresolved values and selections remain in `shell:source` with their references and byte locations.
 
 ### DR-4386. Selected faces of a stored tangent chain
 
