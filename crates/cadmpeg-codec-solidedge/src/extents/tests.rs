@@ -8,6 +8,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::Picks;
@@ -347,12 +348,22 @@ fn revolution_of(
     angle: Slot,
     axis_point: [f64; 3],
 ) -> DecodeResult {
+    revolution_of_kind(13.0, members, side, angle, axis_point)
+}
+
+fn revolution_of_kind(
+    kind: f64,
+    members: &[Member2d],
+    side: f64,
+    angle: Slot,
+    axis_point: [f64; 3],
+) -> DecodeResult {
     decode(extent_document(
         REVOLVE,
         &XZ,
         members,
         Slots {
-            kind: Slot::Double(13.0),
+            kind: Slot::Double(kind),
             side: Slot::Double(side),
             third: Slot::Axis {
                 point: axis_point,
@@ -428,6 +439,36 @@ fn symmetric_revolve_states_the_total_angle() {
             assert_eq!(*measure, Some(SymmetricMeasure::Total));
         }
         other => panic!("expected a symmetric span, found {other:?}"),
+    }
+}
+
+#[test]
+fn extent_kind_17_states_a_full_turn_to_both_sides() {
+    let result = revolution_of_kind(17.0, &bar(), 3.0, Slot::Double(TAU), [0.0; 3]);
+    match revolve_of(&result).span.as_ref().unwrap() {
+        Span::Symmetric {
+            amount: Some(Dimension::Literal(amount)),
+            measure,
+            limit: None,
+        } => {
+            assert!((amount.get() - TAU).abs() <= EPS_VALUE);
+            assert_eq!(*measure, Some(SymmetricMeasure::Total));
+        }
+        other => panic!("expected a symmetric span, found {other:?}"),
+    }
+    let codes = codes(&result);
+    assert!(!codes.contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes.contains(&"feature.revolve-angle-assumed".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn extent_kind_17_keeps_a_partial_angle_and_its_side() {
+    for (side, wanted) in [(2.0, -FRAC_PI_2), (1.0, FRAC_PI_2)] {
+        let result = revolution_of_kind(17.0, &bar(), side, Slot::Double(FRAC_PI_2), [0.0; 3]);
+        assert!((sweep(revolve_of(&result)) - wanted).abs() <= EPS_VALUE);
+        assert!(codes(&result).contains(&"feature.revolve-angle-assumed".to_owned()));
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
     }
 }
 
@@ -1122,7 +1163,7 @@ fn open_side_of(result: &DecodeResult) -> Option<String> {
 }
 
 #[test]
-fn the_member_created_first_sets_the_side_of_an_open_chain() {
+fn the_first_listed_member_sets_the_side_of_an_open_chain() {
     // The members are 999 and 1000, which sort the other way as text.
     let first = Member2d::Line([0., 0., 0.01, 0.]);
     let second = Member2d::Line([0.01, 0., 0.01, 0.01]);
@@ -1133,6 +1174,52 @@ fn the_member_created_first_sets_the_side_of_an_open_chain() {
     assert_eq!(open_side_of(&reordered).as_deref(), Some("right"));
     for result in [ordered, reordered] {
         assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+    }
+}
+
+#[test]
+fn object_identifiers_do_not_change_the_removed_side_of_an_open_chain() {
+    // Two lines from (0, 0) to (0.01, 0) and on to (0.01, 0.01). The second
+    // line is listed first and is joined at its start, so the walk ends at
+    // (0, 0) and its left is the right of both stored lines.
+    let lines = [[0.01, 0., 0.01, 0.01], [0., 0., 0.01, 0.]];
+    for [first, second] in [[201, 202], [202, 201], [999, 1000], [1000, 999]] {
+        let members = [
+            Member2d::KeyedLine(first, lines[0]),
+            Member2d::KeyedLine(second, lines[1]),
+        ];
+        for (value, side) in [(1., "right"), (2., "left")] {
+            let result = open_cut(200, &members, Slot::Double(value));
+            assert_eq!(open_side_of(&result).as_deref(), Some(side));
+            assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+        }
+    }
+}
+
+#[test]
+fn an_open_side_is_relative_to_the_first_curve_of_the_written_sketch() {
+    // The two lines run towards each other. The first listed one sets the
+    // walk, and the identifiers select the one that the sketch states first.
+    let lines = [[0., 0., 0.01, 0.], [0.02, 0., 0.01, 0.]];
+    for ([first, second], side) in [
+        ([201, 202], "left"),
+        ([202, 201], "right"),
+        ([999, 1000], "right"),
+        ([1000, 999], "left"),
+    ] {
+        let members = [
+            Member2d::KeyedLine(first, lines[0]),
+            Member2d::KeyedLine(second, lines[1]),
+        ];
+        let result = open_cut(200, &members, Slot::Double(1.));
+        let entities = &result.ir().design.sketch_entities;
+        let EntityDefinition::Free(PlanarCurve::Line { start, .. }) = &entities[0].definition
+        else {
+            panic!("expected a line");
+        };
+        let starts_the_walk = start.get().u.abs() <= EPS_VALUE;
+        assert_eq!(starts_the_walk, side == "left");
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
     }
 }
 
@@ -1291,5 +1378,27 @@ fn legacy_dimension_prefixes_supply_revolve_angles() {
         ));
         assert!((sweep(revolve_of(&result)) - FRAC_PI_2).abs() <= EPS_VALUE);
         assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+#[test]
+fn a_sheet_metal_cutout_reads_as_a_cutout_by_assumption() {
+    let assumed = |result: &DecodeResult| {
+        codes(result)
+            .iter()
+            .filter(|code| *code == "feature.sheet-cutout-assumed")
+            .count()
+    };
+    for (kind, side, depth) in [
+        (13.0, 2.0, Slot::Dim(0.004)),
+        (14.0, 1.0, Slot::Empty),
+        (16.0, 2.0, Slot::Empty),
+    ] {
+        let sheet = extrusion("JMSheetMetalCutoutFunction", kind, side, depth);
+        let cut = extrusion(CUTOUT, kind, side, depth);
+        assert!(is_cut(extrude_of(&sheet)));
+        assert_eq!(extrude_of(&sheet), extrude_of(&cut));
+        assert_eq!((assumed(&sheet), assumed(&cut)), (1, 0));
+        assert!(design_errors(&sheet).is_empty());
     }
 }

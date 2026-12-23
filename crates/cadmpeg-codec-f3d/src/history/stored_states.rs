@@ -943,15 +943,8 @@ impl StateReader {
                 head = Some(Err("the state revision work bound is reached".to_owned()));
             }
         }
-        let frozen_carriers = std::mem::replace(
-            &mut head_decoder.carriers,
-            cadmpeg_asm::brep::carriers::StreamCarriers::new(subtypes),
-        )
-        .into_frozen();
-        drop(head_decoder);
-        factory.frozen_carriers = Some(std::sync::Arc::new(frozen_carriers));
-
         let Some(Ok((head_id, found))) = head else {
+            drop(head_decoder);
             if head.is_some() {
                 while !sink.done() {
                     let Some(index) = walker.next_step() else {
@@ -981,6 +974,18 @@ impl StateReader {
                 _ => Ok(Err("the history stores no state".to_owned())),
             };
         };
+
+        if sink.done() {
+            drop(head_decoder);
+        } else {
+            let frozen_carriers = std::mem::replace(
+                &mut head_decoder.carriers,
+                cadmpeg_asm::brep::carriers::StreamCarriers::new(subtypes),
+            )
+            .into_frozen();
+            drop(head_decoder);
+            factory.frozen_carriers = Some(std::sync::Arc::new(frozen_carriers));
+        }
 
         let mut pending_undos = Vec::new();
         let mut current_start_versions = None::<SlotVersions>;

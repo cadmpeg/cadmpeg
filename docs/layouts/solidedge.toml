@@ -394,7 +394,7 @@ anchor = "object offset 12."
 area = "Navigator entry grammar"
 section = "4.1"
 anchor = "The rest of the object has this sequence."
-reason = "Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block."
+reason = "Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, 115 before the optional solver name, and 8 before the section count); their object offsets are variable. Each counted section has four words and its pairs. The first three entries in build order are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block."
 
 [[record]]
 name = "group_feature_object"
@@ -645,6 +645,45 @@ offset = 12
 type = "u32"
 source = "spec"
 anchor = "and `n` `u32` member identifiers follow"
+
+[[record]]
+name = "profile_2d_current_members"
+note = "Offsets are relative to the end of the first member table."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/current_members.rs"
+section = "5.1"
+anchor = "The second member table starts at the end of the first one:"
+size = 25
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u8"
+value = 1
+source = "spec"
+anchor = "| 0 | `u8` `1` |"
+
+[[record.field]]
+name = "class"
+offset = 1
+type = "bytes[16]"
+value = [0x50, 0x6d, 0xf6, 0x44, 0xd1, 0x4d, 0xce, 0x11, 0xbf, 0x4e, 0x08, 0x00, 0x36, 0x01, 0xc7, 0x2a]
+source = "spec"
+anchor = "| 1 | the class identifier `{44F66D50-4DD1-11CE-BF4E-08003601C72A}` |"
+
+[[record.field]]
+name = "count"
+offset = 17
+type = "u32"
+source = "spec"
+anchor = "| 17 | `u32` entry count `c` |"
+
+[[record.field]]
+name = "first_member"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "| 21 | `c` `u32` member identifiers |"
 
 [[record]]
 name = "line_2d"
@@ -1261,7 +1300,7 @@ anchor = "| 96 | `c` `u32` seed feature identifiers |"
 [[record.gap]]
 offset = 100
 size = 229
-note = "§8.2 states the mirror plane identifier at 325 + 4·c, after the seed list, and no other field."
+note = "Offsets after the seed list move with the seed count c. §8.2 states the copy list identifier at 106 + 4·c and the mirror plane identifier at 325 + 4·c. §8.3 states the function name length at 232 + 4·c."
 
 [[record]]
 name = "reference_plane"
@@ -1986,7 +2025,7 @@ name = "parts_lite_body_entry"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
 section = "12.2"
-anchor = "A body entry has this layout."
+anchor = "with the value 8 has this layout."
 size = 32
 
 [[record.field]]
@@ -2046,6 +2085,58 @@ offset = 28
 type = "u32"
 source = "spec"
 anchor = "| 28 | `u32` feature name count `n` |"
+
+[[record]]
+name = "parts_lite_older_body_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/parts_lite.rs"
+section = "12.2"
+anchor = "is an older body entry:"
+size = 24
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[4]"
+value = "QQQQ"
+source = "spec"
+anchor = "| 0 | ASCII `QQQQ`, older entry |"
+
+[[record.field]]
+name = "marker_word"
+offset = 4
+type = "u32"
+value = 4
+source = "spec"
+anchor = "| 4 | `u32` `4` |"
+
+[[record.field]]
+name = "flags"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` flag word of the older entry |"
+
+[[record.field]]
+name = "kind"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` older entry kind: `1` design body, `2` construction body |"
+
+[[record.field]]
+name = "body_id"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` body identifier of the older entry |"
+
+[[record.field]]
+name = "name_count"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | `u32` older feature name count `n` |"
 
 [[record]]
 name = "parts_lite_body_name"
@@ -6510,6 +6601,62 @@ source = "spec"
 anchor = "The guide count `g` is the `u32` 440 + 20·`n` bytes after"
 
 [[record]]
+name = "operand_slot"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/loft_guides.rs"
+section = "5.3"
+anchor = "An operand slot has 28 bytes."
+size = 28
+
+[[record.field]]
+name = "opening"
+offset = 0
+type = "u32"
+value = 0x00000010
+source = "spec"
+anchor = "Its first `u32` is `0x00000010`"
+
+[[record.gap]]
+offset = 4
+size = 4
+note = "Unstated word."
+
+[[record.field]]
+name = "object"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "identifier of its object is 8 bytes after its start"
+
+[[record.field]]
+name = "class_guid"
+offset = 12
+type = "bytes[16]"
+source = "spec"
+anchor = "The 16-byte class identifier of the object follows."
+
+[[record]]
+name = "operand_end"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/loft_guides.rs"
+section = "5.3"
+anchor = "The operands end at the first word that starts neither a slot nor a list."
+size = 8
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "Unstated word."
+
+[[record.field]]
+name = "marker"
+offset = 4
+type = "u32"
+value = 1
+source = "spec"
+anchor = "bytes after the start of that word is `1`"
+
+[[record]]
 name = "link_stream_header"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly.rs"
@@ -6747,6 +6894,47 @@ offset = 40
 type = "u32"
 source = "spec"
 anchor = "function-name end + 40"
+
+[[record]]
+name = "section_view_owner"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/unlisted.rs"
+section = "4.1"
+anchor = "The section view owner is the `CLSID_JMPartOwner` object with the name"
+size = 48
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "Object frame and flag word."
+
+[[record.field]]
+name = "name_length"
+offset = 12
+type = "u32"
+value = 19
+source = "spec"
+anchor = "| 12 | `u32` `19`, the byte count of the name with its zero byte |"
+
+[[record.field]]
+name = "name"
+offset = 16
+type = "bytes[18]"
+value = "SECTIONVIEWMANAGER"
+source = "spec"
+anchor = "| 16 | ASCII `SECTIONVIEWMANAGER` and one zero byte |"
+
+[[record.gap]]
+offset = 34
+size = 10
+note = "The zero byte of the name, then bytes that §4.1 does not state."
+
+[[record.field]]
+name = "entry_count"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "| 44 | `u32` count `N` of section views |"
 
 [[record]]
 name = "part_owner_rollback"

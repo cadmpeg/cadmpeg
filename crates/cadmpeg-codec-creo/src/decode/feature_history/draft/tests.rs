@@ -886,3 +886,98 @@ fn datum_with_incomplete_nonvisible_local_system_stays_unplaced() {
     ));
     assert_eq!(datum_operation(&scan, 4), Operation::DatumPlane(None));
 }
+
+#[test]
+fn a_cap_extrusion_starts_on_the_section_plane_only_at_its_start_cap() {
+    use crate::decode::operation::ExtrudeExtent;
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::placement::FeatureSectionTransform;
+    use crate::surface::{
+        BoundaryType, PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind, SurfaceRow,
+    };
+    use cadmpeg_ir::scalar::NonZeroLength;
+
+    let entry = |id, class_id, source| FeatureEntityTableEntry {
+        entity_id: id,
+        payload: entry_payload(class_id, source, None, None),
+        prefixed: false,
+        offset: 0,
+        end_offset: 0,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.entity_tables.push(FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(31, 204, None),
+            entry(32, 203, None),
+            entry(33, 200, Some(4)),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    ));
+    for (id, station) in [(31, 15.0), (32, 20.0)] {
+        scan.surfaces.rows.push(SurfaceRow {
+            id,
+            kind: SurfaceKind::Plane,
+            feature_id: 7,
+            reversed: false,
+            boundary_type: BoundaryType::Code00,
+            next_surface: 0,
+            offset: 0,
+        });
+        scan.planes.envelopes.push(PlaneEnvelopeRecord {
+            surface_id: id,
+            body: Vec::new(),
+            envelope: PlaneEnvelope::Standard {
+                bounds_2d: [[None, None], [None, None]],
+                corners_3d: [
+                    [Some(-1.0), Some(station), Some(-1.0)],
+                    [Some(1.0), Some(station), Some(1.0)],
+                ],
+            },
+            corner_coordinate_equal: [Some(false), Some(true), Some(false)],
+            scalar_tokens: Vec::new(),
+            row_offset: 0,
+            offset: 0,
+        });
+    }
+    let ir = CadIr::empty();
+    let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
+    // The section normal is +y: cross of u = +x and v = -z.
+    let section_at = |station| {
+        FeatureSectionTransform::new(
+            917,
+            Some(7),
+            [0.0, station, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            0,
+        )
+        .expect("section frame")
+    };
+    let travel = Some(ExtrudeExtent::OneSided(
+        NonZeroLength::new(5.0).expect("length"),
+    ));
+    // The start cap, then neither cap, then the end cap, on the section plane.
+    for (station, on_section) in [(15.0, true), (10.0, false), (20.0, false)] {
+        scan.features.section_transforms.clear();
+        scan.features.section_transforms.push(section_at(station));
+        assert_eq!(
+            super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7)
+                .expect("admitted"),
+            Some(((travel, [0.0, 1.0, 0.0]), on_section)),
+            "section at {station}"
+        );
+    }
+    // A repeated start envelope states no station.
+    scan.features.section_transforms[0] = section_at(15.0);
+    let repeated = scan.planes.envelopes[0].clone();
+    scan.planes.envelopes.push(repeated);
+    assert!(!crate::decode::sweep::planes::start_cap_lies_on_section(
+        &scan,
+        7,
+        &scan.features.section_transforms[0],
+        [0.0, 1.0, 0.0]
+    ));
+}
