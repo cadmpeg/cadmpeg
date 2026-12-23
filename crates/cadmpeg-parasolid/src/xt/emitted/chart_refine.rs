@@ -12,6 +12,10 @@
 //! one piece cannot span is split at its parameter midpoint. A node keeps
 //! its stored parameter. The chart's parameter domain is unchanged.
 //!
+//! A support can end: past the boundary of a B-spline surface, Newton steps on
+//! the tangent plane at the boundary converge on a point that lies off the
+//! surface. Such a point is no point of the intersection.
+//!
 //! Where the supports touch, a chart point that lies on both supports within
 //! the tolerance stays where it is stored and takes the tangent of the
 //! circular arc through its neighbour.
@@ -711,7 +715,8 @@ const fn supported(surface: &SurfaceGeometry) -> bool {
 }
 
 /// The point of the supports' intersection nearest `point`, and the unit
-/// tangent of the intersection there.
+/// tangent of the intersection there, or `None` when the steps do not converge
+/// or converge farther than [`REFINED_CHORD_TOLERANCE_MM`] from a support.
 fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
     project_with_initial_feet(refiner, point, InitialSupportFeet::default())
 }
@@ -763,6 +768,14 @@ fn project_with_initial_feet(
         let step = next.distance(current);
         current = next;
         if step <= NEWTON_STEP_TOLERANCE_MM {
+            // Both tangent planes hold `current`, but a support that ends short
+            // of it does not.
+            if [a, b]
+                .iter()
+                .any(|foot| foot.distance(current) > REFINED_CHORD_TOLERANCE_MM)
+            {
+                return None;
+            }
             let length = cross.norm();
             return Some((
                 current,
