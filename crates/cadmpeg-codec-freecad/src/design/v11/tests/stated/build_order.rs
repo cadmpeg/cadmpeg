@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The order of the members of a Body, and the picks that the order admits.
 
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::refs::Member;
@@ -12,6 +13,11 @@ use super::{
     placed, property, vector, FLAT_FACE, SKETCH,
 };
 use crate::test_support::decode_without_native;
+
+const END_OFFSET: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../corpus/freecad_fcstd/fixtures/end_offset.FCStd"
+));
 
 /// A Body whose `Group` lists `members` in order and whose `Tip` is `tip`.
 fn body(tip: &str, members: &[(&str, &str, &str)]) -> CadIr {
@@ -169,6 +175,45 @@ fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
         );
         assert_eq!(end["resolved"]["origin"]["z"], json!(14.0));
     }
+}
+
+/// The author script of the fixture checks each end height against the solid
+/// that `FreeCAD` builds.
+#[test]
+fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
+    let ir = super::decode(END_OFFSET, DecodeDepth::Design);
+    for (name, side, height, parameter, binding) in [
+        ("Along", "end", 23.0, "Offset", "parameter"),
+        ("Against", "end", 23.0, "Offset", "negated"),
+        ("Shortened", "end", 17.0, "Offset", "parameter"),
+        ("Downward", "end", -23.0, "Offset", "negated"),
+        ("Pocket", "end", 7.0, "Offset", "negated"),
+        ("Origin", "end", -3.0, "Offset", "negated"),
+        ("Second", "start", -23.0, "Offset2", "negated"),
+    ] {
+        let operation = operation(&ir, name);
+        let limit = &operation["value"]["span"][side];
+        assert_eq!(limit["kind"], json!("to_plane"), "{name}: {limit}");
+        let plane = &limit["value"];
+        let input = &plane["inputs"][0];
+        assert_eq!(
+            input["role"]["relation"]["kind"],
+            json!("offset"),
+            "{name}: {plane}"
+        );
+        assert_eq!(
+            input["value"]["value"],
+            json!({"kind": binding, "value": format!("fcstd:design:parameter#{name}:{parameter}")}),
+            "{name}"
+        );
+        let resolved = plane["resolved"]["origin"]["z"].as_f64().unwrap();
+        assert!((resolved - height).abs() < 1e-9, "{name}: {resolved}");
+    }
+    let tilted = end_plane(&ir, "Tilted");
+    assert_eq!(
+        tilted["inputs"][0]["role"]["relation"]["kind"],
+        json!("coincident")
+    );
 }
 
 #[test]

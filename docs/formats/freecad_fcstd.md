@@ -1269,6 +1269,7 @@ An `UpToFace`, `UpToShape`, or revolution `UpToFace` link that picks one whole p
 origin plane) is an end at that plane (`ToPlane`); any other link is an end at geometry. A non-zero
 `Offset` or `Offset2` moves the end along the direction of its side, so at a plane it is an `Offset` from the plane
 where the plane faces along or against that direction, and elsewhere it is not stated and a loss names it.
+`corpus/freecad_fcstd/fixtures/end_offset.FCStd` stores both properties with planes that face each way.
 Pad and Pocket also persist the boolean carriers `Midplane`, `UseCustomVector`, `AlongSketchNormal`, `Reversed`, and
 `AllowMultiFace`. Their direct values are `Bool` `false` and `true`, and their absent defaults are respectively
 `false`, `false`, `true`, `false`, and `false`. `Midplane=true` selects a symmetric extent and takes precedence over

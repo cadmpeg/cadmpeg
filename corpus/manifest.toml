@@ -135,6 +135,18 @@ sha256 = "54cc992ca6278fdd8e38b3d01f37c616e5dfdc38ca7a058fe838599b709ed228"
 notes = "Deterministic Part revolution, loft, sweep, fillet, chamfer, thickness, mirror, and PartDesign datum operation families with non-default controls."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/end_offset.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4 revision 20260928"
+generator = "freecad_fcstd/author_end_offset_fixture.py"
+license = "CC0-1.0"
+sha256 = "e2a830bfdf2f184721ae6d533a6ea1e58843d50785fcbecd1e4315ee6fc04c23"
+notes = "Deterministic pads and pockets that end at an offset from a datum or origin plane: along and against its normal, shortened, reversed, on the second side, and at a tilted plane."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/product_assembly.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
