@@ -62769,7 +62769,8 @@ name = "scope_backlink"
 offset = 249
 type = "bytes[11]"
 source = "derived"
-anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+anchor = "the scope backlink is at the carrier length minus 11"
+note = "The one-input carrier length 249 + 11 minus 11."
 
 [[record]]
 name = "coordinate_system_direct_carrier_v16"

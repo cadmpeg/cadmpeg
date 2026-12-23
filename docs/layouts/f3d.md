@@ -17923,6 +17923,29 @@ Unstated regions:
 - `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
+## `joint_origin_identity_carrier_v16`
+
+Spec §3.1 · layout: byte offsets · size: 260 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 60 | 7 | `reference_suffix` | `bytes[7]` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 67 | 1 | `z_flip` | `u8` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 68 | 1 | `identity_marker` | `u8` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix · value `1` |
+| 157 | 4 | `input_count` | `u32` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 161 | 11 | `first_input_reference` | `bytes[11]` | little | spec | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+| 249 | 11 | `scope_backlink` | `bytes[11]` | little | derived | A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `69..157` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `172..249` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+
 ## `coordinate_system_direct_carrier_v16`
 
 Spec §3.1 · layout: byte offsets · size: 410 B
