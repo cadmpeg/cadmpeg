@@ -119,11 +119,12 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
         owners,
         occurrences,
     } = *sources;
-    if !matches!(
-        alignment.form,
-        Some(DesignAssemblyAlignmentForm::Frames { .. })
-    ) || version(scope, types) != Some(3)
-    {
+    let unbound = alignment.paths_place_occurrences
+        || matches!(
+            alignment.form,
+            Some(DesignAssemblyAlignmentForm::Frames { .. })
+        );
+    if !unbound || version(scope, types) != Some(3) {
         return Ok(());
     }
     let Some(grammar) = parse(bytes, scope, types) else {

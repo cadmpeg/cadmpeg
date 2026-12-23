@@ -10,7 +10,7 @@ pub(crate) fn scan_kind(guid: &str) -> Option<crate::records::feature::scope::De
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::decode::u64_from_index;
 
-use super::assembly_alignment::assembly_alignment;
+use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
 use super::axial_assembly::bind_joint_origin_frames_from_assemblies;
 use super::base_feature::{
@@ -1257,27 +1257,42 @@ fn decode_header_chunk(
             }
         }
         {
-            let mut construction = assembly_alignment(
+            let mut construction = exact_assembly_alignment_with_types(
                 ctx,
-                &super::assembly_v3::separate_joint::Sources {
-                    bytes,
-                    records,
-                    types: stream_types,
-                    owners: parameter_owners,
-                    occurrences: component_occurrences,
-                },
+                bytes,
+                records,
                 &scope,
-                || {
-                    stream_ctx.joint_claims.get_or_init(|| {
-                        super::assembly_v3::separate_joint::joint_claims(
-                            bytes,
-                            records,
-                            stream_types,
-                        )
-                    })
-                },
-                losses,
+                parameter_owners,
+                stream_types,
             )?;
+            if let Some(alignment) = &mut construction {
+                super::assembly_v3::separate_joint::bind(
+                    &super::assembly_v3::separate_joint::Sources {
+                        bytes,
+                        records,
+                        types: stream_types,
+                        owners: parameter_owners,
+                        occurrences: component_occurrences,
+                    },
+                    &scope,
+                    alignment,
+                    || {
+                        stream_ctx.joint_claims.get_or_init(|| {
+                            super::assembly_v3::separate_joint::joint_claims(
+                                bytes,
+                                records,
+                                stream_types,
+                            )
+                        })
+                    },
+                )?;
+                losses.extend(super::assembly_v3::fixed_layout_losses(
+                    bytes,
+                    &scope,
+                    alignment,
+                    stream_types,
+                ));
+            }
             if let Some(alignment) = construction
                 .as_mut()
                 .filter(|_| crate::design::assembly::rigid_as_built_scope(&scope))

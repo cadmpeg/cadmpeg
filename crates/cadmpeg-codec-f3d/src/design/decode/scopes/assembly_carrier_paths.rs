@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode exact carrier-owned assembly operand paths.
 
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+use cadmpeg_core::decode::index_from_u32;
+
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::layout::assembly_class_307_264_joint_origin_scope as class_307_joint_origin;
@@ -26,7 +28,6 @@ use crate::records::feature::assembly::DesignAssemblyOperandFrame;
 use crate::records::feature::assembly::DesignAssemblyOperandPath;
 use crate::records::feature::assembly::DesignAssemblyOperandPathLink;
 use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
-use crate::records::feature::assembly::DesignQualifiedAssemblyOperand;
 use crate::records::feature::scope::DesignParameterScope;
 
 pub(super) fn exact_variable_reference_operand_qualifiers(
@@ -45,68 +46,6 @@ pub(super) fn exact_variable_reference_operand_qualifiers(
         return Ok(None);
     };
     Ok(Some([first, second]))
-}
-
-/// Whether the record that the connector frame of `operand` references states
-/// its qualifier, in place of the locator references of the scope.
-pub(super) fn states_carrier(operand: &DesignQualifiedAssemblyOperand) -> bool {
-    match &operand.qualifier {
-        DesignAssemblyOperandQualifier::OccurrencePath { path } => {
-            path.link().locator_reference_offset == operand.frame.reference_offset
-        }
-        DesignAssemblyOperandQualifier::JointOrigin { .. } => true,
-        DesignAssemblyOperandQualifier::AxialTarget { .. } => false,
-    }
-}
-
-/// Whether both `operands` of a variable-reference `scope` have a carrier
-/// that [`exact_variable_reference_operand_qualifiers`] reads.
-pub(super) fn valid_carrier_operands(
-    scope: &DesignParameterScope,
-    operands: &[DesignQualifiedAssemblyOperand; 2],
-) -> bool {
-    crate::design::assembly::variable_reference_assembly_generation(
-        scope.class_tag.as_str(),
-        scope.paired_class_tag.as_str(),
-    ) && operands[0].frame.reference_record_index != operands[1].frame.reference_record_index
-        && operands.iter().all(|operand| match &operand.qualifier {
-            DesignAssemblyOperandQualifier::OccurrencePath { path } => {
-                valid_class_363_operand_path_link(scope, &operand.frame, path)
-            }
-            DesignAssemblyOperandQualifier::JointOrigin {
-                scope_record_index, ..
-            } => *scope_record_index == operand.frame.reference_record_index,
-            DesignAssemblyOperandQualifier::AxialTarget { .. } => false,
-        })
-}
-
-/// Whether `path` stands in the carrier records that `frame` references.
-pub(crate) fn valid_class_363_operand_path_link(
-    scope: &DesignParameterScope,
-    frame: &DesignAssemblyOperandFrame,
-    path: &DesignAssemblyOperandPath,
-) -> bool {
-    let link = &path.link();
-    link.locator_class_tag.as_str() == "363"
-        && link.wrapper_class_tag.as_str() == "388"
-        && path.class_tag().as_str() == "386"
-        && link.locator_record_index == frame.reference_record_index
-        && link.locator_reference_offset == frame.reference_offset
-        && link
-            .locator_byte_offset
-            .checked_add(u64_from_index(class_363_carrier::SCOPE_REFERENCE + 1))
-            == Some(link.locator_scope_reference_offset)
-        && link
-            .wrapper_byte_offset
-            .checked_add(u64_from_index(class_363_identity::OCCURRENCE_GUID + 4))
-            == Some(link.path_reference_offset)
-        && link.wrapper_reference_offset < link.wrapper_byte_offset
-        && link.locator_scope_reference_offset > link.locator_byte_offset
-        && link.locator_reference_offset >= scope.byte_offset()
-        && link.locator_reference_offset < scope.paired_byte_offset()
-        && path.byte_offset() < link.locator_byte_offset
-        && path.occurrence_guids()[0].offset == link.path_reference_offset
-        && path.identity_guids()[0].offset > path.occurrence_guids()[0].offset
 }
 
 fn exact_class_363_operand_path(

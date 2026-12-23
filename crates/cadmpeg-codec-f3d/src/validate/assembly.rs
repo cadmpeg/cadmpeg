@@ -4,6 +4,8 @@
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::layout::{
     assembly_class_307_264_joint_origin_scope as class_307_joint_origin,
+    assembly_class_363_264_frame_363_carrier as class_363_carrier,
+    assembly_class_363_264_frame_388_identity as class_363_identity,
     assembly_operand_path_locator as path_locator,
     assembly_variable_reference_operand_path_locator as variable_path_locator,
     combine_operand_list_operation_prefix as combine_lists,
@@ -380,6 +382,34 @@ fn typed_path_record_count(
                 })
         })
         .then_some(count)
+}
+
+pub(super) fn valid_class_363_operand_path_link(
+    scope: &records::feature::scope::DesignParameterScope,
+    frame: &records::feature::assembly::DesignAssemblyOperandFrame,
+    path: &records::feature::assembly::DesignAssemblyOperandPath,
+) -> bool {
+    let link = &path.link();
+    link.locator_class_tag.as_str() == "363"
+        && link.wrapper_class_tag.as_str() == "388"
+        && path.class_tag().as_str() == "386"
+        && link.locator_record_index == frame.reference_record_index
+        && link.locator_reference_offset == frame.reference_offset
+        && link
+            .locator_byte_offset
+            .checked_add(u64_from_index(class_363_carrier::SCOPE_REFERENCE + 1))
+            == Some(link.locator_scope_reference_offset)
+        && link
+            .wrapper_byte_offset
+            .checked_add(u64_from_index(class_363_identity::OCCURRENCE_GUID + 4))
+            == Some(link.path_reference_offset)
+        && link.wrapper_reference_offset < link.wrapper_byte_offset
+        && link.locator_scope_reference_offset > link.locator_byte_offset
+        && link.locator_reference_offset >= scope.byte_offset()
+        && link.locator_reference_offset < scope.paired_byte_offset()
+        && path.byte_offset() < link.locator_byte_offset
+        && path.occurrence_guids()[0].offset == link.path_reference_offset
+        && path.identity_guids()[0].offset > path.occurrence_guids()[0].offset
 }
 
 pub(super) fn valid_class_307_joint_origin_qualifier(

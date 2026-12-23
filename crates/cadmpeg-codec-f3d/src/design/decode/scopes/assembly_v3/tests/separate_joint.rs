@@ -2,7 +2,7 @@
 //! A version-3 `Assemble` scope whose joint record stands at another index
 //! than the one before the scope, from its stored records to its joint.
 
-use super::fixed_spans::{append_joint_origin, fixed_span, variable_reference_scope, Fixture};
+use super::fixed_spans::{fixed_span, Fixture};
 use super::short_closing::{short_closing_fixture_with_owners, SCOPE, SECOND_CONSTRUCTION};
 use super::*;
 use crate::design::assembly::separate_joint::withhold_unprojected;
@@ -885,58 +885,4 @@ fn a_fixed_span_scope_with_an_unprojected_key_keeps_its_paths() {
         &projection,
         F3dLossCode::AssemblyConnectorOperandsAssumed
     ));
-}
-
-/// The joint record names the occurrences of the operand paths. It does not
-/// bind a scope whose connector references give other operands.
-#[test]
-fn a_variable_reference_scope_with_carriers_does_not_bind_a_separate_joint_record() {
-    for origins in [false, true] {
-        let mut fixture = variable_reference_scope("283", "264", false);
-        let grammar = parse(&fixture.bytes, &fixture.scope, &fixture.types).unwrap();
-        let joint_at = grammar.locator_offsets[1] + grammar.stride;
-        fixture.bytes[joint_at + 1..joint_at + 9].copy_from_slice(&u64::from(JOINT).to_le_bytes());
-        let stored = stored();
-        append_path(&mut fixture.bytes, &mut fixture.types, 40, &stored.paths[0]);
-        append_path(&mut fixture.bytes, &mut fixture.types, 50, &stored.paths[1]);
-        append_joint(&mut fixture.bytes, JOINT, &stored);
-        fixture
-            .types
-            .insert(u64::from(JOINT), (JOINT_TYPE_GUID, stored.joint_version));
-        if origins {
-            append_joint_origin(&mut fixture, 10);
-            append_joint_origin(&mut fixture, 20);
-        }
-        indexed_header(&mut fixture.bytes, *b"494", 200);
-        let stream = native_stream(&fixture.scope.id).unwrap();
-        let occurrences = carriers()
-            .iter()
-            .map(|occurrence| {
-                let mut wire = json::to_value(occurrence).unwrap();
-                wire["id"] = cadmpeg_core::json!(format!(
-                    "{stream}:design-component-occurrence#{}",
-                    occurrence.record_index
-                ));
-                json::from_value::<DesignComponentOccurrence>(wire).unwrap()
-            })
-            .collect::<Vec<_>>();
-        let claims = super::super::separate_joint::joint_claims(
-            &fixture.bytes,
-            &IndexedRecordOffsets::build(&fixture.bytes),
-            &fixture.types,
-        );
-        let (decoded, losses) = fixture.decode_with(&claims, &occurrences);
-        let decoded = decoded.unwrap();
-        assert_eq!(decoded.frame_sense, Some(DesignJointFrameSense::Opposed));
-        assert!(fixture.valid(&decoded));
-        if origins {
-            assert!(decoded.joint_reference.is_none());
-            assert!(decoded.operand_path_refs().is_none());
-            assert_eq!(losses, [F3dLossCode::AssemblyMotionBindingAssumed.kind()]);
-        } else {
-            let joint = decoded.joint_reference.as_ref().unwrap();
-            assert_eq!(joint.value, JOINT);
-            assert!(losses.is_empty(), "{losses:?}");
-        }
-    }
 }

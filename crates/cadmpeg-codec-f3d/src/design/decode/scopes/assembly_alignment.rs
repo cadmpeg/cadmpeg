@@ -4,7 +4,6 @@
 use super::assembly_operand_frames::exact_as_built_operand_frames;
 use super::assembly_operand_frames::exact_assembly_operand_frames;
 use super::assembly_operand_paths::exact_assembly_operand_paths;
-use super::assembly_v3::separate_joint::{JointClaims, Sources};
 use super::legacy_operand_paths::exact_legacy_class_383_operand_paths;
 use super::legacy_operand_paths::exact_legacy_class_388_operand_paths;
 use super::legacy_operand_paths::exact_legacy_class_388_scope;
@@ -125,8 +124,8 @@ fn placement_ordered_owner_run(
             == 1
 }
 
-/// [`assembly_alignment`] without its losses.
-#[cfg(test)]
+/// The alignment of an assembly scope. `stream_types` names the stream's
+/// record types, which admit typed operand-path records.
 pub(super) fn exact_assembly_alignment_with_types(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -135,117 +134,61 @@ pub(super) fn exact_assembly_alignment_with_types(
     parameter_owners: &[DesignParameterOwner],
     stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
-    let claims = JointClaims::new();
-    assembly_alignment(
-        ctx,
-        &Sources {
+    if stream_types
+        .get(&u64::from(scope.record_index))
+        .is_some_and(|(guid, version)| {
+            *version == 5 && guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID)
+        })
+    {
+        return super::assembly_v3::alignment(
+            ctx,
             bytes,
             records,
-            types: stream_types,
-            owners: parameter_owners,
-            occurrences: &[],
-        },
-        scope,
-        || &claims,
-        &mut Vec::new(),
-    )
-}
-
-/// The alignment of an assembly scope. The record types of `sources` admit
-/// typed operand-path records and select the grammar of a registered
-/// `Assemble` scope. `claims` gives the scopes that claim the joint records of
-/// the stream. `losses` receives the values of a version-3 scope that its
-/// grammar does not confirm.
-pub(super) fn assembly_alignment<'c>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    sources: &Sources<'_>,
-    scope: &DesignParameterScope,
-    claims: impl FnOnce() -> &'c JointClaims,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
-    let Sources {
-        bytes,
-        records,
-        types,
-        owners,
-        ..
-    } = *sources;
-    let version = types
-        .get(&u64::from(scope.record_index))
-        .filter(|(guid, _)| guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID))
-        .map(|(_, version)| *version);
-    let by_version = || super::assembly_v3::alignment(ctx, bytes, records, scope, owners, types);
-    let by_span = || legacy_assembly_alignment(bytes, records, scope, owners, types);
-    match version {
-        Some(5) => by_version(),
-        Some(3) if scope.kind() == scope::DesignFeatureKind::Assemble => {
-            let mut stated = by_version()?;
-            if let Some(stated) = &mut stated {
-                super::assembly_v3::separate_joint::bind(sources, scope, stated, claims)?;
-            }
-            Ok(match by_span()? {
-                Some(fixed) => Some(with_fixed_layout(sources, scope, stated, fixed, losses)),
-                None => stated,
-            })
-        }
-        _ => {
-            let existing = by_span()?;
-            if existing.is_some() {
-                return Ok(existing);
-            }
-            by_version()
-        }
+            scope,
+            parameter_owners,
+            stream_types,
+        );
     }
-}
-
-/// The alignment of a version-3 scope that a fixed layout reads as `fixed`.
-/// The values of the version-3 grammar, `stated`, come first, but the operands
-/// are those of the fixed layout. Where the two differ, the joint record at
-/// another index stays unbound, and the losses name what the operands assume.
-fn with_fixed_layout(
-    sources: &Sources<'_>,
-    scope: &DesignParameterScope,
-    stated: Option<DesignAssemblyAlignment>,
-    mut fixed: DesignAssemblyAlignment,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> DesignAssemblyAlignment {
-    // A fixed layout does not state the operands of a path whose wrapper skips
-    // an index.
-    if super::assembly_v3::has_wrapper_gap(scope, &fixed, sources.types) {
-        fixed.form = fixed
-            .operand_frames()
-            .map(|frames| assembly::DesignAssemblyAlignmentForm::Frames { frames });
+    let existing =
+        legacy_assembly_alignment(bytes, records, scope, parameter_owners, stream_types)?;
+    let skips_index = super::assembly_v3::registered(scope, stream_types)
+        && existing
+            .as_ref()
+            .and_then(DesignAssemblyAlignment::operand_path_refs)
+            .is_some_and(|paths| {
+                paths.into_iter().any(|path| {
+                    crate::design::assembly::path_has_wrapper_gap(scope, path, stream_types)
+                })
+            });
+    if existing.is_some() && !skips_index {
+        let stated = if super::assembly_v3::version(scope, stream_types) == Some(3) {
+            super::assembly_v3::alignment(
+                ctx,
+                bytes,
+                records,
+                scope,
+                parameter_owners,
+                stream_types,
+            )?
+        } else {
+            None
+        };
+        return Ok(stated
+            .filter(|alignment| alignment.paths_place_occurrences)
+            .or(existing));
     }
-    if let Some(mut stated) = stated {
-        if !is_qualified(&fixed) {
-            return stated;
-        }
-        let replaced = stated.form != fixed.form;
-        if replaced {
-            stated.form.clone_from(&fixed.form);
-            stated.joint_reference = None;
-        }
-        stated.paths_place_occurrences = true;
-        if super::assembly_v3::valid_alignment(scope, &stated, sources.types, sources.owners) {
-            if replaced {
-                losses.extend(super::assembly_v3::assumed_operand_paths(
-                    sources.bytes,
-                    scope,
-                    sources.types,
-                ));
-            }
-            return stated;
-        }
-    }
-    losses.push(super::assembly_v3::unread_scope_grammar(scope));
-    fixed
-}
-
-fn is_qualified(alignment: &DesignAssemblyAlignment) -> bool {
-    matches!(
-        alignment.form,
-        Some(assembly::DesignAssemblyAlignmentForm::Qualified(_))
-    )
+    // The registered grammar reads the facing and the joint reference, which a
+    // joint with such a path needs.
+    let registered =
+        super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)?;
+    Ok(registered.or_else(|| {
+        existing.map(|mut alignment| {
+            alignment.form = alignment
+                .operand_frames()
+                .map(|frames| assembly::DesignAssemblyAlignmentForm::Frames { frames });
+            alignment
+        })
+    }))
 }
 
 fn legacy_assembly_alignment(

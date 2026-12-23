@@ -3,11 +3,12 @@
 
 pub(super) mod separate_joint;
 
-use super::assembly_carrier_paths::{states_carrier, valid_carrier_operands};
 use super::assembly_operand_paths::{exact_assembly_operand_paths, StreamTypes};
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::bytes::{local_reference_target, lp_ascii_filtered_view};
-use crate::design::assembly::AssemblyScopeGeneration;
+use crate::design::assembly::{
+    path_has_wrapper_gap, variable_reference_assembly_generation, AssemblyScopeGeneration,
+};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::ids::native_stream;
 use crate::layout::assembly_version_five_scope as five;
@@ -18,7 +19,8 @@ use crate::layout::assembly_version_three_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
-    DesignAssemblyOperandQualifier, DesignAssemblyOwnerRun, DesignJointFrameSense,
+    DesignAssemblyOperandPath, DesignAssemblyOperandQualifier, DesignAssemblyOwnerRun,
+    DesignJointFrameSense,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::scope_layout::{
@@ -122,30 +124,41 @@ pub(crate) fn assumed_tail_state(
     suppression.into_iter().chain(marker).chain(paths).collect()
 }
 
-/// The losses for the occurrence paths that the fixed layout of a version-3
-/// scope gives where the version-three grammar withholds them: the scope names
-/// a joint record that is not the record before it, or its flags state no
-/// current result.
-pub(super) fn assumed_operand_paths(
+/// The losses of a version-3 `scope` that a fixed scope layout also reads:
+/// `alignment` states no facing where that layout alone gives it. Otherwise its
+/// operand paths can stand beside a joint record or flags that do not confirm
+/// them.
+pub(super) fn fixed_layout_losses(
     bytes: &[u8],
     scope: &DesignParameterScope,
+    alignment: &DesignAssemblyAlignment,
     types: &StreamTypes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::loss::F3dLossCode;
-    let Some(grammar) = parse(bytes, scope, types) else {
+    if !registered(scope, types) || version(scope, types) != Some(3) {
         return Vec::new();
-    };
+    }
     let subject = format!(
         "Design Assemble scope {} at {}",
         scope.record_index,
         scope.byte_offset()
     );
-    let motion = (!grammar.names_adjacent_joint(scope)).then(|| {
-        F3dLossCode::AssemblyMotionBindingAssumed.note(format!(
-            "{subject} names joint record {}, which is not the record before it; its joint uses adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
-            grammar.joint
-        ))
-    });
+    if alignment.frame_sense.is_none() {
+        return vec![F3dLossCode::AssemblyScopeGrammarUnread.note(format!(
+            "{subject} has type version 3 and is read with a fixed layout; its facing, its joint reference and its tail flags are not read for its joint."
+        ))];
+    }
+    let Some(grammar) = parse(bytes, scope, types).filter(|_| alignment.paths_place_occurrences)
+    else {
+        return Vec::new();
+    };
+    let motion = (!grammar.names_adjacent_joint(scope) && alignment.joint_reference.is_none())
+        .then(|| {
+            F3dLossCode::AssemblyMotionBindingAssumed.note(format!(
+                "{subject} names joint record {}, which is not the record before it; its joint uses adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
+                grammar.joint
+            ))
+        });
     let paths = (!grammar.paths_name_operands(3)).then(|| {
         F3dLossCode::AssemblyNoResultPathsAssumed.note(format!(
             "{subject} stores the no-result and rolled-back flags {:?}; its occurrence paths are assumed to name the operands of its connectors.",
@@ -155,92 +168,56 @@ pub(super) fn assumed_operand_paths(
     motion.into_iter().chain(paths).collect()
 }
 
-/// The loss for a version-3 scope that keeps the reading of the fixed layout
-/// of its span or class pair, because the version-three grammar gives no
-/// alignment that holds with the operands of that layout.
-pub(super) fn unread_scope_grammar(
+/// Whether the fixed layout of a 627-, 633-, 637-, 692- or 732-byte version-3
+/// `scope` also reads it, with the same `alignment_owners` and the operand
+/// `paths` at `locators`. A path whose wrapper skips an index has no fixed
+/// layout.
+fn fixed_layout_reads(
     scope: &DesignParameterScope,
-) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::F3dLossCode::AssemblyScopeGrammarUnread.note(format!(
-        "Design Assemble scope {} at {} has type version 3, and the version-three grammar gives no alignment that holds with its operands; it keeps the values of the fixed layout of its span or class pair, and the joint reference and the tail flags are not read.",
-        scope.record_index,
-        scope.byte_offset()
-    ))
-}
-
-/// Whether the wrapper of an operand path of `alignment` skips an index.
-pub(super) fn has_wrapper_gap(
-    scope: &DesignParameterScope,
-    alignment: &DesignAssemblyAlignment,
-    types: &StreamTypes<'_>,
-) -> bool {
-    alignment.operand_path_refs().is_some_and(|paths| {
-        paths
-            .into_iter()
-            .any(|path| crate::design::assembly::path_has_wrapper_gap(scope, path, types))
-    })
-}
-
-/// Whether `paths_place_occurrences` can hold for `alignment`: a fixed layout
-/// of the version-3 `scope` states operand frames, and no path skips the index
-/// of its wrapper.
-fn fixed_layout_states_operands(
-    scope: &DesignParameterScope,
-    alignment: &DesignAssemblyAlignment,
-    types: &StreamTypes<'_>,
-) -> bool {
-    version(scope, types) == Some(3)
-        && matches!(
-            &alignment.form,
-            Some(DesignAssemblyAlignmentForm::Qualified(operands))
-                if !operands.iter().any(|operand| matches!(
-                    operand.qualifier,
-                    DesignAssemblyOperandQualifier::AxialTarget { .. }
-                ))
-        )
-        && AssemblyScopeGeneration::for_scope(scope)
-            .operand_frame_variant()
-            .is_some()
-        && !has_wrapper_gap(scope, alignment, types)
-}
-
-/// The number of additional owners before the alignment owners in local
-/// order. It is not zero where the fixed layout of a version-3 scope puts its
-/// placement owners first and the four alignment owners are at the ordinals of
-/// that layout.
-fn leading_additional_owners(
-    scope: &DesignParameterScope,
-    alignment: &DesignAssemblyAlignment,
+    paths: [&DesignAssemblyOperandPath; 2],
+    locators: [usize; 2],
+    alignment_owners: &[Located<u32>],
     types: &StreamTypes<'_>,
     owners: &[DesignParameterOwner],
-    additional: usize,
-) -> usize {
-    if version(scope, types) != Some(3) {
-        return 0;
-    }
-    let bounds = additional
-        .checked_add(4)
-        .and_then(|count| AssemblyScopeGeneration::for_scope(scope).alignment_lane_bounds(count));
-    let Some((start, end)) = bounds.filter(|(start, end)| end - start == 4) else {
-        return 0;
-    };
-    let at_layout_ordinals = alignment
-        .owners
+) -> bool {
+    let layout = AssemblyScopeGeneration::for_scope(scope);
+    let mut lanes = owners
         .iter()
-        .zip(start..end)
-        .all(|(lane, ordinal)| {
-            owners.iter().any(|owner| {
-                native_stream(owner.id()) == native_stream(&scope.id)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == lane.value
-                    && usize::try_from(owner.local_ordinal()) == Ok(ordinal)
+        .filter(|owner| {
+            native_stream(owner.id()) == native_stream(&scope.id)
+                && owner.scope_record_index() == scope.record_index
+        })
+        .map(|owner| (owner.local_ordinal(), owner.record_index()))
+        .collect::<Vec<_>>();
+    lanes.sort_unstable();
+    version(scope, types) == Some(3)
+        && matches!(scope.frame_length(), 627 | 633 | 637 | 692 | 732)
+        && !variable_reference_assembly_generation(
+            scope.class_tag.as_str(),
+            scope.paired_class_tag.as_str(),
+        )
+        && layout.operand_path_locator_offsets() == Some(locators)
+        && (0_u32..)
+            .zip(&lanes)
+            .all(|(ordinal, lane)| lane.0 == ordinal)
+        && layout
+            .alignment_lane_bounds(lanes.len())
+            .and_then(|(start, end)| lanes.get(start..end))
+            .is_some_and(|lanes| {
+                lanes
+                    .iter()
+                    .map(|lane| lane.1)
+                    .eq(alignment_owners.iter().map(|owner| owner.value))
             })
-        });
-    if at_layout_ordinals {
-        start
-    } else {
-        0
-    }
+        && scope
+            .reference_members()
+            .values()
+            .rev()
+            .take(alignment_owners.len())
+            .eq(alignment_owners.iter().rev().map(|owner| &owner.value))
+        && !paths
+            .into_iter()
+            .any(|path| path_has_wrapper_gap(scope, path, types))
 }
 
 pub(crate) fn relation_only(
@@ -264,15 +241,12 @@ pub(crate) fn relation_only(
                             == Some(u64_from_index(matrix))
                 })
         });
-    let version_three = types
-        .get(&u64::from(scope.record_index))
-        .is_some_and(|(_, version)| *version == 3);
-    let places_occurrences = if version_three {
-        alignment.paths_place_occurrences
-    } else {
-        legacy_five
-    };
-    registered(scope, types) && !places_occurrences
+    registered(scope, types)
+        && !alignment.paths_place_occurrences
+        && (types
+            .get(&u64::from(scope.record_index))
+            .is_some_and(|(_, version)| *version == 3)
+            || !legacy_five)
 }
 
 #[derive(Clone, Copy)]
@@ -354,7 +328,7 @@ impl VersionLayout {
     }
 }
 
-fn version(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> Option<u32> {
+pub(super) fn version(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> Option<u32> {
     types
         .get(&u64::from(scope.record_index))
         .map(|(_, version)| *version)
@@ -850,11 +824,30 @@ pub(super) fn alignment(
         }
         lanes.push(owner);
     }
+    let alignment_owners = lanes
+        .iter()
+        .map(|owner| Located {
+            value: owner.record_index(),
+            offset: owner.evaluated_value_offset(),
+        })
+        .collect::<Vec<_>>();
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
+    let paths_place_occurrences = paths.as_ref().is_some_and(|paths| {
+        fixed_layout_reads(
+            scope,
+            paths.each_ref(),
+            grammar.locator_offsets,
+            &alignment_owners,
+            types,
+            owners,
+        )
+    });
     let plain_state =
         version(scope, types).is_some_and(|version| grammar.paths_name_operands(version));
     let form = match paths {
-        Some(paths) if grammar.names_adjacent_joint(scope) && plain_state => {
+        Some(paths)
+            if paths_place_occurrences || grammar.names_adjacent_joint(scope) && plain_state =>
+        {
             DesignAssemblyAlignmentForm::qualified(
                 grammar.frames,
                 paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path }),
@@ -901,13 +894,7 @@ pub(super) fn alignment(
             lanes[2].evaluated_value().get(),
             lanes[3].evaluated_value().get(),
         ],
-        lanes
-            .iter()
-            .map(|owner| Located {
-                value: owner.record_index(),
-                offset: owner.evaluated_value_offset(),
-            })
-            .collect(),
+        alignment_owners,
         Some(form),
     )
     .map(|alignment| {
@@ -915,6 +902,7 @@ pub(super) fn alignment(
         alignment.additional_owner_run = additional_owner_run;
         alignment.additional_tail_reference = grammar.additional_tail_reference;
         alignment.tail_links.clone_from(&grammar.tail_links);
+        alignment.paths_place_occurrences = paths_place_occurrences;
         alignment
     })
     .ok()
@@ -1148,10 +1136,6 @@ pub(crate) fn valid_alignment(
     {
         return false;
     }
-    if alignment.paths_place_occurrences && !fixed_layout_states_operands(scope, alignment, types) {
-        return false;
-    }
-    let leading = leading_additional_owners(scope, alignment, types, owners, additional);
     if alignment.additional_owner_run.as_ref().is_some_and(|run| {
         !run.references
             .iter()
@@ -1171,8 +1155,7 @@ pub(crate) fn valid_alignment(
                         .values()
                         .any(|index| *index == reference.value)
                     && matches.next().is_some_and(|owner| {
-                        let expected = ordinal + if ordinal < leading { 0 } else { 4 };
-                        usize::try_from(owner.local_ordinal()) == Ok(expected)
+                        usize::try_from(owner.local_ordinal()) == Ok(4 + ordinal)
                     })
                     && matches.next().is_none()
             })
@@ -1182,6 +1165,12 @@ pub(crate) fn valid_alignment(
     let Some((locators, stride)) = alignment_layout(scope, alignment, types) else {
         return false;
     };
+    let paths_place_occurrences = alignment.operand_path_refs().is_some_and(|paths| {
+        fixed_layout_reads(scope, paths, locators, &alignment.owners, types, owners)
+    });
+    if alignment.paths_place_occurrences != paths_place_occurrences {
+        return false;
+    }
     if alignment.joint_reference.as_ref().is_some_and(|joint| {
         version(scope, types) != Some(3)
             || alignment.operand_path_refs().is_none()
@@ -1225,11 +1214,6 @@ pub(crate) fn valid_alignment(
         })
     {
         return false;
-    }
-    if let Some(DesignAssemblyAlignmentForm::Qualified(operands)) = &alignment.form {
-        if operands.iter().any(states_carrier) {
-            return alignment.paths_place_occurrences && valid_carrier_operands(scope, operands);
-        }
     }
     if let Some(paths) = alignment.operand_path_refs() {
         for (path, relative) in paths.into_iter().zip(locators) {

@@ -394,9 +394,8 @@ pub(crate) enum F3dLossCode {
     /// version-three grammar does not read; the decoder keeps the scope
     /// without the reference.
     AssemblyTailSlotUnverified,
-    /// A version-3 `Assemble` scope that keeps the values of the fixed layout of
-    /// its span or class pair, because the version-three grammar gives no
-    /// alignment that holds with its operands.
+    /// A version-3 `Assemble` scope that is read with the fixed layout of its
+    /// span or class pair, without its facing, joint reference and tail flags.
     AssemblyScopeGrammarUnread,
     /// A joint operand path continues inside an unmerged inserted document; the
     /// remaining keys stay a nested occurrence path.
