@@ -542,9 +542,7 @@
             "source_brep": "Body1.smbh"
           }
         ],
-        "body_visibilities": [],
         "construction_recipes": [],
-        "creation_timestamps": [],
         "design_body_members": [],
         "design_configurations": [],
         "design_entity_headers": [],
@@ -556,131 +554,12 @@
         "design_parameters": [],
         "design_record_headers": [],
         "design_types": [],
-        "edge_continuities": [
-          {
-            "id": "f3d:asm:edge-continuity#16",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#16",
-            "record_index": 16,
-            "sense": "forward"
-          },
-          {
-            "id": "f3d:asm:edge-continuity#17",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#17",
-            "record_index": 17,
-            "sense": "forward"
-          },
-          {
-            "id": "f3d:asm:edge-continuity#18",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#18",
-            "record_index": 18,
-            "sense": "forward"
-          },
-          {
-            "id": "f3d:asm:edge-continuity#19",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#19",
-            "record_index": 19,
-            "sense": "forward"
-          },
-          {
-            "id": "f3d:asm:edge-continuity#20",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#20",
-            "record_index": 20,
-            "sense": "forward"
-          }
-        ],
-        "edge_ownerships": [
-          {
-            "id": "f3d:asm:edge-ownership#16",
-            "edge": "f3d:brep:entity#16",
-            "record_index": 16
-          },
-          {
-            "id": "f3d:asm:edge-ownership#17",
-            "edge": "f3d:brep:entity#17",
-            "record_index": 17
-          },
-          {
-            "id": "f3d:asm:edge-ownership#18",
-            "edge": "f3d:brep:entity#18",
-            "record_index": 18
-          },
-          {
-            "id": "f3d:asm:edge-ownership#19",
-            "edge": "f3d:brep:entity#19",
-            "record_index": 19
-          },
-          {
-            "id": "f3d:asm:edge-ownership#20",
-            "edge": "f3d:brep:entity#20",
-            "record_index": 20
-          }
-        ],
-        "face_sidedness": [
-          {
-            "id": "f3d:asm:face-sidedness#4",
-            "face": "f3d:brep:entity#4",
-            "native_sense": "forward",
-            "normalized_sense": "forward",
-            "record_index": 4
-          },
-          {
-            "id": "f3d:asm:face-sidedness#5",
-            "face": "f3d:brep:entity#5",
-            "native_sense": "forward",
-            "normalized_sense": "forward",
-            "record_index": 5
-          }
-        ],
-        "lost_edge_references": [],
-        "mesh_surface_sentinels": [],
         "persistent_design_links": [],
-        "persistent_references": [],
         "persistent_subentity_tags": [],
         "sketch_curve_identities": [],
-        "sketch_curve_links": [],
         "sketch_points": [],
         "sketch_relations": [],
-        "sketch_texts": [],
-        "tolerant_coedge_parameters": [],
-        "tolerant_edge_tails": [],
-        "tolerant_vertex_tails": [],
-        "transform_hints": [],
-        "vertex_ownerships": [
-          {
-            "id": "f3d:asm:vertex-ownership#21",
-            "endpoint_index": 0,
-            "owning_edge": "f3d:brep:entity#16",
-            "record_index": 21,
-            "vertex": "f3d:brep:entity#21"
-          },
-          {
-            "id": "f3d:asm:vertex-ownership#22",
-            "endpoint_index": 1,
-            "owning_edge": "f3d:brep:entity#16",
-            "record_index": 22,
-            "vertex": "f3d:brep:entity#22"
-          },
-          {
-            "id": "f3d:asm:vertex-ownership#23",
-            "endpoint_index": 1,
-            "owning_edge": "f3d:brep:entity#17",
-            "record_index": 23,
-            "vertex": "f3d:brep:entity#23"
-          },
-          {
-            "id": "f3d:asm:vertex-ownership#24",
-            "endpoint_index": 1,
-            "owning_edge": "f3d:brep:entity#19",
-            "record_index": 24,
-            "vertex": "f3d:brep:entity#24"
-          }
-        ],
-        "wire_topologies": []
+        "sketch_texts": []
       }
     }
   },

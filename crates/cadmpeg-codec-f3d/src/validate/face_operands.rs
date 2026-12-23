@@ -8,7 +8,7 @@ use super::fillets::{
 use super::operand_groups::{recipe_program_operand_length, recipe_reference_frames_match};
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{design, history, ids, records};
+use crate::{design, ids, records};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -24,8 +24,7 @@ pub(super) fn validate_face_operands<'a>(
     let records_by_index = &ctx.records_by_index;
     let recipes_by_id = &ctx.recipes_by_id;
     let scopes_by_index = &ctx.scopes_by_index;
-    let historical_candidates_retained = history::projection_was_finalized(&native.asm_histories)
-        || ctx.ir.fragment && native.asm_histories.is_empty();
+    let without_histories = ctx.ir.fragment && native.asm_histories.is_empty();
     let face_groups_by_index = native
         .design_construction_operand_groups
         .iter()
@@ -81,6 +80,8 @@ pub(super) fn validate_face_operands<'a>(
     let mut stream_types_by_stream = std::collections::HashMap::new();
     for operand in &native.design_face_operands {
         let native_stream = design_stream(&operand.id);
+        let historical_candidates_retained =
+            without_histories || ctx.documents.is_finalized(&operand.id);
         let stream_types = stream_types_by_stream
             .entry(native_stream)
             .or_insert_with(|| {
