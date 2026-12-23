@@ -1193,6 +1193,7 @@ fn current_pose(
         carrier_record_index: pose.carrier_record_index,
         frame_bytes: pose.frame_bytes.clone().into(),
         transform,
+        superseded: false,
     })
 }
 
@@ -3778,14 +3779,33 @@ pub(crate) fn component_path_matches(
         })
 }
 
+/// Whether the closing occurrence chain of a component path ends at the local
+/// record `target`.
+fn closing_chain_ends_at(body: &[u8], target: u64) -> bool {
+    let Some(chain) = component_path_closing_chain(body) else {
+        return false;
+    };
+    let mut at = 0;
+    (0..chain.count)
+        .map_while(|_| take_reference(chain.references.window(), &mut at))
+        .last()
+        .is_some_and(|reference| matches!(reference, Reference::Local { target: record, .. } if record == target))
+}
+
 /// Re-read a local occurrence's retained current pose through the carrier
-/// parser and require it to name this occurrence's component and carrier.
+/// parser and require it to name this occurrence's component and carrier. A
+/// superseded pose has a closing chain that ends at the carrier.
 pub(crate) fn local_current_pose_matches(
     occurrence: &crate::records::feature::assembly_features::DesignComponentOccurrence,
 ) -> bool {
     let Some(current) = &occurrence.current_pose else {
         return true;
     };
+    if current.superseded
+        && !closing_chain_ends_at(&current.frame_bytes, u64::from(occurrence.record_index))
+    {
+        return false;
+    }
     [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
         .into_iter()
         .filter_map(|magic| local_component_path_pose(&current.frame_bytes, magic))
