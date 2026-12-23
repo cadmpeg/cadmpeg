@@ -2516,6 +2516,12 @@ impl<'a> F3dDecodeSession<'a> {
                 .map(|components| components.roots.len())
                 .sum::<usize>()
                 > 1;
+        self.report
+            .losses
+            .extend(crate::design::components::state_component_properties(
+                &mut self.ir.model,
+                &local_components,
+            ));
         let unresolved_links = self
             .native
             .act_component_links
@@ -2622,6 +2628,11 @@ impl<'a> F3dDecodeSession<'a> {
                 &prereqs.design_joint_motions,
                 &prereqs.design_unbound_motions,
                 &self.joints,
+            ));
+        self.report
+            .losses
+            .extend(crate::design::decode::joint_motion::motion_record_loss(
+                &prereqs.design_ungrammatical_motions,
             ));
         let joint_placed = crate::design::assembly::joint_placed_identity_occurrences(
             &self.ir.model.occurrences,

@@ -720,7 +720,7 @@ fn corner_flange_scope_round_trip_and_layout_validation() {
         "aggregate_operand_record_indices":[104,108], "height_owner_record_index":81,
         "angle_owner_record_index":91, "width_mode":"full_edge",
         "width_distance_owner_record_indices":[], "settings_record_index":141,
-        "bend_radius":0.35, "bend_radius_offset":scope.byte_offset() + cadmpeg_core::decode::u64_from_index(layout::INSIDE_BEND_RADIUS),
+        "thickness_copy":0.35, "thickness_copy_offset":scope.byte_offset() + cadmpeg_core::decode::u64_from_index(layout::THICKNESS_COPY),
         "reference_side_code":4, "height_datum":"outer_faces", "bend_position":"inside"
     })).unwrap();
     if let DesignScopePayloadMut::EdgeFlange(slot) = scope.payload_mut() {
@@ -772,7 +772,7 @@ fn corner_flange_scope_round_trip_and_layout_validation() {
         crate::records::feature::sheet_metal::edge::DesignEdgeFlangeScope::Legacy(operation),
     ) = invalid.payload_mut()
     {
-        operation.bend_radius_offset += 1;
+        operation.thickness_copy_offset += 1;
     }
     assert!(!findings(invalid).is_empty());
     let mut invalid = scope.clone();

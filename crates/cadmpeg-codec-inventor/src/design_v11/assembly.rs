@@ -243,7 +243,7 @@ pub(crate) fn scope(
     scope_for(ir, grounded, false)
 }
 
-fn scope_for(
+pub(crate) fn scope_for(
     ir: &CadIr,
     grounded: &BTreeSet<OccurrenceId>,
     has_parameters: bool,
