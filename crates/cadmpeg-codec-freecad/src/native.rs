@@ -19,7 +19,7 @@ use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU64;
 
 /// [`NativeNamespace::set_arena`] of `records`, with chunks of `chunk`
@@ -67,6 +67,33 @@ pub(crate) fn set_arena_forked<T: Serialize + Sync>(
         });
     }
     namespace.set_arena_records(name, arena)
+}
+
+/// Whether the decode stores every `fcstd` native record. Otherwise it stores
+/// the document, its objects, and the records that a stored record names.
+pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
+    ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry && ctx.wants_native("fcstd")
+}
+
+/// Adds to `named` each identity of `ids` that a text of `value` equals.
+pub(crate) fn collect_named<'a>(
+    value: &impl Serialize,
+    ids: &HashSet<&'a str>,
+    named: &mut HashSet<&'a str>,
+) -> Result<(), CodecError> {
+    let mut pending = vec![json::to_value(value).map_err(CodecError::malformed)?];
+    while let Some(value) = pending.pop() {
+        match value {
+            serde_json::Value::String(text) => named.extend(ids.get(text.as_str())),
+            serde_json::Value::Array(values) => pending.extend(values),
+            serde_json::Value::Object(fields) => {
+                pending.extend(fields.into_iter().map(|(_, value)| value));
+            }
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn native_id(kind: &str, key: impl AsRef<str>) -> String {
