@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::test_support::{design_type, primary_record};
-use crate::test_support::{indexed_header, lp_utf16};
+use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
 
 const SELECTION: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const SELECTION_BASE: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
@@ -92,7 +92,7 @@ fn a_consumed_node_names_its_body_and_creating_scope() {
         panic!("one consumed node");
     };
     assert_eq!(
-        (consumed.scope, consumed.join, consumed.entity),
+        (consumed.scope, consumed.extrude, consumed.entity),
         (40, false, 50)
     );
     assert_eq!(
@@ -102,5 +102,188 @@ fn a_consumed_node_names_its_body_and_creating_scope() {
             body_entity_suffix: 50,
             creating_scope_record_index: 60,
         })
+    );
+}
+
+/// The bytes before the body runs of one `Extrude` scope, and the runs as
+/// browser-node records.
+struct Runs {
+    prologue: &'static [u8],
+    created: &'static [u64],
+    consumed: &'static [u64],
+    typed: bool,
+}
+
+const GROUP: u64 = 39;
+const PROLOGUE: &[u8] = &[0; 9];
+/// The prologue and result operation of a join scope of type version `8`.
+const JOIN_PROLOGUE: &[u8] = &[
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+];
+
+/// An `Extrude` scope, record 40, that stores `runs` before its counted GUID,
+/// and the browser nodes 30 (body 50, hidden) and 31 (body 51, hidden when
+/// `target_hidden`), both created by record 60.
+fn extrude_source(version: u32, runs: &Runs, target_hidden: bool) -> (Vec<u8>, MetaStream) {
+    let reference = |bytes: &mut Vec<u8>, target: u64, guid: &str| {
+        if runs.typed {
+            typed_local_reference(bytes, target, guid);
+        } else {
+            local(bytes, target);
+        }
+    };
+    let mut bytes = Vec::new();
+    let mut records = Vec::new();
+    for (node, body, hidden) in [(30, 50, true), (31, 51, target_hidden)] {
+        records.push(primary_record(u64::from(node), bytes.len()));
+        indexed_header(&mut bytes, *b"257", node);
+        bytes.extend_from_slice(&[0; 10]);
+        lp_utf16(&mut bytes, UUID);
+        bytes.extend_from_slice(&[u8::from(hidden), 1]);
+        local(&mut bytes, body);
+        local(&mut bytes, 60);
+    }
+    records.push(primary_record(40, bytes.len()));
+    indexed_header(&mut bytes, *b"258", 40);
+    bytes.extend_from_slice(runs.prologue);
+    for (members, guid) in [
+        (
+            runs.created,
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+        ),
+        (
+            runs.consumed,
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+        ),
+        (&[GROUP][..], OPERAND_GROUP_TYPE_GUID),
+    ] {
+        bytes.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
+        for member in members {
+            reference(&mut bytes, *member, guid);
+        }
+    }
+    lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend_from_slice(&[0; 7]);
+    records.push(primary_record(GROUP, bytes.len()));
+    indexed_header(&mut bytes, *b"259", u32::try_from(GROUP).unwrap());
+    let meta = MetaStream {
+        types: vec![
+            design_type(
+                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+                None,
+                2,
+                "Fusion",
+                vec![30, 31],
+            ),
+            design_type(EXTRUDE_TYPE_GUID, None, version, "Fusion", vec![40]),
+            design_type(OPERAND_GROUP_TYPE_GUID, None, 1, "Fusion", vec![GROUP]),
+        ],
+        records,
+        secondary_records: Vec::new(),
+    };
+    (bytes, meta)
+}
+
+fn consumed_by_extrude(
+    version: u32,
+    runs: &Runs,
+    target_hidden: bool,
+) -> HashMap<u64, BTreeSet<u64>> {
+    let (bytes, meta) = extrude_source(version, runs, target_hidden);
+    consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap()
+}
+
+#[test]
+fn an_extrude_consumes_the_hidden_bodies_of_its_consumed_run() {
+    for version in [1, 5, 6, 7, 8] {
+        for typed in [false, true] {
+            for created in [&[][..], &[31][..]] {
+                // The consumed run decides, also when a later item hides the
+                // body that the join keeps.
+                for target_hidden in [false, true] {
+                    let runs = Runs {
+                        prologue: PROLOGUE,
+                        created,
+                        consumed: &[30],
+                        typed,
+                    };
+                    assert_eq!(
+                        consumed_by_extrude(version, &runs, target_hidden),
+                        HashMap::from([(50, BTreeSet::from([40]))]),
+                        "version {version} typed {typed} created {created:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_extrude_consumes_no_created_and_no_visible_body() {
+    for typed in [false, true] {
+        for (created, consumed) in [(&[30][..], &[][..]), (&[][..], &[31][..])] {
+            let runs = Runs {
+                prologue: PROLOGUE,
+                created,
+                consumed,
+                typed,
+            };
+            assert_eq!(consumed_by_extrude(7, &runs, false), HashMap::new());
+        }
+    }
+}
+
+#[test]
+fn a_consumed_run_needs_its_stored_count() {
+    let runs = Runs {
+        prologue: PROLOGUE,
+        created: &[],
+        consumed: &[30],
+        typed: false,
+    };
+    let (mut bytes, meta) = extrude_source(7, &runs, false);
+    let scope = usize::try_from(meta.records[2].bulk_offset).unwrap();
+    let count_at = scope + 11 + PROLOGUE.len() + size_of::<u32>();
+    assert_eq!(View::u32_le_at(&bytes, count_at), Some(1));
+    bytes[count_at] = 2;
+    let consumed = consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+    assert_eq!(consumed, HashMap::new());
+}
+
+#[test]
+fn an_empty_consumed_run_overrules_the_participants_of_a_join() {
+    let runs = Runs {
+        prologue: JOIN_PROLOGUE,
+        created: &[],
+        consumed: &[],
+        typed: false,
+    };
+    let (mut bytes, mut meta) = extrude_source(8, &runs, false);
+    let scope = usize::try_from(meta.records[2].bulk_offset).unwrap();
+    let group_count_at = scope + 11 + JOIN_PROLOGUE.len() + 2 * size_of::<u32>();
+    let (named, named_meta) = source(EXTRUDE_TYPE_GUID, true, true, false);
+    let selection = &named[..usize::try_from(named_meta.records[1].bulk_offset).unwrap()];
+    let node_at = selection.len() - LOCAL_REFERENCE_LEN - size_of::<u32>() - LOCAL_REFERENCE_LEN;
+    for (record, node) in [(17_u32, 30_u64), (16, 31)] {
+        let mut selection = selection.to_vec();
+        selection[7..11].copy_from_slice(&record.to_le_bytes());
+        selection[node_at + 1..node_at + 9].copy_from_slice(&node.to_le_bytes());
+        meta.records
+            .push(primary_record(u64::from(record), bytes.len()));
+        bytes.extend_from_slice(&selection);
+    }
+    meta.types.insert(
+        0,
+        design_type(SELECTION, Some(SELECTION_BASE), 1, "Fusion", vec![17, 16]),
+    );
+    let consumed = |bytes: &[u8]| {
+        consumed_body_entities(View::over_retained(bytes), &meta, |_| false).unwrap()
+    };
+    assert_eq!(consumed(&bytes), HashMap::new());
+    assert_eq!(View::u32_le_at(&bytes, group_count_at), Some(1));
+    bytes[group_count_at] = 2;
+    assert_eq!(
+        consumed(&bytes),
+        HashMap::from([(50, BTreeSet::from([40]))])
     );
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bodies that a `Combine`, Remove, or join `Extrude` scope names as consumed.
+//! Bodies that a `Combine`, Remove, or `Extrude` scope names as consumed.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -7,7 +7,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::take_reference;
+use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::body_consumer_browser_node_prefix as node_prefix;
@@ -22,6 +22,7 @@ pub(crate) const COMBINE_TYPE_GUID: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7
 pub(crate) const REMOVE_BODY_TYPE_GUID: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
+const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const LOCAL_REFERENCE_LEN: usize = 11;
 
 /// The Design entity suffix of each body whose hidden browser node a
@@ -38,8 +39,8 @@ pub(super) fn consumed_body_entities(
     Ok(consumed)
 }
 
-/// Record on each join `Extrude` scope the participant bodies whose hidden
-/// browser nodes it selects and whose body-map pairs name it as a consumer.
+/// Record on each `Extrude` scope the bodies whose hidden browser nodes it
+/// names as consumed and whose body-map pairs name it as a consumer.
 pub(crate) fn mark_join_consumed_bodies(
     scan: &ContainerScan,
     bindings: &[DesignBodyBinding],
@@ -71,7 +72,7 @@ pub(crate) fn mark_join_consumed_bodies(
             })
         };
         for consumed in consumed_nodes(root, &meta, listed)? {
-            let (true, Some(node)) = (consumed.join, consumed.node) else {
+            let (true, Some(node)) = (consumed.extrude, consumed.node) else {
                 continue;
             };
             if !consumers
@@ -110,14 +111,15 @@ pub(crate) fn mark_join_consumed_bodies(
 struct ConsumedNode {
     /// Entity of the consuming scope.
     scope: u64,
-    /// Whether the consuming scope is a join `Extrude`.
-    join: bool,
+    /// Whether the consuming scope is an `Extrude`.
+    extrude: bool,
     /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
 }
 
-/// The hidden browser nodes that consuming scopes select. A join `Extrude`
+/// The hidden browser nodes that consuming scopes name. An `Extrude` names
+/// them in its consumed-node run. A join `Extrude` whose runs do not read
 /// consumes its hidden participants only when another participant that it
 /// names stores hidden flag `0` or is `listed` in a Body container.
 fn consumed_nodes(
@@ -130,17 +132,15 @@ fn consumed_nodes(
             .iter()
             .any(|consumer| consumer.eq_ignore_ascii_case(guid))
     });
-    let extrudes: HashSet<u64> = meta
+    let extrudes: Vec<(u64, u32)> = meta
         .types
         .iter()
         .filter(|kind| {
-            kind.version == EXTRUDE_TYPE_VERSION
-                && kind
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
+            kind.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
         })
-        .flat_map(|kind| kind.entities.values().copied())
+        .flat_map(|kind| kind.entities.values().map(|entity| (*entity, kind.version)))
         .collect();
     if consumers.is_empty() && extrudes.is_empty() {
         return Ok(Vec::new());
@@ -150,21 +150,47 @@ fn consumed_nodes(
         .map(|frame| (frame.entity_id, frame))
         .collect();
     let bytes = root.window();
-    let joins: HashSet<u64> = extrudes
-        .into_iter()
-        .filter(|entity| {
-            frames
-                .get(entity)
-                .is_some_and(|frame| is_join_extrude(bytes, *frame))
-        })
-        .collect();
-    consumers.extend(joins.iter().copied());
-    if consumers.is_empty() {
-        return Ok(Vec::new());
-    }
     let nodes = entities_of(meta, |guid| {
         crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
+    let groups = entities_of(meta, |guid| {
+        OPERAND_GROUP_TYPE_GUID.eq_ignore_ascii_case(guid)
+    });
+    let mut consumed = Vec::new();
+    let mut joins = HashSet::new();
+    for (scope, version) in extrudes {
+        let Some(frame) = frames.get(&scope) else {
+            continue;
+        };
+        let run = bytes
+            .get(frame.start..frame.member_end)
+            .and_then(|record| consumed_node_run(record, &nodes, &groups));
+        let Some(run) = run else {
+            if version == EXTRUDE_TYPE_VERSION && is_join_extrude(bytes, *frame) {
+                joins.insert(scope);
+            }
+            continue;
+        };
+        for node in run {
+            let Some(references) = frames
+                .get(&node)
+                .and_then(|node| node_references(bytes, *node))
+                .filter(|references| references.hidden)
+            else {
+                continue;
+            };
+            consumed.push(ConsumedNode {
+                scope,
+                extrude: true,
+                entity: references.entity,
+                node: browser_node(node, references.entity, references.creating_scope),
+            });
+        }
+    }
+    consumers.extend(joins.iter().copied());
+    if consumers.is_empty() {
+        return Ok(consumed);
+    }
     let mut named = Vec::new();
     super::body_reference_tails::for_each_selection(root, meta, &frames, |frame, selected| {
         let Some(scope) = owner(bytes, frame, &consumers) else {
@@ -182,7 +208,7 @@ fn consumed_nodes(
                     references.hidden,
                     ConsumedNode {
                         scope,
-                        join: joins.contains(&scope),
+                        extrude: joins.contains(&scope),
                         entity: references.entity,
                         node: browser_node(*node, references.entity, references.creating_scope),
                     },
@@ -202,11 +228,69 @@ fn consumed_nodes(
             })
         })
         .collect();
-    Ok(named
+    consumed.extend(
+        named
+            .into_iter()
+            .filter(|(hidden, named)| {
+                *hidden && (!named.extrude || merging_joins.contains(&named.scope))
+            })
+            .map(|(_, named)| named),
+    );
+    Ok(consumed)
+}
+
+/// The browser nodes of the bodies that an `Extrude` scope consumes. Three
+/// counted runs end where the counted GUID of the scope starts: the created
+/// browser `nodes`, the consumed browser `nodes`, and the body-operand
+/// `groups`. `None` unless exactly one counted GUID of the scope follows
+/// three such runs.
+fn consumed_node_run(
+    record: &[u8],
+    nodes: &HashSet<u64>,
+    groups: &HashSet<u64>,
+) -> Option<Vec<u64>> {
+    let mut runs = record
+        .windows(size_of::<u32>())
+        .enumerate()
+        .filter(|(_, count)| *count == 36_u32.to_le_bytes())
+        .filter_map(|(guid_at, _)| {
+            fixed_guid_end(record, guid_at)?;
+            let (_, groups_at) = reference_run_before(record, guid_at, groups)?;
+            let (consumed, consumed_at) = reference_run_before(record, groups_at, nodes)?;
+            reference_run_before(record, consumed_at, nodes)?;
+            Some(consumed)
+        });
+    runs.next().filter(|_| runs.next().is_none())
+}
+
+/// The counted run of local references to `members` that ends at `end`, and
+/// the offset of its count.
+fn reference_run_before(
+    record: &[u8],
+    end: usize,
+    members: &HashSet<u64>,
+) -> Option<(Vec<u64>, usize)> {
+    let mut run = Vec::new();
+    let mut start = end;
+    while let Some((target, at)) = [LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
         .into_iter()
-        .filter(|(hidden, named)| *hidden && (!named.join || merging_joins.contains(&named.scope)))
-        .map(|(_, named)| named)
-        .collect())
+        .find_map(|length| {
+            let at = start.checked_sub(length)?;
+            let mut cursor = at;
+            let (target, _) = take_reference(record, &mut cursor)?.into_local()?;
+            (cursor == start && members.contains(&target)).then_some((target, at))
+        })
+    {
+        run.push(target);
+        start = at;
+    }
+    let count_at = start.checked_sub(size_of::<u32>())?;
+    let count = View::u32_le_at(record, count_at)?;
+    if usize::try_from(count).ok()? != run.len() {
+        return None;
+    }
+    run.reverse();
+    Some((run, count_at))
 }
 
 fn browser_node(
