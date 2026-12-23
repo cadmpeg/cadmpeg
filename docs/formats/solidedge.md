@@ -409,6 +409,62 @@ must name a part with a mirror or pattern function:
 carrier under `feature.chain-assumed`. Conflicting carriers leave the chain
 unread. References to groups in predecessor slots resolve through their carriers.
 
+A pattern group can store the function name `JMUserDefinedPatternFunction` in
+its own object, as a `u32` byte count and the ASCII name with one zero byte.
+Such a group names no carrier. It stores these fields after the end of its
+function name, including the zero byte:
+
+| Bytes after the name | Field |
+| ---: | --- |
+| 32 | `u32` `0x80000010` |
+| 36 | `u32` member count `c` |
+| 40 | `u32` `0x80000000` |
+| 44 + 20·`k` | `u32` identifier of member `k`, from 0 to `c` − 1 |
+| 52 + 20·`c` | `u32` identifier of the item before the group |
+
+The members are parts of the chain, in chain order. Each member keeps its own
+operands and its own predecessor slot. The item before the group is the part
+or the group that precedes the first member. When it is a group, the last
+member of that group is the predecessor of the first member. The decoder
+states the group as a folder over its members, immediately before the first
+member. The decoder names this assumption in the text of
+`feature.chain-assumed`. An identifier `0` states no item before the group. A
+group does not get a place when its members are not one run of the chain, when
+its predecessor disagrees with the chain, or when another group lists one of
+its members. A rollback position that names such a group is the position after
+its last member.
+
+A mirror group can store the function name `JMMirrorCopyFunction` in its own
+object in the same form. It names no carrier and stores these fields after the
+end of its function name:
+
+| Bytes after the name | Field |
+| ---: | --- |
+| 40 | `u32` identifier of the part before the first created part |
+| 68 | `u32` identifier of the mirror plane |
+| 88 | `u32` `0x80000010` |
+| 92 | `u32` seed count `s` |
+| 96 | `u32` `0x80000000` |
+| 100 + 20·`k` | `u32` identifier of seed `k`, from 0 to `s` − 1 |
+
+A seed is a part or a group. A pattern group as a seed stands for its members.
+The mirror group lists its results before the function name: one part, or one
+group that stores no function name. That second group lists the created parts
+in its own object. A result list is a `u32` count and that many `u32`
+identifiers. In one form the first identifier is 5 bytes after the start of the
+count and the identifiers are 13 bytes apart. In the other form both distances
+are 16 bytes. The position of the list in the object varies.
+
+The created parts are one run of the chain, directly after the part that the
+mirror group names at 40. The list order can differ from the chain order. The
+mirror group replaces the created parts in the feature order and reads as a
+mirror of its seeds (§8.2) under `feature.mirror-layout-assumed`. A mirror
+group does not get a place when its plane does not read, when no result list
+or more than one run agrees with the chain, when another mirror group lists one
+of its parts, or when a seed is not in the feature order before it. Its created
+parts then stay in the order. A rollback position that names a created part of a
+placed mirror group is the position of that group. DR-4389 lists the fields of
+these groups that are not read.
 
 A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.6. Unread operands mark the feature unstated. See DR-1017.
 
