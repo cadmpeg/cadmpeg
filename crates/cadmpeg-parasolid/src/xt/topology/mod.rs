@@ -1053,15 +1053,11 @@ pub fn declared_composite_curves(
     }
     let mut out = Vec::new();
     let mut pos = 0;
-    while pos < stream.len() {
-        let Some(identity_at) = layout.schema_declaration_end(stream, pos) else {
-            pos += 1;
-            continue;
-        };
-        if let Some(curve) = declared_composite_curve_at(stream, pos, identity_at) {
+    while let Some((at, identity_at)) = layout.find_schema_declaration(stream, pos) {
+        if let Some(curve) = declared_composite_curve_at(stream, at, identity_at) {
             out.push(curve);
         }
-        pos += 1;
+        pos = at + 1;
     }
     out
 }
@@ -1446,7 +1442,7 @@ impl Graph {
         layout: &dyn FixedLayout,
         declaration: Option<usize>,
     ) -> Vec<bool> {
-        let mut interior = vec![false; stream.len()];
+        let mut interior: Vec<_> = stream.iter().map(|_| false).collect();
         for pos in 0..stream.len() {
             if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53)) {
                 continue;

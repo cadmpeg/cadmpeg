@@ -5,7 +5,7 @@ use super::cache::SnapshotCache;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
-    prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
+    prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -35,19 +35,28 @@ pub(super) fn bind_operation_operand<'a>(
         return None;
     }
     let index = indices.get(topology, FaceRecipeIndex::new);
-    let face = if matches!(kind, DesignFeatureKind::Shell) {
-        match index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK)) {
-            Ok(face) => face,
-            Err(BudgetExhausted) => {
-                operand.resolved_face_slots.clear();
-                return Some(crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+    let resolved = if matches!(kind, DesignFeatureKind::Shell) {
+        index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+    } else {
+        let direct = index.resolve(operand);
+        if direct.is_none()
+            && matches!(kind, DesignFeatureKind::OffsetFaces)
+            && FaceRecipeIndex::counted(operand).is_some()
+        {
+            index.resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+        } else {
+            Ok(direct)
+        }
+    };
+    let face = match resolved {
+        Ok(face) => face,
+        Err(BudgetExhausted) => {
+            operand.resolved_face_slots.clear();
+            return Some(crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                     "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({MAX_FACE_RECIPE_MATCH_WORK}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
                     operand.id
                 )));
-            }
         }
-    } else {
-        index.resolve(operand)
     };
     operand.resolved_face_slots = face.into_iter().collect();
     None
@@ -331,6 +340,22 @@ impl FaceRecipeIndex {
         root.contains(left) && other.contains(right) || root.contains(right) && other.contains(left)
     }
 
+    /// The edges of `edges` that `node` binds: the faces of `lanes` that its
+    /// incident pair names bound the edge, and the faces around the ends of
+    /// the edge match its endpoint clauses.
+    pub(super) fn node_edges(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        lanes: &[BTreeSet<i64>],
+        edges: &[i64],
+    ) -> Vec<i64> {
+        edges
+            .iter()
+            .copied()
+            .filter(|&edge| self.node_matches(node, edge, lanes))
+            .collect()
+    }
+
     fn node_matches(
         &self,
         node: &DesignFaceRecipeStructure,
@@ -455,9 +480,10 @@ impl FaceRecipeIndex {
             .iter()
             .map(|node| node.recipe_structure.as_ref())
             .collect::<Option<Vec<_>>>()?;
+        let operand_count = prefix_operand_count(&ordinals);
         if nodes
             .iter()
-            .any(|node| !node.has_valid_boundary_edge_ordinals(&operand.recipe_references))
+            .any(|node| !node.has_boundary_edge_ordinals_below(operand_count))
         {
             return None;
         }

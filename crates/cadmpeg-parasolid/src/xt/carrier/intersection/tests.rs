@@ -669,7 +669,7 @@ fn intersection_chart_parser_uses_only_the_explicit_row_layout() {
         assert_eq!(chart.data.point_layout(), super::ChartPointLayout::Xyz3);
         assert_eq!(
             chart.data.points(),
-            vec![cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0); 2]
+            [cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0); 2].to_vec()
         );
         assert_eq!(chart.data.native_parameters(), None);
         assert!(chart.data.into_samples(chart.preamble).is_none());
@@ -789,7 +789,7 @@ fn physical_chart_parser_retains_single_and_coincident_point_lanes() {
         assert_eq!(records[0].data.count(), u32::try_from(count).unwrap());
         assert_eq!(
             records[0].data.points(),
-            vec![cadmpeg_ir::math::Point3::new(1000.0, 2000.0, 3000.0); count]
+            [cadmpeg_ir::math::Point3::new(1000.0, 2000.0, 3000.0)].repeat(count)
         );
         assert!(super::chart_records(
             &FixtureLayout,

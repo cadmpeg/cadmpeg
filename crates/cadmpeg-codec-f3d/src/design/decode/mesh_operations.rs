@@ -324,7 +324,9 @@ pub(crate) fn read(
                     omitted.push("the repair method and rebuild selectors");
                 }
                 MeshOperationFields::Remesh { .. } => {
-                    omitted.push("the remesh distribution selector");
+                    omitted.push(
+                        "the remesh distribution and target selectors and the sharp-edges and boundary flags",
+                    );
                 }
                 MeshOperationFields::Smooth { .. }
                 | MeshOperationFields::Shell { .. }
@@ -470,9 +472,13 @@ pub(crate) enum MeshOperationFields {
         method: u32,
     },
     Remesh {
+        density_owner: Option<u32>,
+        preserve_sharp_edges: bool,
         distribution: u32,
         shape_preservation_owner: Option<u32>,
-        edge_length_owner: u32,
+        preserve_boundaries: bool,
+        edge_length_owner: Option<u32>,
+        target: u32,
     },
     Smooth {
         smoothness_owner: u32,
@@ -564,6 +570,14 @@ impl Cursor<'_> {
         Ok(())
     }
 
+    fn boolean(&mut self, field: &'static str) -> Result<bool, MeshOperationFraming> {
+        let value = self.u8(field)?;
+        if value > 1 {
+            self.deviations.push((field, u32::from(value)));
+        }
+        Ok(value == 1)
+    }
+
     fn expect_u32(
         &mut self,
         field: &'static str,
@@ -637,20 +651,20 @@ pub(crate) fn read_scope(
             method: cursor.u32("method selector")?,
         },
         MeshOperationKind::Remesh => {
-            cursor.expect_u8("remesh-leading-byte:0", 0)?;
-            cursor.expect_u8("remesh-leading-byte:1", 0)?;
+            let density_owner = cursor.optional_reference("density owner reference")?;
+            let preserve_sharp_edges = cursor.boolean("sharp-edges flag")?;
             let distribution = cursor.u32("distribution selector")?;
             let shape_preservation_owner =
                 cursor.optional_reference("shape-preservation owner reference")?;
-            cursor.expect_u8("remesh-byte-after-shape-preservation", 0)?;
-            let edge_length_owner = cursor
-                .optional_reference("edge-length owner reference")?
-                .unwrap_or(0);
-            cursor.expect_u32("remesh-word-after-edge-length", 1)?;
+            let preserve_boundaries = cursor.boolean("preserve-boundaries flag")?;
             MeshOperationFields::Remesh {
+                density_owner,
+                preserve_sharp_edges,
                 distribution,
                 shape_preservation_owner,
-                edge_length_owner,
+                preserve_boundaries,
+                edge_length_owner: cursor.optional_reference("edge-length owner reference")?,
+                target: cursor.u32("target selector")?,
             }
         }
         MeshOperationKind::Smooth => MeshOperationFields::Smooth {

@@ -44,7 +44,12 @@ fn unread_findings_of(
             native.design_construction_operand_groups.clear();
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let stream = super::super::design_stream(&native.design_parameter_scopes[0].id);
         let edge_operands = if backed {
             HashSet::from([(stream, 101)])

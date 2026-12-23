@@ -50,6 +50,7 @@ use crate::records::{
         scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
         timeline_group::DesignTimelineGroup, work_geometry::DesignEdgeTreatmentVertexOperand,
     },
+    inline_mesh::DesignInlineMesh,
     mesh::DesignMeshFeature,
     parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner},
     placement_construction::DesignPlacementConstruction,
@@ -221,6 +222,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "design_feature_timelines",
     "design_fillet_radius_groups",
     "design_hidden_occurrences",
+    "design_inline_meshes",
     "design_intent_failures",
     "design_joint_motions",
     "design_loft_legacy_body_carriers",
@@ -1070,6 +1072,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             store_rows(namespace, ctx, row.arena, &model.design_decal_images)
         },
         len: |model| model.design_decal_images.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "design_inline_meshes",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.design_inline_meshes)
+        },
+        len: |model| model.design_inline_meshes.len(),
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
@@ -2094,6 +2106,9 @@ pub(crate) struct F3dNative {
     /// Complete typed `Base Mesh Feature` Design graphs.
     #[serde(default)]
     pub(crate) design_mesh_features: Vec<DesignMeshFeature>,
+    /// Triangle meshes that `Mesh` scopes store in their Design streams.
+    #[serde(default)]
+    pub(crate) design_inline_meshes: Vec<DesignInlineMesh>,
     /// Exact local component-definition and placed-occurrence carriers.
     #[serde(default)]
     pub(crate) design_component_occurrences: Vec<DesignComponentOccurrence>,
@@ -2378,6 +2393,7 @@ impl F3dNative {
             + self.design_component_occurrences.len()
             + self.design_component_paths.len()
             + self.design_mesh_features.len()
+            + self.design_inline_meshes.len()
             + self.design_joint_motions.len()
             + self.design_surface_trim_operations.len()
             + self.design_sheet_metal_settings.len()
@@ -2689,6 +2705,7 @@ impl F3dNative {
             design_canvas_images,
             design_decal_images,
             design_mesh_features,
+            design_inline_meshes,
             design_component_occurrences,
             design_component_paths,
             design_component_naming_spaces,
@@ -3143,6 +3160,11 @@ impl F3dNative {
         merge_by_id(
             &mut self.design_decal_images,
             &baseline.design_decal_images,
+            |r| &r.id,
+        );
+        merge_by_id(
+            &mut self.design_inline_meshes,
+            &baseline.design_inline_meshes,
             |r| &r.id,
         );
         merge_by_id(

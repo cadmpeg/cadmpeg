@@ -162,6 +162,7 @@ fn a_hole_counts_the_operands_its_rows_do_not_give() {
         Operation::Hole(Hole {
             entry,
             placements,
+            direction_from_axis: false,
             form,
             diameter: read.then(length),
             depth: read.then(|| NonZeroLength::new(2.0).expect("depth")),

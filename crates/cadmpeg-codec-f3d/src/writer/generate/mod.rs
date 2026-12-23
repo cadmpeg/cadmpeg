@@ -12,6 +12,7 @@ use cadmpeg_ir::codec::write::{
     NativeDispositions,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
@@ -65,6 +66,7 @@ pub(super) struct Generated {
 /// (see [`reduce`]).
 pub(super) fn write_new(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     target: &CadIr,
     missing_states: MissingStateForm,
     writer: &mut dyn Write,
@@ -72,7 +74,9 @@ pub(super) fn write_new(
     // The history-true form writes the state at its timeline marker, which
     // an evaluation can hold in place of the current state.
     let staged = match missing_states {
-        MissingStateForm::HistoryTrue => design::state_at_marker(target, &ctx.policy().limits)?,
+        MissingStateForm::HistoryTrue => {
+            design::state_at_marker(token, target, &ctx.policy().limits)?
+        }
         MissingStateForm::GeometryTrue => None,
     };
     let (target, staged_loss) = match &staged {
@@ -88,8 +92,8 @@ pub(super) fn write_new(
         ir: lowered,
         unlowered,
     } = lower_subset_curves(target, |_| true);
-    let configuration_source = design::configurations::Source::new(ctx, target)?;
-    let mut reduction = Reduction::new(ctx, lowered.as_ref(), missing_states);
+    let configuration_source = design::configurations::Source::new(ctx, token, target)?;
+    let mut reduction = Reduction::new(ctx, token, lowered.as_ref(), missing_states);
     reduction.reduce_unlowered_subsets(unlowered);
     reduction.prepare()?;
     let (staged, mut coverage, design_losses, restated_parameters) = loop {
@@ -103,14 +107,16 @@ pub(super) fn write_new(
             rebased: rebased.as_ref(),
             configuration_source: &configuration_source,
         };
-        match attempt(ctx, reduction.ir(), &form, &mut staged) {
+        match attempt(ctx, token, reduction.ir(), &form, &mut staged) {
             Ok(Attempted {
                 coverage,
                 losses,
                 restated_parameters,
             }) => break (staged, coverage, losses, restated_parameters),
             Err(failure) => {
-                reduction.degrade(failure, |target, stage| writes_alone(ctx, target, stage))?;
+                reduction.degrade(failure, |target, stage| {
+                    writes_alone(ctx, token, target, stage)
+                })?;
             }
         }
     };
@@ -155,6 +161,7 @@ pub(super) fn write_new(
 /// dropped.
 fn writes_alone(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     target: &CadIr,
     stage: Stage,
 ) -> bool {
@@ -167,6 +174,7 @@ fn writes_alone(
         }
         Stage::Design | Stage::NeutralDesign | Stage::Terminal => attempt(
             ctx,
+            token,
             &target,
             &AttemptForm {
                 write_design: false,
@@ -216,6 +224,7 @@ struct AttemptForm<'a> {
 /// Write `target` once in `form`. A failure names the stage that failed.
 fn attempt(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     target: &CadIr,
     form: &AttemptForm<'_>,
     staged: &mut Cursor<Vec<u8>>,
@@ -251,7 +260,7 @@ fn attempt(
     } else {
         Failure::design
     };
-    let loaded_native = f3d_native(ctx, target).map_err(Failure::design)?;
+    let loaded_native = f3d_native(ctx, token, target).map_err(Failure::design)?;
     let has_native = loaded_native.is_some();
     let mut native = loaded_native.unwrap_or_default();
     // A record index that a written record still holds names that record.
@@ -327,7 +336,7 @@ fn attempt(
         Ok(smbh) => smbh,
         // The design scope's names fail the B-rep stream when it writes
         // without them.
-        Err(error) if stamped && writes_alone(ctx, target, Stage::Brep) => {
+        Err(error) if stamped && writes_alone(ctx, token, target, Stage::Brep) => {
             return Err(Failure::neutral_design(error));
         }
         Err(error) => return Err(Failure::brep(error)),
@@ -352,7 +361,7 @@ fn attempt(
             return Err(Failure::unwritable(Stage::Design, unwritable));
         }
         let native_design = || {
-            validate_source_less_history_graph(target, &native)?;
+            validate_source_less_history_graph(token, target, &native)?;
             validate_source_less_design_ownership(&native)?;
             validate_source_less_recipes(&native)
         };
@@ -398,6 +407,7 @@ fn attempt(
         let mut configuration_losses = Vec::new();
         if let Some(destination) = configurations.destination {
             destination.read_back(
+                token,
                 ctx.policy(),
                 staged.get_ref(),
                 target,
@@ -612,6 +622,7 @@ fn attempt(
     .map_err(Failure::terminal)?;
     if let Some(destination) = destination {
         destination.read_back(
+            token,
             ctx.policy(),
             staged.get_ref(),
             target,

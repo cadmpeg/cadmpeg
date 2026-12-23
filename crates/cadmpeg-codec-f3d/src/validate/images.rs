@@ -208,7 +208,12 @@ mod tests {
             }
             crate::test_support::with_decode_context(|decode| {
                 let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-                let ctx = Ctx::new(&ir, &native, decode);
+                let ctx = Ctx::new(
+                    &ir,
+                    &native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 let mut findings = Vec::new();
                 validate_canvas_images(&ctx, &mut findings);
                 assert_eq!(

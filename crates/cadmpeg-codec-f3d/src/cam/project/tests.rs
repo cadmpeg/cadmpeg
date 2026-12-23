@@ -20,7 +20,14 @@ fn decode(text: &str) -> (CadIr, Vec<LossNote>) {
             &mut losses,
         )
         .unwrap();
-        admit(ctx, &mut ir, &cam, &mut losses).unwrap();
+        admit(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &cam,
+            &mut losses,
+        )
+        .unwrap();
     });
     (ir, losses)
 }
@@ -181,7 +188,14 @@ fn missing_setup_omits_operation_and_keeps_tool() {
         .unwrap();
         assert_eq!(cam.operations.len(), 1);
         cam.setups.clear();
-        admit(ctx, &mut ir, &cam, &mut losses).unwrap();
+        admit(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &cam,
+            &mut losses,
+        )
+        .unwrap();
     });
     assert!(has_loss(&losses, F3dLossCode::CamOperationUnreadable));
     assert!(projection(&ir).setups.is_empty());
@@ -222,8 +236,20 @@ fn cam_missing_operation_setup_keeps_other_records() {
         assert_eq!(cam.operations.len(), 1);
         cam.setups.clear();
         let mut ir = CadIr::empty();
-        crate::tree::state_root_definition(ctx, &mut ir).unwrap();
-        admit(ctx, &mut ir, &cam, &mut losses).unwrap();
+        crate::tree::state_root_definition(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+        )
+        .unwrap();
+        admit(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &cam,
+            &mut losses,
+        )
+        .unwrap();
         assert!(projection(&ir).operations.is_empty());
         assert!(!ir.model.product_definitions.is_empty());
         assert!(has_loss(&losses, F3dLossCode::CamOperationUnreadable));

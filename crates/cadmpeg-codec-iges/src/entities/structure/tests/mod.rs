@@ -236,7 +236,7 @@ fn decode_preserves_solid_definition_and_instance_identities() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let instances = &result.ir().native.namespace("iges").unwrap().arenas()["solid_instances"];
+    let instances = &result.ir().native.namespace_any("iges").unwrap().arenas()["solid_instances"];
     assert_eq!(instances.len(), 1);
     assert_eq!(instances[0].id(), "iges:product:solid-instance#D3");
     assert_eq!(
@@ -258,7 +258,7 @@ fn decode_preserves_rectangular_and_circular_pattern_order() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let rectangular = &native.arenas()["rectangular_arrays"][0];
     assert_eq!(
         rectangular.fields().unwrap()["base"],
@@ -298,7 +298,8 @@ fn decode_distinguishes_all_external_reference_forms_without_resolution() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let references = &result.ir().native.namespace("iges").unwrap().arenas()["external_references"];
+    let references =
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["external_references"];
     assert_eq!(references.len(), 5);
     assert_eq!(
         references[0].fields().unwrap()["reference_kind"],
@@ -345,7 +346,7 @@ fn decode_preserves_group_order_and_back_pointer_policy() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let groups = &result.ir().native.namespace("iges").unwrap().arenas()["groups"];
+    let groups = &result.ir().native.namespace_any("iges").unwrap().arenas()["groups"];
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].fields().unwrap()["ordered"], true);
     assert_eq!(groups[0].fields().unwrap()["back_pointers_required"], true);
@@ -355,7 +356,7 @@ fn decode_preserves_group_order_and_back_pointer_policy() {
     );
     assert_eq!(groups[1].fields().unwrap()["ordered"], false);
     assert_eq!(groups[1].fields().unwrap()["back_pointers_required"], false);
-    let entities = &result.ir().native.namespace("iges").unwrap().arenas()["entities"];
+    let entities = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"];
     assert_eq!(
         entities[0].fields().unwrap()["association_links"][0],
         "iges:entity:directory#3"
@@ -397,7 +398,7 @@ fn decode_reports_an_unresolvable_required_trailing_back_pointer() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let member = native.arenas()["entities"]
         .iter()
         .find(|entity| entity.id() == "iges:entity:directory#3")
@@ -496,7 +497,7 @@ fn decode_reports_an_ambiguous_required_trailing_back_pointer_boundary() {
             .and_then(|provenance| provenance.tag.as_deref()),
         Some("directory_entry:D3")
     );
-    let member = result.ir().native.namespace("iges").unwrap().arenas()["entities"]
+    let member = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|entity| entity.id() == "iges:entity:directory#3")
         .unwrap();
@@ -518,7 +519,7 @@ fn decode_types_all_attribute_table_definition_forms() {
         )
         .unwrap();
     let definitions =
-        &result.ir().native.namespace("iges").unwrap().arenas()["attribute_table_definitions"];
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_definitions"];
     assert_eq!(definitions.len(), 3);
     assert_eq!(definitions[0].fields().unwrap()["form"], 0);
     assert_eq!(
@@ -573,7 +574,7 @@ fn type322_attribute_list_value_follows_the_declared_dialect() {
             result.report().dialects().unwrap().primary().declared()["effective_version"],
             expected_version
         );
-        let definition = &result.ir().native.namespace("iges").unwrap().arenas()
+        let definition = &result.ir().native.namespace_any("iges").unwrap().arenas()
             ["attribute_table_definitions"][0];
         assert_eq!(definition.fields().unwrap()["attribute_list_type"], 5);
         assert!(!result
@@ -614,7 +615,7 @@ fn type322_accepts_no_value_and_not_used_data_types() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let definition = &result.ir().native.namespace("iges").unwrap().arenas()
+        let definition = &result.ir().native.namespace_any("iges").unwrap().arenas()
             ["attribute_table_definitions"][0];
         assert_eq!(
             definition.fields().unwrap()["attributes"][0]["value_data_type"],
@@ -696,7 +697,7 @@ fn decode_types_attribute_table_tuple_and_row_major_instances() {
         )
         .unwrap();
     let instances =
-        &result.ir().native.namespace("iges").unwrap().arenas()["attribute_table_instances"];
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_instances"];
     assert_eq!(instances.len(), 2);
     assert_eq!(
         instances[0].fields().unwrap()["definition"],
@@ -740,7 +741,7 @@ fn decode_ignores_nonnegative_attribute_instance_structure_values() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let instances = &native.arenas()["attribute_table_instances"];
 
     assert_eq!(instances.len(), 2);
@@ -771,7 +772,7 @@ fn decode_validates_structure_targets_by_source_entity() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let entities = &result.ir().native.namespace("iges").unwrap().arenas()["entities"];
+    let entities = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"];
     let reference = |sequence: u32| {
         let entity = entities
             .iter()
@@ -811,7 +812,7 @@ fn decode_validates_structure_targets_by_source_entity() {
         })
     }));
 
-    let attribute_instance = result.ir().native.namespace("iges").unwrap().arenas()
+    let attribute_instance = result.ir().native.namespace_any("iges").unwrap().arenas()
         ["attribute_table_instances"]
         .first()
         .unwrap();
@@ -826,7 +827,8 @@ fn decode_links_product_names_and_reference_designators_to_owners() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let properties = &result.ir().native.namespace("iges").unwrap().arenas()["product_properties"];
+    let properties =
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["product_properties"];
     assert_eq!(properties.len(), 2);
     assert_eq!(
         properties[0].fields().unwrap()["property_kind"],
@@ -845,7 +847,7 @@ fn decode_links_product_names_and_reference_designators_to_owners() {
         properties[1].fields().unwrap()["owners"][0],
         "iges:entity:directory#1"
     );
-    let owner = &result.ir().native.namespace("iges").unwrap().arenas()["entities"][0];
+    let owner = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0];
     assert!(owner.fields().unwrap()["association_links"]
         .as_array()
         .unwrap()
@@ -873,7 +875,7 @@ fn decode_types_scalar_and_string_property_forms() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let properties = &result.ir().native.namespace("iges").unwrap().arenas()["properties"];
+    let properties = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
     assert_eq!(properties.len(), 15);
     assert!(properties
         .iter()
@@ -952,7 +954,7 @@ fn decode_admits_v4_region_fill_property() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let property = &result.ir().native.namespace("iges").unwrap().arenas()["properties"][0];
+    let property = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0];
     assert_eq!(property.fields().unwrap()["form"], 4);
     assert_eq!(property.fields().unwrap()["property_kind"], "region_fill");
     assert_eq!(property.fields().unwrap()["fill_code"], 1);
@@ -1049,7 +1051,7 @@ fn decode_types_grid_group_and_lep_property_forms() {
             .unwrap()
     };
     let grid = decode(grid_property_file());
-    let property = &grid.ir().native.namespace("iges").unwrap().arenas()["properties"][0];
+    let property = &grid.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0];
     assert_eq!(
         property.fields().unwrap()["property_kind"],
         "uniform_rectangular_grid"
@@ -1065,7 +1067,7 @@ fn decode_types_grid_group_and_lep_property_forms() {
     );
 
     let group = decode(group_type_property_file());
-    let property = &group.ir().native.namespace("iges").unwrap().arenas()["properties"][0];
+    let property = &group.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0];
     assert_eq!(property.fields().unwrap()["associativity_type"], 5);
     assert_eq!(
         property.fields().unwrap()["owners"][0],
@@ -1078,7 +1080,7 @@ fn decode_types_grid_group_and_lep_property_forms() {
     );
 
     let lep = decode(lep_property_forms_file());
-    let properties = &lep.ir().native.namespace("iges").unwrap().arenas()["properties"];
+    let properties = &lep.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
     let property = |form| {
         properties
             .iter()
@@ -1115,7 +1117,7 @@ fn decode_types_tabular_and_generic_data_properties() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let properties = &result.ir().native.namespace("iges").unwrap().arenas()["properties"];
+    let properties = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
     let property = |form| {
         properties
             .iter()
@@ -1161,7 +1163,12 @@ fn decode_types_dimension_drawing_text_and_closure_properties() {
             .unwrap()
     };
     let dimensions = decode(dimension_property_forms_file());
-    let properties = &dimensions.ir().native.namespace("iges").unwrap().arenas()["properties"];
+    let properties = &dimensions
+        .ir()
+        .native
+        .namespace_any("iges")
+        .unwrap()
+        .arenas()["properties"];
     let property = |form| {
         properties
             .iter()
@@ -1228,7 +1235,7 @@ fn decode_types_dimension_drawing_text_and_closure_properties() {
     );
 
     let drawing = decode(drawing_metadata_property_forms_file());
-    let properties = &drawing.ir().native.namespace("iges").unwrap().arenas()["properties"];
+    let properties = &drawing.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
     let approval = properties
         .iter()
         .find(|property| property.fields().unwrap()["form"] == 32)
@@ -1264,7 +1271,7 @@ fn decode_types_dimension_drawing_text_and_closure_properties() {
     );
 
     let scores = decode(text_score_property_forms_file());
-    let properties = &scores.ir().native.namespace("iges").unwrap().arenas()["properties"];
+    let properties = &scores.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
     for (form, kind, first, last) in [(34, "underscore", 2, 4), (35, "overscore", 3, 5)] {
         let property = properties
             .iter()
@@ -1284,7 +1291,7 @@ fn decode_types_dimension_drawing_text_and_closure_properties() {
     );
 
     let closure = decode(closure_property_file());
-    let property = closure.ir().native.namespace("iges").unwrap().arenas()["properties"][0]
+    let property = closure.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0]
         .fields()
         .unwrap();
     assert_eq!(property["property_kind"], "closure");
@@ -1339,7 +1346,7 @@ fn decode_preserves_property_defaults_without_coercing_non_boolean_flags() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let properties = &result.ir().native.namespace("iges").unwrap().arenas()["properties"];
+    let properties = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
     let property = |form| {
         properties
             .iter()
@@ -1368,7 +1375,8 @@ fn decode_preserves_implementor_associativity_class_grammar() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let definition = &result.ir().native.namespace("iges").unwrap().arenas()["associativities"][0];
+    let definition =
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"][0];
     assert_eq!(definition.fields().unwrap()["kind"], "definition");
     assert_eq!(definition.fields().unwrap()["associativity_form"], 5001);
     assert_eq!(
@@ -1416,7 +1424,7 @@ fn decode_types_bounded_predefined_associativity_roles() {
         )
         .unwrap();
     let associativities =
-        &result.ir().native.namespace("iges").unwrap().arenas()["associativities"];
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"];
     assert_eq!(associativities.len(), 6);
     let parent = associativities
         .iter()
@@ -1510,7 +1518,7 @@ fn decode_preserves_external_logical_reference_index_in_v4_and_v5_profiles() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let external_index = result.ir().native.namespace("iges").unwrap().arenas()
+        let external_index = result.ir().native.namespace_any("iges").unwrap().arenas()
             ["associativities"]
             .iter()
             .find(|value| value.fields().unwrap()["kind"] == "external_reference_index")

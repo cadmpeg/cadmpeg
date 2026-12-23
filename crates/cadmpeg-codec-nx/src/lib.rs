@@ -85,6 +85,7 @@ pub mod fuzz;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 /// Decoder and inspector for Siemens NX `.prt` files.
@@ -96,10 +97,11 @@ impl CodecBackend for NxCodec {
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         ir: &cadmpeg_ir::CadIr,
         source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-        let Some(namespace) = ir.native.namespace("nx") else {
+        let Some(namespace) = ir.native.own(token) else {
             return Ok(Vec::new());
         };
         let admitted =
@@ -154,8 +156,13 @@ impl CodecBackend for NxCodec {
         inspect::summarize(&scan)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
+        decode::decode(ctx, token, root)
     }
 }
 

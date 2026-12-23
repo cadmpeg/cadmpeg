@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Occurrence;
 
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
@@ -19,6 +20,7 @@ use crate::records::xref::XrefReference;
 /// indices.
 pub(super) fn hide_contained(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     native: &cadmpeg_ir::Native,
     reference: &XrefReference,
     occurrences: &mut [Occurrence],
@@ -26,7 +28,7 @@ pub(super) fn hide_contained(
     if reference.hidden_contained.is_empty() {
         return Ok(());
     }
-    let Some(namespace) = native.namespace("f3d") else {
+    let Some(namespace) = native.own(token) else {
         return Ok(());
     };
     let own = occurrences

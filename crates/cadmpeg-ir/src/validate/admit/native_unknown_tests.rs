@@ -33,7 +33,7 @@ fn native_unknown_admission_matches_product_projection_without_mutation() {
     for (format, arena) in [("alpha", "records"), ("rhino", "zz"), ("zeta", "records")] {
         let id = format!("test:native:record#{format}");
         ir.native
-            .namespace_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
+            .namespace_any_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::text::NonBlankString::new(arena).expect("an arena name"),
@@ -180,7 +180,9 @@ fn native_unknown_annotation_collision_preserves_first_native_arena() {
         let mut ir = crate::CadIr::empty();
         let id = "test:source:unknown#collision";
         ir.native
-            .namespace_mut(crate::design::names::CodecId::new(native_format).expect("a codec id"))
+            .namespace_any_mut(
+                crate::design::names::CodecId::new(native_format).expect("a codec id"),
+            )
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("records"),

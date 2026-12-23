@@ -68,14 +68,14 @@ fn project_in(
             .map(|record| json::from_value(record).unwrap())
             .collect::<Vec<crate::records::parameters::DesignParameter>>();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", &parameters)
             .unwrap();
         crate::design_v11::project(
             ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
             cadmpeg_core::decode::DecodeDepth::Design,
-            &[],
             &std::collections::HashMap::new(),
             crate::design_v11::Reads::default(),
             &mut losses,

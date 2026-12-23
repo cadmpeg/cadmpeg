@@ -10,6 +10,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::diff::ArenaKind;
 use cadmpeg_ir::document::{ArenaName, CadIr};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::export::SynthesisCause;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
@@ -17,8 +18,8 @@ use cadmpeg_ir::schema::EntityKind;
 use crate::loss::SldprtLossCode;
 use crate::writer::SourceInput;
 use crate::{
-    source_records, HistoryDropped, ReplaySkipped, SemanticFidelity, SemanticPath, SldprtCodec,
-    Written,
+    source_records, HistoryDropped, ReplaySkipped, RetainedRecords, SemanticFidelity, SemanticPath,
+    SldprtCodec, Written,
 };
 
 /// Resolve the request against the source, then plan the export it names.
@@ -42,6 +43,7 @@ use crate::{
 /// A part given no sidecar is synthesized.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
@@ -50,7 +52,7 @@ pub(crate) fn plan(
         .and_then(|fidelity| fidelity.retained_record(crate::SOURCE_IMAGE_ID))
         .and_then(|record| record.data())
         .map(SourceInput::new);
-    let (written, bytes, declined) = write(ctx, input, resolved, source.as_ref())?;
+    let (written, bytes, declined) = write(ctx, token, input, resolved, source.as_ref())?;
     Ok(finish(input, declined, &written, bytes))
 }
 
@@ -68,13 +70,14 @@ pub(crate) fn plan(
 /// retained source image as input of the encode.
 fn write(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
     source: Option<&SourceInput<'_>>,
 ) -> Result<(Written, Vec<u8>, Option<String>), CodecError> {
     let target = resolved.target_id();
     let preserves = resolved.preserves_source();
-    let attempt = || write_first(ctx, input, resolved, source);
+    let attempt = || write_first(ctx, token, input, resolved, source);
     let (first, reusable) = if preserves && input.fidelity.is_none() {
         // A second parse of generated XML can exhaust the session. Only an
         // empty trace lets us omit the retry without changing its charges.
@@ -107,22 +110,25 @@ fn write(
             return Ok((written, bytes, Some(declined)));
         }
     }
-    let synthesis = match SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx) {
-        Ok((Written::Semantic { dialect, .. }, _)) if stored.is_some() && dialect != *target => {
-            format!("lands on dialect {dialect}")
-        }
-        Ok((mut written, bytes)) => {
-            drop_history(&mut written, preserves && input.fidelity.is_some());
-            return Ok((written, bytes, Some(declined)));
-        }
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => format!("refuses it ({error})"),
-    };
+    let synthesis =
+        match SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx, token) {
+            Ok((Written::Semantic { dialect, .. }, _))
+                if stored.is_some() && dialect != *target =>
+            {
+                format!("lands on dialect {dialect}")
+            }
+            Ok((mut written, bytes)) => {
+                drop_history(&mut written, preserves && input.fidelity.is_some());
+                return Ok((written, bytes, Some(declined)));
+            }
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => format!("refuses it ({error})"),
+        };
     let Some(image) = stored else {
         return first;
     };
     let why = format!("{declined}, and the synthesis without the SolidWorks history {synthesis}");
-    let losses = stored_losses(ctx, input.ir, image, &why)?;
+    let losses = stored_losses(ctx, token, input.ir, image, &why)?;
     Ok((Written::Stored { losses }, image.bytes().to_vec(), None))
 }
 
@@ -133,6 +139,7 @@ fn write(
 /// but a resource ceiling, or no record differs, one loss names the file.
 fn stored_losses(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     image: &SourceInput<'_>,
     why: &str,
@@ -142,7 +149,7 @@ fn stored_losses(
         crate::SOURCE_IMAGE_ID
     );
     let source = image
-        .baseline(ctx)
+        .baseline(ctx, token)
         .and_then(|source| source.comparison(ctx));
     let losses = match source {
         Ok(source) => cadmpeg_ir::diff::diff(source.ir(), ir)
@@ -200,6 +207,7 @@ fn drop_history(written: &mut Written, sidecar: bool) {
 /// semantic writer and let its emitted envelope state the resulting row.
 fn write_first(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
     source: Option<&SourceInput<'_>>,
@@ -211,7 +219,16 @@ fn write_first(
             let edited = input.edited(ctx)?;
             let mut bytes = Vec::new();
             let written = SldprtCodec::write_preserved_with_annotations(
-                input.ir, value, edited, &records, source, ctx, &mut bytes,
+                input.ir,
+                value,
+                edited,
+                RetainedRecords {
+                    records: &records,
+                    input: source,
+                },
+                ctx,
+                token,
+                &mut bytes,
             )?;
             Ok((written, bytes))
         }
@@ -219,8 +236,9 @@ fn write_first(
             input.ir,
             SemanticFidelity::ReplaySkipped(ReplaySkipped::ImageMissing),
             ctx,
+            token,
         ),
-        _ => SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx),
+        _ => SldprtCodec::synthesize(input.ir, SemanticFidelity::NotConsumed, ctx, token),
     }
 }
 

@@ -154,7 +154,7 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     let ctx = service_decode_context();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &ctx,
             "design_parameter_scopes",
@@ -198,7 +198,15 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted
         .note(format!("derived base {SCOPE} has no source"))];
     let mut notes = Vec::new();
-    apply(&ctx, &mut ir, &followed, &mut losses, &mut notes).unwrap();
+    apply(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &followed,
+        &mut losses,
+        &mut notes,
+    )
+    .unwrap();
 
     assert_eq!(ir.model.product_definitions.len(), 1);
     let definition = ir.model.product_definitions[0].id.clone();
@@ -296,4 +304,52 @@ fn the_timeline_item_of_a_sketch_only_derive_becomes_its_link() {
     assert!(bodies.is_none());
     assert_eq!(link.source.as_ref(), Some(&selection));
     assert!(!link_timeline_item(&mut features, 999, &selection));
+}
+
+#[test]
+fn a_derive_note_states_the_file_name_of_a_stored_path() {
+    let ctx = service_decode_context();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let source = "D:/invented-account/Cache/Source.f3d";
+    let derive = DesignExternalDerive {
+        record_index: 5,
+        source_asset_guid: "11111111-2222-3333-4444-555555555555".into(),
+        source_name: "source".into(),
+        derived_name: "Derived from source".into(),
+        scope_records: Vec::new(),
+        result_count: 1,
+        source_targets: Vec::new(),
+        body_targets: Vec::new(),
+        sketch_targets: Vec::new(),
+    };
+    let mut followed = Followed {
+        root: "Host.f3d".into(),
+        ..Followed::default()
+    };
+    followed
+        .documents
+        .insert("Host.f3d".into(), vec![(derive, source.into())]);
+    followed
+        .identities
+        .insert(source.into(), ExternalDocument::default());
+    let mut losses = Vec::new();
+    let mut notes = Vec::new();
+
+    apply(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &followed,
+        &mut losses,
+        &mut notes,
+    )
+    .unwrap();
+
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("of Host.f3d follows member Source.f3d ("),
+        "{}",
+        notes[0]
+    );
+    assert!(!notes[0].contains("invented-account"), "{}", notes[0]);
 }

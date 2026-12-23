@@ -342,7 +342,9 @@ fn head_reads(
     let pairs = std::collections::HashMap::new();
     let mut losses = Vec::new();
     let mut head_consumed = BTreeMap::new();
-    let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+    let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
     let reader = Reader {
         workers: 4,
         projected_ends: 0,
@@ -565,7 +567,9 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
         policy.limits.max_retained_bytes = limit;
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let before = ctx.retained_allowance();
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let reader = Reader {
                 workers,
                 projected_ends: 0,
@@ -642,7 +646,9 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     let run = |workers| {
         let policy = DecodePolicy::desktop();
         crate::test_support::with_decode_policy(&policy, |ctx| {
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let reader = Reader {
                 workers,
                 projected_ends: 0,
@@ -741,7 +747,9 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let mut losses = Vec::new();
             let mut head_consumed = BTreeMap::new();
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let reader = Reader {
                 workers,
                 projected_ends: 0,

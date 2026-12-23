@@ -602,6 +602,36 @@ fn loft_point_map_members_decode_and_project_as_retained_options() {
 }
 
 #[test]
+fn loft_interior_condition_one_is_free_with_an_assumption() {
+    let (source, mut properties) = loft_fixture();
+    let mut middle = test_property(11, section_kind(102));
+    middle.identity.type_id =
+        crate::record_identity::RecordTypeId::from_bytes(crate::feature::loft_sweep::SECTION_TYPE);
+    properties.push(middle);
+    prop_mut(&mut properties, 0).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[6, 11, 7]),
+        };
+    });
+    for value in [0, 1, 2] {
+        set_enum(
+            &mut properties,
+            8,
+            crate::feature::PmDcFeatureEnumFamily::Auxiliary,
+            2,
+            value,
+        );
+        let partial = loft_sections(&source, lookup(&properties)).expect("section controls");
+        assert_eq!(partial.conditions.len(), 3);
+        assert_eq!(partial.interior_condition_assumed, value == 1);
+        assert_eq!(partial.conditions[1].is_none(), value != 2);
+        assert_eq!(partial.conditions[0].is_none(), value == 0);
+        assert_eq!(partial.conditions[2].is_none(), value == 0);
+    }
+}
+
+#[test]
 fn loft_non_free_section_conditions_are_native() {
     let (source, mut properties) = loft_fixture();
     set_enum(

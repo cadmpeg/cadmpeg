@@ -321,7 +321,7 @@ fn decode_site_prefix<'a>(
                 part_stream: body.stream.clone(),
             })
             .collect(),
-        solves: records.is_some().then_some(solves).flatten().cloned(),
+        solves: solves.cloned(),
         sketch_header: sketch_snapshot
             .then(|| bodies.first().map(|b| b.header.clone()))
             .flatten(),

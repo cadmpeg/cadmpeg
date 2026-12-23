@@ -517,6 +517,109 @@ source = "spec"
 anchor = "| 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
 
 [[record]]
+name = "profile_extended"
+note = "The frame fields are shared with the profile record. The member and plane references have the extended offsets."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.1"
+anchor = "An extended profile has the same frame fields and these references:"
+size = 312
+
+[[record.gap]]
+offset = 0
+size = 26
+note = "§5.1 states no field before the origin."
+
+[[record.field]]
+name = "origin"
+offset = 26
+type = "f64[3]"
+source = "spec"
+anchor = "| 26 | three `f64`: origin in model space |"
+
+[[record.field]]
+name = "normal"
+offset = 50
+type = "f64[3]"
+source = "spec"
+anchor = "| 50 | three `f64`: vector `A`, the plane normal |"
+
+[[record.field]]
+name = "x_axis"
+offset = 74
+type = "f64[3]"
+source = "spec"
+anchor = "| 74 | three `f64`: vector `B`, the local x axis |"
+
+[[record.gap]]
+offset = 98
+size = 50
+note = "§5.1 states no field between the local x axis and the profile-2d identifier."
+
+[[record.field]]
+name = "profile_2d"
+offset = 148
+type = "u32"
+source = "spec"
+anchor = "| 148 | `u32` identifier of the `CLSID_JProfile2d` object |"
+
+[[record.gap]]
+offset = 152
+size = 148
+note = "§5.1 states no field between the profile-2d identifier and the plane reference."
+
+[[record.field]]
+name = "plane_marker_a"
+offset = 300
+type = "u32"
+value = 0x10
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record.field]]
+name = "plane_marker_b"
+offset = 304
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record.field]]
+name = "plane"
+offset = 308
+type = "u32"
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record]]
+name = "pattern_profile"
+note = "The fixed part of a pattern profile with inline members. The repeated count, the curve entries and the frame follow the members."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/pattern_profile.rs"
+section = "5.4"
+anchor = "A pattern profile with inline members starts with these fields:"
+size = 20
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "§5.4 states no field before the member count."
+
+[[record.field]]
+name = "member_count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` member count `n` |"
+
+[[record.field]]
+name = "first_member"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `n` `u32` member identifiers |"
+
+[[record]]
 name = "profile_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
@@ -6678,3 +6781,97 @@ offset = 68
 type = "u32"
 source = "spec"
 anchor = "60, 64 and 68 are `16`, `0x80000000`"
+
+[[record]]
+name = "dimension_legacy_325"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 325-byte"
+size = 150
+
+[[record.gap]]
+offset = 0
+size = 92
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 92
+type = "u32"
+source = "spec"
+anchor = "The 325-byte"
+value = 1
+
+[[record.field]]
+name = "target"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "The 325-byte"
+
+[[record.gap]]
+offset = 100
+size = 38
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 138
+type = "u32"
+source = "spec"
+anchor = "The 325-byte"
+
+[[record.field]]
+name = "value"
+offset = 142
+type = "f64"
+source = "spec"
+anchor = "The 325-byte"
+
+[[record]]
+name = "dimension_legacy_289"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 289-byte"
+size = 138
+
+[[record.gap]]
+offset = 0
+size = 88
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 88
+type = "u32"
+source = "spec"
+anchor = "The 289-byte"
+value = 1
+
+[[record.field]]
+name = "target"
+offset = 92
+type = "u32"
+source = "spec"
+anchor = "The 289-byte"
+
+[[record.gap]]
+offset = 96
+size = 30
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 126
+type = "u32"
+source = "spec"
+anchor = "The 289-byte"
+
+[[record.field]]
+name = "value"
+offset = 130
+type = "f64"
+source = "spec"
+anchor = "The 289-byte"

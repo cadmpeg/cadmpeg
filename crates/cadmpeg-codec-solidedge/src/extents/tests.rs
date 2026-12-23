@@ -9,7 +9,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::math::Vector3;
 
@@ -187,6 +187,41 @@ fn side_three_states_the_total_depth_symmetrically() {
             assert_eq!(*measure, Some(SymmetricMeasure::Total));
         }
         other => panic!("expected a symmetric span, found {other:?}"),
+    }
+}
+
+#[test]
+fn a_longer_legacy_dimension_gives_the_total_depth() {
+    for (length, target, repeat) in [(332, 96, 138), (296, 92, 126)] {
+        let depth = Slot::DimLegacy {
+            length,
+            target,
+            repeat,
+            value: 0.01,
+        };
+        let result = decode(crate::test_support::legacy::extent_document(
+            EXTRUDE,
+            &XY,
+            &square(),
+            Slots {
+                kind: Slot::Double(13.0),
+                side: Slot::Double(3.0),
+                third: depth,
+                angle: Slot::Empty,
+            },
+        ));
+        match extrude_of(&result).span.as_ref().unwrap() {
+            Span::Symmetric {
+                amount: Some(Dimension::Literal(amount)),
+                measure,
+                limit: None,
+            } => {
+                assert!((amount.get() - 10.0).abs() <= EPS_VALUE, "{length}");
+                assert_eq!(*measure, Some(SymmetricMeasure::Total));
+            }
+            other => panic!("expected a symmetric span, found {other:?}"),
+        }
+        assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
     }
 }
 
@@ -969,7 +1004,6 @@ fn a_key_point_external_reference_stays_unresolved_without_a_proven_vertex() {
 #[test]
 fn open_profile_side_survives_on_the_typed_extrusion() {
     use cadmpeg_ir::design::names::CodecName;
-    use cadmpeg_ir::design::options::NativeOption;
     let line = bar();
     let ell = vec![
         Member2d::Line([0., 0., 0.01, 0.]),
@@ -980,7 +1014,7 @@ fn open_profile_side_survives_on_the_typed_extrusion() {
         Member2d::Line([0., 0.01, 0.01, 0.01]),
     ];
     for function in [CUTOUT, EXTRUDE] {
-        for members in [&line, &ell, &two] {
+        for (members, losses) in [(&line, 1), (&ell, 1), (&two, 2)] {
             for (value, token) in [(1., "left"), (2., "right")] {
                 let result = decode(crate::test_support::extent_document_with_profile_side(
                     function,
@@ -1004,42 +1038,21 @@ fn open_profile_side_survives_on_the_typed_extrusion() {
                     panic!("expected side text");
                 };
                 assert_eq!(side.as_str(), token);
-                assert!(!codes(&result).contains(&"feature.open-profile-side-unread".to_owned()));
-                assert!(codes(&result).contains(&"feature.open-profile-side-assumed".to_owned()));
+                assert_eq!(
+                    side_losses(&result),
+                    vec!["feature.open-profile-side-assumed"; losses]
+                );
             }
         }
     }
 }
 
 #[test]
-fn open_profile_side_rejects_reversed_members_and_missing_slots() {
-    let reversed = vec![
-        Member2d::Line([0., 0., 0.01, 0.]),
-        Member2d::Line([0.01, 0.01, 0.01, 0.]),
-    ];
+fn open_profile_side_rejects_missing_slots() {
     for (members, slot, losses) in [
-        (reversed, Slot::Double(1.), 1),
-        (
-            vec![
-                Member2d::Line([0.01, 0., 0.01, 0.01]),
-                Member2d::Line([0., 0., 0.01, 0.]),
-            ],
-            Slot::Double(1.),
-            1,
-        ),
-        (
-            vec![Member2d::Arc([0., 0., 0.01, 0., FRAC_PI_2])],
-            Slot::Double(1.),
-            1,
-        ),
         (vec![Member2d::Circle([0., 0., 0.01])], Slot::Empty, 0),
         (bar(), Slot::Empty, 1),
         (square(), Slot::Empty, 0),
-        (
-            vec![Member2d::Spline(&BULGE, &[(4, 0.), (4, 1.)])],
-            Slot::Double(1.),
-            1,
-        ),
     ] {
         let result = decode(crate::test_support::extent_document_with_profile_side(
             CUTOUT,
@@ -1100,17 +1113,82 @@ fn a_closed_profile_states_no_open_side_for_any_curve() {
     }
 }
 
+fn open_side_of(result: &DecodeResult) -> Option<String> {
+    let options = &extrude_of(result).native_options;
+    options.values().next().map(|side| match side {
+        NativeOption::Text(Dimension::Literal(side)) => side.as_str().to_owned(),
+        _ => panic!("expected a text side"),
+    })
+}
+
 #[test]
-fn open_chain_order_is_the_stored_member_order() {
+fn the_member_created_first_sets_the_side_of_an_open_chain() {
     // The members are 999 and 1000, which sort the other way as text.
     let first = Member2d::Line([0., 0., 0.01, 0.]);
     let second = Member2d::Line([0.01, 0., 0.01, 0.01]);
     let ordered = open_cut(999, &[first, second], Slot::Double(1.));
-    assert_eq!(extrude_of(&ordered).native_options.len(), 1);
-    assert!(!codes(&ordered).contains(&"feature.open-profile-side-unread".to_owned()));
+    assert_eq!(open_side_of(&ordered).as_deref(), Some("left"));
+    // Here the first member is joined at its start, so the walk runs against it.
     let reordered = open_cut(999, &[second, first], Slot::Double(1.));
-    assert!(extrude_of(&reordered).native_options.is_empty());
-    assert!(codes(&reordered).contains(&"feature.open-profile-side-unread".to_owned()));
+    assert_eq!(open_side_of(&reordered).as_deref(), Some("right"));
+    for result in [ordered, reordered] {
+        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+    }
+}
+
+#[test]
+fn a_curve_in_an_open_chain_follows_its_stored_travel() {
+    const RISE: [[f64; 2]; 4] = [[0.01, 0.], [0.02, 0.], [0.02, 0.01], [0.03, 0.01]];
+    const CLAMPED: [(u32, f64); 2] = [(4, 0.), (4, 1.)];
+    const UNCLAMPED: [(u32, f64); 4] = [(3, 0.), (1, 1.), (1, 2.), (2, 3.)];
+    let line = Member2d::Line([0., 0., 0.01, 0.]);
+    let after = Member2d::Line([0.03, 0.01, 0.04, 0.01]);
+    let spline = Member2d::Spline(&RISE, &CLAMPED);
+    // Both arcs span the same quarter circle. The clockwise one starts at
+    // (0, 0.01) and the other at (0.01, 0).
+    let clockwise = Member2d::DirectedArc([0., 0., 0.01, FRAC_PI_2, 0.], 0);
+    let counterclockwise = Member2d::DirectedArc([0., 0., 0.01, 0., FRAC_PI_2], 1);
+    let tail = Member2d::Line([0.01, 0., 0.02, 0.]);
+    for (members, side) in [
+        (vec![line, spline], "left"),
+        (vec![spline, after], "left"),
+        (vec![spline, line], "right"),
+        (vec![counterclockwise], "left"),
+        // The written arc runs counterclockwise, against its stored travel.
+        (vec![clockwise], "right"),
+        (vec![clockwise, tail], "right"),
+        (vec![tail, clockwise], "right"),
+        (vec![counterclockwise, tail], "right"),
+    ] {
+        let result = open_cut(200, &members, Slot::Double(1.));
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
+        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+    }
+    let unclamped = Member2d::Spline(&RISE, &UNCLAMPED);
+    let result = open_cut(200, &[line, unclamped], Slot::Double(1.));
+    assert_eq!(open_side_of(&result), None);
+    assert!(codes(&result).contains(&"feature.open-profile-side-unread".to_owned()));
+}
+
+#[test]
+fn several_open_chains_state_one_side_as_an_assumption() {
+    let chains = [
+        Member2d::Line([0., 0., 0.01, 0.]),
+        Member2d::Line([0., 0.02, 0.01, 0.02]),
+    ];
+    let result = open_cut(200, &chains, Slot::Double(1.));
+    assert_eq!(open_side_of(&result).as_deref(), Some("left"));
+    assert_eq!(
+        side_losses(&result),
+        ["feature.open-profile-side-assumed"; 2]
+    );
+}
+
+fn side_losses(result: &DecodeResult) -> Vec<String> {
+    codes(result)
+        .into_iter()
+        .filter(|code| code.starts_with("feature.open-profile-side"))
+        .collect()
 }
 
 fn open_cut(first_member: u32, members: &[Member2d], side: Slot) -> DecodeResult {
@@ -1128,4 +1206,90 @@ fn open_cut(first_member: u32, members: &[Member2d], side: Slot) -> DecodeResult
         side,
         &[],
     ))
+}
+
+#[test]
+fn legacy_dimension_classes_supply_finite_extrusion_depths() {
+    for depth in [
+        Slot::Dim(0.007),
+        Slot::DimCompact(0.007),
+        Slot::DimPrefix {
+            target_offset: 128,
+            value: 0.007,
+        },
+        Slot::DimPrefix {
+            target_offset: 124,
+            value: 0.007,
+        },
+        Slot::DimPrefix {
+            target_offset: 116,
+            value: 0.007,
+        },
+    ] {
+        let result = decode(crate::test_support::legacy::extent_document(
+            EXTRUDE,
+            &XY,
+            &square(),
+            Slots {
+                kind: Slot::Double(13.0),
+                side: Slot::Double(2.0),
+                third: depth,
+                angle: Slot::Empty,
+            },
+        ));
+        assert!((mm(one_sided(extrude_of(&result))) - 7.0).abs() <= EPS_VALUE);
+        assert!(!reversed(extrude_of(&result)));
+        assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+#[test]
+fn legacy_axis_and_dimension_classes_supply_a_revolution() {
+    let result = decode(crate::test_support::legacy::extent_document(
+        REVOLVE,
+        &XZ,
+        &bar(),
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Axis {
+                point: [0.02, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+            },
+            angle: Slot::Dim(FRAC_PI_2),
+        },
+    ));
+    let revolve = revolve_of(&result);
+    let axis = revolve.axis.as_ref().unwrap().resolved.as_ref().unwrap();
+    assert!((axis.origin.get().x - 20.0).abs() <= EPS_VALUE);
+    assert!((Vector3::from(axis.direction).z - 1.0).abs() <= EPS_VALUE);
+    assert!((sweep(revolve) - FRAC_PI_2).abs() <= EPS_VALUE);
+    assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn legacy_dimension_prefixes_supply_revolve_angles() {
+    for target_offset in [128, 124, 116] {
+        let result = decode(crate::test_support::legacy::extent_document(
+            REVOLVE,
+            &XZ,
+            &bar(),
+            Slots {
+                kind: Slot::Double(13.0),
+                side: Slot::Double(2.0),
+                third: Slot::Axis {
+                    point: [0.02, 0.0, 0.0],
+                    direction: [0.0, 0.0, 1.0],
+                },
+                angle: Slot::DimPrefix {
+                    target_offset,
+                    value: FRAC_PI_2,
+                },
+            },
+        ));
+        assert!((sweep(revolve_of(&result)) - FRAC_PI_2).abs() <= EPS_VALUE);
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
 }
