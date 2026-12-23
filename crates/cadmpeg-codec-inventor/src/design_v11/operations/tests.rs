@@ -5,6 +5,7 @@ mod sheet_metal;
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::{
     body as body_ops, dressup as dressup_ops,
@@ -1650,11 +1651,7 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("placement");
-            cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
-                axes.origin,
-                axes.normal,
-                axes.u_axis,
-            )
+            FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)
         },
         ..sketch_read()
     };
