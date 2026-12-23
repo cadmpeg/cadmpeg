@@ -42,6 +42,7 @@ use crate::xt::carrier::geometry_work::{
     MAX_PCURVE_COMPLETION_GEOMETRY_WORK, MAX_SERIALIZED_SUPPORT_UV_GEOMETRY_WORK,
     MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK,
 };
+use crate::xt::carrier::intersection::seam;
 use crate::xt::carrier::intersection::{
     AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
 };
@@ -1916,6 +1917,44 @@ fn emit_curves(
     Ok(())
 }
 
+/// The edge arcs on each closed chart of `curves` whose parameters only its
+/// edges read: a trimmed curve states its own parameters on the chart, and a
+/// blend surface takes its spine's.
+fn closed_chart_arcs(
+    ir: &CadIr,
+    view: &crate::xt::graph::StreamView<'_>,
+    carriers: &StreamCarriers,
+    curves: &[IntersectionCurve],
+) -> BTreeMap<u32, Vec<[seam::ArcEnd; 2]>> {
+    let closed = curves
+        .iter()
+        .filter(|curve| seam::is_closed(curve))
+        .map(|curve| curve.xmt)
+        .filter(|xmt| {
+            !view
+                .trimmed_curves
+                .iter()
+                .any(|trim| trim.state.basis() == *xmt)
+                && !carriers
+                    .pending_blend_spines
+                    .iter()
+                    .any(|(_, spine)| spine == xmt)
+        })
+        .collect::<BTreeSet<_>>();
+    if closed.is_empty() {
+        return BTreeMap::new();
+    }
+    let positions = ir
+        .geometry
+        .points
+        .iter()
+        .map(|point| (&point.id, point.position().get()))
+        .collect::<HashMap<_, _>>();
+    seam::curve_arcs(&view.graph, &carriers.reversed_curves, &closed, |xmt| {
+        positions.get(carriers.points_by_xmt.get(&xmt)?).copied()
+    })
+}
+
 /// Read the stream's intersection constructions and validate their
 /// serialized support-UV lanes against the emitted supports.
 fn scan_intersections(
@@ -1944,8 +1983,19 @@ fn scan_intersections(
         .intersection_rejections
         .extend(intersection_scan.rejected);
     let intersection_constructions = intersection_scan.constructions;
+    let chart_arcs = closed_chart_arcs(ir, pass.view, carriers, &intersection_scan.curves);
     let mut charted_intersections = BTreeMap::new();
-    for curve in intersection_scan.curves {
+    for mut curve in intersection_scan.curves {
+        if let Some(moved) = chart_arcs
+            .get(&curve.xmt)
+            .and_then(|arcs| seam::move_seam(&curve, arcs))
+        {
+            curve = moved;
+            native_facts.push(XtLoss::IntersectionSeamArcAssumed {
+                stream: si,
+                offset: curve.pos,
+            });
+        }
         if curve.rows_after_chart {
             native_facts.push(XtLoss::IntersectionChartCountAssumed {
                 stream: si,

@@ -25,7 +25,8 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, Helix, HelixShape, Revolve, Rib, SpineLimits, Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, SheetOutput, SolidOutput, Solidify, Targets,
+    BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SheetOutput, SolidOutput, Solidify,
+    Targets,
 };
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Selection};
@@ -73,13 +74,19 @@ fn feature_operation(
             datums::datum(DatumElement::Frame(unread_construction(at())), options)
         }
         Operation::Curve(kind) => curve(*kind, place),
-        Operation::Extrude { effect } => extrude(solid(*effect, place), place),
+        Operation::Extrude { effect, profile } => {
+            let profile = match profile {
+                Some(sketch) => selections::sketch_profile(sketch, place)?,
+                None => unread(place),
+            };
+            extrude(profile, solid(*effect, place))
+        }
         Operation::SurfaceExtrude => extrude(
+            unread(place),
             SolidOutput {
                 body: Some(BodyForm::Sheet),
                 boolean: Some(Boolean::NewBody),
             },
-            place,
         ),
         Operation::Revolve { effect } => FeatureOperation::Revolve(Box::new(Revolve {
             profile: unread(place),
@@ -353,9 +360,9 @@ const fn solid(effect: Effect, place: Place<'_>) -> SolidOutput {
     }
 }
 
-fn extrude(output: SolidOutput, place: Place<'_>) -> FeatureOperation {
+fn extrude(profile: ProfileRef, output: SolidOutput) -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile: unread(place),
+        profile,
         loops: None,
         direction: None,
         origin: None,
