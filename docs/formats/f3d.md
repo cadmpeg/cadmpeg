@@ -2788,7 +2788,13 @@ locator envelope. Its counted wrapper joins consecutive version-4 occurrence
 paths of type GUID `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. A path over
 records `N+1` through `N+n` after the locator at index `N` has its wrapper at
 index `N+n+1`. When `n` is greater than one, each of these records is a
-version-4 typed path record with four identity GUIDs. The ordered
+version-4 typed path record with four identity GUIDs. In scope version 3, a
+path of one such record with two or more keys can have its wrapper at index
+`N+3`: the type table registers no record at index `N+2`, and the wrapper
+directly follows the path record. This form has locator version 2 or 3. When a
+joint has such a path and the keys of both connectors do not select projected
+occurrences or the root completely, its connectors keep native operands and
+`assembly.connector-operands-assumed` is reported. The ordered
 occurrence GUIDs traverse child occurrences within the selected insertion,
 including child occurrences that insert another document. The scope
 connector belongs to the innermost occurrence in that path.
