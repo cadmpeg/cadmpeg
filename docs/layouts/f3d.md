@@ -2152,25 +2152,6 @@ Unstated regions:
 
 - `0..21` (21 B): Mesh operation scope prefix.
 
-## `mesh_remesh_scope_fields`
-
-Spec §3.1 · layout: byte offsets · size: 54 B
-
-Offsets are those of the form with a non-null shape-preservation reference.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 21 | 2 | `zero_run_2` | `bytes[2]` | little | spec | A `MeshRemesh` scope stores two zero bytes at offset 21 |
-| 23 | 4 | `distribution` | `u32` | little | spec | a u32 distribution selector at offset 23 |
-| 27 | 11 | `shape_preservation_owner` | `bytes[11]` | little | spec | the shape-preservation owner reference at offset 27 |
-| 38 | 1 | `zero_byte` | `u8` | little | spec | a zero byte at offset 38 · value `0` |
-| 39 | 11 | `edge_length_owner` | `bytes[11]` | little | spec | the edge-length owner reference at offset 39 |
-| 50 | 4 | `one_word` | `u32` | little | spec | a u32 `1` at offset 50 · value `1` |
-
-Unstated regions:
-
-- `0..21` (21 B): Mesh operation scope prefix.
-
 ## `mesh_section_scope_fields`
 
 Spec §3.1 · layout: byte offsets · size: 43 B
@@ -5669,7 +5650,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first_side_extent` | `u32` | little | spec | A first-side value other than `2` |
-| 4 | 5 | `zero_run_5` | `bytes[5]` | little | spec | is followed by five zero bytes |
+| 4 | 1 | `separator` | `u8` | little | spec | is followed by one zero byte, a u32 control word at first-side offset `+5` |
+| 5 | 4 | `control` | `u32` | little | spec | is followed by one zero byte, a u32 control word at first-side offset `+5` |
 | 9 | 4 | `target_option` | `u32` | little | spec | the u32 target option at first-side offset `+9` |
 | 13 | 4 | `second_side_extent` | `u32` | little | spec | the second-side value at first-side offset `+13` |
 
@@ -8557,6 +8539,21 @@ Offsets are relative to the end of the indexed header of the relief override bun
 Unstated regions:
 
 - `0..10` (10 B): Ten zero bytes follow the indexed header.
+
+## `component_aggregate_head`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Start of a component aggregate, up to the content of its property block.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/component_properties.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | Its head is the indexed header, nine zero bytes |
+| 11 | 9 | `zero` | `bytes[9]` | little | spec | Its head is the indexed header, nine zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `property_block` | `u8` | little | spec | a property block, a byte that is `0` or `1` |
 
 ## `local_component_occurrence_prefix`
 
@@ -13436,6 +13433,38 @@ Parsed by:
 | 183 | 1 | `scope_separator` | `u8` | little | spec | The compact spacing direction form is a 195-byte frame. |
 | 184 | 11 | `scope_reference` | `bytes[11]` | little | spec | The compact spacing direction form is a 195-byte frame. |
 
+## `rectangular_pattern_typed_compact_spacing_direction_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 395 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 21 | 4 | `selection_kind` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 25 | 24 | `origin` | `f64[3]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 49 | 24 | `displacement` | `f64[3]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 93 | 4 | `selection_count` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 97 | 51 | `selection_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 148 | 2 | `zero_run_2` | `bytes[2]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 150 | 4 | `auxiliary_count` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 154 | 51 | `auxiliary_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 205 | 8 | `role` | `u64` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 213 | 10 | `zero_run_after_role` | `bytes[10]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 223 | 4 | `opaque_index` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 227 | 8 | `opaque_scalar` | `f64` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 235 | 4 | `opaque_index_repeat` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 239 | 51 | `index_plus_two_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 290 | 2 | `separator_zero_run` | `bytes[2]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 292 | 51 | `index_plus_one_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 343 | 1 | `scope_separator` | `u8` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 344 | 51 | `scope_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+
 ## `rectangular_pattern_compact_extent_direction_record`
 
 Spec §Assembly operands · layout: byte offsets · size: 196 B
@@ -14571,9 +14600,9 @@ Parsed by:
 
 ## `edge_flange_reference_side_v7`
 
-Spec §3.1 · layout: byte offsets · size: 33 B
+Spec §3.1 · layout: byte offsets · size: 31 B
 
-Offsets are relative to the reference-side discriminator.
+Offsets are relative to the reference-side discriminator. The nullable offset-owner and target-group references follow this block.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
@@ -14581,10 +14610,11 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `reference_side` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `4` |
-| 4 | 11 | `side_zero` | `bytes[11]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 4 | 1 | `flip` | `u8` | little | spec | the first byte after side code `4` is the flip byte |
+| 5 | 10 | `side_zero` | `bytes[10]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 | 15 | 8 | `radius_control` | `f64` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 | 23 | 4 | `radius_control_code` | `u32` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. · value `2` |
-| 27 | 6 | `radius_zero` | `bytes[6]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
+| 27 | 4 | `radius_zero` | `bytes[4]` | little | spec | The reference-framed `EdgeFlange` blocks and its two-offset wrapper use the fixed fields in `docs/layouts/f3d.toml`. |
 
 ## `edge_flange_reference_groups_short`
 

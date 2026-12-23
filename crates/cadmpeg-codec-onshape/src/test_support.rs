@@ -11,7 +11,13 @@ pub(crate) mod projection;
 pub(crate) mod regions;
 
 pub(crate) fn codec() -> OnshapeCodec {
-    OnshapeCodec::new(|ctx, view| cadmpeg_codec_step::StepCodec::default().decode_impl(ctx, view))
+    OnshapeCodec::new(|ctx, view| {
+        cadmpeg_codec_step::StepCodec::default().decode_impl(
+            ctx,
+            cadmpeg_codec_step::StepCodec::default().native_token(),
+            view,
+        )
+    })
 }
 fn encode_step(ir: &cadmpeg_ir::CadIr) -> Vec<u8> {
     let plan = cadmpeg_codec_step::StepCodec::default()

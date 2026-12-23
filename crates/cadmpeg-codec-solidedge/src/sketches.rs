@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
@@ -31,7 +32,8 @@ use crate::extents::profile_selection;
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, extent_slots, helix_options, hole_2d, hole_slots, line_2d,
-    loft_slots, profile, profile_2d, sweep_list_entry, sweep_list_header, sweep_profile_lists,
+    loft_slots, profile, profile_2d, profile_extended, sweep_list_entry, sweep_list_header,
+    sweep_profile_lists,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -425,6 +427,38 @@ struct Profile {
     polynomial_assumed: usize,
     /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
+    extended_members: bool,
+    plane_reference: Option<u32>,
+}
+
+fn profile_list<'a>(
+    cluster: &Cluster<'a>,
+    types: &TypeTable,
+    object: &Object<'a>,
+) -> Result<(Object<'a>, bool), String> {
+    let find = |id| {
+        cluster
+            .object(id)
+            .filter(|list| types.class_name(list.form, list.flags) == Some(PROFILE_2D_CLASS))
+    };
+    let current = View::u32_le_at(object.bytes, profile::PROFILE_2D)
+        .ok_or_else(|| "the profile object is too short".to_owned())?;
+    if let Some(list) = find(current) {
+        return Ok((list, false));
+    }
+    if types.class_name(object.form, object.flags) == Some(PROFILE_CLASS)
+        && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_A)
+            == Some(profile_extended::PLANE_MARKER_A_VALUE)
+        && View::u32_le_at(object.bytes, profile_extended::PLANE_MARKER_B)
+            == Some(profile_extended::PLANE_MARKER_B_VALUE)
+    {
+        if let Some(list) =
+            View::u32_le_at(object.bytes, profile_extended::PROFILE_2D).and_then(find)
+        {
+            return Ok((list, true));
+        }
+    }
+    Err("its member list is not a profile-2d object".to_owned())
 }
 
 /// Read profile `id`. The error is the reason it does not read.
@@ -438,12 +472,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         None => return Err("the object has no class".to_owned()),
     }
     let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
-    let members_id = View::u32_le_at(object.bytes, profile::PROFILE_2D)
-        .ok_or_else(|| "the profile object is too short".to_owned())?;
-    let list = cluster
-        .object(members_id)
-        .filter(|list| types.class_name(list.form, list.flags) == Some(PROFILE_2D_CLASS))
-        .ok_or_else(|| "its member list is not a profile-2d object".to_owned())?;
+    let (list, extended_members) = profile_list(cluster, types, &object)?;
     let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
     let mut profile = Profile {
         frame,
@@ -454,6 +483,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         deleted: 0,
         polynomial_assumed: 0,
         direction_assumed: 0,
+        extended_members,
+        plane_reference: extended_members
+            .then(|| View::u32_le_at(object.bytes, profile_extended::PLANE))
+            .flatten(),
     };
     let mut seen = BTreeSet::new();
     for member_id in ids {
@@ -492,16 +525,28 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
     Ok(profile)
 }
 
-/// The curves of profile `id` in stored member order, and whether a curve
-/// member does not read. The error is the reason the profile does not read.
-pub(crate) fn profile_curves(
+pub(crate) fn clockwise_member(cluster: &Cluster<'_>, key: u32) -> bool {
+    cluster
+        .object(key)
+        .and_then(|object| arc_direction(object.bytes))
+        == Some(CLOCKWISE)
+}
+
+pub(crate) fn profile_side_curves(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     id: u32,
-) -> Result<(Vec<PlanarCurve>, bool), String> {
-    let profile = read_profile(cluster, types, id)?;
-    let curves = profile.curves.into_iter().map(|(_, curve)| curve).collect();
-    Ok((curves, profile.unread > 0))
+) -> Result<(Vec<(u32, PlanarCurve)>, bool), String> {
+    let mut profile = read_profile(cluster, types, id)?;
+    for (key, curve) in &mut profile.curves {
+        if let PlanarCurve::Arc { start, end, .. } = curve {
+            let object = cluster.object(*key).ok_or("arc member does not read")?;
+            if arc_direction(object.bytes) == Some(CLOCKWISE) {
+                std::mem::swap(start, end);
+            }
+        }
+    }
+    Ok((profile.curves, profile.unread > 0))
 }
 
 /// The member identifiers of a profile-2d object.
@@ -533,10 +578,7 @@ pub(crate) fn profile_members(
     ) {
         return None;
     }
-    let members_id = View::u32_le_at(object.bytes, profile::PROFILE_2D)?;
-    let list = cluster
-        .object(members_id)
-        .filter(|list| types.class_name(list.form, list.flags) == Some(PROFILE_2D_CLASS))?;
+    let (list, _) = profile_list(cluster, types, &object).ok()?;
     member_ids(&list)
 }
 
@@ -781,6 +823,15 @@ pub(crate) fn project(
                     continue;
                 }
             };
+            if profile.extended_members {
+                let parent = profile
+                    .plane_reference
+                    .map_or_else(|| "absent".to_owned(), |id| format!("{id:#x}"));
+                losses.push(SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(format!(
+                    "feature object {:#x}: profile object {profile_id:#x} uses extended profile fields; source plane reference {parent} is retained as native metadata; placement uses the stored frame without a plane dependency",
+                    entry.object
+                )));
+            }
             if direct {
                 losses.push(SolidEdgeLossCode::SketchStandaloneAssumed.note(
                     "a navigator profile is read as a standalone sketch on its stored frame",
@@ -838,6 +889,17 @@ pub(crate) fn project(
                 .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
             ctx.charge_entities(1, "project Solid Edge sketch")?;
             let id = sketch_id(profile_id);
+            let mut native_options = BTreeMap::new();
+            if let Some(plane) = profile.plane_reference {
+                if let Some(key) =
+                    CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "profile-plane-object")
+                {
+                    native_options.insert(
+                        key,
+                        NativeOption::Integer(Dimension::Literal(i64::from(plane))),
+                    );
+                }
+            }
             sketches.push(Sketch {
                 loops: Vec::new(),
                 id: id.clone(),
@@ -852,7 +914,7 @@ pub(crate) fn project(
                     state: None,
                     status: EvaluationStatus::Current,
                 },
-                native_options: BTreeMap::new(),
+                native_options,
                 source_settings: BTreeMap::new(),
                 native_ref: None,
             });

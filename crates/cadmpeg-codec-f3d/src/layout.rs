@@ -5309,8 +5309,10 @@ pub(crate) mod current_extrude_operation_fields {
 /// Offsets are relative to the first-side extent u32. This frame applies when the first-side extent is not the to-entity value 2.
 /// ```
 pub(crate) mod current_extrude_non_target_extent_pair {
-    /// Offset of `zero_run_5` (`bytes[5]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_5: usize = 4;
+    /// Offset of `separator` (`u8`). Spec §3.1.
+    pub(crate) const SEPARATOR: usize = 4;
+    /// Offset of `control` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CONTROL: usize = 5;
     /// Offset of `target_option` (`u32`, little-endian). Spec §3.1.
     pub(crate) const TARGET_OPTION: usize = 9;
     /// Offset of `second_side_extent` (`u32`, little-endian). Spec §3.1.
@@ -7361,6 +7363,24 @@ pub(crate) mod sheet_metal_settings_leading_prefix {
     pub(crate) const LEADING_REFERENCE: usize = 10;
     /// Offset of `zero_run_12` (`bytes[12]`). Spec §3.1.
     pub(crate) const ZERO_RUN_12: usize = 21;
+}
+
+/// Byte offsets for the `component_aggregate_head` record.
+///
+/// Spec §3.1. Record length 21 B.
+///
+/// ```text
+/// Start of a component aggregate, up to the content of its property block.
+/// ```
+pub(crate) mod component_aggregate_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `zero` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO: usize = 11;
+    /// Stated value of `zero` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_VALUE: [u8; 9] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `property_block` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_BLOCK: usize = 20;
 }
 
 /// Byte offsets for the `local_component_occurrence_prefix` record.
@@ -11915,10 +11935,26 @@ pub(crate) mod rectangular_pattern_compact_spacing_direction_record {
     pub(crate) const LEN: usize = 195;
     /// Offset of `selection_count` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const SELECTION_COUNT: usize = 93;
+    /// Offset of `selection_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_REFERENCE: usize = 97;
+    /// Offset of `auxiliary_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const AUXILIARY_REFERENCE: usize = 114;
+    /// Offset of `index_plus_two_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const INDEX_PLUS_TWO_REFERENCE: usize = 159;
     /// Offset of `separator_zero_run` (`bytes[2]`). Spec §Assembly operands.
     pub(crate) const SEPARATOR_ZERO_RUN: usize = 170;
     /// Offset of `index_plus_one_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const INDEX_PLUS_ONE_REFERENCE: usize = 172;
+    /// Offset of `scope_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SCOPE_REFERENCE: usize = 184;
+}
+
+/// Byte offsets for the `rectangular_pattern_typed_compact_spacing_direction_record` record.
+///
+/// Spec §Assembly operands. Record length 395 B.
+pub(crate) mod rectangular_pattern_typed_compact_spacing_direction_record {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 395;
 }
 
 /// Byte offsets for the `rectangular_pattern_compact_extent_direction_record` record.
@@ -12541,12 +12577,20 @@ pub(crate) mod edge_flange_reference_side_wide {
 
 /// Byte offsets for the `edge_flange_reference_side_v7` record.
 ///
-/// Spec §3.1. Record length 33 B.
+/// Spec §3.1. Record length 31 B.
 ///
 /// ```text
-/// Offsets are relative to the reference-side discriminator.
+/// Offsets are relative to the reference-side discriminator. The nullable offset-owner and target-group references follow this block.
 /// ```
 pub(crate) mod edge_flange_reference_side_v7 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 31;
+    /// Offset of `side_zero` (`bytes[10]`). Spec §3.1.
+    pub(crate) const SIDE_ZERO: usize = 5;
+    /// Offset of `radius_control` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const RADIUS_CONTROL: usize = 15;
+    /// Offset of `radius_zero` (`bytes[4]`). Spec §3.1.
+    pub(crate) const RADIUS_ZERO: usize = 27;
     /// Stated value of `radius_control_code` (`u32`). Spec §3.1.
     pub(crate) const RADIUS_CONTROL_CODE_VALUE: u32 = 0x0000_0002;
 }

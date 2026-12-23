@@ -367,7 +367,7 @@ fn decode_orders_and_deduplicates_linked_feature_history_sections() {
     let namespace = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant");
     let links = namespace
         .arena_as::<crate::native::segments::SegmentOmLink>("segment_om_links")
@@ -439,7 +439,7 @@ fn decoded_feature_ids_preserve_source_order_and_ordinals_reverse_history() {
     let labels = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<FeatureOperationLabel>("feature_operation_labels")
         .expect("required invariant");
@@ -486,7 +486,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
     let areas = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<crate::native::om::OmRecordArea>("om_record_areas")
         .expect("required invariant");
@@ -502,7 +502,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
     let labels = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<FeatureOperationLabel>("feature_operation_labels")
         .expect("required invariant");
@@ -517,7 +517,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
     let records = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<FeatureOperationRecord>("feature_operation_records")
         .expect("required invariant");
@@ -528,7 +528,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
     let booleans = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<FeatureBooleanOperation>("feature_boolean_operations")
         .expect("required invariant");
@@ -546,7 +546,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
     let body_references = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<FeatureBodyReference>("feature_body_references")
         .expect("required invariant");
@@ -556,7 +556,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
     let body_reference_occurrences = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<FeatureBodyReference>("feature_body_reference_occurrences")
         .expect("required invariant");
@@ -608,7 +608,7 @@ fn decode_resolves_feature_header_input_to_unique_data_block() {
     let inputs = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<FeatureInputBlock>("feature_input_blocks")
         .expect("required invariant");
@@ -627,7 +627,7 @@ fn decode_resolves_feature_header_input_to_unique_data_block() {
     let references = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<crate::native::om::DataBlockReference>("data_block_references")
         .expect("required invariant");

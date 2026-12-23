@@ -54,7 +54,7 @@ pub fn descriptor(name: &str, phys_off: u32, phys_len: u32) -> io::Result<Vec<u8
     if units.len() > 32 {
         return Err(io::Error::other("descriptor name exceeds 32 UTF-16 units"));
     }
-    let mut b = vec![0u8; 0x54];
+    let mut b = [0u8].repeat(0x54);
     b[0x0c..0x10].copy_from_slice(&be32(phys_len));
     for (slot, unit) in b[0x10..0x50].chunks_exact_mut(2).zip(units) {
         slot.copy_from_slice(&unit.to_le_bytes());

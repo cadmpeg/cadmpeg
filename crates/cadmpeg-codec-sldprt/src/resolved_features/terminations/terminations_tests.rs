@@ -824,6 +824,7 @@ fn termination_consensus_uses_stable_reference_identity_across_lanes() {
             canonical: Some("components:1,2,3".into()),
         },
         selection: None,
+        walked: None,
         identity: identity.into(),
     };
     let first = vote("lane-0:100", "components:1,2,3");
@@ -1989,5 +1990,6 @@ mod sketch_point_vertex;
 mod surface_sweep_projection;
 mod sweep_operands;
 mod through_next;
+mod walked_ends;
 
 mod component_text;

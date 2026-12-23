@@ -578,6 +578,7 @@ fn generated_write_restores_asm_history_records_from_the_source_image() {
     let restored = crate::test_support::with_decode_context(|ctx| {
         crate::writer::target::with_history_children(
             ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())),
         )
     })
@@ -657,7 +658,7 @@ fn generated_source_less_drops_lossy_asm_history_graphs() {
     let mut orphaned = supplied.clone();
     let orphan = &mut orphaned
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
         .get_mut("asm_history_records")
         .expect("history-record arena")[0];
@@ -678,7 +679,7 @@ fn generated_source_less_drops_lossy_asm_history_graphs() {
     let mut duplicate = supplied.clone();
     let states = duplicate
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
         .get_mut("asm_delta_states")
         .expect("delta-state arena");

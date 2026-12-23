@@ -579,6 +579,106 @@ fn a_flange_up_to_an_object_states_its_target_and_offset() {
     };
     assert_eq!(names(target), [121]);
     assert_eq!(*offset, mm(1.0, Length::new));
+    assert_eq!(flange(&stated).height_datum, None);
+    assert_eq!(
+        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:height_datum")],
+        NativeOption::Integer(Dimension::Literal(1))
+    );
+}
+
+#[test]
+fn a_reference_framed_flange_up_to_an_object_states_no_distance() {
+    let located = |value| Some(Located { value, offset: 0 });
+    let stored = DesignReferenceEdgeFlange {
+        height_owner: located(20),
+        height_offset_owner: located(40),
+        height_target_group: located(120),
+        flipped: Some(Located {
+            value: true,
+            offset: 0,
+        }),
+        ..DesignReferenceEdgeFlange::default()
+    };
+    let stated = flange_document(DesignScopePayload::EdgeFlange(
+        DesignEdgeFlangeScope::ReferenceFramed(stored),
+    ))
+    .groups([group(2, 120, &[121], DesignOperandRole::ROLE_0X21)])
+    .stated();
+    let Some(FlangeHeight::UpTo { target, offset }) = &flange(&stated).height else {
+        panic!("expected a target")
+    };
+    assert_eq!(names(target), [121]);
+    assert_eq!(*offset, mm(1.0, Length::new));
+    assert!(stated.lost("the flipped side of the wall"));
+    assert_eq!(
+        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:flange_flipped")],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+}
+
+#[test]
+fn an_unnamed_height_datum_beside_an_object_is_charged() {
+    let located = |value| Some(Located { value, offset: 0 });
+    for (code, charged) in [(1, false), (2, false), (3, false), (4, true)] {
+        let stored = DesignReferenceEdgeFlange {
+            height_owner: located(20),
+            height_offset_owner: located(40),
+            height_target_group: located(120),
+            height_datum: located(code),
+            ..DesignReferenceEdgeFlange::default()
+        };
+        let stated = flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::ReferenceFramed(stored),
+        ))
+        .groups([group(2, 120, &[121], DesignOperandRole::ROLE_0X21)])
+        .stated();
+        assert_eq!(stated.lost("the height datum"), charged, "{code}");
+        assert_eq!(
+            sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:height_datum")],
+            NativeOption::Integer(Dimension::Literal(i64::from(code)))
+        );
+    }
+}
+
+#[test]
+fn a_height_target_in_a_group_of_another_role_states_no_height() {
+    let located = |value| Some(Located { value, offset: 0 });
+    let stored = DesignReferenceEdgeFlange {
+        height_owner: located(20),
+        height_offset_owner: located(40),
+        height_target_group: located(110),
+        ..DesignReferenceEdgeFlange::default()
+    };
+    let stated = flange_document(DesignScopePayload::EdgeFlange(
+        DesignEdgeFlangeScope::ReferenceFramed(stored),
+    ))
+    .stated();
+    assert!(stated.lost("the height"));
+    assert_eq!(flange(&stated).height, None);
+}
+
+#[test]
+fn an_unread_flange_with_an_object_offset_states_no_height() {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let document = |role: &str| {
+        flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::Unresolved,
+        ))
+        .parameter(
+            "FlangeHeight",
+            length.clone(),
+            ParameterValue::Number(real(5.0)),
+        )
+        .parameter(role, length.clone(), ParameterValue::Number(real(3.0)))
+        .stated()
+    };
+    let bounded = document("ToObjectOffset");
+    assert!(bounded.lost("the height"));
+    assert_eq!(flange(&bounded).height, None);
+    assert!(matches!(
+        flange(&document("BendRadius")).height,
+        Some(FlangeHeight::Distance(_))
+    ));
 }
 
 #[test]
@@ -1645,11 +1745,56 @@ fn a_face_deduplicates_repeated_resolved_sketch_regions() {
     );
 }
 
-#[test]
-fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
+/// The selection at `record` of the curve `curve_id` of sketch 42.
+fn curve_selection(
+    ordinal: u32,
+    record: u32,
+    curve_id: u64,
+) -> crate::records::topology::entity_selection::DesignEntitySelectionOperand {
     use crate::records::topology::entity_selection::{
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
     };
+    DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
+        id: format!("{STREAM}:entity#{record}"),
+        scope_record_index: SCOPE,
+        group_record_index: 100,
+        group_member_ordinal: ordinal,
+        record_index: record,
+        byte_offset: u64::from(record) * 100,
+        class_tag: "494".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: u64::from(record) * 100 + 20,
+        context_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: u64::from(record) * 100 + 60,
+        serialization_form: SelectionSerializationForm::Zero,
+        identity_record_index: record + 3,
+        identity_record_offset: u64::from(record) * 100 + 100,
+        primary_identity: 42,
+        primary_identity_offset: u64::from(record) * 100 + 129,
+        secondary: Some(crate::records::identity::DesignSecondaryIdentity {
+            identity: Located {
+                value: curve_id,
+                offset: u64::from(record) * 100 + 137,
+            },
+            curve_identity: None,
+        }),
+        historical_edge_candidates: Vec::new(),
+        historical_face_candidates: Vec::new(),
+        resolved_edge_slot: None,
+        next_record_index: record + 4,
+        next_byte_offset: u64::from(record) * 100 + 145,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
     let stored: DesignContourFlangeOperation = json::from_value(cadmpeg_core::json!({
         "operation": {"value": 3, "offset": 0},
         "carrier": {"value": 120, "offset": 0},
@@ -1662,47 +1807,8 @@ fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
     )])
     .groups([group(0, 100, &[101, 105], DesignOperandRole::PROFILE)]);
     let (mut document, _, entity_ids) = with_sketch_and_curves(base, &[100, 101]);
-    let operand = |ordinal: u32, record: u32, curve_id: u64| {
-        DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-            id: format!("{STREAM}:entity#{record}"),
-            scope_record_index: SCOPE,
-            group_record_index: 100,
-            group_member_ordinal: ordinal,
-            record_index: record,
-            byte_offset: u64::from(record) * 100,
-            class_tag: "494".to_owned().try_into().unwrap(),
-            asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: u64::from(record) * 100 + 20,
-            context_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            context_id_offset: u64::from(record) * 100 + 60,
-            serialization_form: SelectionSerializationForm::Zero,
-            identity_record_index: record + 3,
-            identity_record_offset: u64::from(record) * 100 + 100,
-            primary_identity: 42,
-            primary_identity_offset: u64::from(record) * 100 + 129,
-            secondary: Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: Located {
-                    value: curve_id,
-                    offset: u64::from(record) * 100 + 137,
-                },
-                curve_identity: None,
-            }),
-            historical_edge_candidates: Vec::new(),
-            historical_face_candidates: Vec::new(),
-            resolved_edge_slot: None,
-            next_record_index: record + 4,
-            next_byte_offset: u64::from(record) * 100 + 145,
-        })
-        .unwrap()
-    };
     document.records.design_entity_selection_operands =
-        vec![operand(0, 101, 100), operand(1, 105, 101)];
+        vec![curve_selection(0, 101, 100), curve_selection(1, 105, 101)];
     let stated = document.stated();
     let NativeOption::Selection(profile) =
         &sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:contour_flange_profile")]
@@ -1723,4 +1829,86 @@ fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
             &PickTarget::SketchEntity(entity_ids[1].clone()),
         ]
     );
+}
+
+/// Put a point of a spatial sketch in the place of the one planar line of
+/// `sketches`, with the same native record.
+fn move_to_spatial_sketch(sketches: &mut crate::design_v11::sketch::Sketches) -> PickTarget {
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
+    let id = SpatialSketchEntityId::mint("synthetic:test:spatial-entity#line").unwrap();
+    let entity = sketches.entities.remove(0);
+    let point = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
+    let point = cadmpeg_ir::units::FinitePoint3::new(point).unwrap();
+    sketches.spatial_entities.push(SketchEntity {
+        id: id.clone(),
+        sketch: SpatialSketchId::mint("synthetic:test:spatial-sketch#one").unwrap(),
+        definition: EntityDefinition::Free(SpatialCurve::Point(point)),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: entity.native_ref,
+    });
+    PickTarget::SpatialSketchEntity(id)
+}
+
+#[test]
+fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
+    use crate::design_v11::body::tests::{edge_at, entity, state};
+    let interior =
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
+            .unwrap();
+    // The line is on a planar sketch, on a spatial sketch, or not read.
+    for (curve, spatial) in [(100, false), (100, true), (999, false)] {
+        let mut bend = scope(DesignFeatureKind::Bend);
+        bend.try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+        bend.input_states = vec![state(4, vec![edge_at(31, interior)])];
+        let base = Document::new([bend]).groups([group(
+            0,
+            100,
+            &[101, 105],
+            DesignOperandRole::ROLE_0X21,
+        )]);
+        let (mut document, sketch, entity_ids) = with_sketch_and_curves(base, &[100]);
+        let target = if curve != 100 {
+            PickTarget::Native {
+                within: Some(cadmpeg_ir::design::selection::NativeOwner::Sketch(sketch)),
+            }
+        } else if spatial {
+            move_to_spatial_sketch(&mut document.sketches)
+        } else {
+            PickTarget::SketchEntity(entity_ids[0].clone())
+        };
+        let mut line = curve_selection(0, 101, curve);
+        line.resolved_edge_slot = Some(31);
+        let edge = entity(105, 42, Some(31));
+        document.records.design_entity_selection_operands = vec![line, edge];
+        let stated = document.stated();
+        assert!(!stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed));
+        let SheetMetalKind::Bend { line, .. } = &sheet(&stated).kind else {
+            panic!("expected a bend")
+        };
+        let Picks::Named(picks) = &line.picks else {
+            panic!("expected named picks")
+        };
+        let (lines, edges): (Vec<_>, Vec<_>) = picks
+            .as_slice()
+            .iter()
+            .partition(|pick| pick.target == target);
+        let ([line], [edge]) = (lines.as_slice(), edges.as_slice()) else {
+            panic!("expected one line and one edge")
+        };
+        assert_eq!(line.witness, None);
+        assert_eq!(
+            edge.witness.as_ref().and_then(|witness| witness.point),
+            Some(interior)
+        );
+    }
 }
