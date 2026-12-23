@@ -2262,6 +2262,40 @@ pub(crate) mod dimension_legacy_289 {
     pub(crate) const VALUE: usize = 130;
 }
 
+/// Byte offsets for the `topology_proxy` record.
+///
+/// Spec §7.6. Record length 34 B.
+pub(crate) mod topology_proxy {
+    /// Offset of `marker` (`u8`). Spec §7.6.
+    pub(crate) const MARKER: usize = 16;
+    /// Stated value of `marker` (`u8`). Spec §7.6.
+    pub(crate) const MARKER_VALUE: u8 = 200;
+    /// Offset of `entity_kind` (`u8`). Spec §7.6.
+    pub(crate) const ENTITY_KIND: usize = 17;
+    /// Offset of `body_key` (`u32`, little-endian). Spec §7.6.
+    pub(crate) const BODY_KEY: usize = 21;
+    /// Offset of `face_name_count` (`u32`, little-endian). Spec §7.6.
+    pub(crate) const FACE_NAME_COUNT: usize = 30;
+}
+
+/// Byte offsets for the `spline_face` record.
+///
+/// Spec §7.6. Record length 9 B.
+///
+/// ```text
+/// Offsets are relative to the kind byte. The poles follow the record.
+/// ```
+pub(crate) mod spline_face {
+    /// Record length in bytes. Spec §7.6.
+    pub(crate) const LEN: usize = 9;
+    /// Stated value of `kind` (`u8`). Spec §7.6.
+    pub(crate) const KIND_VALUE: u8 = 24;
+    /// Offset of `u_count` (`u32`, little-endian). Spec §7.6.
+    pub(crate) const U_COUNT: usize = 1;
+    /// Offset of `v_count` (`u32`, little-endian). Spec §7.6.
+    pub(crate) const V_COUNT: usize = 5;
+}
+
 /// Byte offsets for the `part_owner_bodies` record.
 ///
 /// Spec §12.3. Record length 60 B.
