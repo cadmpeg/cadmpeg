@@ -2741,6 +2741,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** When the consuming state is unavailable or creates a new component, the decoder falls back to the body browser node after the source creator in the bound history and charges `feature.body-tail-slot-assumed`. Otherwise, the design states the tools of such a `Combine` in the terms of the source alone, and the decoder reports `feature.design-operand-native`.
 
+### DR-4445. Owner of an operand slot that the input state omits
+
+**Question.** Which body owns a slot that an operand selects beside other slots, when the input state omits the slot and the stored topology gives it no single owning body?
+
+**Known.** `f3d.md` "**Faces of a consumed body.**" gives the owner of a slot whose edge, loop, face, shell, and region records end at one body. The operand selects its slots in the ASM state before the feature, so that state holds the slot. The input state of the document is that ASM state without the bodies that earlier items consumed. It holds each slot of a kept body, so a consumed body is the likelier owner of a slot that it omits.
+
+**Need.** An operand with slots of a kept body and of a consumed body, where the records of the consumed body change their owning body between two stored states.
+
+**Conflict.** None.
+
+**Note.** When a consumed body of the same BREP is in every stored state that holds the slot, the decoder leaves the slot out of the pick and reports `feature.consumed-body-slot-assumed`.
+
 ### DR-560. Prologue of a Combine with an expanded named tail
 
 **Question.** Does an expanded named tail select the complete operand-list prologue whenever its fixed prefix also matches the standard prologue?
@@ -3008,6 +3020,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 **Conflict.** The Body container and terminal ASM state can retain ten bodies in addition to the five bodies of the producer's current view and STEP export. Every record of the registered whole-body selection family in such a stream decodes, and its two Remove selections name two distinct browser nodes that the consuming-scope rule already covers.
 
 **Note.** Preserve bodies while the browser-entry state and timeline endpoint remain unresolved. Creator family and container order supply comparison groups for the controlled saves.
+
+### DR-4445A. Item that ends a hidden body that every read consumed run omits
+
+**Question.** Which timeline item ends a hidden body that a listed `Combine` or join `Extrude` selects, when the consumed run of that scope omits the body and no other timeline item is known to consume it?
+
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude` and `Combine` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `Loft`, `Revolve`, `BoxPrimitive`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
+
+**Need.** The consumed runs of the other scope families, and a design whose hidden body is omitted by every one of these runs, with the bodies that Fusion shows after each item.
+
+**Conflict.** The hidden flag and the Body containers put the body outside the current model, and the consumed run of the scope that selects it omits the body.
+
+**Note.** The decoder ends the body at the first listed scope in timeline order that selects it and whose run omits it, and reports `design.consumed-body-end-assumed`.
 
 ### DR-242. Thread face continuation through later topology rewrites
 
