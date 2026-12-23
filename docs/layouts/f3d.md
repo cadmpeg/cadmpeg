@@ -5537,8 +5537,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 11 | 13 | `zero_run_13` | `bytes[13]` | little | spec | at primary-header offset 24 after thirteen zero bytes |
-| 24 | 4 | `operation` | `u32` | little | spec | at primary-header offset 24 after thirteen zero bytes |
+| 11 | 12 | `zero_run_12` | `bytes[12]` | little | spec | at primary-header offset 24 after twelve zero bytes and a prefix byte that is `0` or `1` |
+| 23 | 1 | `prefix_flag` | `u8` | little | spec | at primary-header offset 24 after twelve zero bytes and a prefix byte that is `0` or `1` |
+| 24 | 4 | `operation` | `u32` | little | spec | at primary-header offset 24 after twelve zero bytes and a prefix byte that is `0` or `1` |
 
 Unstated regions:
 
@@ -13222,6 +13223,51 @@ Parsed by:
 Unstated regions:
 
 - `0..54` (54 B): The indexed header and operation fields precede the profile normal.
+
+## `compact_typed_reference_extrude_anchor_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 72 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | stores ten zero bytes after its indexed header and the 51-byte typed construction-group reference at offset 21 |
+| 21 | 51 | `construction_group_reference` | `bytes[51]` | little | spec | stores ten zero bytes after its indexed header and the 51-byte typed construction-group reference at offset 21 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed header precedes this field run.
+
+## `extrude_specified_color_property_block`
+
+Spec §3.1 · layout: byte offsets · size: 199 B
+
+Offsets are relative to the property-block presence byte of an Extrude scope.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/specified_color.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `present` | `u8` | little | spec | The block stores the presence byte `1` · value `1` |
+| 1 | 4 | `property_count` | `u32` | little | spec | the u32 property count `1` · value `1` |
+| 5 | 4 | `name_length` | `u32` | little | spec | the LP-ASCII name `SpecifiedColor` · value `14` |
+| 9 | 14 | `name` | `bytes[14]` | little | spec | the LP-ASCII name `SpecifiedColor` · value `"SpecifiedColor"` |
+| 23 | 4 | `type_length` | `u32` | little | spec | the LP-ASCII type GUID `EA46307F-1FD6-4B11-9C97-353B74F5E413` · value `36` |
+| 27 | 36 | `type_guid` | `bytes[36]` | little | spec | the LP-ASCII type GUID `EA46307F-1FD6-4B11-9C97-353B74F5E413` · value `"EA46307F-1FD6-4B11-9C97-353B74F5E413"` |
+| 63 | 16 | `color` | `f32[4]` | little | spec | The value stores four f32 RGBA components in `[0, 1]` |
+| 79 | 1 | `asset_manager` | `u8` | little | spec | a null asset-manager reference `u8 0` · value `0` |
+| 80 | 1 | `appearance_flag` | `u8` | little | spec | the appearance flag `u8 1` · value `1` |
+| 81 | 4 | `instance_guid_length` | `u32` | little | spec | the code-unit count `0` of an empty appearance instance GUID · value `0` |
+| 85 | 4 | `library_length` | `u32` | little | spec | the LP-UTF16 appearance library `BA5EE55E-9982-449B-9D66-9F036540E140` · value `36` |
+| 89 | 72 | `library` | `bytes[72]` | little | spec | the LP-UTF16 appearance library `BA5EE55E-9982-449B-9D66-9F036540E140` |
+| 161 | 4 | `appearance_word` | `u32` | little | spec | a u32 `0`, the LP-UTF16 appearance name `PrismOpaque` · value `0` |
+| 165 | 4 | `appearance_name_length` | `u32` | little | spec | the LP-UTF16 appearance name `PrismOpaque` · value `11` |
+| 169 | 22 | `appearance_name` | `bytes[22]` | little | spec | the LP-UTF16 appearance name `PrismOpaque` |
+| 191 | 4 | `tail_word` | `u32` | little | spec | the LP-UTF16 appearance name `PrismOpaque`, a u32 `0` · value `0` |
+| 195 | 4 | `tail_scale` | `f32` | little | spec | and the f32 `1.0` |
 
 ## `typed_reference_extrude_anchor_prefix`
 

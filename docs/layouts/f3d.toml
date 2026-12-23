@@ -17406,7 +17406,7 @@ name = "offset_24_extrude_prologue"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs"
 kind = "byte"
 section = "3.1"
-anchor = "at primary-header offset 24 after thirteen zero bytes"
+anchor = "at primary-header offset 24 after twelve zero bytes and a prefix byte that is `0` or `1`"
 size = 28
 
 [[record.gap]]
@@ -17415,18 +17415,25 @@ size = 11
 note = "The indexed header precedes this field run."
 
 [[record.field]]
-name = "zero_run_13"
+name = "zero_run_12"
 offset = 11
-type = "bytes[13]"
+type = "bytes[12]"
 source = "spec"
-anchor = "at primary-header offset 24 after thirteen zero bytes"
+anchor = "at primary-header offset 24 after twelve zero bytes and a prefix byte that is `0` or `1`"
+
+[[record.field]]
+name = "prefix_flag"
+offset = 23
+type = "u8"
+source = "spec"
+anchor = "at primary-header offset 24 after twelve zero bytes and a prefix byte that is `0` or `1`"
 
 [[record.field]]
 name = "operation"
 offset = 24
 type = "u32"
 source = "spec"
-anchor = "at primary-header offset 24 after thirteen zero bytes"
+anchor = "at primary-header offset 24 after twelve zero bytes and a prefix byte that is `0` or `1`"
 
 [[record]]
 name = "offset_23_extrude_prologue"
@@ -45587,6 +45594,174 @@ offset = 54
 type = "f64[3]"
 source = "spec"
 anchor = "unit profile normal as three f64 values at offset 54"
+
+[[record]]
+name = "compact_typed_reference_extrude_anchor_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "stores ten zero bytes after its indexed header and the 51-byte typed construction-group reference at offset 21"
+size = 72
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs"
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed header precedes this field run."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header and the 51-byte typed construction-group reference at offset 21"
+
+[[record.field]]
+name = "construction_group_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header and the 51-byte typed construction-group reference at offset 21"
+
+[[record]]
+name = "extrude_specified_color_property_block"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/specified_color.rs"
+kind = "byte"
+section = "3.1"
+anchor = "has 199 bytes and starts at scope offset 20"
+size = 199
+note = "Offsets are relative to the property-block presence byte of an Extrude scope."
+
+[[record.field]]
+name = "present"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "The block stores the presence byte `1`"
+value = 1
+
+[[record.field]]
+name = "property_count"
+offset = 1
+type = "u32"
+source = "spec"
+anchor = "the u32 property count `1`"
+value = 1
+
+[[record.field]]
+name = "name_length"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "the LP-ASCII name `SpecifiedColor`"
+value = 14
+
+[[record.field]]
+name = "name"
+offset = 9
+type = "bytes[14]"
+source = "spec"
+anchor = "the LP-ASCII name `SpecifiedColor`"
+value = "SpecifiedColor"
+
+[[record.field]]
+name = "type_length"
+offset = 23
+type = "u32"
+source = "spec"
+anchor = "the LP-ASCII type GUID `EA46307F-1FD6-4B11-9C97-353B74F5E413`"
+value = 36
+
+[[record.field]]
+name = "type_guid"
+offset = 27
+type = "bytes[36]"
+source = "spec"
+anchor = "the LP-ASCII type GUID `EA46307F-1FD6-4B11-9C97-353B74F5E413`"
+value = "EA46307F-1FD6-4B11-9C97-353B74F5E413"
+
+[[record.field]]
+name = "color"
+offset = 63
+type = "f32[4]"
+source = "spec"
+anchor = "The value stores four f32 RGBA components in `[0, 1]`"
+
+[[record.field]]
+name = "asset_manager"
+offset = 79
+type = "u8"
+source = "spec"
+anchor = "a null asset-manager reference `u8 0`"
+value = 0
+
+[[record.field]]
+name = "appearance_flag"
+offset = 80
+type = "u8"
+source = "spec"
+anchor = "the appearance flag `u8 1`"
+value = 1
+
+[[record.field]]
+name = "instance_guid_length"
+offset = 81
+type = "u32"
+source = "spec"
+anchor = "the code-unit count `0` of an empty appearance instance GUID"
+value = 0
+
+[[record.field]]
+name = "library_length"
+offset = 85
+type = "u32"
+source = "spec"
+anchor = "the LP-UTF16 appearance library `BA5EE55E-9982-449B-9D66-9F036540E140`"
+value = 36
+
+[[record.field]]
+name = "library"
+offset = 89
+type = "bytes[72]"
+source = "spec"
+anchor = "the LP-UTF16 appearance library `BA5EE55E-9982-449B-9D66-9F036540E140`"
+
+[[record.field]]
+name = "appearance_word"
+offset = 161
+type = "u32"
+source = "spec"
+anchor = "a u32 `0`, the LP-UTF16 appearance name `PrismOpaque`"
+value = 0
+
+[[record.field]]
+name = "appearance_name_length"
+offset = 165
+type = "u32"
+source = "spec"
+anchor = "the LP-UTF16 appearance name `PrismOpaque`"
+value = 11
+
+[[record.field]]
+name = "appearance_name"
+offset = 169
+type = "bytes[22]"
+source = "spec"
+anchor = "the LP-UTF16 appearance name `PrismOpaque`"
+
+[[record.field]]
+name = "tail_word"
+offset = 191
+type = "u32"
+source = "spec"
+anchor = "the LP-UTF16 appearance name `PrismOpaque`, a u32 `0`"
+value = 0
+
+[[record.field]]
+name = "tail_scale"
+offset = 195
+type = "f32"
+source = "spec"
+anchor = "and the f32 `1.0`"
 
 [[record]]
 name = "typed_reference_extrude_anchor_prefix"

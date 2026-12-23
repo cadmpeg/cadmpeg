@@ -520,3 +520,86 @@ fn unmapped_shifted_extent_reports_prologue_admission_loss() {
         .message
         .contains("unmapped direction and side-extent combination"));
 }
+
+#[test]
+fn a_typed_prologue_reference_can_follow_an_absent_property_block() {
+    let mut bytes = vec![0; 204];
+    bytes[21] = 1;
+    bytes[22..30].copy_from_slice(&25u64.to_le_bytes());
+    bytes[30..34].copy_from_slice(&36u32.to_le_bytes());
+    bytes[34..70].copy_from_slice(b"2CA5A1CD-C99B-4C9B-91AF-57989148E841");
+    for (at, value) in [(72, 1u32), (76, 1), (80, 2), (121, 1)] {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[85] = 1;
+    bytes[86] = 2;
+    bytes[106..114].copy_from_slice(&1.0f64.to_le_bytes());
+    let value = super::super::exact_typed_extrude_prologue(&bytes, 0, 200, &[25]).unwrap();
+    assert_eq!(value.extent(), Some(DesignExtrudeExtent::OneSidedDistance));
+    assert_eq!(value.operation(), DesignExtrudeOperation::Join);
+    assert_eq!(value.operation_offset(), 72);
+    assert_eq!(value.start(), DesignExtrudeStart::FromFace);
+    let wire = json::to_value(value).unwrap();
+    assert_eq!(wire["reference"]["record_index"], 25);
+    assert_eq!(wire["reference"]["record_index_offset"], 22);
+
+    assert!(super::super::exact_typed_extrude_prologue(&bytes, 0, 200, &[24]).is_none());
+    bytes[34] = b'3';
+    assert!(super::super::exact_typed_extrude_prologue(&bytes, 0, 200, &[25]).is_none());
+}
+
+/// An eleven-byte-reference scope with a solid one-sided Cut at `operation`,
+/// seven absent slots, and the first-side extent `extent`.
+fn one_sided(operation: usize, extent: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 304];
+    for (at, value) in [
+        (operation, 2u32),
+        (operation + 4, 1),
+        (operation + 49, extent),
+    ] {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[operation + 13] = 1;
+    bytes[operation + 18..operation + 26].copy_from_slice(&1.0f64.to_le_bytes());
+    bytes
+}
+
+fn read(bytes: &[u8]) -> Option<DesignExtrudePrologue> {
+    super::super::exact_extrude_prologue(bytes, 0, 300, "300", "260", 300, &[10])
+}
+
+#[test]
+fn a_compact_or_shifted_cut_goes_through_all_on_one_side() {
+    for operation in [26, 27] {
+        let mut bytes = one_sided(operation, 4);
+        bytes[20] = 1;
+        let prologue = read(&bytes).unwrap();
+        assert_eq!(
+            prologue.extent(),
+            Some(DesignExtrudeExtent::OneSidedThroughAll)
+        );
+        assert_eq!(
+            prologue.operation_offset(),
+            cadmpeg_core::decode::u64_from_index(operation)
+        );
+        bytes[operation + 49] = 3;
+        assert!(read(&bytes).is_none());
+    }
+}
+
+#[test]
+fn a_prefix_flag_can_stand_before_an_operation_at_24() {
+    for flag in [0, 1] {
+        let mut bytes = one_sided(24, 1);
+        bytes[23] = flag;
+        let prologue = read(&bytes).unwrap();
+        assert_eq!(
+            prologue.extent(),
+            Some(DesignExtrudeExtent::OneSidedDistance)
+        );
+        assert_eq!(prologue.operation_offset(), 24);
+    }
+    let mut bytes = one_sided(24, 1);
+    bytes[23] = 2;
+    assert!(read(&bytes).is_none());
+}
