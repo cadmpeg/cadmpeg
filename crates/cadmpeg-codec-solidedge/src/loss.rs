@@ -81,6 +81,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchEmptyMemberAssumed,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
+    SketchEllipticalArcAssumed,
     SketchDeletedMemberAssumed,
     SketchPatternProfileAssumed,
     SketchPatternLinkNotTransferred,
@@ -202,6 +203,7 @@ pub(crate) enum SolidEdgeLossCode {
     BodyDisplayUnread,
     BodyNameAssumed,
     BodyDisplayAssumed,
+    FeatureRoundRadiusAssumed,
 }
 }
 
@@ -667,6 +669,10 @@ impl SolidEdgeLossCode {
                 "sketch.arc-direction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchEllipticalArcAssumed => (
+                "sketch.elliptical-arc-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchEmptyMemberAssumed => (
                 "sketch.empty-member-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -838,6 +844,10 @@ impl SolidEdgeLossCode {
                 ("feature.scale-factor-invalid", LossTaxonomy::RecordNotTyped)
             }
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
+            Self::FeatureRoundRadiusAssumed => (
+                "feature.round-radius-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
         };
         LossNote::new(
             NamespacedLossKind::new(NAMESPACE, code, taxonomy)

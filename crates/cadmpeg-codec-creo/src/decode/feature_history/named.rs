@@ -21,6 +21,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::scalar::PositiveAngle;
 
 pub(in super::super) fn named_operation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -254,17 +255,31 @@ pub(super) fn revolve_operation(
     feature_id: u32,
     effect: Effect,
 ) -> Result<Operation, CodecError> {
-    let angle = feature_revolution_extent(scan, feature_id);
+    let full_turn = feature_revolution_extent(scan, feature_id);
+    let axis = feature_revolution_axis_for_transfer(
+        ctx,
+        scan,
+        ir,
+        source_carriers,
+        feature_id,
+        full_turn,
+    )?;
+    // A partial angle is stated only beside an unread axis: the sense of an
+    // axis would fix the direction of the angle, which no record states.
+    let angle = full_turn.or_else(|| {
+        if axis.is_some() {
+            return None;
+        }
+        crate::feature::rows::partial_revolution_degrees(
+            &scan.features.rows,
+            &scan.features.dimensions,
+            feature_id,
+        )
+        .and_then(|degrees| PositiveAngle::new(degrees.to_radians()))
+    });
     Ok(Operation::Revolve(Revolve {
         profile: unique_feature_profile_ref(scan, source_carriers, feature_id),
-        axis: feature_revolution_axis_for_transfer(
-            ctx,
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            angle,
-        )?,
+        axis,
         angle,
         effect,
         solid: sweep_solid(sweep_output_kind(scan, ir, "revolution", feature_id)),

@@ -638,9 +638,6 @@ pub(crate) enum F3dLossCode {
     /// faces of its role-0x4 body as candidates is read with that operand as
     /// no extent face.
     HoleThroughAllBodyFaceAssumed,
-    /// The members of the role-0x8 body group of a Hole are read as its
-    /// participant bodies.
-    HoleParticipantBodiesAssumed,
     /// A participant body of a Hole is read as a whole body, and the type table
     /// registers no record for it.
     HoleParticipantBodyUnverified,
@@ -1110,10 +1107,14 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections assume that an inserted region's holes belong to the selected
     /// profile.
     FeatureProfileRegionHoleInferred,
-    /// Extrude profile selections assume that a whole-loop region also
-    /// covers the sketch loops inside it that its hole list does not name, and
-    /// divide it into the atomic regions of the loop nesting.
+    /// Extrude profile selections assume that a whole-loop region, whose
+    /// stored rings do not state its loops with their pieces, also covers the
+    /// sketch loops inside it that its hole list does not name.
     FeatureProfileRegionDivisionAssumed,
+    /// Extrude profile selections took the regions that a stored transition
+    /// shows, where the stored rings contradict none and do not all close, or
+    /// where the reading of the stored rings reached a work cap.
+    FeatureProfileTransitionRegionAssumed,
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
     FeatureProfileBodyCircleRingsAssumed,
@@ -2069,7 +2070,6 @@ impl F3dLossCode {
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThroughAllBodyFaceAssumed => "feature.hole-through-all-body-face-assumed",
-            Self::HoleParticipantBodiesAssumed => "feature.hole-participant-bodies-assumed",
             Self::HoleParticipantBodyUnverified => "feature.hole-participant-body-unverified",
             Self::HoleThroughAllAssumed => "feature.hole-through-all-assumed",
             Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
@@ -2327,6 +2327,9 @@ impl F3dLossCode {
             Self::FeatureProfileHoleBoundaryInferred => "feature.profile-hole-boundary-inferred",
             Self::FeatureProfileRegionHoleInferred => "feature.profile-region-hole-inferred",
             Self::FeatureProfileRegionDivisionAssumed => "feature.profile-region-division-assumed",
+            Self::FeatureProfileTransitionRegionAssumed => {
+                "feature.profile-transition-region-assumed"
+            }
             Self::FeatureProfileBodyCircleRingsAssumed => {
                 "feature.profile-body-circle-rings-assumed"
             }
@@ -3053,7 +3056,6 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
-            | Self::HoleParticipantBodiesAssumed
             | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
@@ -3257,6 +3259,7 @@ impl F3dLossCode {
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
+            | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -3759,7 +3762,6 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
-            | Self::HoleParticipantBodiesAssumed
             | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
@@ -3943,6 +3945,7 @@ impl F3dLossCode {
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
+            | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -4636,7 +4639,6 @@ mod tests {
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-through-all-body-face-assumed",
-                "feature.hole-participant-bodies-assumed",
                 "feature.hole-participant-body-unverified",
                 "feature.hole-through-all-assumed",
                 "feature.hole-termination-unresolved",
@@ -4840,6 +4842,7 @@ mod tests {
                 "feature.profile-hole-boundary-inferred",
                 "feature.profile-region-hole-inferred",
                 "feature.profile-region-division-assumed",
+                "feature.profile-transition-region-assumed",
                 "feature.profile-body-circle-rings-assumed",
                 "feature.spatial-profile-transition-assumed",
                 "feature.delete-face-frame-controls-assumed",
