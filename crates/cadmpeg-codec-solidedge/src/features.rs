@@ -23,6 +23,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
@@ -1263,7 +1264,25 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
         return;
     };
     let bodies = root.bodies.clone();
+    let embedded = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| matches!(definition.storage, Storage::Embedded))
+        .flat_map(|definition| &definition.bodies);
+    let unproduced: Vec<_> = root
+        .instance_bodies
+        .iter()
+        .flat_map(|instance| &instance.bodies)
+        .chain(embedded)
+        .cloned()
+        .collect();
     for scope in &mut ir.design.scopes {
+        // No listed feature of the assembly produces the body of an embedded
+        // document.
+        if scope.definition == root.id {
+            scope.unproduced.extend(unproduced.iter().cloned());
+        }
         for current in &mut scope.current {
             current.bodies.clone_from(&bodies);
         }

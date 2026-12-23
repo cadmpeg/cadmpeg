@@ -281,6 +281,24 @@ pub(crate) mod arc_2d {
     pub(crate) const END_ANGLE: usize = 43;
 }
 
+/// Byte offsets for the `elliptical_arc_2d` record.
+///
+/// Spec §5.2. Record length 67 B.
+pub(crate) mod elliptical_arc_2d {
+    /// Offset of `center_x` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const CENTER_X: usize = 10;
+    /// Offset of `axis_x` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const AXIS_X: usize = 26;
+    /// Offset of `ratio` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const RATIO: usize = 42;
+    /// Offset of `direction` (`u8`). Spec §5.2.
+    pub(crate) const DIRECTION: usize = 50;
+    /// Offset of `start_angle` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const START_ANGLE: usize = 51;
+    /// Offset of `end_angle` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const END_ANGLE: usize = 59;
+}
+
 /// Byte offsets for the `double_value` record.
 ///
 /// Spec §6.1. Record length 16 B.
@@ -435,6 +453,16 @@ pub(crate) mod pattern_group {
     pub(crate) const FAST_PATTERN_PART: usize = 106;
     /// Offset of `seed` (`u32`, little-endian). Spec §8.1.
     pub(crate) const SEED: usize = 337;
+}
+
+/// Byte offsets for the `pattern_group_older` record.
+///
+/// Spec §8.1. Record length 343 B.
+pub(crate) mod pattern_group_older {
+    /// Offset of `fast_pattern_part` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const FAST_PATTERN_PART: usize = 107;
+    /// Offset of `seed` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const SEED: usize = 339;
 }
 
 /// Byte offsets for the `mirror_group` record.
@@ -2552,4 +2580,60 @@ pub(crate) mod part_owner_function_end {
     pub(crate) const REFERENCE_COUNT: usize = 0;
     /// Stated value of `reference_count` (`u32`). Spec §12.3.
     pub(crate) const REFERENCE_COUNT_VALUE: u32 = 0x0000_0002;
+}
+
+/// Byte offsets for the `reference_engine` record.
+///
+/// Spec §9.17. Record length 12 B.
+pub(crate) mod reference_engine {
+    /// Offset of `site` (`u32`, little-endian). Spec §9.17.
+    pub(crate) const SITE: usize = 8;
+}
+
+/// Byte offsets for the `weld_part_tail` record.
+///
+/// Spec §9.17. Record length 44 B.
+pub(crate) mod weld_part_tail {
+    /// Offset of `reference` (`u32`, little-endian). Spec §9.17.
+    pub(crate) const REFERENCE: usize = 40;
+}
+
+/// Byte offsets for the `external_reference` record.
+///
+/// Spec §9.17. Record length 160 B.
+pub(crate) mod external_reference {
+    /// Offset of `node` (`u32`, little-endian). Spec §9.17.
+    pub(crate) const NODE: usize = 20;
+    /// Offset of `rotation` (`f64[9]`, little-endian). Spec §9.17.
+    pub(crate) const ROTATION: usize = 56;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §9.17.
+    pub(crate) const TRANSLATION: usize = 128;
+    /// Offset of `unit` (`f64`, little-endian). Spec §9.17.
+    pub(crate) const UNIT: usize = 152;
+}
+
+/// Byte offsets for the `inter_part_node` record.
+///
+/// Spec §9.17. Record length 72 B.
+pub(crate) mod inter_part_node {
+    /// Offset of `occurrence` (`u32`, little-endian). Spec §9.17.
+    pub(crate) const OCCURRENCE: usize = 20;
+    /// Offset of `reference` (`u32`, little-endian). Spec §9.17.
+    pub(crate) const REFERENCE: usize = 24;
+}
+
+/// Byte offsets for the `spline_edge` record.
+///
+/// Spec §7.6. Record length 5 B.
+///
+/// ```text
+/// Offsets are relative to the kind byte. The poles follow the record.
+/// ```
+pub(crate) mod spline_edge {
+    /// Record length in bytes. Spec §7.6.
+    pub(crate) const LEN: usize = 5;
+    /// Stated value of `kind` (`u8`). Spec §7.6.
+    pub(crate) const KIND_VALUE: u8 = 27;
+    /// Offset of `pole_count` (`u32`, little-endian). Spec §7.6.
+    pub(crate) const POLE_COUNT: usize = 1;
 }

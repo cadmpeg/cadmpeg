@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 mod hidden;
+pub(crate) mod pose_passes;
 
 use super::archive::ClassifiedMember;
 use super::{F3zDecodedMember, F3zSession};
@@ -24,6 +25,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
+use crate::xref_compose::own_path::OwnPlaced;
 
 /// The name that a merge message gives the member path `path`.
 fn member_message_name<'a>(
@@ -280,102 +282,20 @@ impl MergeSession<'_, '_> {
             &unplaced_members,
             &mut parent_report.losses,
         );
-        let (legacy, qualified): (Vec<_>, Vec<_>) =
-            table.references.iter().cloned().partition(|reference| {
-                reference
-                    .contained_poses
-                    .iter()
-                    .all(|pose| !xref::component_path_has_inline_local_type(&pose.frame_bytes))
-                    && reference
-                        .owned_poses
-                        .iter()
-                        .all(|pose| !xref::component_path_has_inline_local_type(&pose.frame_bytes))
-            });
-        let legacy_table = XrefTable {
-            references: legacy,
-            ..Default::default()
-        };
-        let qualified_table = XrefTable {
-            references: qualified,
-            ..Default::default()
-        };
-        let mut pose_index = None;
-        let mut left_identity = place_contained_poses_in_members_cached(
-            self.ctx,
-            parent_ir,
-            &legacy_table,
-            &mut parent_report.losses,
-            &mut self.operation_protected,
-            PoseScope {
-                token: self.session.token,
-                pass: ContainedPass::Ordered,
-                boundary: None,
-                instance_scopes: &*self.instance_scopes,
-            },
-            &mut pose_index,
-        )?;
-        let ctx = self.ctx;
-        let component_path_tables = &self.component_path_tables;
-        let instance_scopes = &*self.instance_scopes;
-        let scope = PoseScope {
+        pose_passes::PosePasses {
             token: self.session.token,
-            pass: ContainedPass::Ordered,
-            boundary: None,
-            instance_scopes,
-        };
-        left_identity += project_operation_poses_around(
-            ctx,
-            self.session.token,
+            table,
+            member_tables: &self.component_path_tables,
+            operation_poses: &self.operation_poses,
+            instance_scopes: self.instance_scopes,
+            joints: &self.joints,
+        }
+        .place(
+            self.ctx,
             parent_ir,
-            (&self.operation_poses, instance_scopes),
             &mut self.operation_protected,
             &mut parent_report.losses,
-            |parent_ir, protected, losses| {
-                let mut placed = place_member_boundary_poses_cached(
-                    ctx,
-                    parent_ir,
-                    component_path_tables,
-                    losses,
-                    protected,
-                    scope,
-                    &mut pose_index,
-                )?;
-                placed += place_contained_poses_in_members_cached(
-                    ctx,
-                    parent_ir,
-                    &qualified_table,
-                    losses,
-                    protected,
-                    scope,
-                    &mut pose_index,
-                )?;
-                Ok(placed)
-            },
         )?;
-        left_identity += place_contained_poses_in_members_cached(
-            self.ctx,
-            parent_ir,
-            table,
-            &mut parent_report.losses,
-            &mut std::collections::BTreeSet::new(),
-            PoseScope {
-                token: self.session.token,
-                pass: ContainedPass::Nested,
-                boundary: None,
-                instance_scopes: &*self.instance_scopes,
-            },
-            &mut pose_index,
-        )?;
-        crate::design::assembly::rigid_group_poses::state_member_poses(
-            self.ctx,
-            self.session.token,
-            parent_ir,
-            &self.joints,
-            &self.operation_protected,
-            self.instance_scopes,
-            &mut parent_report.losses,
-        )?;
-        crate::design::assembly::release_joint_placed(&mut parent_report.losses, left_identity);
         // A document that a member definition now stands for at every
         // placement was read.
         let placed = self::placed_documents(&parent_ir.model);
@@ -967,7 +887,9 @@ impl MergeSession<'_, '_> {
 /// Projects the operation poses before and after `place_parents` places the
 /// boundary and contained parents. The occurrences that either projection
 /// places join `protected` only after the second projection, so that the
-/// second projection places them under their parents' final poses.
+/// second projection places them under their parents' final poses. Returns the
+/// result of `place_parents` and the occurrences with superseded own component
+/// paths that the tables place.
 fn project_operation_poses_around(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -983,7 +905,7 @@ fn project_operation_poses_around(
         &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<usize, CodecError>,
-) -> Result<usize, CodecError> {
+) -> Result<(usize, Vec<OwnPlaced>), CodecError> {
     let first = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         token,
@@ -1015,7 +937,7 @@ fn project_operation_poses_around(
     crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
     protected.extend(first.occurrences);
     protected.extend(second.occurrences);
-    Ok(placed)
+    Ok((placed, second.own_placed))
 }
 
 /// The external document definitions that an occurrence of `model` places.
@@ -1412,6 +1334,9 @@ struct MemberPoseIndex {
     children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     by_native_ref:
         std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+    /// The occurrences that their own component paths place with a list of
+    /// every owner.
+    own_placed: Vec<OwnPlaced>,
 }
 
 impl MemberPoseIndex {
@@ -1480,8 +1405,54 @@ impl MemberPoseIndex {
             parent_positions,
             children,
             by_native_ref,
+            own_placed: Vec::new(),
         })
     }
+}
+
+/// Whether the component paths of a reference place it before the operation
+/// tables place its owners. An own pose whose chain names every owner is a pose
+/// below the final pose of those owners.
+fn places_before_operation_tables(reference: &XrefReference) -> bool {
+    reference
+        .contained_poses
+        .iter()
+        .all(|pose| !xref::component_path_has_inline_local_type(&pose.frame_bytes))
+        && reference.owned_poses.iter().all(|pose| {
+            !xref::component_path_has_inline_local_type(&pose.frame_bytes)
+                && !xref::owned_path_states_chain(&pose.frame_bytes)
+        })
+}
+
+/// The reference without the own poses whose chain names every owner of an
+/// instance and matches none of the `instances`, which are given by their
+/// complete owner lists, innermost first.
+fn without_superseded(
+    reference: &XrefReference,
+    instances: impl FnOnce() -> Vec<Vec<u64>>,
+) -> std::borrow::Cow<'_, XrefReference> {
+    use std::borrow::Cow;
+
+    if !reference
+        .owned_poses
+        .iter()
+        .any(|pose| xref::owned_path_states_chain(&pose.frame_bytes))
+    {
+        return Cow::Borrowed(reference);
+    }
+    let instances = instances();
+    let superseded = |pose: &crate::records::xref::XrefOwnedPose| {
+        xref::owned_path_states_chain(&pose.frame_bytes)
+            && !instances
+                .iter()
+                .any(|owners| xref::owned_pose_reaches(pose, owners, true))
+    };
+    if !reference.owned_poses.iter().any(superseded) {
+        return Cow::Borrowed(reference);
+    }
+    let mut current = reference.clone();
+    current.owned_poses.retain(|pose| !superseded(pose));
+    Cow::Owned(current)
 }
 
 /// Which carriers one placement pass reads and how it resolves the placement
@@ -1531,11 +1502,13 @@ fn place_contained_poses_in_members_cached(
         instance_scopes,
     } = scope;
 
-    if !table
-        .references
-        .iter()
-        .any(|reference| pass.places(reference))
-    {
+    if !table.references.iter().any(|reference| {
+        pass.places(reference)
+            || reference
+                .owned_poses
+                .iter()
+                .any(|pose| xref::owned_path_states_chain(&pose.frame_bytes))
+    }) {
         return Ok(0);
     }
     let Some(namespace) = ir.native.own(token) else {
@@ -1609,6 +1582,22 @@ fn place_contained_poses_in_members_cached(
     });
     let children = &pose_index.children;
     let local_root = |id: &str| crate::ids::member_key(id).is_none();
+    // Whether every owner of an instance below the root occurrence or the
+    // boundary has a record.
+    let lists_every_owner = |instance: usize, listed: usize| {
+        let mut at = parent_of(instance);
+        for _ in 0..listed {
+            at = at.and_then(parent_of);
+        }
+        at.filter(|at| Some(*at) != boundary_index)
+            .is_none_or(|at| {
+                ir.model
+                    .occurrences
+                    .get(at)
+                    .is_some_and(|occurrence| occurrence.native_ref.is_none())
+                    && parent_of(at).is_none_or(|parent| Some(parent) == boundary_index)
+            })
+    };
     let owners_of = |instance: usize| {
         let mut owners = Vec::new();
         let mut at = parent_of(instance);
@@ -1645,50 +1634,88 @@ fn place_contained_poses_in_members_cached(
         }
         owners
     };
-    let mut placed = Vec::new();
-    let mut disagreeing = 0usize;
-    let mut owned_disagreeing = 0usize;
-    let mut bound = BTreeSet::new();
-    let mut bound_owned = BTreeSet::new();
-    let mut owned_placed = 0usize;
-    let mut qualified_constraints = false;
-    let saved_state_native = table
-        .references
-        .iter()
-        .flat_map(|reference| &reference.contained_poses)
-        .any(|pose| !pose.owner_record_indices.is_empty() && xref::contained_pose_is_nested(pose));
-    for reference in table
-        .references
-        .iter()
-        .filter(|reference| pass.places(reference))
-    {
-        let instances = pose_index
+    let instances_of = |reference: &XrefReference| {
+        pose_index
             .by_native_ref
             .get(reference.id.as_str())
             .into_iter()
             .flatten()
             .copied()
             .filter(|&position| in_scope(position))
-            .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+    };
+    let mut superseded = 0usize;
+    let references = table
+        .references
+        .iter()
+        .map(|reference| {
+            let mut at_root = false;
+            let current = without_superseded(reference, || {
+                instances_of(reference)
+                    .into_iter()
+                    .filter_map(|instance| {
+                        let owners = owners_of(instance);
+                        let complete = lists_every_owner(instance, owners.len());
+                        at_root |= complete
+                            && owners.is_empty()
+                            && crate::xref_compose::stands_at_chain_pose(
+                                reference,
+                                ir.model.occurrences[instance].transform,
+                            );
+                        complete.then_some(owners)
+                    })
+                    .collect()
+            });
+            // The only chain can place its occurrence at the document root.
+            let removed = reference.owned_poses.len() - current.owned_poses.len();
+            superseded += match removed {
+                0 => 0,
+                removed if at_root => removed - 1,
+                removed => removed,
+            };
+            current
+        })
+        .collect::<Vec<_>>();
+    let mut placed = Vec::new();
+    let mut disagreeing = 0usize;
+    let mut owned_disagreeing = 0usize;
+    let mut bound = BTreeSet::new();
+    let mut bound_owned = BTreeSet::new();
+    let mut owned_placed = 0usize;
+    let mut own_placed = Vec::new();
+    let mut qualified_constraints = false;
+    let saved_state_native = references
+        .iter()
+        .flat_map(|reference| &reference.contained_poses)
+        .any(|pose| !pose.owner_record_indices.is_empty() && xref::contained_pose_is_nested(pose));
+    for reference in references
+        .iter()
+        .map(std::ops::Deref::deref)
+        .filter(|reference| pass.places(reference))
+    {
+        let instances = instances_of(reference);
         let instance_owners = instances
             .iter()
-            .map(|&instance| owners_of(instance))
+            .map(|&instance| {
+                let owners = owners_of(instance);
+                let complete = lists_every_owner(instance, owners.len());
+                (owners, complete)
+            })
             .collect::<Vec<_>>();
         let unique_owners = |owners: &[u64]| {
             instance_owners
                 .iter()
-                .filter(|chain| chain.starts_with(owners))
+                .filter(|(chain, _)| chain.starts_with(owners))
                 .count()
                 == 1
         };
-        for instance in instances {
-            let owners = owners_of(instance);
+        for (instance, (owners, complete)) in instances.into_iter().zip(&instance_owners) {
             let independent = reference.contained_poses.iter().any(|pose| {
                 !xref::contained_pose_is_nested(pose)
                     && owners.starts_with(&pose.owner_record_indices)
                     && xref::component_path_has_inline_local_type(&pose.frame_bytes)
             }) || reference.owned_poses.iter().any(|pose| {
-                owners.starts_with(&pose.owner_record_indices)
+                xref::owned_pose_reaches(pose, owners, *complete)
                     && xref::component_path_has_inline_local_type(&pose.frame_bytes)
             }) || (pass == ContainedPass::Nested
                 && !nested_contained_only(reference)
@@ -1850,8 +1877,16 @@ fn place_contained_poses_in_members_cached(
             let own_pose = target_poses.is_empty() || independent;
             if own_pose {
                 for (ordinal, pose) in reference.owned_poses.iter().enumerate() {
-                    if !owners.starts_with(&pose.owner_record_indices)
-                        || (independent && !unique_owners(&pose.owner_record_indices))
+                    let reaches = |(owners, complete): &(Vec<u64>, bool)| {
+                        xref::owned_pose_reaches(pose, owners, *complete)
+                    };
+                    if !xref::owned_pose_reaches(pose, owners, *complete)
+                        || (independent
+                            && instance_owners
+                                .iter()
+                                .filter(|chain| reaches(chain))
+                                .count()
+                                != 1)
                     {
                         continue;
                     }
@@ -1907,13 +1942,19 @@ fn place_contained_poses_in_members_cached(
                 placed.push((target, first));
                 if own_pose {
                     owned_placed += 1;
+                    if *complete && reach == owners.len() {
+                        own_placed.push(OwnPlaced {
+                            position: target,
+                            frame: boundary_index,
+                        });
+                    }
                 }
             }
         }
     }
-    let unbound = table
-        .references
+    let unbound = references
         .iter()
+        .map(std::ops::Deref::deref)
         .flat_map(|reference| {
             reference
                 .contained_poses
@@ -1933,15 +1974,20 @@ fn place_contained_poses_in_members_cached(
         })
         .filter(|key| !bound.contains(key))
         .count();
-    let owned_unbound = table
-        .references
+    let owned_unbound = references
         .iter()
+        .map(std::ops::Deref::deref)
         .filter(|reference| pass == ContainedPass::Ordered && pass.places(reference))
         .flat_map(|reference| {
             (0..reference.owned_poses.len()).map(move |ordinal| (reference.id.as_str(), ordinal))
         })
         .filter(|key| !bound_owned.contains(key))
-        .count();
+        .count()
+        + if pass == ContainedPass::Ordered {
+            superseded
+        } else {
+            0
+        };
     let count = placed.len() - owned_placed;
     let mut left_identity = 0usize;
     placed.sort_by_key(|(position, _)| {
@@ -1986,6 +2032,7 @@ fn place_contained_poses_in_members_cached(
             occurrence.transform = Some(local);
         }
     }
+    pose_index.own_placed.extend(own_placed);
     if count != 0 {
         let message = if qualified_constraints {
             format!(
@@ -2022,7 +2069,7 @@ fn place_contained_poses_in_members_cached(
     }
     if owned_unbound != 0 {
         losses.push(F3dLossCode::XrefOwnedPoseNative.note(format!(
-            "{owned_unbound} own component-path carrier(s) of external occurrences below local owners stay native: a contained-occurrence carrier places their instance, or no merged instance has their owner chain"
+            "{owned_unbound} own component-path carrier(s) of external occurrences place no instance below local owners: a contained-occurrence carrier places the instance, or no instance has their owner chain"
         )));
     }
     if unbound != 0 {

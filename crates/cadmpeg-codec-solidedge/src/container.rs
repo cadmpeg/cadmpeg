@@ -246,6 +246,17 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         self.snapshot.stream(&format!("{prefix}{path}"))
     }
 
+    /// The document that the storage of site `site` embeds, or `None` where
+    /// the storage holds no object store.
+    pub(crate) fn embedded(&self, site: u32) -> Option<Self> {
+        let embedded = Self {
+            snapshot: self.snapshot,
+            prefix: Some(format!("{}JSite{site}/", self.prefix.as_deref()?)),
+            member: None,
+        };
+        embedded.stream(PSM_ROOTS).is_some().then_some(embedded)
+    }
+
     /// The number of `JSite<N>` storages, each the site of a referenced
     /// document.
     pub(crate) fn site_storages(&self) -> usize {

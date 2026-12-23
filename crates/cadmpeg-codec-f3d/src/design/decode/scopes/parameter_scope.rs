@@ -268,6 +268,7 @@ struct StreamScopeContext<'a> {
     mesh_scope_ranges: &'a HashMap<u64, (usize, usize)>,
     placement_owners:
         &'a std::sync::OnceLock<Vec<crate::records::parameters::DesignParameterOwner>>,
+    joint_claims: &'a std::sync::OnceLock<super::assembly_v3::separate_joint::JointClaims>,
     sources: &'a ParameterScopeSources<'a>,
     mode: PrereqMode,
     owner_targets: &'a HashSet<u32>,
@@ -415,6 +416,7 @@ fn read_streams(
             }
         }
         let placement_owners = std::sync::OnceLock::new();
+        let joint_claims = std::sync::OnceLock::new();
         let stream_ctx = StreamScopeContext {
             scan,
             entry_name: &entry.name,
@@ -430,6 +432,7 @@ fn read_streams(
             paste_nodes: &paste_nodes,
             mesh_scope_ranges: &mesh_scope_ranges,
             placement_owners: &placement_owners,
+            joint_claims: &joint_claims,
             sources,
             mode,
             owner_targets: &owner_targets,
@@ -1283,6 +1286,28 @@ fn decode_header_chunk(
                 parameter_owners,
                 stream_types,
             )?;
+            if let Some(alignment) = &mut construction {
+                super::assembly_v3::separate_joint::bind(
+                    &super::assembly_v3::separate_joint::Sources {
+                        bytes,
+                        records,
+                        types: stream_types,
+                        owners: parameter_owners,
+                        occurrences: component_occurrences,
+                    },
+                    &scope,
+                    alignment,
+                    || {
+                        stream_ctx.joint_claims.get_or_init(|| {
+                            super::assembly_v3::separate_joint::joint_claims(
+                                bytes,
+                                records,
+                                stream_types,
+                            )
+                        })
+                    },
+                )?;
+            }
             if let Some(alignment) = construction
                 .as_mut()
                 .filter(|_| crate::design::assembly::rigid_as_built_scope(&scope))
