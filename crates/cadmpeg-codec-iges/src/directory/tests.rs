@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::{Hierarchy, Subordinate, UseFlag};
+use crate::test_support::{assert_lossless, code_count, decode, source_tag};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -80,43 +81,29 @@ fn early_dialects_left_pad_right_justified_status_numbers() {
 
 #[test]
 fn blank_directory_status_defaults_to_zero_fields() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "BLANK".into(),
-                status: "        ",
-                parameters: "116,1,2,3,0;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "BLANK",
+        "        ",
+        "116,1,2,3,0;",
+    )]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
 #[test]
 fn eight_digit_directory_status_supplies_four_two_digit_fields() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "STATUS".into(),
-                status: "01020304",
-                parameters: "116,1,2,3,0;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "STATUS",
+        "01020304",
+        "116,1,2,3,0;",
+    )]));
     let entity = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0];
 
     assert_eq!(entity.fields().unwrap()["blank_status"], 1);
@@ -128,18 +115,13 @@ fn eight_digit_directory_status_supplies_four_two_digit_fields() {
 #[test]
 fn a_nonblank_space_in_the_status_number_quarantines_the_record() {
     for status in ["0000 201", "0000020 "] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                    entity_type: 116,
-                    form: 0,
-                    label: "STATUS".into(),
-                    status,
-                    parameters: "116,1,2,3,0;".into(),
-                }])),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file(&[OwnedTestEntity::new(
+            116,
+            0,
+            "STATUS",
+            status,
+            "116,1,2,3,0;",
+        )]));
 
         let native = result.ir().native.namespace_any("iges").unwrap();
         let losses = &result.report().losses;
@@ -180,23 +162,13 @@ fn inspect_reports_directory_entity_and_form_census() {
 
 #[test]
 fn decode_treats_subordinate_switch_three_as_physically_dependent() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(direction_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(direction_file());
 
     assert!(!result.report().geometry_transferred());
     assert_eq!(result.report().losses.len(), 1);
     let loss = &result.report().losses[0];
     assert_eq!(loss.code, IgesLossCode::EntityRetainedUnprojected.kind());
-    assert_eq!(
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D1")
-    );
+    assert_eq!(source_tag(loss), Some("directory_entry:D1"));
     let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["directions"].len(), 1);
     let direction_fields = native.arenas()["directions"][0].fields().unwrap();
@@ -303,22 +275,16 @@ fn unreadable_directory_metadata_preserves_independent_point_geometry() {
 
 #[test]
 fn late_directory_status_padding_preserves_required_use_codes_with_a_loss() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "       0",
-        parameters: "116,1,2,3,0;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "       0",
+        "116,1,2,3,0;",
+    )]);
+    let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::DirectoryMetadataNoncanonical.kind()));
+    assert!(code_count(result.report(), IgesLossCode::DirectoryMetadataNoncanonical) > 0);
 }
 
 #[test]
@@ -390,13 +356,13 @@ fn directory_parse_parallel_and_fast_int_match_serial() {
 
     let mut entities = Vec::with_capacity(2200);
     for i in 0..2200 {
-        entities.push(OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: format!("P{i}"),
-            status: "00010000",
-            parameters: "116,1,2,3,0;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            116,
+            0,
+            format!("P{i}"),
+            "00010000",
+            "116,1,2,3,0;",
+        ));
     }
     let bytes = owned_test_file(&entities);
     let scan = crate::card::scan(&bytes).unwrap();

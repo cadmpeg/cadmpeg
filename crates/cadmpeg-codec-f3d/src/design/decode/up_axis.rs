@@ -85,14 +85,6 @@ pub(crate) enum UpAxisRead {
 
 type Pair = ([f64; 3], [f64; 3]);
 
-fn vector_at(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
-    Some([
-        View::f64_le_at(bytes, at)?,
-        View::f64_le_at(bytes, at.checked_add(8)?)?,
-        View::f64_le_at(bytes, at.checked_add(16)?)?,
-    ])
-}
-
 /// Whether two vectors store the same components, with `-0` equal to `0`.
 fn same(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter()
@@ -102,8 +94,8 @@ fn same(a: [f64; 3], b: [f64; 3]) -> bool {
 
 fn pair_at(record: &[u8], at: usize) -> Option<Pair> {
     Some((
-        vector_at(record, at)?,
-        vector_at(record, at.checked_add(settings::UP_A - settings::FRONT_A)?)?,
+        View::f64s_le_at(record, at)?,
+        View::f64s_le_at(record, at.checked_add(settings::UP_A - settings::FRONT_A)?)?,
     ))
 }
 
@@ -200,7 +192,7 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
                 reference_widths(record, second_slot, true).filter_map(move |second| {
                     (gap == 1 || second == PLAIN_REFERENCE_LEN).then_some(())?;
                     let centre = second_slot + second;
-                    let scale = vector_at(
+                    let scale = View::f64s_le_at(
                         record,
                         centre + (settings::SCENE_SCALE - settings::SCENE_CENTRE),
                     )?;

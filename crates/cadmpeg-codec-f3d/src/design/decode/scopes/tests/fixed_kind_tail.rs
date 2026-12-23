@@ -435,10 +435,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     extended_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![57]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -473,10 +470,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     direct_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![56]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -508,10 +502,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     extended_direct_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![61]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -546,10 +537,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     large_direct_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![62]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, inferred_axes) = exact_work_plane_frame(
@@ -672,10 +660,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
                 .unwrap();
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![100, 101, 102, 103, 104]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let construction = super::read_work_axis(&axis_bytes, &axis_scope);
@@ -720,10 +705,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     compact_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![58]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -753,10 +735,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     compact_431_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![67]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -790,10 +769,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     compact_364_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![65]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, inferred_axes) = exact_work_plane_frame(
@@ -828,10 +804,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     compact_364_variant_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![66]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, inferred_axes) = exact_work_plane_frame(
@@ -865,10 +838,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     compact_450_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![59]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -901,10 +871,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     class_279_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![69]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -928,10 +895,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     compact_409_short_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![64]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -964,10 +928,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
     compact_409_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![63]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let (decoded, _) = exact_work_plane_frame(
@@ -1005,10 +966,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
                 .try_into()
                 .unwrap();
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![60]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let decoded = exact_joint_origin_frame(
@@ -1068,10 +1026,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
                 .try_into()
                 .unwrap();
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![67]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let decoded = exact_joint_origin_frame(
@@ -1110,10 +1065,7 @@ fn fixed_kind_frames() -> (Vec<u8>, DesignParameterScope, [[f64; 4]; 4]) {
                 .try_into()
                 .unwrap();
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![72]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let decoded = exact_joint_origin_frame(

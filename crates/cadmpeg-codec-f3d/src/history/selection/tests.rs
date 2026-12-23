@@ -26,16 +26,7 @@ fn group(face_role: &str) -> DesignConstructionOperandGroup {
 }
 
 fn operand() -> DesignFaceOperand {
-    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:face-operand#21", "scope_record_index": 10, "scope_reference_ordinal": 2,
-        "group_record_index": 20, "group_member_ordinal": 0, "record_index": 21, "byte_offset": 0,
-        "class_tag": "282", "paired_byte_offset": 12, "paired_class_tag": "259",
-        "recipe_record_index": 24, "recipe_record_byte_offset": 24, "recipe_id": "f3d:test:recipe#22",
-        "recipe_prefix_offset": 35, "recipe_prefix_bytes": "", "recipe_references": [],
-        "recipe_kind": "bounded_face", "recipe_program_offset": 0, "recipe_program": [0, -1, 1],
-        "recipe_node_offsets": [], "recipe_nodes": [], "next_record_index": 23, "next_byte_offset": 36
-    }))
-    .unwrap()
+    crate::test_support::history::face_operand_21(2, &[0, -1, 1])
 }
 
 fn bind(group: &DesignConstructionOperandGroup, operand: &DesignFaceOperand) -> FaceSelection {

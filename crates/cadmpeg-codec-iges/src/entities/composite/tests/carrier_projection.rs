@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_lookups::curve_by_id;
+use crate::test_support::{
+    assert_lossless, assert_valid_model, code_count, decode, mentions, nurbs_curve_at,
+};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::Codec;
@@ -36,6 +40,21 @@ use super::super::trim_nurbs_to_interval;
 use super::test_nurbs;
 use crate::IgesCodec;
 
+/// Asserts that `source` and `result` agree at each of `parameters`.
+#[track_caller]
+fn assert_same_points<const N: usize>(
+    source: &NurbsCurve,
+    result: &NurbsCurve,
+    parameters: [f64; N],
+    tolerance: f64,
+) {
+    for parameter in parameters {
+        let before = nurbs_curve_at(source, parameter).expect("source NURBS evaluates");
+        let after = nurbs_curve_at(result, parameter).expect("result NURBS evaluates");
+        assert!(before.distance(after) <= tolerance, "parameter {parameter}");
+    }
+}
+
 #[test]
 fn trimming_active_nurbs_subranges_preserves_a_rational_curve() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
@@ -62,21 +81,7 @@ fn trimming_active_nurbs_subranges_preserves_a_rational_curve() {
             trimmed.weights().map(|weights| weights.len()),
             Some(trimmed.pole_count())
         );
-        for parameter in [0.25, 0.5, 1.0, 1.5] {
-            let before = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &curve,
-                parameter,
-            )
-            .expect("source NURBS evaluates");
-            let after = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &trimmed,
-                parameter,
-            )
-            .expect("trimmed NURBS evaluates");
-            assert!(before.distance(after.get()) <= EPS_TRIMMED_NURBS);
-        }
+        assert_same_points(&curve, &trimmed, [0.25, 0.5, 1.0, 1.5], EPS_TRIMMED_NURBS);
     });
 }
 
@@ -109,21 +114,12 @@ fn concatenation_accepts_exact_active_nurbs_subranges() {
         .expect("carrier lanes pair")
         .expect("evaluated active endpoints join exactly");
 
-        for parameter in [0.25, 0.75, 1.25, 1.75] {
-            let before = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &curve,
-                parameter,
-            )
-            .expect("source NURBS evaluates");
-            let after = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &concatenated.nurbs,
-                parameter,
-            )
-            .expect("concatenated NURBS evaluates");
-            assert!(before.distance(after.get()) <= EPS_TRIMMED_NURBS);
-        }
+        assert_same_points(
+            &curve,
+            &concatenated.nurbs,
+            [0.25, 0.75, 1.25, 1.75],
+            EPS_TRIMMED_NURBS,
+        );
     });
 }
 
@@ -229,22 +225,14 @@ fn multi_span_linear_degree_elevation_preserves_a_degenerate_curve() {
             ],
             None,
         );
-        let before = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &curve,
-            2.0,
-        )
-        .expect("valid multi-span linear NURBS evaluates before degree elevation");
+        let before = nurbs_curve_at(&curve, 2.0)
+            .expect("valid multi-span linear NURBS evaluates before degree elevation");
         elevate_nurbs_to_degree(decode_ctx, &mut curve, [0.5, 2.5], 3, None)
             .expect("elevation lanes pair");
-        let after = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &curve,
-            2.0,
-        )
-        .expect("valid multi-span linear NURBS evaluates after degree elevation");
+        let after = nurbs_curve_at(&curve, 2.0)
+            .expect("valid multi-span linear NURBS evaluates after degree elevation");
         assert_eq!(curve.degree(), 3);
-        assert!(before.distance(after.get()) <= 1.0e-12);
+        assert!(before.distance(after) <= 1.0e-12);
     });
 }
 
@@ -295,21 +283,12 @@ fn multi_span_rational_degree_elevation_preserves_the_curve() {
             .expect("elevation lanes pair");
         assert_eq!(elevated.degree(), 3);
         assert_eq!(elevated.weights().map(|weights| weights.len()), Some(7));
-        for parameter in [0.0, 0.125, 0.5, 0.75, 1.0] {
-            let before = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &source,
-                parameter,
-            )
-            .unwrap();
-            let after = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &elevated,
-                parameter,
-            )
-            .unwrap();
-            assert!(before.distance(after.get()) <= EPS_DEGREE_ELEVATION);
-        }
+        assert_same_points(
+            &source,
+            &elevated,
+            [0.0, 0.125, 0.5, 0.75, 1.0],
+            EPS_DEGREE_ELEVATION,
+        );
     });
 }
 
@@ -536,49 +515,26 @@ fn reversing_a_range_outside_the_active_nurbs_domain_is_rejected() {
 
 #[test]
 fn decode_concatenates_ordered_composite_curve_children() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_curve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(composite_curve_file());
 
     assert_eq!(result.ir().geometry.procedural_curves.len(), 1);
-    let composite = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D5")
-        .unwrap();
+    let composite = curve_by_id(result.ir(), "iges:model:curve#D5");
     let Some(SolvedCurveGeometry::Nurbs(nurbs)) = composite.geometry.solved() else {
         panic!("expected a concatenated NURBS cache");
     };
     assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 1.0, 2.0, 2.0]);
     assert_eq!(nurbs.control_points().len(), 3);
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            nurbs,
-            1.5
-        )
-        .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_curve_at(nurbs, 1.5).ok(),
         Some(cadmpeg_ir::math::Point3::new(1.0, 0.5, 0.0))
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn composite_join_uses_global_resolution_and_reports_degradation() {
-    let within_resolution = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_curve_with_join_gap(0.000_999)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let within_resolution = decode(composite_curve_with_join_gap(0.000_999));
     let within_curve = within_resolution
         .ir()
         .geometry
@@ -592,12 +548,7 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
     ));
     assert!(within_resolution.report().losses.is_empty());
 
-    let outside_resolution = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_curve_with_join_gap(0.001_001)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let outside_resolution = decode(composite_curve_with_join_gap(0.001_001));
     let outside_curve = outside_resolution
         .ir()
         .geometry
@@ -621,12 +572,7 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
         cadmpeg_ir::validate_neutral(outside_resolution.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
-    let at_or_beyond_resolution = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_curve_with_join_gap(0.001_000_000_000_000_2)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let at_or_beyond_resolution = decode(composite_curve_with_join_gap(0.001_000_000_000_000_2));
     let at_or_beyond_resolution_curve = at_or_beyond_resolution
         .ir()
         .geometry
@@ -674,20 +620,9 @@ fn a_pinned_decode_accepts_a_degraded_composite_carrier() {
 
 #[test]
 fn decode_concatenates_exact_circular_arc_and_line_children() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(mixed_analytic_composite_curve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(mixed_analytic_composite_curve_file());
 
-    let composite = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D5")
-        .unwrap();
+    let composite = curve_by_id(result.ir(), "iges:model:curve#D5");
     let Some(SolvedCurveGeometry::Nurbs(nurbs)) = composite.geometry.solved() else {
         panic!("expected an exact quadratic composite cache");
     };
@@ -697,49 +632,27 @@ fn decode_concatenates_exact_circular_arc_and_line_children() {
         nurbs.weights().unwrap()[1].get(),
         std::f64::consts::FRAC_1_SQRT_2
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_converts_heterogeneous_composite_curve_children_to_an_exact_carrier() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(heterogeneous_composite_curve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(heterogeneous_composite_curve_file());
 
-    let composite = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D5")
-        .unwrap();
+    let composite = curve_by_id(result.ir(), "iges:model:curve#D5");
     let Some(SolvedCurveGeometry::Nurbs(nurbs)) = composite.geometry.solved() else {
         panic!("expected an exact heterogeneous composite carrier");
     };
     assert_eq!(nurbs.degree(), 2);
     assert_eq!(nurbs.control_points().len(), 5);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_projects_mixed_degree_composite_pcurve() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(mixed_degree_composite_pcurve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(mixed_degree_composite_pcurve_file());
 
     let curve = result
         .ir()
@@ -792,84 +705,41 @@ fn decode_projects_mixed_degree_composite_pcurve() {
 
 #[test]
 fn decode_projects_a_composite_curve_with_an_inconsistent_parametric_spline_child() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parametric_spline_composite_curve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(parametric_spline_composite_curve_file());
 
-    let composite = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
-        .expect("composite curve should be projected after its spline child");
+    let composite = curve_by_id(result.ir(), "iges:model:curve#D3");
     assert!(matches!(
         composite.geometry.solved(),
         Some(SolvedCurveGeometry::Nurbs(_))
     ));
     assert_eq!(result.report().losses.len(), 2);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("terminal derivative block disagrees with the last polynomial")
-    }));
+    assert!(mentions(
+        result.report(),
+        "terminal derivative block disagrees with the last polynomial"
+    ));
     assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == IgesLossCode::SplineClaimRecovered.kind())
-            .count(),
+        code_count(result.report(), IgesLossCode::SplineClaimRecovered),
         1
     );
     assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == IgesLossCode::SplineHeaderNotTransferred.kind())
-            .count(),
+        code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred),
         1
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_projects_a_large_composite_batch_without_repeated_curve_scans() {
     const COMPOSITE_COUNT: usize = 2_000;
     let mut entities = vec![
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "CHILD1".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "CHILD2".into(),
-            status: "00010000",
-            parameters: "110,1,0,0,2,0,0;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "CHILD1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "CHILD2", "00010000", "110,1,0,0,2,0,0;"),
     ];
-    entities.extend((0..COMPOSITE_COUNT).map(|index| OwnedTestEntity {
-        entity_type: 102,
-        form: 0,
-        label: format!("C{index:06}"),
-        status: "00000000",
-        parameters: "102,2,1,3;".into(),
+    entities.extend((0..COMPOSITE_COUNT).map(|index| {
+        OwnedTestEntity::new(102, 0, format!("C{index:06}"), "00000000", "102,2,1,3;")
     }));
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&entities));
 
     assert_eq!(
         result.ir().geometry.procedural_curves.len(),

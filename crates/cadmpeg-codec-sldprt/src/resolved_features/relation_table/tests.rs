@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::test_support::records::feature_lane;
 
 const LINE_TAG: u16 = 0x9cc8;
 const ARC_TAG: u16 = 0x9cc6;
@@ -54,8 +55,8 @@ impl Lane {
         at
     }
 
-    /// A line record from point slot `start` to `end`.
-    fn line(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
+    /// The head that line and arc records share, through the word at +72.
+    fn curve_head(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
         self.prefix(count, false);
         let at = self.head();
         self.payload.resize(at + 64, 0);
@@ -63,19 +64,19 @@ impl Lane {
         self.payload.extend_from_slice(&end.to_le_bytes());
         self.payload.extend_from_slice(&[0; 4]);
         self.payload.extend_from_slice(&(-1.0f64).to_le_bytes());
+        at
+    }
+
+    /// A line record from point slot `start` to `end`.
+    fn line(&mut self, count: Option<u32>, start: u16, end: u16) -> usize {
+        let at = self.curve_head(count, start, end);
         self.payload.resize(at + 92, 0);
         at
     }
 
     /// An arc record from `start` to `end` about `centre`.
     fn arc(&mut self, count: Option<u32>, start: u16, end: u16, centre: u16) -> usize {
-        self.prefix(count, false);
-        let at = self.head();
-        self.payload.resize(at + 64, 0);
-        self.payload.extend_from_slice(&start.to_le_bytes());
-        self.payload.extend_from_slice(&end.to_le_bytes());
-        self.payload.extend_from_slice(&[0; 4]);
-        self.payload.extend_from_slice(&(-1.0f64).to_le_bytes());
+        let at = self.curve_head(count, start, end);
         self.payload.extend_from_slice(&1i32.to_le_bytes());
         self.payload.extend_from_slice(&centre.to_le_bytes());
         self.payload.extend_from_slice(&ARC_TAIL);
@@ -490,20 +491,8 @@ mod projection {
             ));
         }
         let lane = FeatureInputLane {
-            id: LANE.into(),
-            configuration: None,
-            native_payload: lane_bytes.payload.into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
             sketch_entities: markers,
+            ..feature_lane(LANE, lane_bytes.payload)
         };
         Fixture {
             lane,

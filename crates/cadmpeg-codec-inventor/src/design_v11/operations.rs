@@ -14,6 +14,7 @@ use cadmpeg_ir::CadIr;
 use crate::feature::operation::Operation;
 use crate::loss::InventorLossCode;
 
+mod bend_controls;
 mod body;
 mod recorded;
 pub(super) mod selections;
@@ -106,6 +107,17 @@ pub(super) fn project(
             fuzzy_tolerance: None,
         };
         if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
+            let named = |reference: crate::pmdc::PmDcReference| {
+                let ordinal = reference.record_ordinal()?;
+                let parameter = parameters
+                    .get(&(record.identity.segment_token.as_str(), ordinal))?
+                    .as_ref()?;
+                values
+                    .get(parameter.id().as_str())?
+                    .as_ref()
+                    .copied()
+                    .cloned()
+            };
             let binding = |slot: usize| {
                 if slot == 6
                     && matches!(recorded, Operation::OffsetFaces { .. })
@@ -151,15 +163,7 @@ pub(super) fn project(
                 } else {
                     *record.properties.references().get(slot)?
                 };
-                let ordinal = reference.record_ordinal()?;
-                let parameter = parameters
-                    .get(&(record.identity.segment_token.as_str(), ordinal))?
-                    .as_ref()?;
-                values
-                    .get(parameter.id().as_str())?
-                    .as_ref()
-                    .copied()
-                    .cloned()
+                named(reference)
             };
             if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
                 if matches!(
@@ -237,6 +241,25 @@ pub(super) fn project(
                 }
             }
             bind_operands(&mut definition.operation, recorded, &binding);
+            if matches!(
+                recorded,
+                Operation::Bend(_) | Operation::BendWithUnreadLine { .. }
+            ) {
+                bend_controls::bind(
+                    &mut definition.operation,
+                    record,
+                    |reference| {
+                        properties
+                            .get(&(
+                                record.identity.segment_token.as_str(),
+                                reference.record_ordinal()?,
+                            ))
+                            .copied()
+                            .flatten()
+                    },
+                    named,
+                );
+            }
             if let (Operation::Shell { overrides, .. }, FeatureOperation::Shell(shell)) =
                 (recorded, &mut definition.operation)
             {
@@ -551,11 +574,15 @@ fn bind_operands(
         (
             Operation::Bend(_) | Operation::BendWithUnreadLine { .. },
             FeatureOperation::SheetMetal(sheet),
-        ) => {
-            if let SheetMetalKind::Bend { radius, .. } = &mut sheet.kind {
-                set(radius, binding(1));
+        ) => match &mut sheet.kind {
+            SheetMetalKind::Bend { radius, .. } => set(radius, binding(1)),
+            SheetMetalKind::AttachedBend { inside_radius, .. } => {
+                if let Some(id) = binding(1) {
+                    *inside_radius = Dimension::Parameter(id);
+                }
             }
-        }
+            _ => {}
+        },
         _ => {}
     }
 }

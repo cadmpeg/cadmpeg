@@ -10,6 +10,8 @@
 //! writes the `ff` first-use byte before every typed node, and the body states
 //! no terminator.
 
+use crate::test_support::parasolid::parasolid_with_body;
+
 /// The token a scope of solid bodies declares.
 pub const TOKEN_SOLID: &str = "SCH_SW_33103_11000";
 
@@ -130,9 +132,11 @@ fn face(out: &mut Vec<u8>, marker: bool, attr: u16, node_id: u32, shell: u16) {
     out.push(0x2b);
 }
 
-/// The typed-node sequence the emitter writes, with the region in the index-map
-/// cell the emitter places it in and its first-use byte on every node.
-fn emitter_typed_nodes(region_in_ownership: bool) -> Vec<u8> {
+/// The typed-node sequence with the region in the index-map cell the emitter
+/// places it in. The emitter writes the first-use byte on every node, and
+/// `parasolid.md` §2 writes it on the first instance of each type only, so
+/// `second_body_first_use` selects between them.
+fn typed_node_sequence(second_body_first_use: bool, region_in_ownership: bool) -> Vec<u8> {
     let mut out = Vec::new();
     body(
         &mut out,
@@ -145,35 +149,7 @@ fn emitter_typed_nodes(region_in_ownership: bool) -> Vec<u8> {
     );
     body(
         &mut out,
-        true,
-        SECOND_BODY_ATTR,
-        0x1000_0001,
-        SHELL_ATTR,
-        REGION_ATTR,
-        region_in_ownership,
-    );
-    shell(&mut out, true, SHELL_ATTR, 0x2000_0000, BODY_ATTR);
-    region(&mut out, true, REGION_ATTR, 0x3000_0000, BODY_ATTR);
-    face(&mut out, true, FACE_ATTR, 0x4000_0000, SHELL_ATTR);
-    out
-}
-
-/// The typed-node sequence with the first-use byte on the first instance of
-/// each type only, as `parasolid.md` §2 defines it.
-fn first_use_once_nodes(region_in_ownership: bool) -> Vec<u8> {
-    let mut out = Vec::new();
-    body(
-        &mut out,
-        true,
-        BODY_ATTR,
-        0x1000_0000,
-        SHELL_ATTR,
-        REGION_ATTR,
-        region_in_ownership,
-    );
-    body(
-        &mut out,
-        false,
+        second_body_first_use,
         SECOND_BODY_ATTR,
         0x1000_0001,
         SHELL_ATTR,
@@ -189,18 +165,7 @@ fn first_use_once_nodes(region_in_ownership: bool) -> Vec<u8> {
 /// Wrap `body` in the embedded carrier header.
 #[must_use]
 pub fn stream(token: &str, body: &[u8]) -> Vec<u8> {
-    let mut out = b"PS\0\0".to_vec();
-    let description_length = u16::try_from(DESCRIPTION.len())
-        .unwrap_or_else(|error| panic!("the carrier description fits u16: {error:?}"));
-    out.extend_from_slice(&description_length.to_be_bytes());
-    out.extend_from_slice(DESCRIPTION.as_bytes());
-    out.extend_from_slice(&[0, 0]);
-    let token_length = u8::try_from(token.len())
-        .unwrap_or_else(|error| panic!("the carrier token fits u8: {error:?}"));
-    out.push(token_length);
-    out.extend_from_slice(token.as_bytes());
-    out.extend_from_slice(body);
-    out
+    parasolid_with_body(DESCRIPTION, token, body)
 }
 
 /// The typed-node sequence with the emitter's region placement and a
@@ -215,20 +180,20 @@ pub fn terminated_typed_nodes() -> Vec<u8> {
 /// The typed-node sequence with the emitter's region placement.
 #[must_use]
 pub fn typed_nodes() -> Vec<u8> {
-    emitter_typed_nodes(false)
+    typed_node_sequence(true, false)
 }
 
 /// The typed-node sequence with the region written in its ownership cell.
 #[must_use]
 pub fn region_linked_typed_nodes() -> Vec<u8> {
-    emitter_typed_nodes(true)
+    typed_node_sequence(true, true)
 }
 
 /// The typed-node sequence that carries the first-use byte only on the first
 /// instance of each type.
 #[must_use]
 pub fn first_use_once_typed_nodes() -> Vec<u8> {
-    first_use_once_nodes(false)
+    typed_node_sequence(false, false)
 }
 
 /// A typed-node sequence whose first BODY first-use byte declares an invalid

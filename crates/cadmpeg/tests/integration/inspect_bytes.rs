@@ -14,7 +14,11 @@ use tempfile::tempdir;
 
 use cadmpeg_test_support::compound::compound_fixture;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{
+    assert_refused, cadmpeg, forced_overwrite, success_json, success_stdout,
+};
+#[cfg(feature = "fcstd")]
+use crate::support::minimal_fcstd;
 
 /// Writes `bytes` to `name` inside `dir` and returns the path.
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
@@ -89,11 +93,10 @@ fn hex_stops_at_end_of_file_and_rejects_an_offset_past_it() {
         .success()
         .stdout(predicate::str::contains("|abc|"));
 
-    cadmpeg()
-        .args(["inspect", "hex", file.to_str().unwrap(), "--offset", "4"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("past the end"));
+    assert_refused(
+        &["inspect", "hex", file.to_str().unwrap(), "--offset", "4"],
+        &["past the end"],
+    );
 }
 
 #[test]
@@ -142,11 +145,10 @@ fn read_defaults_to_little_endian_and_reports_a_read_past_the_end() {
         .success()
         .stdout(predicate::str::contains("513"));
 
-    cadmpeg()
-        .args(["inspect", "read", file.to_str().unwrap(), "--type", "u32"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("past the end"));
+    assert_refused(
+        &["inspect", "read", file.to_str().unwrap(), "--type", "u32"],
+        &["past the end"],
+    );
 }
 
 #[test]
@@ -211,11 +213,10 @@ fn find_requires_an_explicit_encoding() {
     let dir = tempdir().unwrap();
     let file = write(dir.path(), "hits.bin", b"prefix");
 
-    cadmpeg()
-        .args(["inspect", "find", file.to_str().unwrap(), "prefix"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("--encoding <ENCODING>"));
+    assert_refused(
+        &["inspect", "find", file.to_str().unwrap(), "prefix"],
+        &["--encoding <ENCODING>"],
+    );
 }
 
 #[test]
@@ -228,22 +229,17 @@ fn find_only_reports_truncation_when_another_match_exists() {
         ("3", 2, false),
         ("0", 2, false),
     ] {
-        let output = cadmpeg()
-            .args([
-                "inspect",
-                "find",
-                file.to_str().unwrap(),
-                "--encoding",
-                "ascii",
-                "aa",
-                "--max",
-                max,
-                "--json",
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+        let value = success_json(cadmpeg().args([
+            "inspect",
+            "find",
+            file.to_str().unwrap(),
+            "--encoding",
+            "ascii",
+            "aa",
+            "--max",
+            max,
+            "--json",
+        ]));
         assert_eq!(value["hits"].as_array().unwrap().len(), expected);
         assert_eq!(value["truncated"], truncated);
     }
@@ -474,20 +470,19 @@ fn struct_rejects_a_bad_layout_and_a_run_past_the_end() {
     let dir = tempdir().unwrap();
     let file = write(dir.path(), "records.bin", &record_fixture());
 
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "inspect",
             "struct",
             file.to_str().unwrap(),
             "--layout",
             "u32:count",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("byte-order suffix"));
+        ],
+        &["byte-order suffix"],
+    );
 
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "inspect",
             "struct",
             file.to_str().unwrap(),
@@ -495,10 +490,9 @@ fn struct_rejects_a_bad_layout_and_a_run_past_the_end() {
             "u32le:count",
             "--count",
             "100",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("bytes"));
+        ],
+        &["bytes"],
+    );
 }
 
 #[test]
@@ -532,11 +526,10 @@ fn container_refuses_a_file_that_is_not_a_zip() {
     let dir = tempdir().unwrap();
     let file = write(dir.path(), "plain.bin", b"not a zip archive at all");
 
-    cadmpeg()
-        .args(["inspect", "container", file.to_str().unwrap()])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("as a ZIP or CFB container"));
+    assert_refused(
+        &["inspect", "container", file.to_str().unwrap()],
+        &["as a ZIP or CFB container"],
+    );
 }
 
 #[test]
@@ -640,23 +633,7 @@ fn cmp_exits_one_when_only_lengths_differ() {
 #[test]
 fn inspect_without_a_subcommand_still_runs_the_container_summary() {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("document.FCStd");
-    let file = fs::File::create(&path).unwrap();
-    let mut archive = zip::ZipWriter::new(file);
-    archive
-        .start_file(
-            "Document.xml",
-            zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored),
-        )
-        .unwrap();
-    archive
-        .write_all(
-            b"<Document SchemaVersion=\"4\" FileVersion=\"1\" ProgramVersion=\"1.0\">\
-              <Object/></Document>",
-        )
-        .unwrap();
-    archive.finish().unwrap();
+    let path = minimal_fcstd(dir.path(), "document.FCStd");
 
     cadmpeg()
         .args(["inspect", path.to_str().unwrap()])
@@ -723,53 +700,45 @@ fn extract_writes_a_member_and_streams_it_to_stdout() {
         .success();
     assert_eq!(fs::read(&out).unwrap(), vec![0x42u8; 512]);
 
-    let stdout = cadmpeg()
-        .args([
+    assert_eq!(
+        success_stdout(cadmpeg().args([
             "inspect",
             "extract",
             archive.to_str().unwrap(),
             "Design/Streams.dat",
-        ])
-        .output()
-        .unwrap();
-    assert!(stdout.status.success());
-    assert_eq!(stdout.stdout, fs::read(&out).unwrap());
+        ])),
+        fs::read(&out).unwrap()
+    );
 }
 
 #[test]
 fn extract_matches_a_bracketed_name_byte_exactly() {
     let dir = tempdir().unwrap();
     let archive = extract_fixture(dir.path());
-    let output = cadmpeg()
-        .args([
+    assert_eq!(
+        success_stdout(cadmpeg().args([
             "inspect",
             "extract",
             archive.to_str().unwrap(),
             "Body[Active].brp",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    assert_eq!(output.stdout, b"bracketed payload");
+        ])),
+        b"bracketed payload"
+    );
 }
 
 #[test]
 fn extract_names_candidates_when_the_member_is_missing() {
     let dir = tempdir().unwrap();
     let archive = extract_fixture(dir.path());
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "inspect",
             "extract",
             archive.to_str().unwrap(),
             "streams.dat",
-        ])
-        .assert()
-        .code(2)
-        .stderr(
-            predicate::str::contains("'Design/Streams.dat'")
-                .and(predicate::str::contains("cadmpeg inspect container")),
-        );
+        ],
+        &["'Design/Streams.dat'", "cadmpeg inspect container"],
+    );
 }
 
 #[test]
@@ -777,8 +746,8 @@ fn extract_refuses_input_alias_even_with_force() {
     let dir = tempdir().unwrap();
     let archive = extract_fixture(dir.path());
     let original = fs::read(&archive).unwrap();
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "inspect",
             "extract",
             archive.to_str().unwrap(),
@@ -786,10 +755,9 @@ fn extract_refuses_input_alias_even_with_force() {
             "--force",
             "-o",
             archive.to_str().unwrap(),
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("refusing to overwrite input"));
+        ],
+        &["refusing to overwrite input"],
+    );
     assert_eq!(fs::read(&archive).unwrap(), original);
 }
 
@@ -798,53 +766,35 @@ fn extract_refuses_to_overwrite_without_force() {
     let dir = tempdir().unwrap();
     let archive = extract_fixture(dir.path());
     let out = dir.path().join("existing.bin");
-    fs::write(&out, b"precious").unwrap();
-
-    cadmpeg()
-        .args([
+    let forced = forced_overwrite(
+        &[
             "inspect",
             "extract",
             archive.to_str().unwrap(),
             "Body[Active].brp",
             "-o",
             out.to_str().unwrap(),
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("--force"));
-    assert_eq!(fs::read(&out).unwrap(), b"precious");
-
-    cadmpeg()
-        .args([
-            "inspect",
-            "extract",
-            archive.to_str().unwrap(),
-            "Body[Active].brp",
-            "-o",
-            out.to_str().unwrap(),
-            "--force",
-        ])
-        .assert()
-        .success();
-    assert_eq!(fs::read(&out).unwrap(), b"bracketed payload");
+        ],
+        &out,
+        "--force",
+    );
+    assert_eq!(forced, b"bracketed payload");
 }
 
 #[test]
 fn extract_is_reachable_through_the_bytes_group() {
     let dir = tempdir().unwrap();
     let archive = extract_fixture(dir.path());
-    let output = cadmpeg()
-        .args([
+    assert_eq!(
+        success_stdout(cadmpeg().args([
             "inspect",
             "bytes",
             "extract",
             archive.to_str().unwrap(),
             "Body[Active].brp",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    assert_eq!(output.stdout, b"bracketed payload");
+        ])),
+        b"bracketed payload"
+    );
 }
 
 #[test]
@@ -903,11 +853,10 @@ fn input_flag_and_positional_together_conflict() {
 
 #[test]
 fn find_requires_a_file() {
-    cadmpeg()
-        .args(["inspect", "find", "--encoding", "ascii", "document"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("required arguments"));
+    assert_refused(
+        &["inspect", "find", "--encoding", "ascii", "document"],
+        &["required arguments"],
+    );
 }
 
 #[test]
@@ -916,48 +865,34 @@ fn inspect_input_flag_positional_and_subcommand_interplay() {
     let file = write(dir.path(), "plain.bin", b"not a container");
     let path = file.to_str().unwrap();
 
-    cadmpeg()
-        .args(["inspect", "--input", path])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("no codec recognized"));
+    assert_refused(&["inspect", "--input", path], &["no codec recognized"]);
 
     cadmpeg()
         .args(["inspect", "hex", path, "--len", "1"])
         .assert()
         .success();
 
-    cadmpeg()
-        .args(["inspect", "--input", path, "hex"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("cannot be used with"));
+    assert_refused(
+        &["inspect", "--input", path, "hex"],
+        &["cannot be used with"],
+    );
 
     // Both spellings at once conflict.
-    cadmpeg()
-        .args(["inspect", path, "--input", path])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("cannot be used with"));
+    assert_refused(
+        &["inspect", path, "--input", path],
+        &["cannot be used with"],
+    );
 
     // Bare `inspect` still demands an input.
-    cadmpeg()
-        .args(["inspect"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("required arguments"));
+    assert_refused(&["inspect"], &["required arguments"]);
 }
 
 #[test]
 fn container_json_lists_entries_under_the_envelope() {
     let dir = tempdir().unwrap();
     let archive = extract_fixture(dir.path());
-    let output = cadmpeg()
-        .args(["inspect", "container", "--json", archive.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let value =
+        success_json(cadmpeg().args(["inspect", "container", "--json", archive.to_str().unwrap()]));
     assert_eq!(value["command"], "inspect");
     assert_eq!(value["subcommand"], "container");
     assert!(value["generator"].as_str().unwrap().starts_with("cadmpeg "));
@@ -985,12 +920,8 @@ fn container_lists_cfb_directory_rows() {
                 .and(predicate::str::contains("4096")),
         );
 
-    let output = cadmpeg()
-        .args(["inspect", "container", "--json", file.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let value =
+        success_json(cadmpeg().args(["inspect", "container", "--json", file.to_str().unwrap()]));
     assert_eq!(value["command"], "inspect");
     assert_eq!(value["subcommand"], "container");
     assert_eq!(value["container_kind"], "cfb");
@@ -1029,11 +960,7 @@ fn read_type_text_and_hex_guesses_teach_the_right_tool() {
         ("text", "cadmpeg inspect strings"),
         ("hex", "cadmpeg inspect hex"),
     ] {
-        cadmpeg()
-            .args(["inspect", "read", path, "--type", guess])
-            .assert()
-            .code(2)
-            .stderr(predicate::str::contains(expected));
+        assert_refused(&["inspect", "read", path, "--type", guess], &[expected]);
     }
 
     // The scalar list still renders in help.
@@ -1046,20 +973,17 @@ fn read_type_text_and_hex_guesses_teach_the_right_tool() {
 
 #[test]
 fn find_rejects_unknown_encodings() {
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "inspect",
             "find",
             "some.bin",
             "--encoding",
             "utf16",
             "needle",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "possible values: hex, ascii, utf16le",
-        ));
+        ],
+        &["possible values: hex, ascii, utf16le"],
+    );
 }
 
 #[test]
@@ -1103,22 +1027,17 @@ fn find_context_prints_a_window_around_each_hit() {
 fn find_json_emits_the_envelope() {
     let dir = tempdir().unwrap();
     let file = write(dir.path(), "probe.bin", b"AAAAneedleBBBBneedle");
-    let output = cadmpeg()
-        .args([
-            "inspect",
-            "find",
-            file.to_str().unwrap(),
-            "--encoding",
-            "ascii",
-            "needle",
-            "--max",
-            "0",
-            "--json",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "inspect",
+        "find",
+        file.to_str().unwrap(),
+        "--encoding",
+        "ascii",
+        "needle",
+        "--max",
+        "0",
+        "--json",
+    ]));
     assert_eq!(value["command"], "inspect");
     assert_eq!(value["subcommand"], "find");
     assert!(value["generator"].as_str().unwrap().starts_with("cadmpeg "));
@@ -1348,19 +1267,15 @@ fn cmp_on_mixed_kinds_compares_bytes_and_a_broken_container_names_the_file() {
     let mut truncated = fs::read(&zip).unwrap();
     truncated.truncate(truncated.len() - 4);
     let broken = write(dir.path(), "broken.zip", &truncated);
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "inspect",
             "cmp",
             broken.to_str().unwrap(),
             zip.to_str().unwrap(),
-        ])
-        .assert()
-        .code(2)
-        .stderr(
-            predicate::str::contains(broken.to_str().unwrap())
-                .and(predicate::str::contains("--bytes")),
-        );
+        ],
+        &[broken.to_str().unwrap(), "--bytes"],
+    );
 }
 
 #[test]

@@ -226,18 +226,13 @@ pub fn description_kind(description: &[u8]) -> DescriptionKind {
 #[cfg(test)]
 mod tests {
     use super::{description_kind, holds_no_node, read, DescriptionKind, TransmitForm};
+    use crate::test_support::transmit::transmit_header_of;
 
     /// A transmit header with schema `SCH_999_13006` and zero user fields,
     /// followed by `body`.
     fn transmit_stream(body: &[u8]) -> Vec<u8> {
-        let description = b": TRANSMIT FILE created by test";
-        let schema = b"SCH_999_13006";
-        let mut stream = b"PS".to_vec();
-        stream.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-        stream.extend_from_slice(description);
-        stream.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-        stream.extend_from_slice(schema);
-        stream.extend_from_slice(&0u32.to_be_bytes());
+        let mut stream =
+            transmit_header_of(b": TRANSMIT FILE created by test", b"SCH_999_13006", None);
         stream.extend_from_slice(body);
         stream
     }

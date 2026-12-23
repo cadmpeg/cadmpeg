@@ -26,22 +26,7 @@ fn parameter_scope_parses_named_variable_tail() {
     lp_utf16(&mut bytes, "draft-name");
     bytes.extend_from_slice(&[0; 7]);
 
-    bytes.push(1);
-    bytes.push(0x4e);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&9u32.to_le_bytes());
-    bytes.extend_from_slice(&0xfcu32.to_le_bytes());
-    bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&0xfcu32.to_le_bytes());
-    bytes.push(1);
-    bytes.push(0x4d);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 0, 0]);
-    bytes.push(1);
-    bytes.push(0x4c);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 3]);
+    crate::design::test_support::push_named_tail_lanes(&mut bytes, [0x4e, 0x4d, 0x4c], 1, 9, 0xfc);
 
     let paired_at = bytes.len();
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -89,10 +74,7 @@ fn parameter_scope_parses_named_variable_tail() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![327, 330, 55, 56, 57, 58]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let owners = vec![

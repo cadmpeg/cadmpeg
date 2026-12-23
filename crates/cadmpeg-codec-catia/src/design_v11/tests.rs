@@ -58,6 +58,10 @@ fn principal_plane_part(name: &str) -> Vec<u8> {
     outer_container_catpart(&stream).0
 }
 
+fn decode_stream(stream: &[u8]) -> EditableDecodeResult {
+    decode(outer_container_catpart(stream).0, &DecodeOptions::default())
+}
+
 fn design_findings(result: &EditableDecodeResult) -> Vec<String> {
     cadmpeg_ir::validate_neutral(result.ir())
         .unwrap()
@@ -148,6 +152,15 @@ fn container<'ir>(ir: &'ir CadIr, prefix: &str, entity_id: u32) -> &'ir Containe
             container.id().as_str().starts_with(prefix)
                 && entity(container.id().as_str()) == entity_id
         })
+        .unwrap()
+}
+
+/// The design feature of entity `id`.
+fn feature(ir: &CadIr, id: u32) -> &cadmpeg_ir::design::feature::Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| entity(feature.id.as_str()) == id)
         .unwrap()
 }
 
@@ -272,10 +285,7 @@ fn assert_design_survives_cadir(ir: &CadIr) {
 /// `MechanicalTool`; the main body lists two pads (§5.2).
 #[test]
 fn a_part_root_states_its_group_and_its_bodies_in_list_order() {
-    let result = decode(
-        outer_container_catpart(&stream(&part())).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&part()));
     let ir = result.ir();
     let [scope] = ir.design.scopes.as_slice() else {
         panic!("one design scope");
@@ -350,10 +360,7 @@ fn part_listing(classes: &[&'static str]) -> EditableDecodeResult {
     }
     list.push(0xfe);
     records[1].2 = list;
-    let result = decode(
-        outer_container_catpart(&stream_with_catalog(&records, &catalog)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream_with_catalog(&records, &catalog));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     result
 }
@@ -440,10 +447,7 @@ fn rollbacks(current: u8) -> Vec<(u32, Option<Rollback>)> {
     let mut records = part();
     assert_eq!(records[0].2[19], 0x86, "the in-work token");
     records[0].2[19] = current;
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(result.ir());
     result
@@ -466,16 +470,14 @@ fn rollbacks(current: u8) -> Vec<(u32, Option<Rollback>)> {
 #[test]
 fn the_in_work_object_is_the_rollback_of_the_body_that_lists_it() {
     let feature = |entity_id: u32| {
-        let Some(Container::Ordered { members, .. }) = decode(
-            outer_container_catpart(&stream(&part())).0,
-            &DecodeOptions::default(),
-        )
-        .ir()
-        .design
-        .containers
-        .iter()
-        .find(|container| entity(container.id().as_str()) == 3)
-        .cloned() else {
+        let Some(Container::Ordered { members, .. }) = decode_stream(&stream(&part()))
+            .ir()
+            .design
+            .containers
+            .iter()
+            .find(|container| entity(container.id().as_str()) == 3)
+            .cloned()
+        else {
             panic!("the main body is ordered");
         };
         members
@@ -502,10 +504,7 @@ fn an_in_work_body_keeps_its_end_rollback_when_a_wide_field_follows_its_list() {
     body.push(0x32);
     body.extend(9_u32.to_le_bytes());
     body.extend([0x81, 0xfe]);
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     let Container::Ordered {
         members, rollback, ..
     } = container(result.ir(), "catia:outer:container", 3)
@@ -538,10 +537,7 @@ fn a_set_whose_kind_is_unread_is_an_unordered_geometrical_set() {
     records[0].2[21] = 0x88;
     records[3].1 = compact(0x0c, GSM_PLANE);
     records[4].1 = compact(0x0c, GSM_PLANE);
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     let ir = result.ir();
     let [scope] = ir.design.scopes.as_slice() else {
         panic!("one design scope");
@@ -599,10 +595,7 @@ fn a_hybrid_body_that_lists_a_solid_feature_is_a_body() {
     let mut records = part();
     assert_eq!(records[0].2[21], 0x84, "the main-body token");
     records[0].2[21] = 0x88;
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     let ir = result.ir();
     let Container::Ordered {
         kind,
@@ -637,10 +630,7 @@ fn a_set_no_list_holds_is_a_root_after_the_listed_sets() {
     unlisted.push(0xfe);
     records.push((8, compact(0x08, HYBRID_BODY), unlisted));
     records.push((9, compact(0x08, PAD), vec![0xfe]));
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     let ir = result.ir();
     let [scope] = ir.design.scopes.as_slice() else {
         panic!("one design scope");
@@ -681,10 +671,7 @@ fn a_set_no_list_holds_is_a_root_after_the_listed_sets() {
 fn a_member_whose_class_is_blank_keeps_its_place() {
     let mut records = part();
     records[3].1 = compact(0x08, 0x37);
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     let ir = result.ir();
     let Container::Ordered { members, .. } = container(ir, "catia:outer:container", 3) else {
         panic!("the main body is ordered");
@@ -693,12 +680,7 @@ fn a_member_whose_class_is_blank_keeps_its_place() {
         members.iter().map(member).collect::<Vec<_>>(),
         [("feature", 5), ("feature", 6)]
     );
-    let placeholder = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| entity(feature.id.as_str()) == 5)
-        .unwrap();
+    let placeholder = feature(ir, 5);
     assert_eq!(
         operation(&placeholder.definition.operation),
         "catia:feature"
@@ -719,10 +701,7 @@ fn a_member_whose_class_is_blank_keeps_its_place() {
 fn a_rollback_before_an_unread_member_is_charged() {
     let mut records = part();
     records[4].1 = compact(0x08, 0x37);
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     let Container::Ordered { rollback, .. } = container(result.ir(), "catia:outer:container", 3)
     else {
         panic!("the main body is ordered");
@@ -745,10 +724,7 @@ fn a_rollback_before_an_unread_member_is_charged() {
 fn an_in_work_object_outside_every_body_is_charged() {
     let mut records = part();
     records[0].2[19] = 0x85;
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     assert!(result
         .ir()
         .design
@@ -777,10 +753,7 @@ fn a_root_record_of_a_class_with_no_family_is_a_native_feature() {
         catalog.push(class);
         let mut records = part();
         records[2].1 = compact(0x0c, 0x43);
-        let result = decode(
-            outer_container_catpart(&stream_with_catalog(&records, &catalog)).0,
-            &DecodeOptions::default(),
-        );
+        let result = decode_stream(&stream_with_catalog(&records, &catalog));
         let ir = result.ir();
         let Container::Unordered { members, .. } = container(ir, "catia:outer:feature-group", 2)
         else {
@@ -790,12 +763,7 @@ fn a_root_record_of_a_class_with_no_family_is_a_native_feature() {
             members.iter().map(member).collect::<Vec<_>>(),
             [("feature", 4)]
         );
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|feature| entity(feature.id.as_str()) == 4)
-            .unwrap();
+        let feature = feature(ir, 4);
         assert_eq!(
             operation(&feature.definition.operation),
             format!("catia:{class}")
@@ -835,10 +803,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     records.push((9, compact(0x08, HYBRID_BODY), tool));
     records.push((10, compact(0x08, PAD), vec![0xfe]));
     records.push((11, compact(0x08, solid), vec![0xfe]));
-    let result = decode(
-        outer_container_catpart(&stream_with_catalog(&records, &catalog)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream_with_catalog(&records, &catalog));
     let ir = result.ir();
     let [scope] = ir.design.scopes.as_slice() else {
         panic!("one design scope");
@@ -867,12 +832,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         members.iter().map(member).collect::<Vec<_>>(),
         [("feature", 5), ("feature", 6), ("feature", 8)]
     );
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| entity(feature.id.as_str()) == 8)
-        .unwrap();
+    let feature = feature(ir, 8);
     let FeatureOperation::Combine(combine) = &feature.definition.operation else {
         panic!("the Boolean is a combine");
     };
@@ -895,12 +855,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
 
-    let decode_records = |records: &[_]| {
-        decode(
-            outer_container_catpart(&stream_with_catalog(records, &catalog)).0,
-            &DecodeOptions::default(),
-        )
-    };
+    let decode_records = |records: &[_]| decode_stream(&stream_with_catalog(records, &catalog));
     for fallback in [
         vec![tool_list, 0x82, 0x81, 0x8a, 0x81, 0xfe],
         vec![FTR_LIST, 0x83, 0x81, 0x8c, 0x81, 0x8a, 0x81, 0xfe],
@@ -1012,10 +967,7 @@ fn a_body_with_only_imports_keeps_its_end_rollback() {
     records[0].2[19] = 0x88;
     records[5].2 = vec![0x32, 16, 0, 0, 0, 0x82, 0x81, 0x89, 0x81, 0xfe];
     records.push((8, compact(0x08, 0x44), vec![0xfe]));
-    let result = decode(
-        outer_container_catpart(&stream_with_catalog(&records, &catalog)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream_with_catalog(&records, &catalog));
     assert!(matches!(
         container(result.ir(), "catia:outer:container", 7),
         Container::Ordered { rollback: Some(Rollback::End), members, .. } if members.is_empty()
@@ -1030,10 +982,7 @@ fn a_body_with_only_imports_keeps_its_end_rollback() {
     assert_eq!(design_findings(&result), Vec::<String>::new());
 
     records[5].2 = vec![FTR_LIST, 0x81, 0xfe];
-    let unread_list = decode(
-        outer_container_catpart(&stream_with_catalog(&records, &catalog)).0,
-        &DecodeOptions::default(),
-    );
+    let unread_list = decode_stream(&stream_with_catalog(&records, &catalog));
     assert!(matches!(
         container(unread_list.ir(), "catia:outer:container", 7),
         Container::Ordered { rollback: Some(Rollback::End), members, .. } if members.is_empty()
@@ -1057,10 +1006,7 @@ fn duplicate_membership_identifies_the_omitted_position() {
     records[0]
         .2
         .splice(18..18, [0x84].into_iter().chain(escaped(0x1001)));
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     let Container::Ordered { members, .. } = container(result.ir(), "catia:outer:container", 3)
     else {
         panic!("the first body placement survives");
@@ -1097,10 +1043,7 @@ fn a_disconnected_membership_cycle_is_reported_as_unreachable() {
             vec![FTR_LIST, 0x82, 0x81, 0x89, 0x81, 0xfe],
         ),
     ]);
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     let scope = &result.ir().design.scopes[0];
     assert_eq!(
         scope
@@ -1127,10 +1070,7 @@ fn solid_kind_survives_a_conflicting_earlier_membership() {
     let mut records = part();
     records[5].1 = compact(0x08, HYBRID_BODY);
     records[5].2 = vec![FTR_LIST, 0x82, 0x81, 0x86, 0x81, 0xfe];
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     assert!(matches!(
         container(result.ir(), "catia:outer:container", 7),
         Container::Ordered { kind: OrderedKind::Body, members, .. } if members.is_empty()
@@ -1150,10 +1090,7 @@ fn a_conflicting_current_feature_charges_the_unread_rollback() {
 
     let mut records = part();
     records[0].2.splice(20..20, [CURRENT_FEATURE, 0x87]);
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     assert!(matches!(
         container(result.ir(), "catia:outer:container", 3),
         Container::Ordered { rollback: None, .. }
@@ -1165,10 +1102,7 @@ fn a_conflicting_current_feature_charges_the_unread_rollback() {
     ));
 
     records[0].2.drain(18..22);
-    let absent = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let absent = decode_stream(&stream(&records));
     assert!(!has_loss(&absent, CatiaLossCode::DesignRollbackUnread, ""));
 }
 
@@ -1177,10 +1111,7 @@ fn a_conflicting_current_feature_charges_the_unread_rollback() {
 #[test]
 fn a_tree_without_a_part_root_is_charged() {
     let records = part().split_off(1);
-    let result = decode(
-        outer_container_catpart(&stream(&records)).0,
-        &DecodeOptions::default(),
-    );
+    let result = decode_stream(&stream(&records));
     assert!(result.ir().design.containers.is_empty());
     assert!(has_loss(
         &result,
@@ -1605,7 +1536,7 @@ fn owned(entity: u32, owner: u32, class: u32, payload: &[u8]) -> ProfileRecord {
 }
 
 /// A feature record of compact class tag `class`.
-fn feature(entity: u32, class: u8, payload: &[u8]) -> ProfileRecord {
+fn feature_record(entity: u32, class: u8, payload: &[u8]) -> ProfileRecord {
     ProfileRecord {
         entity,
         definition: entity_table_record_with_definition_and_value(
@@ -1712,7 +1643,7 @@ fn profile_part(
 /// Entity 5 selects entity 11, its `Profile`, which states `members`.
 fn profile_of_five(solid: u8, members: &[u8]) -> Vec<ProfileRecord> {
     vec![
-        feature(5, solid, &profile_keys(&[11])),
+        feature_record(5, solid, &profile_keys(&[11])),
         owned(11, 5, PROFILE_CLASS, &profile_list(members)),
     ]
 }
@@ -1811,7 +1742,7 @@ fn a_profile_sketch_listed_after_the_feature_is_a_native_pick() {
 #[test]
 fn a_sketch_that_two_features_select_gives_neither_a_profile() {
     let mut records = profile_of_five(PAD, &[9]);
-    records.push(feature(13, PAD, &profile_keys(&[14])));
+    records.push(feature_record(13, PAD, &profile_keys(&[14])));
     records.push(owned(14, 13, PROFILE_CLASS, &profile_list(&[9])));
     let result = profile_part(&[9, 5, 13], PAD, &[0xfe], records);
     assert_eq!(extrudes(&result).len(), 2);
@@ -1835,7 +1766,7 @@ fn a_profile_that_selects_a_part_of_its_sources_is_unread() {
         ("a reference in place of the identity", reference),
     ] {
         let records = vec![
-            feature(5, PAD, &profile_keys(&[11])),
+            feature_record(5, PAD, &profile_keys(&[11])),
             owned(11, 5, PROFILE_CLASS, &payload),
         ];
         let result = profile_part(&[9, 5], PAD, &[0xfe], records);
@@ -1869,8 +1800,8 @@ fn an_earlier_sketch_that_no_profile_selects_leaves_the_profile_unread() {
 fn an_earlier_unread_member_leaves_the_profile_unread() {
     let mut records = profile_of_five(PAD, &[9]);
     // Tag 0x37 selects a blank catalog entry.
-    records.push(feature(13, 0x37, &[0xfe]));
-    records.push(feature(15, PAD, &profile_keys(&[16])));
+    records.push(feature_record(13, 0x37, &[0xfe]));
+    records.push(feature_record(15, PAD, &profile_keys(&[16])));
     records.push(owned(16, 15, PROFILE_CLASS, &profile_list(&[13])));
     let result = profile_part(&[13, 9, 5, 15], PAD, &[0xfe], records);
     assert_eq!(extrudes(&result).len(), 2);
@@ -1879,7 +1810,7 @@ fn an_earlier_unread_member_leaves_the_profile_unread() {
 
 #[test]
 fn a_profile_that_is_not_one_owned_record_with_one_sketch_is_unread() {
-    let pad = |profiles: &[u8]| feature(5, PAD, &profile_keys(profiles));
+    let pad = |profiles: &[u8]| feature_record(5, PAD, &profile_keys(profiles));
     let profile = |entity, owner| owned(entity, owner, PROFILE_CLASS, &profile_list(&[9]));
     let cases = [
         ("no Profile key", vec![profile(11, 5)]),

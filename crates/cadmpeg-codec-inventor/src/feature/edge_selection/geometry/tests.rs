@@ -1,91 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::tests::line_edge_records;
 use super::*;
-
-fn record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index,
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
-
-fn fixture() -> Vec<Record> {
-    vec![
-        record(
-            1,
-            "edge",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(2),
-                Token::Double(1.0),
-                Token::Ref(3),
-                Token::Double(5.0),
-                Token::Ref(-1),
-                Token::Ref(6),
-                Token::False,
-            ],
-        ),
-        record(
-            2,
-            "vertex",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(1),
-                Token::Long(0),
-                Token::Ref(4),
-            ],
-        ),
-        record(
-            3,
-            "vertex",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(1),
-                Token::Long(1),
-                Token::Ref(5),
-            ],
-        ),
-        record(
-            4,
-            "point",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([3.0, 0.0, 0.0]),
-            ],
-        ),
-        record(
-            5,
-            "point",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([11.0, 0.0, 0.0]),
-            ],
-        ),
-        record(
-            6,
-            "straight",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([1.0, 0.0, 0.0]),
-                Token::Vector3([2.0, 0.0, 0.0]),
-            ],
-        ),
-    ]
-}
+use cadmpeg_asm::test_support::sab::record;
 
 fn sample(records: &[Record]) -> Option<EdgeGeometry> {
     let by_index = records
@@ -97,7 +13,7 @@ fn sample(records: &[Record]) -> Option<EdgeGeometry> {
 
 #[test]
 fn revision_geometry_uses_vertex_positions_and_scaled_carrier_parameters() {
-    let value = sample(&fixture()).expect("line");
+    let value = sample(&line_edge_records()).expect("line");
     assert_eq!(value.start.as_raw(), &Point3::new(30.0, 0.0, 0.0));
     assert_eq!(value.end.as_raw(), &Point3::new(110.0, 0.0, 0.0));
     assert_eq!(value.interior.as_raw(), &Point3::new(70.0, 0.0, 0.0));
@@ -106,10 +22,10 @@ fn revision_geometry_uses_vertex_positions_and_scaled_carrier_parameters() {
 
 #[test]
 fn missing_or_changed_endpoint_revisions_do_not_supply_history_geometry() {
-    let mut records = fixture();
+    let mut records = line_edge_records();
     records.pop();
     assert!(sample(&records).is_none());
-    let mut records = fixture();
+    let mut records = line_edge_records();
     records[4].tokens.with_mut(|tokens| {
         tokens[3] = Token::Position([12.0, 0.0, 0.0]);
     });
@@ -118,7 +34,7 @@ fn missing_or_changed_endpoint_revisions_do_not_supply_history_geometry() {
 
 #[test]
 fn reversed_carrier_uses_its_stored_parameterization() {
-    let mut records = fixture();
+    let mut records = line_edge_records();
     records[0].tokens.with_mut(|tokens| {
         tokens[4] = Token::Double(-1.0);
         tokens[6] = Token::Double(-5.0);
@@ -145,7 +61,7 @@ fn matched_edge_revision_geometry_is_independent_of_the_active_edge() {
         tokens.extend(values.iter().map(|value| Token::Long(*value)));
         record(index, "ATTRIB_CUSTOM-attrib", tokens)
     }
-    let mut records = fixture();
+    let mut records = line_edge_records();
     records.push(attribute(
         10,
         1,

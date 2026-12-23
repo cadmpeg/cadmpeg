@@ -385,15 +385,9 @@ impl<'a> Sources<'a> {
         let (entity_type, record) = self.pointers.get(&boundary)?;
         match entity_type {
             141 => {
-                let mut parameter = 5_usize;
-                for _ in 0..segment {
-                    let count =
-                        usize::try_from(integer(record, parameter.checked_add(2)?)?).ok()?;
-                    parameter = parameter.checked_add(3)?.checked_add(count)?;
-                }
-                let count = usize::try_from(integer(record, parameter.checked_add(2)?)?).ok()?;
+                let (first, count) = nested_list(record, 5, segment, 2, 1)?;
                 (index < count)
-                    .then(|| pointer(record, parameter.checked_add(3)?.checked_add(index)?))
+                    .then(|| pointer(record, first.checked_add(index)?))
                     .flatten()
             }
             142 if segment == 0 && index == 0 => pointer(record, 3),
@@ -407,21 +401,12 @@ impl<'a> Sources<'a> {
         let (508, record) = self.pointers.get(&loop_)? else {
             return None;
         };
-        let mut parameter = 2_usize;
-        for _ in 0..use_ {
-            let count = usize::try_from(integer(record, parameter.checked_add(4)?)?).ok()?;
-            parameter = parameter
-                .checked_add(5)?
-                .checked_add(count.checked_mul(2)?)?;
-        }
-        let count = usize::try_from(integer(record, parameter.checked_add(4)?)?).ok()?;
+        let (first, count) = nested_list(record, 2, use_, 4, 2)?;
         (index < count)
             .then(|| {
                 pointer(
                     record,
-                    parameter
-                        .checked_add(6)?
-                        .checked_add(index.checked_mul(2)?)?,
+                    first.checked_add(1)?.checked_add(index.checked_mul(2)?)?,
                 )
             })
             .flatten()
@@ -1004,6 +989,29 @@ fn pointer(parameters: &[Token], index: usize) -> Option<u32> {
     integer(parameters, index)
         .filter(|sequence| *sequence > 0)
         .and_then(|sequence| u32::try_from(sequence).ok())
+}
+
+/// The first list index and the list count of item `item` among the
+/// variable-width items from `start`. An item holds its count `count_offset`
+/// parameters in, and its list of `stride` parameters per element follows.
+fn nested_list(
+    parameters: &[Token],
+    start: usize,
+    item: usize,
+    count_offset: usize,
+    stride: usize,
+) -> Option<(usize, usize)> {
+    let list_at = |item_start: usize| {
+        let count_index = item_start.checked_add(count_offset)?;
+        let count = usize::try_from(integer(parameters, count_index)?).ok()?;
+        Some((count_index.checked_add(1)?, count))
+    };
+    let mut list = list_at(start)?;
+    for _ in 0..item {
+        let (first, count) = list;
+        list = list_at(first.checked_add(count.checked_mul(stride)?)?)?;
+    }
+    Some(list)
 }
 
 /// The entities an analytic pointer surface (Types 190 to 198) names, read

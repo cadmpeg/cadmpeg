@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::test_archive::decode_entries;
 
 #[test]
 fn rejects_ambiguous_single_source_design_operands() {
@@ -43,20 +44,9 @@ fn rejects_ambiguous_single_source_design_operands() {
   <Property name="Frenet" type="App::PropertyBool"><Bool value="false"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("ambiguous single-source operands");
+    let result = decode_document(document).expect("ambiguous single-source operands");
     for name in ["Scale", "Offset", "Cut", "Compound", "Sweep"] {
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap();
+        let feature = feature_of(result.ir(), name);
         assert!(matches!(
             feature.definition.operation,
             cadmpeg_ir::design::feature::FeatureOperation::Native { .. }
@@ -124,13 +114,11 @@ Fa 0 0.001 1 0 1001000 +4 0 *
 Sh 1001000 +3 0 *
 So 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Base.Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("subelement selections");
+    ])
+    .expect("subelement selections");
     let geometry = &result.ir().geometry;
     let operation = |name: &str| {
         &result

@@ -5,6 +5,8 @@ use super::{
     FeatureDraftConstructionIdentityFrame, FeatureDraftConstructionIndexLane,
     FeatureDraftConstructionTerminalLane,
 };
+use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::assert_rejects_edit;
 use cadmpeg_core::serde_erase::json;
 
 use crate::native::features::test_support::check_lane_wire;
@@ -50,14 +52,14 @@ fn draft_index_lane_preserves_wire_and_groups_resolution_with_tokens() {
 #[test]
 fn draft_index_lane_checks_compact_token_grammar() {
     let json = r#"{"id":"lane","operation_label":"operation","declared_count":3,"indices":[4096,7],"raw_indices":["9000","8007"],"source_offsets":[110,112]}"#;
-    let lane: FeatureDraftConstructionIndexLane = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&lane).unwrap(), json);
+    assert_canonical_wire::<FeatureDraftConstructionIndexLane>(json);
     for raw in [vec![255], vec![144], vec![144, 0, 0], vec![1]] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["raw_indices"][0] =
-            cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(raw));
-        let error = json::from_value::<FeatureDraftConstructionIndexLane>(wire).unwrap_err();
-        assert!(error.to_string().contains("indices[0]"));
+        assert_rejects_edit::<FeatureDraftConstructionIndexLane>(
+            json,
+            "/raw_indices/0",
+            cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(raw)),
+            "indices[0]",
+        );
     }
 }
 
@@ -80,10 +82,12 @@ fn draft_index_lane_requires_nonempty_byte_counted_members() {
 fn draft_terminal_lane_derives_its_source_offset() {
     let json = r#"{"id":"lane","operation_label":"operation","indices":[128,129],"raw_indices":["8080","8081"],"tail":"010203","index_source_offsets":[100,102],"source_offset":100}"#;
     check_lane_wire::<FeatureDraftConstructionTerminalLane>(json, &[]);
-    let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-    malformed["source_offset"] = cadmpeg_core::json!(101);
-    let error = json::from_value::<FeatureDraftConstructionTerminalLane>(malformed).unwrap_err();
-    assert!(error.to_string().contains("source_offset"));
+    assert_rejects_edit::<FeatureDraftConstructionTerminalLane>(
+        json,
+        "/source_offset",
+        cadmpeg_core::json!(101),
+        "source_offset",
+    );
 }
 
 #[test]
@@ -125,8 +129,7 @@ fn draft_binary32_lane_rejects_inconsistent_or_wrong_width_atoms() {
 #[test]
 fn draft_identity_frame_derives_prefix_form_and_preserves_wire() {
     let json = r#"{"id":"frame","operation_label":"operation","draft_construction_payload":"payload","ordinal":0,"prefix":"418154f0380201","form":{"kind":"indexed_branch","first_index":340,"second_index":56,"branch":2},"identity":"abc123","payload_offset":1,"identity_payload_offset":8,"source_offset":100,"identity_source_offset":500}"#;
-    let frame: FeatureDraftConstructionIdentityFrame = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&frame).unwrap(), json);
+    assert_canonical_wire::<FeatureDraftConstructionIdentityFrame>(json);
     for (field, value, expected) in [
         ("identity", cadmpeg_core::json!(""), "identity"),
         ("identity", cadmpeg_core::json!("ABC123"), "identity"),
@@ -143,10 +146,12 @@ fn draft_identity_frame_derives_prefix_form_and_preserves_wire() {
             "payload_offset",
         ),
     ] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire[field] = value;
-        let error = json::from_value::<FeatureDraftConstructionIdentityFrame>(wire).unwrap_err();
-        assert!(error.to_string().contains(expected), "{error}");
+        assert_rejects_edit::<FeatureDraftConstructionIdentityFrame>(
+            json,
+            &format!("/{field}"),
+            value,
+            expected,
+        );
     }
 }
 
@@ -154,10 +159,12 @@ fn draft_identity_frame_derives_prefix_form_and_preserves_wire() {
 fn draft_terminal_lane_rejects_detached_second_index_and_frame_overflow() {
     let json = r#"{"id":"lane","operation_label":"operation","indices":[128,129],"raw_indices":["8080","8081"],"tail":"010203","index_source_offsets":[100,102],"source_offset":100}"#;
     for offsets in [[100, 101], [100, 103], [100, u64::MAX]] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["index_source_offsets"] = cadmpeg_core::json!(offsets);
-        let error = json::from_value::<FeatureDraftConstructionTerminalLane>(wire).unwrap_err();
-        assert!(error.to_string().contains("index_source_offsets"));
+        assert_rejects_edit::<FeatureDraftConstructionTerminalLane>(
+            json,
+            "/index_source_offsets",
+            cadmpeg_core::json!(offsets),
+            "index_source_offsets",
+        );
     }
     let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
     let origin = u64::MAX - 19;
@@ -174,13 +181,14 @@ fn draft_terminal_lane_rejects_detached_second_index_and_frame_overflow() {
 #[test]
 fn draft_index_lane_rejects_detached_offsets_and_frame_overflow() {
     let json = r#"{"id":"lane","operation_label":"operation","declared_count":3,"indices":[7,8],"raw_indices":["8007","08"],"source_offsets":[110,112]}"#;
-    let lane: FeatureDraftConstructionIndexLane = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&lane).unwrap(), json);
+    assert_canonical_wire::<FeatureDraftConstructionIndexLane>(json);
     for offsets in [[110, 113], [23, 25], [u64::MAX - 4, u64::MAX - 2]] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["source_offsets"] = cadmpeg_core::json!(offsets);
-        let error = json::from_value::<FeatureDraftConstructionIndexLane>(wire).unwrap_err();
-        assert!(error.to_string().contains("source_offsets"));
+        assert_rejects_edit::<FeatureDraftConstructionIndexLane>(
+            json,
+            "/source_offsets",
+            cadmpeg_core::json!(offsets),
+            "source_offsets",
+        );
     }
     let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
     wire["source_offsets"] = cadmpeg_core::json!([u64::MAX - 5, u64::MAX - 3]);

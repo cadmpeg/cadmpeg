@@ -115,11 +115,9 @@ impl SurfaceOffsetCurveConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }

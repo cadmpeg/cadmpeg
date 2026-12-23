@@ -132,10 +132,7 @@ fn stream(fixture: &Fixture) -> (Vec<u8>, DesignParameterScope) {
                 TANGENCY_OWNER,
                 LAW_OWNER,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let frame_length = usize::try_from(scope.frame_length()).unwrap();
@@ -193,15 +190,7 @@ fn decode(
     law_kind: &str,
 ) -> Option<crate::records::feature::fillet_set::DesignFilletSetList> {
     let (bytes, scope) = stream(fixture);
-    let (law_parameter, law_owner) = owned(LAW_OWNER, law_kind);
-    let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
-    fillet_set_list(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[law_parameter, tangency_parameter],
-        &[law_owner, tangency_owner],
-    )
+    decode_bytes_as(&bytes, &scope, law_kind).map(|(list, _)| list)
 }
 
 #[test]
@@ -505,12 +494,14 @@ fn set_group_must_match_prefix_group_and_scope_reference() {
     assert!(decode(&unreferenced, "Radius").is_none());
 }
 
-#[test]
-fn nonzero_unnamed_set_byte_rejects_the_set() {
+/// The default stream with byte `offset` of its set record set to 1 yields
+/// no set list.
+#[track_caller]
+fn assert_set_byte_rejects_the_set(offset: usize) {
     let (mut bytes, scope) = stream(&Fixture::default());
     let set_start =
         crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    bytes[set_start + 50] = 1;
+    bytes[set_start + offset] = 1;
     let (law_parameter, law_owner) = owned(LAW_OWNER, "Radius");
     let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
     assert!(fillet_set_list(
@@ -521,6 +512,11 @@ fn nonzero_unnamed_set_byte_rejects_the_set() {
         &[law_owner, tangency_owner],
     )
     .is_none());
+}
+
+#[test]
+fn nonzero_unnamed_set_byte_rejects_the_set() {
+    assert_set_byte_rejects_the_set(50);
 }
 
 #[test]
@@ -730,20 +726,7 @@ fn a_tangency_owner_of_another_kind_or_without_back_reference_rejects_the_set() 
 
 #[test]
 fn a_set_ordinal_other_than_its_position_rejects_the_set() {
-    let (mut bytes, scope) = stream(&Fixture::default());
-    let set_start =
-        crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    bytes[set_start + 78] = 1;
-    let (law_parameter, law_owner) = owned(LAW_OWNER, "Radius");
-    let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
-    assert!(fillet_set_list(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[law_parameter, tangency_parameter],
-        &[law_owner, tangency_owner],
-    )
-    .is_none());
+    assert_set_byte_rejects_the_set(78);
 }
 
 #[test]

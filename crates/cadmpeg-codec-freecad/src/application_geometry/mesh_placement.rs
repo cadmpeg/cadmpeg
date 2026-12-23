@@ -173,11 +173,21 @@ pub(crate) fn project(
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|object| scene.records.get(object))
-            .filter(|record| matches!(record.node, ProductNode::Occurrence(_)))
+            .filter(|record| {
+                matches!(
+                    record.node,
+                    ProductNode::Occurrence(_) | ProductNode::Array(_)
+                )
+            })
         else {
             continue;
         };
-        let Some(prototype) = scene.prototype(occurrence) else {
+        // The copies of an array place its meshes; its own occurrence repeats
+        // them.
+        let Some(prototype) = scene
+            .prototype(occurrence)
+            .filter(|prototype| *prototype != record.object)
+        else {
             continue;
         };
         if !scene.reachable.contains(prototype) {
@@ -250,13 +260,7 @@ impl Sink<'_> {
             "mesh use {} through {object} has unsupported prototype or subelement placement",
             self.path.join("/")
         );
-        ctx.retain_bytes(
-            u64_from_index(message.len()),
-            "retain FCStd mesh placement loss",
-        )?;
-        self.losses
-            .push(FreecadLossCode::MeshPlacementNotTransferred.note(message));
-        Ok(())
+        push_loss(ctx, self.losses, message)
     }
 }
 
@@ -306,7 +310,7 @@ impl Scene<'_, '_> {
         };
         if !matches!(
             record.node,
-            ProductNode::Part(_) | ProductNode::LinkGroup { .. }
+            ProductNode::Part(_) | ProductNode::LinkGroup { .. } | ProductNode::Array(_)
         ) {
             sink.loss(self.ctx, object)?;
             return Ok(());
@@ -374,6 +378,14 @@ fn unplaced_loss(
          and an own mesh is stated at its own Placement, or at its stored coordinates \
          where that Placement is unreadable"
     );
+    push_loss(ctx, losses, message)
+}
+
+fn push_loss(
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+    message: String,
+) -> Result<(), CodecError> {
     ctx.retain_bytes(
         u64_from_index(message.len()),
         "retain FCStd mesh placement loss",

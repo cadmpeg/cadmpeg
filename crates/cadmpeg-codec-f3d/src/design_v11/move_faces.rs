@@ -3,6 +3,7 @@
 //! the motion of its marked transform record.
 
 use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
@@ -11,7 +12,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::bodies::assume_references;
-use super::body::{construction, Source, MM_PER_CM};
+use super::body::{Source, MM_PER_CM};
 use cadmpeg_ir::math::Vector3;
 const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
 const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
@@ -33,7 +34,10 @@ fn step(motion: &FaceMotion) -> Option<TransformStep> {
             direction,
             distance,
         } => TransformStep::Translate {
-            direction: construction(Vec::new(), Some(UnitVector3::normalized(direction.get())?)),
+            direction: Construction::new(
+                Vec::new(),
+                Some(UnitVector3::normalized(direction.get())?),
+            ),
             distance: Some(Dimension::Literal(*distance)),
         },
         FaceMotion::Rotate {
@@ -41,7 +45,7 @@ fn step(motion: &FaceMotion) -> Option<TransformStep> {
             axis_dir,
             angle,
         } => TransformStep::Rotate {
-            axis: construction(
+            axis: Construction::new(
                 Vec::new(),
                 Some(AxisValue {
                     origin: *axis_origin,

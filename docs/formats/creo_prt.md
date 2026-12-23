@@ -709,7 +709,11 @@ row's owner and `list_id` is the owner's identifier. `list_type = 62` is the
 `list_type = 39` is the `data_type` of a `qlt_array` entry, and `list_id` is
 its `quilt_id`. A null `list_id` with `list_type = f6` names no owner; the
 surface does not bound a body's material region. Any other tail leaves the
-row's owner unresolved.
+row's owner unresolved. When a surface row has no owner tail, a `qlt_array`
+record with `data_type = 39` still names its quilt through `first_geom_ptr`.
+Following `next_geom_ptr` over the unique `srf_array` rows from that root to
+zero resolves the quilt's surface-row identifiers when the chain is complete;
+every row in the chain is a quilt-owned face.
 A `geom_type = 22`, `boundary_type = 01`, `next_geom_ptr = 0` row is an
 unbounded feature plane. When it is the unique plane row carrying its
 `feat_id`, its placed carrier is the datum-plane definition for that feature.
@@ -2806,11 +2810,20 @@ When both face references resolve to placed cylinders that define one
 cylinder, the cylinder pair does not place the edge. When both endpoint vertex
 orbits have solved points on that cylinder and the displacement between them is
 parallel to its axis, the edge carrier is the generator line through the two
-points if a chart path of one of the two faces has one `u` value and mapping
-its first and last chart points through that face's placed chart yields the
-two solved points in exactly one order. The chart paths are the faces' pcurve
-endpoint pairs and two-chart pcurve rows. Coincident solved points, points off
-one generator, or no such path leave the edge unresolved.
+points. The chart paths are the faces' pcurve endpoint pairs and two-chart
+pcurve rows. When the faces supply no chart path, the solved endpoints alone
+place the generator line. When they supply chart paths, at least one path must
+have one `u` value and map its first and last chart points through that face's
+placed chart onto the two solved points in exactly one order. Coincident solved
+points, points off one generator, or chart paths that map onto neither order
+leave the edge unresolved.
+
+When both face references resolve to placed spheres that define one sphere and
+a sibling edge between the same two faces already has a solved circle through
+both solved endpoints of this edge, that circle is the edge carrier. The
+sibling circle is compared and returned in source units before length scaling.
+No sibling circle, several disagreeing sibling circles, or an endpoint off the
+sibling circle leave the edge unresolved.
 
 An edge between two placed cone charts has a straight generator carrier when
 each chart supplies a unique constant-angle path with distinct axial endpoints,
@@ -2966,7 +2979,9 @@ body is retained as exact native bytes and has no neutral loop meaning.
 
 A terminator byte sequence inside a row's parameter body does not end that row
 when the following bytes do not start a valid positional prefix and a later
-terminator completes the row.
+terminator completes the row. A row whose next field is a named-record header
+`e0 00` may end with `e1 f5 05 f6` without the final `e3`; the named-record
+header bounds that row.
 
 The curve namespace ends at the next `crv_array`, `lo_array`, `qlt_array`, or
 `srf_array` label. The final positional row may use that next-array boundary
@@ -3633,7 +3648,10 @@ native, its exclusive loop curves stay out of the body, and its admitted face
 identifier is reported as `topology.non-body-component`. A component whose faces
 name a quilt or only non-visible or active-datum rows is a non-body component:
 it remains native and its admitted face identifiers are reported as
-`topology.non-body-component`.
+`topology.non-body-component`. A face named by a complete `qlt_array` quilt
+geometry chain is also a quilt-owned face: it stays native, its exclusive loop
+curves stay out of the body, and its component is removed from the admitted
+component count before the selected body count is chosen.
 A component is unowned when none of its faces has a visible row and it is not a
 non-body component; it is not a body, its references remain native, and its
 admitted face identifiers are reported as `topology.unowned-component`. A
@@ -5568,6 +5586,18 @@ define the neutral extrusion direction and blind extent. A
 `Protrusion` has join semantics when an earlier modeling feature establishes a
 body and new-body semantics when its evaluated topology forms an independent
 body.
+
+A two-cap table can also retain the states of entities that the section no
+longer holds. It has class `29`, the two source-less cap entries of classes
+`204` and `203`, and then class-`200` entries in which exactly one has no
+source. That entry is the materialized cylinder, and both caps are
+materialized planes. Every other class-`200` entry is non-surface and names a
+source. When the `segtab` table is complete and exactly one of those sources
+is a `segtab` or `order_table` external identifier of the section, and that
+entity is a circle, it is the closed one-entity profile of the sweep. A source
+that the section does not hold selects no profile entity. The cylinder itself
+names no source, so this profile is inferred by elimination. The decoder
+reports `creo/feature.sweep-profile-inferred`.
 
 A blind class-917 circular section sweep instead has four entries with classes
 `204, 203, 200, 200`. The first two entries are the cap uses. Exactly one cap

@@ -64,6 +64,17 @@ const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
 // resource-cap: MAX_PATCH_RECORD_VISITS_PER_RECORD = 4
 const MAX_PATCH_RECORD_VISITS_PER_RECORD: usize = 64;
 
+/// The parameter at `fraction` of an interval, exact at both ends.
+fn interval_parameter([lo, hi]: [f64; 2], fraction: f64) -> f64 {
+    if fraction == 0.0 {
+        lo
+    } else if fraction == 1.0 {
+        hi
+    } else {
+        (hi - lo).mul_add(fraction, lo)
+    }
+}
+
 #[derive(Clone)]
 struct FreeformSurfaceCarrier {
     pos: usize,
@@ -1472,7 +1483,7 @@ fn freeform_surface_carriers_scoped(
             let pos = sources
                 .get(record.source_index())
                 .and_then(|extents| {
-                    owned_patch::sheet_group::file_offset(extents, record.source_range().start)
+                    crate::wire::records::physical_offset(extents, record.source_range().start)
                 })
                 .unwrap_or_else(|| record.byte_offset());
             scoped.by_a5_offset.entry(pos).or_default().extend(notes);
@@ -4219,25 +4230,109 @@ mod tests {
         })
     }
 
+    /// Appends the freeform surface pools of one source extent spanning `bytes`.
+    fn append_pools(
+        ir: &mut CadIr,
+        bytes: &[u8],
+        admission: &mut super::FamilyEntityAdmission<'_, '_>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        append_freeform_surface_pools(
+            ir,
+            &mut AnnotationBuilder::new(),
+            (
+                bytes,
+                &[vec![crate::wire::records::SourceExtent::whole(bytes)]],
+                &crate::families::consolidated::records::EdgeBlockCache::default(),
+            ),
+            &crate::wire::records::consolidated_records(bytes),
+            &HashMap::new(),
+            &mut crate::nurbs::LaneRefusals::new(),
+            admission,
+        )
+        .map(|_| ())
+    }
+
+    /// Binds the consolidated surface curves of `bytes` against an empty freeform pool.
+    fn bind_surface_curves(
+        ir: &mut CadIr,
+        bytes: &[u8],
+        surface_alias_tags: &HashMap<u32, Option<u32>>,
+    ) -> super::ConsolidatedCurveBindingCounts {
+        with_admission(|admission| {
+            append_resolved_consolidated_surface_curves(
+                ir,
+                &mut AnnotationBuilder::new(),
+                bytes,
+                &crate::wire::records::consolidated_records(bytes),
+                FreeformSurfacePool {
+                    surfaces: &[],
+                    surface_ids: &[],
+                    surface_alias_tags,
+                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
+                },
+                &mut crate::nurbs::LaneRefusals::new(),
+                admission,
+            )
+        })
+        .expect("valid source object identity")
+    }
+
+    /// Binds a run whose support is `support_tag` to the one plane that carries tag `0x1234`.
+    #[track_caller]
+    fn assert_binds_to_tagged_carrier(
+        support_tag: u32,
+        surface_alias_tags: &HashMap<u32, Option<u32>>,
+    ) -> CadIr {
+        let bytes = crate::test_support::test_a5_bound::a5_native_edge_run_stream_with_support(
+            6,
+            139,
+            142,
+            support_tag,
+        );
+        let mut ir = CadIr::empty();
+        let surface_id = SurfaceId::mint("catia:test:surface#standard-carrier".to_string())
+            .expect("identity grammar");
+        ir.geometry.surfaces.push(Surface {
+            id: surface_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("valid PlaneSurface fixture"),
+            )),
+            source_object: Some(
+                crate::assemble::cgm_source("carrier", 0x1234)
+                    .expect("build the CGM source object"),
+            ),
+        });
+
+        let counts = bind_surface_curves(&mut ir, &bytes, surface_alias_tags);
+
+        assert_eq!(counts.standard_edges, 0);
+        let [procedural] = ir.geometry.procedural_curves.as_slice() else {
+            panic!("one consolidated surface curve");
+        };
+        let context = match procedural.definition() {
+            ProceduralCurveDefinition::Intersection { context, .. } => context,
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
+            _ => panic!("consolidated surface-curve construction"),
+        };
+        assert!(context
+            .sides()
+            .iter()
+            .all(|side| { side.surface.as_ref() == Some(&surface_id) && side.pcurve.is_some() }));
+        ir
+    }
+
     #[test]
     fn freeform_surface_pool_entity_limit_refuses_before_curve_append() {
         let bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
         crate::test_support::with_entity_limit(0, |ctx| {
             let mut ir = CadIr::empty();
             let mut admission = super::FamilyEntityAdmission::new(ctx);
-            let Err(error) = append_freeform_surface_pools(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &crate::wire::records::consolidated_records(&bytes),
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                &mut admission,
-            ) else {
+            let Err(error) = append_pools(&mut ir, &bytes, &mut admission) else {
                 panic!("an A5 limiting curve exceeds the zero-entity allowance");
             };
             assert!(matches!(
@@ -4565,8 +4660,7 @@ mod tests {
         );
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:?}", validation.findings);
+        crate::test_support::assert_neutral_valid(&ir);
     }
 
     #[test]
@@ -4645,8 +4739,7 @@ mod tests {
         }
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:?}", validation.findings);
+        crate::test_support::assert_neutral_valid(&ir);
     }
 
     #[test]
@@ -4666,22 +4759,8 @@ mod tests {
         .expect("append consolidated line profiles");
 
         let mut pooled = CadIr::empty();
-        with_admission(|admission| {
-            append_freeform_surface_pools(
-                &mut pooled,
-                &mut AnnotationBuilder::new(),
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &records,
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
+        with_admission(|admission| append_pools(&mut pooled, &bytes, admission))
+            .expect("valid source object identity");
 
         assert_eq!(standalone.geometry.curves.len(), 1);
         assert_eq!(
@@ -4708,22 +4787,8 @@ mod tests {
     fn rolling_ball_pool_retains_both_exact_limiting_curves() {
         let mut ir = CadIr::empty();
         let bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream();
-        with_admission(|admission| {
-            append_freeform_surface_pools(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &crate::wire::records::consolidated_records(&bytes),
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
+        with_admission(|admission| append_pools(&mut ir, &bytes, admission))
+            .expect("valid source object identity");
 
         assert!(matches!(
             ir.geometry.curves.as_slice(),
@@ -4976,13 +5041,10 @@ mod tests {
         ];
         let mut bytes = crate::test_support::test_b2::b2_cylinder_stream();
         for point in points {
-            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-            for value in [point.x, point.y, point.z] {
-                bytes.extend_from_slice(
-                    &(cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32"))
-                        .to_le_bytes(),
-                );
-            }
+            let coordinates = [point.x, point.y, point.z].map(|value| {
+                cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32")
+            });
+            crate::test_support::test_topology::push_vertex_row(&mut bytes, coordinates);
         }
         let mut edge_run =
             crate::test_support::test_a5_bound::a5_native_edge_run_stream(6, 139, 142);
@@ -5118,23 +5180,7 @@ mod tests {
             ),
         );
 
-        let attached = with_admission(|admission| {
-            append_resolved_consolidated_surface_curves(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &bytes,
-                &crate::wire::records::consolidated_records(&bytes),
-                FreeformSurfacePool {
-                    surfaces: &[],
-                    surface_ids: &[],
-                    surface_alias_tags: &HashMap::new(),
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
+        let attached = bind_surface_curves(&mut ir, &bytes, &HashMap::new());
         assert_eq!(attached.standard_edges, 1);
         assert_eq!(attached.partner_face_pcurve_pairs, 0);
         assert_eq!(ir.geometry.pcurves.len(), 0);
@@ -5177,59 +5223,12 @@ mod tests {
 
     #[test]
     fn consolidated_pcurve_uses_unique_standard_carrier_tag() {
-        let bytes = crate::test_support::test_a5_bound::a5_native_edge_run_stream_with_support(
-            6, 139, 142, 0x1234,
-        );
-        let mut ir = CadIr::empty();
-        let surface_id = SurfaceId::mint("catia:test:surface#standard-carrier".to_string())
-            .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: Some(
-                crate::assemble::cgm_source("carrier", 0x1234)
-                    .expect("build the CGM source object"),
-            ),
-        });
-
-        let counts = with_admission(|admission| {
-            append_resolved_consolidated_surface_curves(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &bytes,
-                &crate::wire::records::consolidated_records(&bytes),
-                FreeformSurfacePool {
-                    surfaces: &[],
-                    surface_ids: &[],
-                    surface_alias_tags: &HashMap::new(),
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
-
-        assert_eq!(counts.standard_edges, 0);
-        let [procedural] = ir.geometry.procedural_curves.as_slice() else {
-            panic!("one consolidated surface curve");
-        };
-        let context = match procedural.definition() {
+        let ir = assert_binds_to_tagged_carrier(0x1234, &HashMap::new());
+        let context = match ir.geometry.procedural_curves[0].definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
             ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             _ => panic!("consolidated surface-curve construction"),
         };
-        assert!(context
-            .sides()
-            .iter()
-            .all(|side| { side.surface.as_ref() == Some(&surface_id) && side.pcurve.is_some() }));
         let start = cadmpeg_ir::eval::decode::pcurve_uv(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &context.sides()[0]
@@ -5245,59 +5244,7 @@ mod tests {
 
     #[test]
     fn consolidated_pcurve_uses_unique_canonical_surface_alias_tag() {
-        let bytes = crate::test_support::test_a5_bound::a5_native_edge_run_stream_with_support(
-            6, 139, 142, 0x5678,
-        );
-        let mut ir = CadIr::empty();
-        let surface_id = SurfaceId::mint("catia:test:surface#standard-carrier".to_string())
-            .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: Some(
-                crate::assemble::cgm_source("carrier", 0x1234)
-                    .expect("build the CGM source object"),
-            ),
-        });
-
-        let counts = with_admission(|admission| {
-            append_resolved_consolidated_surface_curves(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &bytes,
-                &crate::wire::records::consolidated_records(&bytes),
-                FreeformSurfacePool {
-                    surfaces: &[],
-                    surface_ids: &[],
-                    surface_alias_tags: &HashMap::from([(0x5678, Some(0x1234))]),
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
-
-        assert_eq!(counts.standard_edges, 0);
-        let [procedural] = ir.geometry.procedural_curves.as_slice() else {
-            panic!("one consolidated surface curve");
-        };
-        let context = match procedural.definition() {
-            ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
-            _ => panic!("consolidated surface-curve construction"),
-        };
-        assert!(context
-            .sides()
-            .iter()
-            .all(|side| { side.surface.as_ref() == Some(&surface_id) && side.pcurve.is_some() }));
+        assert_binds_to_tagged_carrier(0x5678, &HashMap::from([(0x5678, Some(0x1234))]));
     }
 
     #[test]
@@ -5351,13 +5298,10 @@ mod tests {
         let mut bytes = plane_stream[..plane_end].to_vec();
         let points = [Point3::new(10.0, 20.0, 0.0), Point3::new(11.0, 20.0, 1.0)];
         for point in points {
-            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-            for value in [point.x, point.y, point.z] {
-                bytes.extend_from_slice(
-                    &(cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32"))
-                        .to_le_bytes(),
-                );
-            }
+            let coordinates = [point.x, point.y, point.z].map(|value| {
+                cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32")
+            });
+            crate::test_support::test_topology::push_vertex_row(&mut bytes, coordinates);
         }
         bytes.extend_from_slice(
             &crate::test_support::test_a5_bound::a5_native_edge_run_stream(6, 139, 142),
@@ -5443,23 +5387,7 @@ mod tests {
             ),
         );
 
-        let attached = with_admission(|admission| {
-            append_resolved_consolidated_surface_curves(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &bytes,
-                &crate::wire::records::consolidated_records(&bytes),
-                FreeformSurfacePool {
-                    surfaces: &[],
-                    surface_ids: &[],
-                    surface_alias_tags: &HashMap::new(),
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
+        let attached = bind_surface_curves(&mut ir, &bytes, &HashMap::new());
         assert_eq!(attached.standard_edges, 1);
         assert_eq!(
             ir.geometry.edges[0]
@@ -5566,23 +5494,7 @@ mod tests {
             ),
         );
 
-        let attached = with_admission(|admission| {
-            append_resolved_consolidated_surface_curves(
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                &bytes,
-                &crate::wire::records::consolidated_records(&bytes),
-                FreeformSurfacePool {
-                    surfaces: &[],
-                    surface_ids: &[],
-                    surface_alias_tags: &HashMap::new(),
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-                admission,
-            )
-        })
-        .expect("valid source object identity");
+        let attached = bind_surface_curves(&mut ir, &bytes, &HashMap::new());
         assert_eq!(attached.standard_edges, 1);
         let context = match ir.geometry.procedural_curves[0].definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
@@ -5687,62 +5599,25 @@ mod tests {
         .is_some());
     }
 
+    /// The model after appending the surface pools of `bytes`.
+    fn pooled_model(bytes: &[u8]) -> CadIr {
+        with_admission(|admission| {
+            let mut ir = CadIr::empty();
+            append_pools(&mut ir, bytes, admission).map(|()| ir)
+        })
+        .expect("append freeform surface pools")
+    }
+
     #[test]
     fn a5_surface_pool_appends_one_surface() {
-        let bytes = crate::test_support::test_a5a8::a5_surface_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-            let mut ir = CadIr::empty();
-            let mut annotations = AnnotationBuilder::new();
-            let mut admission = super::FamilyEntityAdmission::new(ctx);
-            append_freeform_surface_pools(
-                &mut ir,
-                &mut annotations,
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &records,
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                &mut admission,
-            )
-            .map(|_| ir.geometry.surfaces.len())
-        };
-        assert_eq!(
-            crate::test_support::with_service_context(run).expect("append freeform surface pools"),
-            1
-        );
+        let ir = pooled_model(&crate::test_support::test_a5a8::a5_surface_stream());
+        assert_eq!(ir.geometry.surfaces.len(), 1);
     }
 
     #[test]
     fn a5_guide_curve_pool_appends_one_curve() {
-        let bytes = crate::test_support::test_a5a8::a5_guide_curve_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-            let mut ir = CadIr::empty();
-            let mut annotations = AnnotationBuilder::new();
-            let mut admission = super::FamilyEntityAdmission::new(ctx);
-            append_freeform_surface_pools(
-                &mut ir,
-                &mut annotations,
-                (
-                    &bytes,
-                    &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                ),
-                &records,
-                &HashMap::new(),
-                &mut crate::nurbs::LaneRefusals::new(),
-                &mut admission,
-            )
-            .map(|_| ir.geometry.curves.len())
-        };
-        assert_eq!(
-            crate::test_support::with_service_context(run).expect("append freeform surface pools"),
-            1
-        );
+        let ir = pooled_model(&crate::test_support::test_a5a8::a5_guide_curve_stream());
+        assert_eq!(ir.geometry.curves.len(), 1);
     }
 
     #[test]

@@ -21,19 +21,27 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides,
     Spacing,
 };
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
-};
+use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::construction;
-use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
+use crate::extents::input_selection;
+use crate::extents::model_point;
+use crate::extents::named;
+use crate::extents::named_of_class;
+use crate::extents::real_at;
+use crate::extents::slot;
+use crate::extents::MM_PER_M;
+use crate::extents::PART_CLASS;
+use crate::features::feature_id;
+use crate::features::function_span;
 use crate::features::part_groups::{mirror_group as mirror_group_of, MirrorGroup};
-use crate::features::{feature_id, function_span, Kind, Listed, GROUP_CLASS};
+use crate::features::Kind;
+use crate::features::Listed;
+use crate::features::GROUP_CLASS;
 use crate::layout::{
     arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group, pattern_group_older,
 };
@@ -117,25 +125,11 @@ fn seed_of(
 }
 
 fn seeds(ids: &[u32]) -> Result<PatternSeeds, String> {
-    let picks = ids
-        .iter()
-        .map(|&id| Picked {
-            target: PickTarget::FeatureResult(feature_id(id)),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect();
-    let features: OrderedSelection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(picks).map_err(|_| "the seed selection is invalid".to_owned())?,
-        ),
-        native: None,
-    };
+    let features = input_selection(
+        ids.iter()
+            .map(|&id| PickTarget::FeatureResult(feature_id(id))),
+        "the seed selection is invalid",
+    )?;
     Ok(PatternSeeds::Features {
         features,
         method: None,
@@ -205,7 +199,7 @@ fn run_direction(
     .ok_or_else(|| "a pattern line has no direction".to_owned())?;
     Ok(Construction::<kinds::Direction> {
         resolved: Some(resolved),
-        ..construction::empty()
+        ..Construction::default()
     })
 }
 
@@ -354,6 +348,18 @@ pub(crate) fn sketch_layout(
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
+            // One row with no spacing has no second run.
+            let second = if second_count == 1 && second_step == 0.0 {
+                None
+            } else {
+                Some(linear_run(
+                    frame,
+                    second,
+                    count(second_count, "second")?,
+                    second_step,
+                    "second",
+                )?)
+            };
             let layout = PatternLayout::Linear(LinearLayout {
                 first: linear_run(
                     frame,
@@ -362,14 +368,8 @@ pub(crate) fn sketch_layout(
                     first_step,
                     "first",
                 )?,
-                second: Some(linear_run(
-                    frame,
-                    second,
-                    count(second_count, "second")?,
-                    second_step,
-                    "second",
-                )?),
-                seed_only: Some(Dimension::Literal(false)),
+                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
+                second,
             });
             Ok(layout)
         }
@@ -393,7 +393,7 @@ pub(crate) fn sketch_layout(
             let layout = PatternLayout::Circular(CircularLayout {
                 axis: Construction::<kinds::Axis> {
                     resolved: Some(axis),
-                    ..construction::empty()
+                    ..Construction::default()
                 },
                 angular: run(instances, Dimension::Literal(step)),
                 radial: None,
@@ -533,15 +533,13 @@ fn read_mirror(
     group: &Object<'_>,
 ) -> Result<FeatureOperation, String> {
     let (ids, plane_at) = mirror_seeds(cluster, types, listed, group)?;
-    let (plane, class) = named(
+    let plane = named_of_class(
         cluster,
         types,
         word(group, plane_at, "mirror plane")?,
         "mirror plane",
+        PLANE_CLASS,
     )?;
-    if class != PLANE_CLASS {
-        return Err(format!("the mirror plane object is of class {class}"));
-    }
     let layout = PatternLayout::Mirror(MirrorLayout {
         plane: crate::reference_planes::plane(&plane)?,
         stitch_tolerance: None,
@@ -568,10 +566,7 @@ fn read_own_mirror(
             ids.push(seed_of(cluster, types, listed, group.id, id)?);
         }
     }
-    let (plane, class) = named(cluster, types, mirror.plane, "mirror plane")?;
-    if class != PLANE_CLASS {
-        return Err(format!("the mirror plane object is of class {class}"));
-    }
+    let plane = named_of_class(cluster, types, mirror.plane, "mirror plane", PLANE_CLASS)?;
     Ok(pattern(
         seeds(&ids)?,
         PatternLayout::Mirror(MirrorLayout {

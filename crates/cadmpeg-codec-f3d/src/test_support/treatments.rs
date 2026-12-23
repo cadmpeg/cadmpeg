@@ -268,3 +268,15 @@ fn copy_treatment(
         }
     }
 }
+
+/// The edge slots that a historical selection names, in order.
+#[track_caller]
+pub(crate) fn historical_slots(selection: &EdgeSelection) -> Vec<String> {
+    let EdgeSelection::Historical { edges, .. } = selection else {
+        panic!("expected a historical selection, got {selection:?}");
+    };
+    edges
+        .iter()
+        .map(|edge| edge.as_str().rsplit(':').next().unwrap().to_owned())
+        .collect()
+}
