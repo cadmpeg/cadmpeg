@@ -255,13 +255,13 @@ fn raw_json_values_use_the_same_canonical_native_admission() {
         };
         document
             .native
-            .namespace_mut(crate::codec_id!("future"))
+            .namespace_any_mut(crate::codec_id!("future"))
             .set_arena(&ctx, "records", &[record])
             .expect("raw fields have ordinary JSON semantics");
         let wire = json::to_value(&document).expect("document writes");
         let admitted: crate::CadIr = json::from_value(wire.clone()).expect("document reads");
         assert_eq!(json::to_value(&admitted).expect("document writes"), wire);
-        let namespace = admitted.native.namespace("future").expect("namespace");
+        let namespace = admitted.native.namespace_any("future").expect("namespace");
         let read = namespace
             .arena_as::<Record>("records")
             .expect("typed raw reader")

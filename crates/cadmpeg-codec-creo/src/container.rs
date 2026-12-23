@@ -102,8 +102,6 @@ const VISIBGEOM: &str = "VisibGeom";
 /// systems, so this selector, rather than another unit-name string, is
 /// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
-/// Relative agreement of transverse bounds in ordered sweep caps.
-const EPS_SWEEP_CAP_BOUNDS: f64 = 1.0e-9;
 
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3220,112 +3218,15 @@ pub(crate) fn scan_bytes<'a>(
     let surface_merge_replay_affected_ids =
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
-    let cap_ids = feature_entity_tables
-        .iter()
-        .filter(|table| {
-            table.ordered_extrusion_caps().is_some()
-                && (table.entries[2..]
-                    .iter()
-                    .filter(|side| side.source_entity_id().is_none())
-                    .all(|side| {
-                        surface::unique_surface_row(&surface_rows, side.entity_id).is_some_and(
-                            |row| {
-                                row.feature_id == table.feature_id
-                                    && (row.kind == surface::SurfaceKind::Cylinder
-                                        || (table.table_class_id == 29
-                                            && matches!(
-                                                row.kind,
-                                                surface::SurfaceKind::Extrusion(_)
-                                            )))
-                            },
-                        )
-                    })
-                    || (table.table_class_id == 29
-                        && table.entries[2..].iter().any(|side| {
-                            side.source_entity_id().is_some()
-                                && surface::unique_surface_row(&surface_rows, side.entity_id)
-                                    .is_some_and(|row| {
-                                        row.feature_id == table.feature_id
-                                            && row.kind == surface::SurfaceKind::Plane
-                                    })
-                        })))
-        })
-        .flat_map(|table| {
-            table.entries[..2]
-                .iter()
-                .map(move |entry| (table.feature_id, entry.entity_id))
-        })
-        .collect::<BTreeSet<_>>();
-    let mut nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
+    let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
         &nonvisible_rows_per_section,
         &mut local_work_cap_losses,
         &[],
         true,
-        |row| cap_ids.contains(&(row.feature_id, row.id)),
+        |_| true,
     )?;
-    // Linked sides are needed only when the two admitted cap boxes differ.
-    // Avoid probing unrelated side envelopes and reporting their parse losses.
-    let mut cap_envelopes = BTreeMap::new();
-    for record in plane_envelopes.iter().chain(&nonvisible_plane_envelopes) {
-        cap_envelopes
-            .entry(record.surface_id)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(record));
-    }
-    let side_ids = feature_entity_tables
-        .iter()
-        .filter_map(|table| {
-            let (start, end) = table.ordered_extrusion_caps()?;
-            let a = cap_envelopes.get(&start.entity_id)?.as_ref()?;
-            let b = cap_envelopes.get(&end.entity_id)?.as_ref()?;
-            let surface::PlaneEnvelope::Standard {
-                corners_3d: first, ..
-            } = &a.envelope
-            else {
-                return None;
-            };
-            let surface::PlaneEnvelope::Standard {
-                corners_3d: second, ..
-            } = &b.envelope
-            else {
-                return None;
-            };
-            let mut axes = (0..3).filter(|&i| a.corner_coordinate_equal[i] == Some(true));
-            let axis = axes.next()?;
-            if axes.next().is_some() || b.corner_coordinate_equal[axis] != Some(true) {
-                return None;
-            }
-            let differs = (0..3).filter(|&i| i != axis).any(|i| {
-                (0..2).any(|corner| match (first[corner][i], second[corner][i]) {
-                    (Some(left), Some(right)) => {
-                        (left - right).abs()
-                            > EPS_SWEEP_CAP_BOUNDS * left.abs().max(right.abs()).max(1.0)
-                    }
-                    _ => false,
-                })
-            });
-            differs.then_some(table)
-        })
-        .flat_map(|table| {
-            table.entries[2..]
-                .iter()
-                .filter(|entry| entry.source_entity_id().is_some())
-                .map(move |entry| (table.feature_id, entry.entity_id))
-        })
-        .collect::<BTreeSet<_>>();
-    if !side_ids.is_empty() {
-        nonvisible_plane_envelopes.extend(plane_envelopes_for_section_rows(
-            ctx,
-            nonvisible_geometry_sections.iter(),
-            &nonvisible_rows_per_section,
-            &mut local_work_cap_losses,
-            &[],
-            true,
-            |row| side_ids.contains(&(row.feature_id, row.id)),
-        )?);
-    }
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
     let feature_definitions =
         feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);

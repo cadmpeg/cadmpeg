@@ -10,6 +10,7 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::container::ContainerScan;
@@ -27,6 +28,7 @@ pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
 /// Decodes an F3D or F3Z reader.
 pub(crate) fn decode_input<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     root: cadmpeg_core::decode::View<'a>,
 ) -> Result<Decoded, CodecError> {
     let design = cadmpeg_core::decode::DecodeArena::new();
@@ -45,13 +47,13 @@ pub(crate) fn decode_input<'a>(
         scan.kind,
         crate::container::F3dContainerKind::MultiDocument { .. }
     ) {
-        return decode(ctx, &scan);
+        return decode(ctx, token, &scan);
     }
-    let prepared = crate::decode::start_standalone(ctx, &scan, &mut buffers)?;
+    let prepared = crate::decode::start_standalone(ctx, token, &scan, &mut buffers)?;
     drop(scan);
     drop(buffers);
     drop(design);
-    let decoded = crate::decode::finish_standalone(ctx, root.window(), prepared)?;
+    let decoded = crate::decode::finish_standalone(ctx, token, root.window(), prepared)?;
     drop(scan_arena);
     Ok(decoded)
 }
@@ -59,15 +61,16 @@ pub(crate) fn decode_input<'a>(
 /// Decodes an already-scanned F3D or F3Z container.
 pub(crate) fn decode_scanned(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan<'_>,
 ) -> Result<Decoded, CodecError> {
     if matches!(
         scan.kind,
         crate::container::F3dContainerKind::MultiDocument { .. }
     ) {
-        return decode_full(ctx, scan);
+        return decode_full(ctx, token, scan);
     }
-    crate::decode::decode_scanned_single(ctx, scan)
+    crate::decode::decode_scanned_single(ctx, token, scan)
 }
 
 fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Arguments<'_>) {
@@ -108,24 +111,27 @@ pub(crate) fn inspect<'a>(
 /// Decodes a scanned `.f3z` archive into one occurrence-scoped document.
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
-    decode_with_compact(ctx, scan, false)
+    decode_with_compact(ctx, token, scan, false)
 }
 
 pub(crate) fn decode_full<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
-    decode_with_compact(ctx, scan, true)
+    decode_with_compact(ctx, token, scan, true)
 }
 
 fn decode_with_compact<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     scan: &ContainerScan<'a>,
     full_native: bool,
 ) -> Result<Decoded, CodecError> {
-    let mut session = F3zSession::open_scanned(ctx, scan.fork())?;
+    let mut session = F3zSession::open_scanned(ctx, token, scan.fork())?;
     session.full_native = full_native;
     let mut members = if ctx.container_only() {
         std::collections::BTreeMap::new()
@@ -223,6 +229,7 @@ fn compose_with_workers(
             fidelity,
             merge::Stated::default(),
             FinalizeReads {
+                token: session.token,
                 followed: &derives::Followed::default(),
                 root: None,
                 workers,
@@ -253,6 +260,7 @@ fn compose_with_workers(
     ));
     crate::scene::bind(
         ctx,
+        session.token,
         &mut ir,
         &scene_sources,
         &stated.instance_scopes,
@@ -267,6 +275,7 @@ fn compose_with_workers(
         fidelity,
         stated,
         FinalizeReads {
+            token: session.token,
             followed: &followed,
             root: Some((session, &walk)),
             workers,
@@ -327,6 +336,7 @@ fn inline_given_up_parts(
 /// of the stored states of the root member.
 #[derive(Clone, Copy)]
 struct FinalizeReads<'a, 's> {
+    token: NativeToken,
     followed: &'a derives::Followed,
     root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
     workers: usize,
@@ -343,6 +353,7 @@ fn finalize_result(
     reads: FinalizeReads<'_, '_>,
 ) -> Result<Decoded, CodecError> {
     let FinalizeReads {
+        token,
         followed,
         root,
         workers,
@@ -355,23 +366,26 @@ fn finalize_result(
         linear_tolerances,
     } = stated;
     let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
-    let mut scopes = match ir.native.namespace("f3d") {
+    let mut scopes = match ir.native.own(token) {
         Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
         None => Vec::new(),
     };
-    body.losses.extend(crate::tree::own_once(
+    let crate::tree::Owned { losses, folded } = crate::tree::own_once(
         ctx,
+        token,
         &mut ir,
         &mut joints,
         &mut scopes,
         &instance_scopes,
-    )?);
+    )?;
+    body.losses.extend(losses);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
     body.losses
-        .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
+        .extend(crate::tree::state_root_definition(ctx, token, &mut ir)?);
     members.apply(
         ctx,
+        token,
         &mut ir,
         &mut joints,
         &mut source_fidelity,
@@ -408,11 +422,12 @@ fn finalize_result(
             |ir, losses| {
                 projected = crate::design_v11::project_with_states(
                     ctx,
+                    token,
                     ir,
                     depth,
-                    &joints,
                     &linear_tolerances,
                     crate::design_v11::Reads {
+                        scope_joints: &joints,
                         document: None,
                         walk,
                         retain_member_scopes: true,
@@ -420,6 +435,7 @@ fn finalize_result(
                         root_body_slots: root.map(|(_, walk)| &walk.body_slots),
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
+                        pre_compact: None,
                     },
                     losses,
                 )?;
@@ -458,6 +474,14 @@ fn finalize_result(
         projected.modeling_history_omitted |= !ctx.wants(Product::ModelingHistory);
     }
     if let Some((session, root)) = root.filter(|_| walks_states) {
+        struct CommittedMember {
+            job_index: usize,
+            ok: bool,
+            head_consumed: std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::BodyId>,
+            restated: crate::design_v11::Restated,
+            losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+            marks: Vec<crate::design_v11::exactness::Mark>,
+        }
         struct MemberHistoryJob {
             path: String,
             scope_index: usize,
@@ -467,7 +491,7 @@ fn finalize_result(
         }
         let mut records = ir
             .native
-            .namespace("f3d")
+            .own(token)
             .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
             .transpose()?
             .unwrap_or_default();
@@ -535,8 +559,13 @@ fn finalize_result(
                     owner.definition = owner
                         .definition
                         .map(|id| {
-                            cadmpeg_ir::ids::ProductDefinitionId::mint(map(id.as_str()))
-                                .map_err(CodecError::malformed)
+                            let id = merge::rescope(id.as_str(), key)
+                                .unwrap_or_else(|| id.as_str().to_owned());
+                            let id = folded.get(&id).unwrap_or(&id);
+                            cadmpeg_ir::ids::ProductDefinitionId::mint(
+                                members.map(id).unwrap_or_else(|| id.clone()),
+                            )
+                            .map_err(CodecError::malformed)
                         })
                         .transpose()?;
                     owner.container_owner = owner
@@ -561,6 +590,8 @@ fn finalize_result(
                 }
             }
         }
+        let shared_ids = crate::design_v11::states::SharedDocumentIds::new(session.token);
+        let tails_index = crate::design_v11::StateTailsIndex::new(&records);
         let run_job = |run_ctx: &DecodeContext<'_>,
                        ir_ref: &cadmpeg_ir::CadIr,
                        job: &MemberHistoryJob,
@@ -575,26 +606,26 @@ fn finalize_result(
                         history_owners: &job.owners,
                         fidelity: &source_fidelity,
                     };
-                    let tails = crate::design_v11::state_tails(&records, Some(&job.scopes));
-                    crate::design_v11::states::prepare_projection_with_workers(
+                    let tails = tails_index.tails(&job.scopes);
+                    crate::design_v11::states::prepare_projection_with_workers_and_ids(
                         run_ctx,
                         ir_ref,
                         &records,
                         &walk,
                         scope,
                         &tails,
-                        inner_workers,
+                        (inner_workers, &shared_ids),
                     )
                 })
         };
-        let shared_picks_base = (!jobs.is_empty())
-            .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
-        let mut cleared = std::collections::BTreeSet::new();
-        let mut commit_job = |ir_mut: &mut cadmpeg_ir::CadIr,
-                              job: &MemberHistoryJob,
+        let mut pending_picks: Vec<CommittedMember> = Vec::with_capacity(jobs.len());
+        let mut commit_one = |ir_mut: &mut cadmpeg_ir::CadIr,
+                              job_index: usize,
                               result: Result<crate::design_v11::states::PreparedScope, String>|
          -> Result<(), CodecError> {
+            let job = &jobs[job_index];
             let (_, scope) = &projected.member_scopes[job.scope_index];
+            let mut job_losses = Vec::new();
             match result {
                 Ok(prepared) => {
                     let projection = crate::design_v11::states::commit_projection(
@@ -602,93 +633,194 @@ fn finalize_result(
                         ir_mut,
                         scope,
                         prepared,
-                        &mut body.losses,
+                        &mut job_losses,
                     )?;
                     projected.carried.extend(projection.carried);
                     projected.line_endpoints += projection.projected_ends;
-                    projected.marks.extend(projection.marks);
-                    let pick_inputs = crate::design_v11::state_picks::Inputs {
-                        scope_histories: &job.scopes,
-                        body_tails: &job.body_tails,
-                        bound_move_faces: &projected.bound_move_faces,
-                    };
-                    let resolved = if let Some(base) = shared_picks_base.as_ref() {
-                        crate::design_v11::state_picks::resolve_with_base_and_head_consumed(
-                            ir_mut,
-                            base,
-                            &records,
-                            &scope.definition,
-                            (&pick_inputs, &projection.head_consumed),
-                            &mut projected.marks,
-                            &mut body.losses,
-                        )?
-                    } else {
-                        crate::design_v11::state_picks::resolve_with_head_consumed(
-                            ir_mut,
-                            &records,
-                            &scope.definition,
-                            &pick_inputs,
-                            &projection.head_consumed,
-                            &mut projected.marks,
-                            &mut body.losses,
-                        )?
-                    };
-                    cleared.extend(resolved);
+                    pending_picks.push(CommittedMember {
+                        job_index,
+                        ok: true,
+                        head_consumed: projection.head_consumed,
+                        restated: projection.restated,
+                        losses: job_losses,
+                        marks: projection.marks,
+                    });
                 }
-                Err(error) => body
-                    .losses
-                    .push(F3dLossCode::HistoryStatesUnread.note(format!(
+                Err(error) => {
+                    job_losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                         "scope {}: its stored states are not read: {error}",
                         scope.definition
-                    ))),
+                    )));
+                    pending_picks.push(CommittedMember {
+                        job_index,
+                        ok: false,
+                        head_consumed: std::collections::BTreeMap::new(),
+                        restated: crate::design_v11::Restated::default(),
+                        losses: job_losses,
+                        marks: Vec::new(),
+                    });
+                }
             }
             Ok(())
         };
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
-            let sizes: std::collections::HashMap<&str, u64> = session
+            const HEAVY_MEMBER_WORKING_BYTES: u64 = 8 << 20;
+            const LIGHT_WAVE_WORKING_BYTES: u64 = 24 << 20;
+            const LIGHT_WAVE_INFLIGHT_WEIGHT: u64 = 24 << 20;
+
+            let stored_sizes: std::collections::HashMap<&str, u64> = session
                 .scan
                 .entries
                 .iter()
                 .filter_map(|entry| Some((entry.name.as_str(), entry.storage.stored_size()?)))
                 .collect();
-            let order = lpt_job_order(jobs.len(), |idx| {
-                sizes.get(jobs[idx].path.as_str()).copied().unwrap_or(0)
-            });
-            let outer_workers = workers.min(jobs.len());
-            let inner_workers = if jobs.len() >= workers {
-                1
-            } else {
-                (workers / jobs.len()).max(1)
-            };
-            let forks = ctx.fork_each(outer_workers, &order, |local, &idx| {
-                let job = &jobs[idx];
-                let result = run_job(local, &ir, job, inner_workers);
-                if local.resource_refusal().is_some()
-                    || matches!(result, Err(CodecError::ResourceLimit(_)))
-                {
-                    return None;
+            let job_weights: Vec<u64> = jobs
+                .iter()
+                .map(|job| {
+                    if let Some(archive::ClassifiedMember::Scanned {
+                        working_bytes: Some(bytes),
+                        ..
+                    }) = session.archive.members.get(job.path.as_str())
+                    {
+                        *bytes
+                    } else {
+                        stored_sizes
+                            .get(job.path.as_str())
+                            .copied()
+                            .and_then(|size| size.checked_mul(8))
+                            .unwrap_or(HEAVY_MEMBER_WORKING_BYTES)
+                    }
+                })
+                .collect();
+            let max_light_wave = workers.min(4);
+            while committed < jobs.len() {
+                if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
+                    let inner_workers = workers.min(8);
+                    let result = run_job(ctx, &ir, &jobs[committed], inner_workers)
+                        .map_err(|error| error.to_string());
+                    commit_one(&mut ir, committed, result)?;
+                    committed += 1;
+                    continue;
                 }
-                Some(result.map_err(|error| error.to_string()))
-            });
-            let mut slots: Vec<Option<_>> = (0..jobs.len()).map(|_| None).collect();
-            for (fork, &idx) in forks.into_iter().zip(&order) {
-                slots[idx] = Some(fork);
-            }
-            for (job, slot) in jobs.iter().zip(&mut slots) {
-                let Some(fork) = slot.take() else {
-                    break;
-                };
-                if !ctx.commit_fork(&fork) {
+                let mut wave_end = committed + 1;
+                let mut wave_bytes = job_weights[committed];
+                while wave_end < jobs.len() && wave_end - committed < max_light_wave {
+                    let w = job_weights[wave_end];
+                    let Some(next_bytes) = wave_bytes.checked_add(w) else {
+                        break;
+                    };
+                    if w >= HEAVY_MEMBER_WORKING_BYTES || next_bytes > LIGHT_WAVE_WORKING_BYTES {
+                        break;
+                    }
+                    wave_bytes = next_bytes;
+                    wave_end += 1;
+                }
+                let wave_count = wave_end - committed;
+                if wave_count < 2 {
+                    let inner_workers = workers.min(8);
+                    let result = run_job(ctx, &ir, &jobs[committed], inner_workers)
+                        .map_err(|error| error.to_string());
+                    commit_one(&mut ir, committed, result)?;
+                    committed += 1;
+                    continue;
+                }
+                let order: Vec<usize> =
+                    lpt_job_order(wave_count, |offset| job_weights[committed + offset])
+                        .into_iter()
+                        .map(|offset| committed + offset)
+                        .collect();
+                let outer_workers = wave_count.min(max_light_wave);
+                let inner_workers = (workers / outer_workers).clamp(1, 4);
+                let forks = ctx.fork_each_with(
+                    cadmpeg_core::decode::ForkOptions {
+                        workers: outer_workers,
+                        max_inflight_weight: Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
+                    },
+                    &order,
+                    |&idx| job_weights[idx],
+                    |local, &idx| {
+                        let job = &jobs[idx];
+                        let result = run_job(local, &ir, job, inner_workers);
+                        if local.resource_refusal().is_some()
+                            || matches!(result, Err(CodecError::ResourceLimit(_)))
+                        {
+                            return None;
+                        }
+                        Some(result.map_err(|error| error.to_string()))
+                    },
+                );
+                let mut slots: Vec<Option<_>> = (0..wave_count).map(|_| None).collect();
+                for (fork, &idx) in forks.into_iter().zip(&order) {
+                    slots[idx - committed] = Some(fork);
+                }
+                let wave_start = committed;
+                let mut wave_refused = false;
+                for (offset, slot) in slots.iter_mut().enumerate() {
+                    let Some(fork) = slot.take() else {
+                        wave_refused = true;
+                        break;
+                    };
+                    if !ctx.commit_fork(&fork) {
+                        wave_refused = true;
+                        break;
+                    }
+                    commit_one(&mut ir, wave_start + offset, fork.value)?;
+                    committed += 1;
+                }
+                if wave_refused {
                     break;
                 }
-                commit_job(&mut ir, job, fork.value)?;
-                committed += 1;
             }
         }
-        for job in &jobs[committed..] {
+        for (job_index, job) in jobs.iter().enumerate().skip(committed) {
             let result = run_job(ctx, &ir, job, workers).map_err(|error| error.to_string());
-            commit_job(&mut ir, job, result)?;
+            commit_one(&mut ir, job_index, result)?;
+        }
+        // Build shared base geometry only after all member projection forks have
+        // been committed and freed so peak memory does not overlap Wave 1.
+        let shared_picks_base = (!pending_picks.is_empty())
+            .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
+        let mut cleared = std::collections::BTreeSet::new();
+        for mut member in pending_picks {
+            let job = &jobs[member.job_index];
+            let (_, scope) = &projected.member_scopes[job.scope_index];
+            body.losses.extend(member.losses);
+            projected.marks.extend(member.marks);
+            if !member.ok {
+                continue;
+            }
+            let pick_inputs = crate::design_v11::state_picks::Inputs {
+                scope_histories: &job.scopes,
+                body_tails: &job.body_tails,
+                bound_move_faces: &projected.bound_move_faces,
+            };
+            let resolved = if let Some(base) = shared_picks_base.as_ref() {
+                crate::design_v11::state_picks::resolve_with_base_and_head_consumed(
+                    &mut ir,
+                    base,
+                    &records,
+                    &scope.definition,
+                    (&pick_inputs, &member.head_consumed),
+                    &mut projected.marks,
+                    &mut body.losses,
+                )?
+            } else {
+                crate::design_v11::state_picks::resolve_with_head_consumed(
+                    &mut ir,
+                    &records,
+                    &scope.definition,
+                    &pick_inputs,
+                    &member.head_consumed,
+                    &mut projected.marks,
+                    &mut body.losses,
+                )?
+            };
+            member
+                .restated
+                .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
+            member.head_consumed.clear();
+            cleared.extend(resolved);
         }
         crate::design_v11::restate_incomplete(
             &records,
@@ -710,10 +842,17 @@ fn finalize_result(
     crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
-    derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
-    crate::decode::release_projection_inputs(ctx, &mut ir);
+    derives::apply(
+        ctx,
+        token,
+        &mut ir,
+        followed,
+        &mut body.losses,
+        &mut body.notes,
+    )?;
+    crate::decode::release_projection_inputs(ctx, token, &mut ir);
     if compact {
-        crate::decode::compact_source_backed_native(&mut ir, &mut source_fidelity);
+        crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);
     }
     ir.finalize();
     ir.source = Some(source);

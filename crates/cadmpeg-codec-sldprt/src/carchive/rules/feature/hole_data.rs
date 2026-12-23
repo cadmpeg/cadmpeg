@@ -172,10 +172,21 @@ pub(super) fn ends_after_catalogue_names(reader: &mut Reader<'_>) -> bool {
 /// The bytes that end a record after its f64: little-endian u32 `1` and eight zero bytes.
 const RECORD_END: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+/// Whether an object starts at `at`. A zero byte before a class tag can read as the low byte of
+/// another class tag; the tag one byte later is the object where the bytes after the first tag
+/// start no nested object.
+fn object_starts(reader: &Reader<'_>, at: usize) -> bool {
+    super::objat(reader, at)
+        && !(reader.eq(at, &[0])
+            && super::objat(reader, at + 1)
+            && super::objat(reader, at + 3)
+            && !super::objat(reader, at + 2))
+}
+
 /// Reads the zero bytes that end a Hole Wizard record, up to the next declared or class-tagged
 /// object or the end of the stream.
 pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
-    while reader.p < reader.len() && !super::objat(reader, reader.p) {
+    while reader.p < reader.len() && !object_starts(reader, reader.p) {
         if reader.byte(reader.p)? != 0 {
             return Err(bad(format!("{what} at +{}", reader.p)));
         }
@@ -192,7 +203,7 @@ const RECORD_END_LEAD: usize = 64;
 fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
     let end = reader.p.checked_add(RECORD_END_LEAD)?.min(reader.len());
     (reader.p + 1..end)
-        .find(|&at| super::objat(reader, at) && record_end_lead(reader, at))
+        .find(|&at| object_starts(reader, at) && record_end_lead(reader, at))
         .or_else(|| {
             (reader.len() > reader.p
                 && reader.len() - reader.p <= RECORD_END_LEAD
@@ -212,13 +223,12 @@ fn record_end_lead(reader: &Reader<'_>, at: usize) -> bool {
     }
     (0..=PITCH_LEAD).step_by(4).any(|lead| {
         let pitch = reader.p + lead;
-        pitch + 12 <= at
+        pitch + 8 <= at
             && flags(reader.p, pitch)
-            && flags(pitch + 12, at)
+            && flags(pitch + 8, at)
             && reader
                 .pf64(pitch)
                 .is_ok_and(|value| (PITCH_MIN_M..PITCH_MAX_M).contains(&value))
-            && reader.pu32(pitch + 8).is_ok_and(|word| word <= 1)
     })
 }
 
@@ -307,18 +317,22 @@ pub(super) fn read_instances(reader: &mut Reader<'_>) -> Res<Vec<V>> {
 }
 
 /// Skips the thread pitch that can close a Hole Wizard record: up to eight
-/// zero bytes, the pitch in metres and a u32 `0` or `1`.
+/// zero bytes, the pitch in metres and a u32 `0` or `1`, which is absent where the next object
+/// follows the pitch.
 pub(super) fn skip_pitch(reader: &mut Reader<'_>) -> Res<()> {
     if let Some(lead) = (0..=PITCH_LEAD).step_by(4).find(|&lead| {
         reader.zeros(reader.p, lead)
             && reader
                 .pf64(reader.p + lead)
                 .is_ok_and(|value| value > 0.0 && value < PITCH_MAX_M)
-            && reader.pu32(reader.p + lead + 8).is_ok_and(|word| word <= 1)
+            && (reader.pu32(reader.p + lead + 8).is_ok_and(|word| word <= 1)
+                || super::objat(reader, reader.p + lead + 8))
     }) {
         reader.skip(lead);
         reader.f64()?;
-        reader.u32()?;
+        if !super::objat(reader, reader.p) {
+            reader.u32()?;
+        }
     }
     Ok(())
 }

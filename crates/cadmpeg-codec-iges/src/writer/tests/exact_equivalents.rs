@@ -591,7 +591,7 @@ fn a_native_curve_without_a_directory_sequence_is_listed_with_that_cause() {
     )
     .expect("a flat record");
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("iges"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("iges"))
         .set_arena_records("entities", vec![record])
         .expect("a valid arena name");
     let (losses, _) = written(&ir, IgesVersion::V5_3);

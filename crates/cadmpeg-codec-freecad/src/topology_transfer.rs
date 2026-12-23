@@ -16,6 +16,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{
     PolygonalSurface, PolylineCurve, PolylineSamples, PolylineVertex,
@@ -1694,14 +1695,46 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             let base = self.positions.curve(ir, &base_id).ok_or_else(|| {
                 CodecError::malformed(format_args!("missing curve table entry {source}"))
             })?;
-            let geometry = transform_curve(&base.geometry, transform)?;
             let source_object = base.source_object.clone();
+            let construction = ProceduralCurveId::compose(
+                &cadmpeg_ir::identity_namespace!("fcstd", "model", "curve"),
+                id.key().colon(cadmpeg_ir::identity_key!("construction")),
+            );
+            // A base with no solved geometry is placed as a replica of it.
+            let placed = transform_curve(&base.geometry, transform)?;
+            let unsolved = placed.is_none();
+            let geometry = placed.unwrap_or_else(|| CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            });
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: id.clone(),
                 geometry,
                 source_object,
             });
+            if unsolved {
+                let admission = match self.procedural_admission.take() {
+                    Some(admission) => admission,
+                    None => {
+                        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
+                    }
+                };
+                self.procedural_admission
+                    .insert(admission)
+                    .add_curve(
+                        &mut ir.geometry,
+                        &id,
+                        ProceduralCurve::new(
+                            construction,
+                            ProceduralCurveDefinition::Replica {
+                                source: base_id,
+                                transform,
+                            },
+                        ),
+                    )?
+                    .map_err(|error| CodecError::malformed(error.to_string()))?;
+            }
         }
         Ok(id)
     }
@@ -2472,18 +2505,20 @@ fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveRea
     Ok(scale)
 }
 
+/// `geometry` placed by `transform`. `None` when it has no solved geometry.
 fn transform_curve(
     geometry: &CurveGeometry,
     transform: Transform,
-) -> Result<CurveGeometry, CodecError> {
+) -> Result<Option<CurveGeometry>, CodecError> {
     ensure_similarity(transform)?;
-    let solved = geometry.solved().ok_or_else(|| {
-        cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
-    })?;
-    let basis = solved.clone();
-    Ok(CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-        cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis), transform)
-            .map_err(cadmpeg_core::CodecError::malformed)?,
+    let Some(basis) = geometry.solved().cloned() else {
+        return Ok(None);
+    };
+    Ok(Some(CurveGeometry::Solved(
+        SolvedCurveGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis), transform)
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+        ),
     )))
 }
 
@@ -2994,17 +3029,21 @@ fn occt_subset_local_range(
         .geometry
         .procedural_construction()?;
     let procedural = positions.procedural_curve(ir, construction)?;
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) =
-        procedural.definition()
-    else {
+    let ProceduralCurveDefinition::Subset(subset) = procedural.definition() else {
         return None;
     };
     let [first, last] = subset.parameter_range().endpoints();
     let span = last - first;
-    let period = positions
+    let source = positions
         .curve(ir, subset.source())
-        .and_then(|source| source.geometry.solved())
-        .and_then(occt_curve_period);
+        .and_then(|source| source.geometry.solved());
+    let period = source.and_then(occt_curve_period);
+    // The subset's range is on the source's own parameter, which is not the
+    // file's for a parabola.
+    let range = match source {
+        Some(source) if is_parabola(source) => normalize_occt_curve_range(source, Some(range))?,
+        _ => range,
+    };
     let local = |parameter: f64| {
         let local = if *subset.sense() {
             parameter - first
@@ -3044,6 +3083,14 @@ fn occt_subset_local_range(
         _ => end,
     };
     Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
+}
+
+fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
+    match geometry {
+        SolvedCurveGeometry::Parabola(_) => true,
+        SolvedCurveGeometry::Transformed(placed) => is_parabola(placed.basis()),
+        _ => false,
+    }
 }
 
 fn occt_curve_period(geometry: &SolvedCurveGeometry) -> Option<f64> {
@@ -3141,6 +3188,9 @@ mod located_geometry_tests;
 
 #[cfg(test)]
 mod pcurve_selection_tests;
+
+#[cfg(test)]
+mod trimmed_curve_tests;
 
 #[cfg(test)]
 mod trimmed_support_tests;

@@ -145,7 +145,8 @@ impl DecodeContext<'_> {
             };
             details.push((pending, record));
         }
-        self.views.store(ctx, self.session.document_mut()?)?;
+        self.views
+            .store(ctx, self.token, self.session.document_mut()?)?;
         for (pending, record) in details {
             let Some(identity) = self.scan.objects[pending.source_order].identity() else {
                 continue;
@@ -398,6 +399,7 @@ impl DecodeContext<'_> {
         let ctx = self.expand.ctx();
         let installed = crate::annotations::install(
             ctx,
+            self.token,
             self.scan,
             self.session.document_mut()?,
             &self.layouts,

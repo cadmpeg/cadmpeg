@@ -749,6 +749,30 @@ pub(crate) fn decode_profile_curve_selections(
     Ok(out)
 }
 
+/// The typed entry kind that is read as the kind `2`, by assumption.
+const ASSUMED_ENTRY_KIND: u32 = 0;
+/// Entry kinds of a typed-reference profile identity record.
+const TYPED_ENTRY_KINDS: &[u32] = &[ASSUMED_ENTRY_KIND, 2];
+/// Entry kinds of a compact-reference profile identity record.
+const COMPACT_ENTRY_KINDS: &[u32] = &[3];
+
+/// The loss of each selection with an entry whose kind is read by assumption.
+pub(crate) fn profile_entry_kind_losses(
+    selections: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
+) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
+    selections.iter().filter_map(|selection| {
+        let kind = selection
+            .regions()
+            .flatten()
+            .flat_map(|loop_| &loop_.entries)
+            .find_map(|entry| entry.assumed_kind)?;
+        Some(crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
+            "Profile selection {} stores curve entries of kind {kind}, which are read as entries of kind 2 (DR-124).",
+            selection.id
+        )))
+    })
+}
+
 pub(super) fn parse_profile_curve_selection_prefix(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -759,7 +783,7 @@ pub(super) fn parse_profile_curve_selection_prefix(
     crate::records::topology::entity_selection::DesignProfileCurveSelection,
     usize,
     usize,
-    u32,
+    &'static [u32],
 )> {
     use crate::records::topology::entity_selection::DesignProfileCurveSelection;
     let Ok(start) = usize::try_from(header.byte_offset) else {
@@ -887,7 +911,11 @@ pub(super) fn parse_profile_curve_selection_prefix(
         },
         identity_end,
         groups_start,
-        if typed { 2 } else { 3 },
+        if typed {
+            TYPED_ENTRY_KINDS
+        } else {
+            COMPACT_ENTRY_KINDS
+        },
     ))
 }
 
@@ -997,12 +1025,12 @@ pub(super) fn parse_profile_curve_selection(
     Option<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
     CodecError,
 > {
-    let Some((mut selection, end, groups_start, entry_kind)) =
+    let Some((mut selection, end, groups_start, entry_kinds)) =
         parse_profile_curve_selection_prefix(bytes, records, group, ordinal, header)
     else {
         return Ok(None);
     };
-    if entry_kind == 3 {
+    if entry_kinds == COMPACT_ENTRY_KINDS {
         let Some(paired_at) = usize::try_from(selection.byte_offset)
             .ok()
             .and_then(|start| start.checked_add(indexed_header::LEN))
@@ -1018,7 +1046,7 @@ pub(super) fn parse_profile_curve_selection(
             return Ok(None);
         }
     }
-    let Some(groups) = parse_profile_region_groups(ctx, bytes, groups_start, end, entry_kind)?
+    let Some(groups) = parse_profile_region_groups(ctx, bytes, groups_start, end, entry_kinds)?
     else {
         return Ok(None);
     };
@@ -1033,7 +1061,7 @@ pub(super) const MIN_PROFILE_REGION_BYTES: usize = 49;
 pub(super) fn parse_profile_region(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     view: &mut View<'_>,
-    entry_kind: u32,
+    entry_kinds: &[u32],
 ) -> Result<
     Option<Vec<crate::records::topology::entity_selection::DesignProfileCurveLoop>>,
     CodecError,
@@ -1071,7 +1099,8 @@ pub(super) fn parse_profile_region(
             "F3D profile curve entries",
         )?;
         for entry in &mut loop_.entries {
-            if view.u32_le() != Some(entry_kind) {
+            let kind = field!(view.u32_le());
+            if !entry_kinds.contains(&kind) {
                 return Ok(None);
             }
             let primary_id_offset = cadmpeg_core::decode::u64_from_index(view.position());
@@ -1084,6 +1113,7 @@ pub(super) fn parse_profile_region(
                     field!(view.u32_le()),
                     field!(view.u32_le()),
                 ],
+                assumed_kind: (kind == ASSUMED_ENTRY_KIND).then_some(kind),
             };
             if view.take(8) != Some(&[0; 8][..]) {
                 return Ok(None);
@@ -1103,7 +1133,7 @@ pub(super) fn parse_profile_region_groups(
     bytes: &[u8],
     start: usize,
     end: usize,
-    entry_kind: u32,
+    entry_kinds: &[u32],
 ) -> Result<
     Option<Vec<crate::records::topology::entity_selection::DesignProfileRegionGroup>>,
     CodecError,
@@ -1130,12 +1160,12 @@ pub(super) fn parse_profile_region_groups(
         "F3D profile region groups",
     )?;
     for group in &mut groups {
-        group.region = field!(parse_profile_region(ctx, &mut view, entry_kind)?);
+        group.region = field!(parse_profile_region(ctx, &mut view, entry_kinds)?);
         let count = field!(view.u32_le());
         let count = field!(view.counted(u64::from(count), MIN_PROFILE_REGION_BYTES)).get();
         group.further = ctx.alloc_filled(count, Vec::new(), "F3D profile regions")?;
         for region in &mut group.further {
-            *region = field!(parse_profile_region(ctx, &mut view, entry_kind)?);
+            *region = field!(parse_profile_region(ctx, &mut view, entry_kinds)?);
         }
     }
     Ok((view.remaining() == 0).then_some(groups))

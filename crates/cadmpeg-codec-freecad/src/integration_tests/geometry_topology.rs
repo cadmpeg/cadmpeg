@@ -43,7 +43,7 @@ fn authored_geometry_topology_keeps_source_objects_body_topology_and_curves() {
 
     let native_objects = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::ObjectRecord>("objects")
         .unwrap();

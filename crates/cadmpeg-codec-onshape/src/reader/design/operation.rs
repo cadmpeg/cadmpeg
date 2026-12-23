@@ -80,7 +80,10 @@ pub(super) fn retained_split_tools(source: &Source<'_>, context: &Context<'_, '_
     crate::reader::rows(parameter, "queries")
         .unwrap_or_default()
         .iter()
-        .filter(|query| matches!(query["bodyType"].as_str(), Some("SHEET" | "WIRE")))
+        .filter(|query| {
+            matches!(query["bodyType"].as_str(), Some("SHEET" | "WIRE"))
+                || split::extruded_sheets(query, source, context).is_some()
+        })
         .filter(|query| {
             !matches!(
                 query["entityType"].as_str(),
@@ -236,6 +239,36 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
 }
 
 /// A reading the decoder applies, and the loss code that names it.
+pub(super) fn mirror_plane_unresolved(
+    source: &Source<'_>,
+    operation: &FeatureOperation,
+) -> Option<String> {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return None;
+    };
+    let cadmpeg_ir::design::ops::shared::PatternLayout::Mirror(layout) = &pattern.layout else {
+        return None;
+    };
+    if layout.plane.resolved.is_some() {
+        return None;
+    }
+    let kinds = features::queries(source.record, "mirrorPlane")
+        .ok()?
+        .iter()
+        .map(|query| {
+            crate::reader::query::resolved(query)
+                .ok()
+                .and_then(|q| q["queryType"].as_str().map(str::to_owned))
+                .or_else(|| query["queryType"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| "unknown".to_owned())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "mirrorPlane query kind {kinds} has no resolved frame; source picks retained"
+    ))
+}
+
 pub(super) type Assumption = (OnshapeLossCode, &'static str);
 
 /// The design operation of `source` and the assumption it states, or the
@@ -255,11 +288,11 @@ pub(super) fn project<'a>(
     projected
 }
 
-/// Add the rollback state a custom feature left to the native options of its
-/// operation, under `onshape:bodydetails`.
+/// Preserve rollback geometry at the feature that owns the freeze boundary.
 fn keep_snapshot(operation: &mut FeatureOperation, snapshot: &Value) {
     let (FeatureOperation::Native { native_options, .. }
-    | FeatureOperation::Unresolved { native_options, .. }) = operation
+    | FeatureOperation::Unresolved { native_options, .. }
+    | FeatureOperation::Stored { native_options, .. }) = operation
     else {
         return;
     };
@@ -308,7 +341,7 @@ fn read<'a>(
         let typed = match kind {
             Some(kind) if kind.starts_with("sheetMetal") => {
                 return sheet_metal::project(source, context)
-                    .map(|operation| (operation, None))
+                    .map(|operation| (operation, sheet_metal::assumption(source)))
                     .map_err(|refusal| {
                         if matches!(refusal.cause, Cause::Parameter(_) | Cause::Parameters) {
                             unresolved(source, refusal)
@@ -360,7 +393,10 @@ fn read<'a>(
                     .map_err(|refusal| unresolved(source, refusal));
             }
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
-            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),
+            Some("split" | "splitPart" | "deleteFace") => {
+                return split::project(source, context)
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => {
@@ -732,17 +768,13 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         )?),
         Some("THROUGH_ALL") => Limit::ThroughAll,
         Some("UP_TO_NEXT") => Limit::Next,
-        Some(bound @ ("UP_TO_SURFACE" | "UP_TO_BODY")) => Limit::ToGeometry {
-            target: picks::selected_in(
-                source,
-                if bound == "UP_TO_SURFACE" {
-                    "endBoundEntityFace"
-                } else {
-                    "endBoundEntityBody"
-                },
-                context.state(source).as_deref(),
-            )?,
-            offset: source
+        Some(bound @ ("UP_TO_SURFACE" | "UP_TO_BODY")) => {
+            let key = if bound == "UP_TO_SURFACE" {
+                "endBoundEntityFace"
+            } else {
+                "endBoundEntityBody"
+            };
+            let offset = source
                 .flag("hasOffset")?
                 .then(|| {
                     distance(
@@ -752,10 +784,26 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
                     )
                     .map(LimitOffset::Translated)
                 })
-                .transpose()?,
-            extend: (bound == "UP_TO_SURFACE").then_some(Dimension::Literal(true)),
-            far: None,
-        },
+                .transpose()?;
+            let plane = if offset.is_none() {
+                picks::datum_construction(source, key)?
+            } else {
+                None
+            };
+            if let Some(plane) = plane {
+                Limit::ToPlane(plane)
+            } else {
+                Limit::ToGeometry {
+                    target: match picks::datum_native(source, key)? {
+                        Some(target) => target,
+                        None => picks::selected_in(source, key, context.state(source).as_deref())?,
+                    },
+                    offset,
+                    extend: (bound == "UP_TO_SURFACE").then_some(Dimension::Literal(true)),
+                    far: None,
+                }
+            }
+        }
         _ => return Err("endBound is outside the admitted extrusion limits".into()),
     };
     let reversed = if features::parameter(source.record, "oppositeExtrudeDirection").is_ok() {
@@ -847,13 +895,16 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             Some("ENTITY") => {
                 source.usage.account(&["startOffsetDistance"]);
                 source.usage.account(&["startOffsetOppositeDirection"]);
-                ExtrudeOrigin::Faces {
-                    faces: picks::selected_in(
-                        source,
-                        "startOffsetEntity",
-                        context.state(source).as_deref(),
-                    )?,
-                    offset: None,
+                match picks::datum_construction(source, "startOffsetEntity")? {
+                    Some(plane) => ExtrudeOrigin::Plane(plane),
+                    None => ExtrudeOrigin::Faces {
+                        faces: picks::selected_in(
+                            source,
+                            "startOffsetEntity",
+                            context.state(source).as_deref(),
+                        )?,
+                        offset: None,
+                    },
                 }
             }
             _ => return Err("startOffsetBound does not name an admitted start".into()),
@@ -1390,7 +1441,45 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
         DefinitionRef, Members, PickContext, Picked, Picks, SetSelection,
     };
 
-    let (document, version, element) = crate::reader::derived::reference(source.record)?;
+    if let Read::Frozen(snapshot) = &source.read {
+        let bodies = crate::reader::rows(snapshot, "bodies")?
+            .iter()
+            .map(|body| {
+                let native = crate::reader::text(body, "id")?;
+                cadmpeg_ir::ids::BodyId::mint(crate::reader::id("body", native))
+                    .map_err(|error| error.to_string())
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        source.usage.account(&[
+            "partStudio",
+            "newUI",
+            "preserveActiveSheetMetal",
+            "location",
+            "placement",
+            "mateConnectorIndex",
+            "mateConnectorId",
+            "mateConnectorIndexInFeature",
+            "includeMateConnectors",
+            "includeProperties",
+            "parts",
+            "buildFunction",
+        ]);
+        return Ok(FeatureOperation::Stored {
+            bodies: Some(bodies),
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Imported {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        });
+    }
+    let (document, version, element) = match &source.derived {
+        Some(captured) => (
+            captured.document_id.as_str(),
+            captured.version_id.as_str(),
+            captured.element_id.as_str(),
+        ),
+        None => crate::reader::derived::reference(source.record)?,
+    };
     let part_studio = features::parameter(source.record, "partStudio")?;
     source.usage.account(&["partStudio"]);
     let modern = source.peek_flag("newUI") != Ok(false)

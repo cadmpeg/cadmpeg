@@ -855,6 +855,8 @@ pub(crate) const TRANSFERRED_TOPOLOGICAL_POINT_COUNT: CoverageKey =
     CoverageKey::new("transferred_topological_point_count");
 pub(crate) const TRANSFERRED_TOPOLOGY_BOUND_PLANE_SURFACE_COUNT: CoverageKey =
     CoverageKey::new("transferred_topology_bound_plane_surface_count");
+pub(crate) const TRANSFERRED_TOPOLOGY_BOUND_CYLINDER_SURFACE_COUNT: CoverageKey =
+    CoverageKey::new("transferred_topology_bound_cylinder_surface_count");
 pub(crate) const TRANSFERRED_TYPED_FEATURE_EQUATION_CONSTRAINT_COUNT: CoverageKey =
     CoverageKey::new("transferred_typed_feature_equation_constraint_count");
 pub(crate) const TRANSFERRED_TYPED_FEATURE_RELATION_CONSTRAINT_COUNT: CoverageKey =
@@ -1403,6 +1405,7 @@ const ALL: &[CoverageKey] = &[
     TRANSFERRED_TABULATED_CYLINDER_SPLINE_EXTRUSION_COUNT,
     TRANSFERRED_TOPOLOGICAL_POINT_COUNT,
     TRANSFERRED_TOPOLOGY_BOUND_PLANE_SURFACE_COUNT,
+    TRANSFERRED_TOPOLOGY_BOUND_CYLINDER_SURFACE_COUNT,
     TRANSFERRED_TYPED_FEATURE_EQUATION_CONSTRAINT_COUNT,
     TRANSFERRED_TYPED_FEATURE_RELATION_CONSTRAINT_COUNT,
     TRANSFERRED_TYPED_FEATURE_SKAMP_CONSTRAINT_COUNT,

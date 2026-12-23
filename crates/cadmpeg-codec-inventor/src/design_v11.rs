@@ -13,6 +13,7 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
@@ -30,6 +31,7 @@ const AXES_REFUSED: &str =
     "has axes that are not orthonormal within the angular tolerance of the document";
 
 pub(crate) mod assembly;
+pub(crate) mod body_producers;
 pub(crate) mod evaluations;
 pub(crate) mod feature_options;
 mod loft;
@@ -166,6 +168,21 @@ pub(crate) fn unproduced_bodies(ir: &CadIr) -> usize {
         .sum()
 }
 
+/// The members of an ordered container before its rollback.
+fn members_before_rollback<'a>(
+    members: &'a [Member],
+    rollback: Option<&Rollback>,
+) -> Result<&'a [Member], CodecError> {
+    let end = match rollback {
+        None | Some(Rollback::End) => members.len(),
+        Some(Rollback::Before(member)) => members
+            .iter()
+            .position(|candidate| candidate == member)
+            .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))?,
+    };
+    Ok(&members[..end])
+}
+
 /// Whether a member before the rollback of `timeline` can change a state
 /// (§5.4), so that the member produces the timeline's current bodies (§5.5).
 pub(crate) fn timeline_produces(ir: &CadIr, timeline: &Container) -> Result<bool, CodecError> {
@@ -175,14 +192,7 @@ pub(crate) fn timeline_produces(ir: &CadIr, timeline: &Container) -> Result<bool
     else {
         return Ok(false);
     };
-    let end = match rollback {
-        None | Some(Rollback::End) => members.len(),
-        Some(Rollback::Before(member)) => members
-            .iter()
-            .position(|candidate| candidate == member)
-            .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))?,
-    };
-    for member in &members[..end] {
+    for member in members_before_rollback(members, rollback.as_ref())? {
         let Member::Feature(id) = member else {
             continue;
         };
@@ -429,6 +439,21 @@ fn project_history(
                 node.id
             )));
         }
+        if matches!(node.kind, NodeKind::FlatPattern) {
+            losses.push(
+                InventorLossCode::FeatureFlatPatternFixedFaceUnstated.note(format!(
+                    "Flat pattern {} has no decoded fixed-face reference; fixed is unstated.",
+                    node.id
+                )),
+            );
+        }
+        if matches!(&node.kind, NodeKind::Feature(family) if family == crate::feature::FLAT_PATTERN_DEFINITION_KIND)
+        {
+            losses.push(InventorLossCode::FeatureFlatPatternDefinitionAssumed.note(format!(
+                "Flat-pattern definition {} reads as a flat-pattern operation: decoded references do not establish whether it is a settings record or a separate step, and neither reading changes the folded part.",
+                node.id
+            )));
+        }
         let operation = node_operation(node, reads.nodes, &ir.tolerances)?;
         ir.design.features.push(Feature {
             unstated: None,
@@ -637,8 +662,16 @@ fn node_operation(
         NodeKind::Feature(family) if family == crate::feature::face_draft::KIND => {
             Ok(FeatureOperation::unresolved(OperationFamily::Draft))
         }
-        NodeKind::Feature(family) => native(family),
-        NodeKind::FlatPattern => native(crate::design::scope::FLAT_PATTERN_KIND),
+        NodeKind::Feature(family) if family != crate::feature::FLAT_PATTERN_DEFINITION_KIND => {
+            native(family)
+        }
+        NodeKind::Feature(_) | NodeKind::FlatPattern => {
+            Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+                kind: SheetMetalKind::FlatPattern { fixed: None },
+                native_options: BTreeMap::default(),
+                source_settings: BTreeMap::default(),
+            })))
+        }
     }
 }
 

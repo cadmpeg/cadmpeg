@@ -63,7 +63,7 @@ mod unbounded_lines;
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(result.ir().native.namespace("iges").is_some());
+    assert!(result.ir().native.namespace_any("iges").is_some());
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,7 +98,7 @@ fn arena_count(result: &EditableDecodeResult, arena: ExpectedArena) -> usize {
         ExpectedArena::Native(name) => result
             .ir()
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .and_then(|namespace| namespace.arenas().get(name))
             .map_or(0, Vec::len),
     }
@@ -186,7 +186,7 @@ fn arena_ids(result: &EditableDecodeResult, arena: ExpectedArena) -> Vec<&str> {
         ExpectedArena::Native(name) => result
             .ir()
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .and_then(|namespace| namespace.arenas().get(name))
             .into_iter()
             .flatten()
@@ -453,7 +453,7 @@ fn v4_outside_envelope_records_remain_native_without_neutral_projection() {
 
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["entities"].len(), 2);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == IgesLossCode::EntityOutsideEnvelope.kind()
@@ -590,7 +590,7 @@ fn boundary_vertex_sewing_native_arena_preserves_source_coordinates() {
     let records = &result
         .ir()
         .native
-        .namespace("iges")
+        .namespace_any("iges")
         .expect("IGES native namespace")
         .arenas()["boundary_vertex_sewing"];
 
@@ -1104,7 +1104,7 @@ fn defective_flash_display_keeps_reference_points_and_native_values() {
             cadmpeg_ir::math::Point3::new(1.0, 2.0, 0.0)
         );
         assert_eq!(
-            result.ir().native.namespace("iges").unwrap().arenas()["flashes"].len(),
+            result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"].len(),
             1
         );
         assert!(result

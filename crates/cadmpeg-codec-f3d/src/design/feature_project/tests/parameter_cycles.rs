@@ -110,11 +110,12 @@ fn parameter_cycle_preserves_an_acyclic_dependency_into_the_cycle() {
         let ordinal = |name| parameters.iter().find(|p| p.name == name).unwrap().ordinal;
         assert!(ordinal("A") < ordinal("C"));
         assert!(ordinal("A") < ordinal("B"));
-        assert!(decoded.ir().design.parameters.is_empty());
-        assert!(decoded.report().losses.iter().any(|loss| {
-            loss.code == F3dLossCode::ParameterUnprojected.kind()
-                && loss.message.starts_with("3 decoded Design parameter(s)")
-        }));
+        assert_eq!(decoded.ir().design.parameters.len(), 3);
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::ParameterUnprojected.kind()));
         let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
         assert_eq!(native.design_parameters.len(), 3);
         assert!(native
@@ -220,11 +221,12 @@ fn parameter_ordering_past_its_cap_keeps_source_ordinals_and_reports_dropped_edg
             .unwrap();
         assert_eq!(parameter.ordinal, *ordinal);
     }
-    assert!(decoded.ir().design.parameters.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == F3dLossCode::ParameterUnprojected.kind()
-            && loss.message.starts_with("3000 decoded Design parameter(s)")
-    }));
+    assert_eq!(decoded.ir().design.parameters.len(), 3000);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::ParameterUnprojected.kind()));
     let skip = decoded
         .report()
         .losses

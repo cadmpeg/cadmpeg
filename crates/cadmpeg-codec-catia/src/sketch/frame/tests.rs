@@ -47,6 +47,8 @@ fn entity(payload: &[u8], id: u32) -> CatiaEntityRecord {
 
 fn field(id: u32) -> CatiaObjectRecord {
     CatiaObjectRecord {
+        declared_name: None,
+        field_keys: Vec::new(),
         id: format!("field-{id}"),
         parent: "graph".to_string(),
         design_object: Some("containing-group".to_string()),

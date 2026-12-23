@@ -142,10 +142,12 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
             "next_byte_offset": 469
         }))
         .expect("face operand");
-    // One counted side with 3,000 payload-prefix splits needs more search
-    // work than the cap allows.
-    let mut program = vec![-1, -1, 2, 1, -1, 0, -1, 1, -1, 2, 5, -1, 7, -1];
-    program.extend_from_slice(&[0; 3000]);
+    // Two counted sides branching across 950 repeated valid payload fields
+    // still exceed the side-sequence search work cap.
+    let mut program = vec![-1, -1, 2, 1, -1, 0, -1, 2, -1, 2, 5, -1, 7, -1];
+    for _ in 0..950 {
+        program.extend_from_slice(&[1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 2, -1, 0, 0, -1]);
+    }
     let structure = crate::design::decode::operands::recipe_structure::scan_face_recipe_node(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &program,
@@ -511,7 +513,12 @@ fn file_root_mesh_bodies_belong_to_the_stated_root() {
         .unwrap()
         .with_of(Meshed::definition(crate::tree::file_root_id())),
     );
-    crate::tree::state_root_definition(&ctx, &mut ir).unwrap();
+    crate::tree::state_root_definition(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+    )
+    .unwrap();
     assert_eq!(ir.model.product_definitions.len(), 1);
     assert_eq!(ir.model.tessellations[0].of, Meshed::definition(root));
 }

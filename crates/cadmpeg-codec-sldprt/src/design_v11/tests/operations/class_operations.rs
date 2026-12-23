@@ -97,7 +97,7 @@ fn loft_after(class: &str) -> Option<cadmpeg_ir::design::options::Boolean> {
         &[(class, "Before", 9), ("moBlend_c", "Loft", 10)],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

@@ -36,7 +36,7 @@ fn handle(version: u32, gap: usize, view: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_complete_view_selects_the_twelve_byte_string_tail() {
-    for version in [10000, 11000] {
+    for version in [10000, 11000, 12000] {
         for rotated in [false, true] {
             let mut bytes = handle(version, 12, &view_block(rotated));
             let end = bytes.len();
@@ -79,8 +79,8 @@ fn the_short_tail_requires_zero_bytes_and_the_proved_version() {
     let gap = bytes.len() - view_block(true).len() - 12;
     bytes[gap] = 1;
     assert!(read_object(&bytes, Some(11000), favhandle).0.is_err());
-    let bytes = handle(12000, 12, &view_block(true));
-    assert!(read_object(&bytes, Some(12000), favhandle).0.is_err());
+    let bytes = handle(13000, 11, &view_block(true));
+    assert!(read_object(&bytes, Some(13000), favhandle).0.is_err());
 }
 
 #[test]

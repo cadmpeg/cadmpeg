@@ -18,7 +18,7 @@ pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u
 }
 
 /// The class names of [`loft_document_with`], by form.
-const LOFT_CLASSES: [&str; 15] = [
+pub(super) const LOFT_CLASSES: [&str; 15] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
     "CLSID_JMGroup",
@@ -56,6 +56,15 @@ pub(crate) fn loft_document_with(
     guides: &[(ProfileFrame, Vec<Member2d>)],
     extent: Option<f64>,
 ) -> Vec<u8> {
+    loft_document_with_classes(sections, guides, extent, &LOFT_CLASSES)
+}
+
+pub(super) fn loft_document_with_classes(
+    sections: &[(ProfileFrame, Vec<Member2d>)],
+    guides: &[(ProfileFrame, Vec<Member2d>)],
+    extent: Option<f64>,
+    classes: &[&str],
+) -> Vec<u8> {
     let n = sections.len();
     let mut body = part_body("JMLoftedProtrusionFunction");
     let end = body.len();
@@ -92,5 +101,5 @@ pub(crate) fn loft_document_with(
             extra.push(slot_object(id, Slot::Double(value)).unwrap());
         }
     }
-    feature_with_groups(body, extra, &LOFT_CLASSES)
+    feature_with_groups(body, extra, classes)
 }

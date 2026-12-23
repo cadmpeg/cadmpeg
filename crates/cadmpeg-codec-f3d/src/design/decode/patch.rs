@@ -214,10 +214,10 @@ fn local_references(
     let Some(remaining) = frame.len().checked_sub(*cursor) else {
         return Ok(None);
     };
-    let Some(count) = cadmpeg_core::decode::bounded_len(u64::from(count), 11, remaining) else {
+    let Some(count) = cadmpeg_core::decode::bounded_count(u64::from(count), 11, remaining) else {
         return Ok(None);
     };
-    let mut references = ctx.alloc_filled(count, 0, "f3d surface-patch references")?;
+    let mut references = ctx.alloc_filled_bounded(count, 0, "f3d surface-patch references")?;
     for reference in &mut references {
         let Some(value) = local_reference(frame, cursor) else {
             return Ok(None);

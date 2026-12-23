@@ -189,3 +189,21 @@ fn a_break_corner_tail_cut_short_by_the_stream_end_is_refused() {
     bytes.extend(&tail(58, OBJECT_CLASS, [20, 1, 1])[..60]);
     assert!(refusal(&bytes, 17000).is_some());
 }
+
+#[test]
+fn the_mark_record_of_a_break_corner_can_open_with_an_identifier_of_any_size() {
+    let mut known = known();
+    let ids = [0x29ed, 0x001f_5440, 0x0055_c886];
+    let (bytes, named) = corner(17000, &tail(190, OBJECT_CLASS, ids), 90);
+    let read = |known| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, FIRST_INDEX, Some(17000));
+        reader.depth = 1;
+        break_corner(&mut reader).map(|_| reader.p)
+    };
+    assert!(read(known.clone()).is_err());
+    known.insert(u32::from(OBJECT_CLASS), "moPMarkRecord_c".into());
+    assert_eq!(read(known), Ok(named));
+}

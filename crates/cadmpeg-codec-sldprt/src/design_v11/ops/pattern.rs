@@ -293,6 +293,22 @@ impl Reader<'_> {
         (!seeds.is_empty()).then_some((seeds, partly))
     }
 
+    /// The edge that gives the direction `index`, where each direction of the
+    /// pattern is given by an edge that the record stores.
+    fn direction_edge(
+        &mut self,
+        operands: &PatternOperands<'_>,
+        index: usize,
+    ) -> Option<OrderedSelection> {
+        let stored = self.context.read.edges(self.record)?;
+        if stored.edges.len() != operands.directions.len() {
+            return None;
+        }
+        let edge = self.bounded(stored.edges.get(index)?)?;
+        let picks = picks::named(std::iter::once(Some(edge)))?;
+        Some(self.selection(picks))
+    }
+
     fn linear_run(
         &mut self,
         operands: &PatternOperands<'_>,
@@ -318,8 +334,14 @@ impl Reader<'_> {
                 direction.line
             }
         });
-        let mut construction =
-            self.placed("the direction references of a linear pattern", resolved);
+        let mut construction = match self.direction_edge(operands, index) {
+            Some(edge) => {
+                let mut construction = picks::construction(edge);
+                construction.resolved = resolved;
+                construction
+            }
+            None => self.placed("the direction references of a linear pattern", resolved),
+        };
         if let Some(segment) = direction.and_then(|direction| direction.segment) {
             // The direction before its flip runs with the line; an unread
             // flag leaves the sense of the direction unstated.
@@ -456,6 +478,10 @@ impl Reader<'_> {
         .unwrap_or_default();
         let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
         let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
+            // The kind of the spacing states the turn; the option keeps its dimension.
+            options.extend(
+                angle.and_then(|name| self.kept(name, &ANGLE, Angle::new, NativeOption::Angle)),
+            );
             Spacing::Fit {
                 count: self.count(count),
             }

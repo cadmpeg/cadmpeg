@@ -14,6 +14,12 @@ use super::read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 
+pub(super) mod consumed;
+
+/// The operand that a Base Feature leaves unstated where its bodies are not
+/// in the current geometry.
+const UNREAD_BODIES: &str = "the bodies of the base feature";
+
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
     FeatureOperation::Stored {
         bodies: Some(bodies),
@@ -90,7 +96,7 @@ pub(super) fn base(
             )
         })
         .collect::<Option<Vec<_>>>()?;
-    source.unread.push("the bodies of the base feature");
+    source.unread.push(UNREAD_BODIES);
     Some(FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(
             &cadmpeg_ir::codec_id!("f3d"),
@@ -98,7 +104,7 @@ pub(super) fn base(
         )?,
         marker: None,
         native_options: NativeOptions::from([(
-            cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
+            consumed::suffix_option(),
             NativeOption::List(suffixes),
         )]),
         source_settings: NativeOptions::new(),
@@ -153,6 +159,23 @@ pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     Some(FeatureOperation::Stored {
         bodies: Some(Vec::new()),
         tessellations,
+        origin: StoredOrigin::Base {},
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })
+}
+
+/// A mesh that the scope stores in its Design stream.
+pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let id = source
+        .read
+        .inline_mesh(source.scope)?
+        .tessellation_id
+        .clone();
+    let tessellation = cadmpeg_ir::tessellation::TessellationId::mint(id).ok()?;
+    Some(FeatureOperation::Stored {
+        bodies: Some(Vec::new()),
+        tessellations: vec![tessellation],
         origin: StoredOrigin::Base {},
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

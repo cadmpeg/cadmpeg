@@ -6884,6 +6884,36 @@ Parsed by:
 | 34 | 8 | `z` | `f64` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 | 42 | 12 | `zero_tail` | `bytes[12]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 
+## `three_sentinel_box_block`
+
+Spec §In-context references · layout: byte offsets · size: 64 B
+
+The handle block of a face or an edge, from its run of i32 `-12345`, with the face's box after it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `sentinels` | `bytes[12]` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes · value `[199, 207, 255, 255, 199, 207, 255, 255, 199, 207, 255, 255]` |
+| 12 | 4 | `zero` | `u32` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes · value `0` |
+| 16 | 4 | `version` | `u32` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes |
+| 20 | 12 | `zeros` | `bytes[12]` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes |
+| 32 | 32 | `box` | `f64[4]` | little | spec | The box of a face that a sketch entity takes from another feature |
+
+## `macro_curve_component_tail`
+
+Spec §2.3 · layout: byte offsets · size: 15 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/macrofeature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `flag` | `u8` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
+| 1 | 8 | `minus_ones` | `bytes[8]` | little | spec | a flag byte, two i32 `-1` and six zero bytes · value `[255, 255, 255, 255, 255, 255, 255, 255]` |
+| 9 | 6 | `zeros` | `bytes[6]` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
