@@ -5,6 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::CurveGeometry;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
@@ -188,4 +189,37 @@ fn a_fin_trim_states_its_use_from_parm_1_to_parm_2() {
     };
     assert_eq!(use_range([0.0, 0.0], [1.0, 0.0], [0.0, 1.0]), [0.0, 1.0]);
     assert_eq!(use_range([1.0, 0.0], [0.0, 0.0], [1.0, 0.0]), [1.0, 0.0]);
+}
+
+#[test]
+fn a_tolerant_edge_runs_the_way_its_fin_runs_the_fin_curve() {
+    let direction = |from: [f64; 2], to: [f64; 2], trim: [f64; 2]| {
+        let (ir, edge) = decode_edge_41(&triangle_on_sp_curve_trimmed(
+            |nodes| {
+                nodes.tolerant_edge(41, 31, 2.0e-6);
+            },
+            Some(75),
+            [from, to],
+            trim,
+        ));
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter()
+            .find(|coedge| coedge.id.as_str().ends_with("coedge#31"))
+            .expect("coedge 31");
+        let ends = edge.ends.expect("edge ends");
+        (ends.start.as_str().ends_with("vertex#50"), coedge.sense)
+    };
+    // FIN 31 runs from VERTEX 50 to VERTEX 51. An increasing trim runs with
+    // the carrier; a decreasing one runs against it, so the carrier starts at
+    // VERTEX 51 and the coedge is reversed.
+    assert_eq!(
+        direction([0.0, 0.0], [1.0, 0.0], [0.0, 1.0]),
+        (true, Sense::Forward)
+    );
+    assert_eq!(
+        direction([1.0, 0.0], [0.0, 0.0], [1.0, 0.0]),
+        (false, Sense::Reversed)
+    );
 }
