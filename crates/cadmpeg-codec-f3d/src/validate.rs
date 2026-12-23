@@ -242,22 +242,37 @@ impl<'a, 'd> Ctx<'a, 'd> {
     /// Build every shared index over `native` up front. All builds are pure and
     /// emit no findings, so their eager construction does not affect the
     /// observable finding order.
+    #[cfg(test)]
     fn new(
         ir: &'a CadIr,
         native: &'a native::F3dNative,
         decode: &'a DecodeContext<'d>,
         token: NativeToken,
     ) -> Self {
+        Self::build(ir, native, decode, token, false)
+    }
+
+    fn build(
+        ir: &'a CadIr,
+        native: &'a native::F3dNative,
+        decode: &'a DecodeContext<'d>,
+        token: NativeToken,
+        compacted_only: bool,
+    ) -> Self {
         let records_by_index = native
             .design_record_headers
             .iter()
             .map(|record| ((design_stream(&record.id), record.record_index), record))
             .collect::<std::collections::HashMap<_, _>>();
-        let recipes_by_id = native
-            .construction_recipes
-            .iter()
-            .map(|recipe| (recipe.id.as_str(), recipe))
-            .collect::<std::collections::HashMap<_, _>>();
+        let recipes_by_id = if compacted_only {
+            HashMap::new()
+        } else {
+            native
+                .construction_recipes
+                .iter()
+                .map(|recipe| (recipe.id.as_str(), recipe))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
         let parameters_by_index = native
             .design_parameters
             .iter()
@@ -288,27 +303,35 @@ impl<'a, 'd> Ctx<'a, 'd> {
             .iter()
             .map(|scope| ((design_stream(&scope.id), scope.record_index), scope))
             .collect::<std::collections::HashMap<_, _>>();
-        let entities_by_suffix = native
-            .design_entity_headers
-            .iter()
-            .map(|entity| {
-                (
-                    (design_stream(&entity.id), entity.entity_id.suffix()),
-                    entity,
+        let entities_by_suffix = if compacted_only {
+            HashMap::new()
+        } else {
+            native
+                .design_entity_headers
+                .iter()
+                .map(|entity| {
+                    (
+                        (design_stream(&entity.id), entity.entity_id.suffix()),
+                        entity,
+                    )
+                })
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let sketch_geometry_indices = if compacted_only {
+            HashSet::new()
+        } else {
+            native
+                .sketch_points
+                .iter()
+                .map(|point| (design_stream(&point.id), point.record_index))
+                .chain(
+                    native
+                        .sketch_curve_identities
+                        .iter()
+                        .map(|curve| (design_stream(&curve.id), curve.record_index)),
                 )
-            })
-            .collect::<std::collections::HashMap<_, _>>();
-        let sketch_geometry_indices = native
-            .sketch_points
-            .iter()
-            .map(|point| (design_stream(&point.id), point.record_index))
-            .chain(
-                native
-                    .sketch_curve_identities
-                    .iter()
-                    .map(|curve| (design_stream(&curve.id), curve.record_index)),
-            )
-            .collect::<std::collections::HashSet<_>>();
+                .collect::<std::collections::HashSet<_>>()
+        };
         let placements_by_scope = native
             .design_sketch_placements
             .iter()
@@ -319,30 +342,42 @@ impl<'a, 'd> Ctx<'a, 'd> {
                 ))
             })
             .collect::<std::collections::HashMap<_, _>>();
-        let groups_by_index = native
-            .design_extrude_selection_groups
-            .iter()
-            .map(|group| ((design_stream(&group.id), group.record_index), group))
-            .collect::<std::collections::HashMap<_, _>>();
-        let operand_groups_by_index = native
-            .design_construction_operand_groups
-            .iter()
-            .map(|group| ((design_stream(&group.id), group.record_index), group))
-            .collect::<std::collections::HashMap<_, _>>();
-        let members_by_slot = native
-            .design_extrude_selection_members
-            .iter()
-            .map(|member| {
-                (
+        let groups_by_index = if compacted_only {
+            HashMap::new()
+        } else {
+            native
+                .design_extrude_selection_groups
+                .iter()
+                .map(|group| ((design_stream(&group.id), group.record_index), group))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let operand_groups_by_index = if compacted_only {
+            HashMap::new()
+        } else {
+            native
+                .design_construction_operand_groups
+                .iter()
+                .map(|group| ((design_stream(&group.id), group.record_index), group))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let members_by_slot = if compacted_only {
+            HashMap::new()
+        } else {
+            native
+                .design_extrude_selection_members
+                .iter()
+                .map(|member| {
                     (
-                        design_stream(&member.id),
-                        member.group_record_index,
-                        member.group_member_ordinal,
-                    ),
-                    member,
-                )
-            })
-            .collect::<std::collections::HashMap<_, _>>();
+                        (
+                            design_stream(&member.id),
+                            member.group_record_index,
+                            member.group_member_ordinal,
+                        ),
+                        member,
+                    )
+                })
+                .collect::<std::collections::HashMap<_, _>>()
+        };
         let sketch_owner_ids = native
             .design_entity_headers
             .iter()
@@ -357,14 +392,24 @@ impl<'a, 'd> Ctx<'a, 'd> {
                 ))
             })
             .collect::<std::collections::HashMap<_, _>>();
+        let documents = if compacted_only {
+            documents::DocumentHistories::empty()
+        } else {
+            documents::DocumentHistories::new(&native.asm_histories)
+        };
+        let recipe_tags = if compacted_only {
+            crate::design::decode::dimension_frames::RecipeTags::new(&[])
+        } else {
+            crate::design::decode::dimension_frames::RecipeTags::new(
+                &native.persistent_subentity_tags,
+            )
+        };
         Ctx {
             decode,
             token,
             indexes: std::sync::Arc::new(Indexes {
-                documents: documents::DocumentHistories::new(&native.asm_histories),
-                recipe_tags: crate::design::decode::dimension_frames::RecipeTags::new(
-                    &native.persistent_subentity_tags,
-                ),
+                documents,
+                recipe_tags,
                 ir,
                 native,
                 records_by_index,
@@ -463,6 +508,9 @@ pub(crate) fn validate_native_with_source(
         !ir.fragment && has_retained_source_image(source) && may_omit_arenas;
     let loaded = if ir.fragment {
         native::F3dNative::load_fragment(decode, namespace)
+    } else if compacted_with_source {
+        native::F3dNative::load_for_compacted_validation(decode, namespace)
+            .map(|native| (native, Vec::new()))
     } else {
         native::F3dNative::load_with_options(decode, namespace, may_omit_arenas)
             .map(|native| (native, Vec::new()))
@@ -501,7 +549,7 @@ fn validate_loaded(
     compacted_with_source: bool,
 ) -> Result<Vec<Finding>, CodecError> {
     type Group<'a> = &'a (dyn Fn(&Ctx, &mut Vec<Finding>) -> Result<(), CodecError> + Sync);
-    let ctx = Ctx::new(ir, native, decode, token);
+    let ctx = Ctx::build(ir, native, decode, token, compacted_with_source);
     let mut findings = if compacted_with_source {
         Vec::new()
     } else {
