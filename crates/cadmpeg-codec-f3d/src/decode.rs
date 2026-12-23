@@ -1757,10 +1757,13 @@ impl<'a> F3dDecodeSession<'a> {
             crate::scoped::join(
                 true,
                 || Some(crate::act::decode(scan)),
-                || build_geometry_ir(ctx, scan, primary_model_brep, brep),
+                || build_geometry_ir(ctx, scan, primary_model_brep, brep, native_compact),
             )
         } else {
-            (None, build_geometry_ir(ctx, scan, primary_model_brep, brep))
+            (
+                None,
+                build_geometry_ir(ctx, scan, primary_model_brep, brep, native_compact),
+            )
         };
         let (mut ir, source_attributes, mut native, asm_remainder) = ir_res?;
         crate::design::decode::up_axis::apply(
@@ -2513,6 +2516,13 @@ impl<'a> F3dDecodeSession<'a> {
             )?),
             None => None,
         };
+        if let Ok(Some(table)) = &mut prereqs.xref {
+            crate::xref_compose::superseded::mark(
+                &mut table.references,
+                &local_sources,
+                &local.occurrences,
+            );
+        }
         let external_losses = crate::tree::assemble(
             &mut self.ir.model,
             crate::tree::Projected {
@@ -2536,6 +2546,15 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.product_definitions,
         );
         self.report.losses.extend(external_losses);
+        if let Some(table) = prereqs.xref_table() {
+            for failure in crate::xref_compose::own_path::unreached_placements(
+                &self.ir.model,
+                table,
+                &prereqs.design_component_occurrences,
+            )? {
+                report_unstated_pose(&mut self.report, table, failure);
+            }
+        }
         let has_assembly = self.ir.model.product_definitions.len() > 1
             || self.ir.model.occurrences.len() > 1
             || !prereqs.design_component_occurrences.is_empty()
@@ -2892,32 +2911,37 @@ impl<'a> F3dDecodeSession<'a> {
             )?;
         }
         self.note_uninterpreted_design();
-        let records = geometry
-            .as_ref()
-            .map(|index| index.annotation_records.as_slice());
+        let has_geometry = geometry.is_some();
+        let brep_records = geometry.map(|index| index.annotation_records);
         let namespace = self.ir.native.own_mut(self.token);
         let annotations = if ctx.wants_native("f3d") {
             let mut f3d_namespace = std::mem::take(namespace);
             let compact = self.native_compact;
-            let annotate = || {
-                populate_annotations_filtered(
-                    &self.ir,
-                    &self.sketches,
-                    scan,
-                    &self.native,
-                    records,
-                    &self.unknowns,
-                    compact,
-                )
-            };
             let (stored, annotations) = crate::scoped::scope(|scope| {
-                let handle = scope.spawn(annotate);
+                let ir = &self.ir;
+                let sketches = &self.sketches;
+                let native = &self.native;
+                let unknowns = &self.unknowns;
+                let handle = scope.spawn(move || {
+                    populate_annotations_owned(
+                        ir,
+                        sketches,
+                        scan,
+                        native,
+                        brep_records,
+                        unknowns,
+                        compact,
+                    )
+                });
                 let stored =
                     self.native
                         .store_decoded_with_filter(ctx, &mut f3d_namespace, |arena| {
                             compact.keep_arena(arena)
                         });
-                (stored, handle.join().unwrap_or_else(|_| annotate()))
+                let annotations = handle
+                    .join()
+                    .unwrap_or_else(|_| Err(CodecError::malformed("annotation thread failed")));
+                (stored, annotations)
             });
             stored?;
             *self.ir.native.own_mut(self.token) = f3d_namespace;
@@ -2943,10 +2967,16 @@ impl<'a> F3dDecodeSession<'a> {
                         || (arena == DELTA_STATES && ctx.wants(Product::StoredStates))
                 },
             )?;
-            if geometry.is_none() {
+            if !has_geometry {
                 self.unknowns.clear();
             }
-            derived_only_annotations(&self.ir, &self.sketches, scan, &self.native, records)?
+            derived_only_annotations(
+                &self.ir,
+                &self.sketches,
+                scan,
+                &self.native,
+                brep_records.as_deref(),
+            )?
         };
         let mut admitted_entities = self.admitted_entities;
         decode_result(
@@ -3103,7 +3133,7 @@ fn standalone(
         &mut decoded.body.losses,
     )?;
     decoded.records.component_paths = Vec::new();
-    let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
+    let operations = crate::xref_compose::operation_pose::project_protected(
         ctx,
         token,
         &mut decoded.ir,
@@ -3111,13 +3141,12 @@ fn standalone(
         &std::collections::BTreeSet::new(),
         &mut decoded.body.losses,
     )?;
-    crate::design::assembly::rigid_group_poses::state_member_poses(
+    crate::xref_compose::own_path::place_with_rigid_groups(
         ctx,
         token,
         &mut decoded.ir,
         &decoded.joints,
-        &operation_protected,
-        &std::collections::BTreeMap::new(),
+        operations,
         &mut decoded.body.losses,
     )?;
     let has_scene =
@@ -4202,6 +4231,40 @@ fn annotate_docstruct(
     Ok(())
 }
 
+fn failed_target<'t>(
+    table: &'t crate::xref::XrefTable,
+    failure: &crate::xref::OccurrencePlacementFailure,
+) -> Cow<'t, str> {
+    table
+        .references
+        .iter()
+        .find(|reference| {
+            failure
+                .link_names
+                .iter()
+                .any(|role| role == reference.neutron_role.as_str())
+        })
+        .map_or(Cow::Borrowed("an unresolved target"), |reference| {
+            table.message_name(reference.relative_path.as_str())
+        })
+}
+
+/// Report a compact legacy placement whose insertion frame is taken as its pose.
+fn report_unstated_pose(
+    report: &mut DecodeBody,
+    table: &crate::xref::XrefTable,
+    failure: &crate::xref::OccurrencePlacementFailure,
+) {
+    push_loss_vec(
+        &mut report.losses,
+        F3dLossCode::XrefPlacementPoseUnstated,
+        format_args!(
+            "external occurrence {} has compact legacy placement carrier {:?} for roles {:?}; it stores only the insertion frame, which is taken as its pose because neither a direct operation table nor a component-path carrier states another",
+            failed_target(table, failure), failure.carrier_record_index, failure.link_names
+        ),
+    );
+}
+
 /// Report typed occurrence placements whose role path was readable but whose
 /// generation-specific payload did not close.
 fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::XrefTable) {
@@ -4210,7 +4273,7 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             &mut report.losses,
             F3dLossCode::XrefCurrentPoseAmbiguous,
             format_args!(
-                "external occurrence placement {placement} is named by component-path carriers {carriers:?}; it keeps its occurrence-placement matrix"
+                "external occurrence placement {placement} is named by component-path carriers {carriers:?}, whose occurrence chains name no owner; none of them is selected"
             ),
         );
     }
@@ -4230,8 +4293,13 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
         .filter_map(|reference| reference.placement_source.as_ref())
     {
         for code in crate::xref::legacy_placement_path_assumptions(&source.frame_bytes) {
+            let reading = if code == F3dLossCode::XrefPlacementOrdinalPrefixOneAssumed {
+                "is read like one with the ordinal prefix 0 although it stores the prefix 1"
+            } else {
+                "uses the last path element's placement despite a leading null discriminator or target that differs"
+            };
             report.losses.push(code.note(format!(
-                "legacy placement carrier {} uses the last path element's placement despite a leading null discriminator or target that differs",
+                "legacy placement carrier {} {reading}",
                 source.carrier_record_index
             )));
         }
@@ -4247,7 +4315,7 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             &mut report.losses,
             F3dLossCode::XrefPlacementMetadataNative,
             format_args!(
-                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements and ordinal in native source frames"
+                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements, object prelude and ordinal in native source frames"
             ),
         );
     }
@@ -4261,29 +4329,11 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
         );
     }
     for failure in &table.placement_failures {
-        let target = table
-            .references
-            .iter()
-            .find(|reference| {
-                failure
-                    .link_names
-                    .iter()
-                    .any(|role| role == reference.neutron_role.as_str())
-            })
-            .map_or(Cow::Borrowed("an unresolved target"), |reference| {
-                table.message_name(reference.relative_path.as_str())
-            });
         if failure.pose_unstated {
-            push_loss_vec(
-                &mut report.losses,
-                F3dLossCode::XrefPlacementPoseUnstated,
-                format_args!(
-                    "external occurrence {} has compact legacy placement carrier {:?} for roles {:?}; it stores only the insertion frame, which is taken as its pose because neither a direct operation table nor a component-path carrier states another",
-                    target, failure.carrier_record_index, failure.link_names
-                ),
-            );
+            report_unstated_pose(report, table, failure);
             continue;
         }
+        let target = failed_target(table, failure);
         push_loss_vec(
             &mut report.losses,
             F3dLossCode::XrefPlacementUndecoded,
@@ -4941,6 +4991,54 @@ fn populate_annotations(
     )
 }
 
+fn note_brep_annotations(
+    annotations: &mut AnnotationBuilder,
+    records: &[cadmpeg_asm::brep::annotations::AnnotationRecord],
+) -> Result<(), CodecError> {
+    for run in records.chunk_by(|left, right| left.stream == right.stream) {
+        let stream = annotation_stream(&run[0].stream)?;
+        for record in run {
+            annotations.note(
+                &record.id,
+                &stream,
+                record.offset,
+                Some(record.tag.as_str()),
+            );
+        }
+    }
+    for record in records {
+        for field in &record.derived_fields {
+            annotations.derived(&record.id, field)?;
+        }
+    }
+    Ok(())
+}
+
+fn populate_annotations_owned(
+    ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
+    scan: &ContainerScan,
+    native: &F3dNative,
+    brep: Option<Vec<cadmpeg_asm::brep::annotations::AnnotationRecord>>,
+    unknowns: &[UnknownRecord],
+    compact: NativeCompact,
+) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
+    let mut annotations = AnnotationBuilder::new();
+    let has_brep = brep.is_some();
+    if let Some(records) = brep {
+        note_brep_annotations(&mut annotations, &records)?;
+        drop(records);
+    }
+    finish_annotations(
+        annotations,
+        ir,
+        sketches,
+        scan,
+        native,
+        (has_brep, unknowns, compact),
+    )
+}
+
 fn populate_annotations_filtered(
     ir: &CadIr,
     sketches: &crate::design::sketches::Sketches,
@@ -4950,9 +5048,30 @@ fn populate_annotations_filtered(
     unknowns: &[UnknownRecord],
     compact: NativeCompact,
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
+    let mut annotations = AnnotationBuilder::new();
+    if let Some(records) = brep {
+        note_brep_annotations(&mut annotations, records)?;
+    }
+    finish_annotations(
+        annotations,
+        ir,
+        sketches,
+        scan,
+        native,
+        (brep.is_some(), unknowns, compact),
+    )
+}
+
+fn finish_annotations(
+    mut annotations: AnnotationBuilder,
+    ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
+    scan: &ContainerScan,
+    native: &F3dNative,
+    (has_brep, unknowns, compact): (bool, &[UnknownRecord], NativeCompact),
+) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     use std::collections::HashMap;
 
-    let mut annotations = AnnotationBuilder::new();
     // The archive members a native record id can name as its stream.
     let streams = scan
         .entries
@@ -4963,40 +5082,6 @@ fn populate_annotations_filtered(
             (name.as_str().to_owned(), StreamHandle::new(name))
         })
         .collect::<HashMap<_, _>>();
-    if let Some(records) = brep {
-        let chunk = records
-            .len()
-            .div_ceil(cadmpeg_core::parallelism())
-            .max(4096);
-        let parts = crate::scoped::ordered(records.len().div_ceil(chunk), |index| {
-            let mut local = AnnotationBuilder::new();
-            let rows = &records[index * chunk..records.len().min((index + 1) * chunk)];
-            for run in rows.chunk_by(|left, right| left.stream == right.stream) {
-                let stream = annotation_stream(&run[0].stream)?;
-                for record in run {
-                    local.note(
-                        &record.id,
-                        &stream,
-                        record.offset,
-                        Some(record.tag.as_str()),
-                    );
-                }
-            }
-            Ok::<_, CodecError>(local.build().provenance)
-        });
-        let mut tables = cadmpeg_ir::Annotations::default();
-        let mut provenance = Vec::with_capacity(records.len());
-        for part in parts {
-            provenance.extend(part?);
-        }
-        tables.provenance = provenance.into_iter().collect();
-        annotations = AnnotationBuilder::resume(tables);
-        for record in records {
-            for field in &record.derived_fields {
-                annotations.derived(&record.id, field)?;
-            }
-        }
-    }
 
     let mut constraints_by_native = HashMap::new();
     for constraint in &sketches.constraints {
@@ -5295,7 +5380,7 @@ fn populate_annotations_filtered(
     }
 
     let mut annotations = appearance_annotations(ir, scan, annotations)?;
-    if brep.is_none() {
+    if !has_brep {
         if let Some(fallback) = container::select_fallback_brep(scan) {
             let stream = annotation_stream(&fallback.name)?;
             for unknown in unknowns {
@@ -6579,6 +6664,7 @@ fn build_geometry_ir(
     scan: &ContainerScan,
     primary_model_brep: &BrepFacts,
     brep: Brep,
+    compact: NativeCompact,
 ) -> Result<
     (
         CadIr,
@@ -6588,6 +6674,13 @@ fn build_geometry_ir(
     ),
     CodecError,
 > {
+    fn retain<T>(compact: NativeCompact, arena: &str, rows: Vec<T>) -> Vec<T> {
+        if compact.keep_arena(arena) {
+            rows
+        } else {
+            Vec::new()
+        }
+    }
     let mut ir = CadIr::empty();
     let (source_attributes, tolerances) =
         source_attributes_and_tolerances(scan, primary_model_brep)?;
@@ -6603,22 +6696,34 @@ fn build_geometry_ir(
     } = brep;
     let (records, remainder) = transfer_typed(ctx, &mut ir, asm)?;
     let native = F3dNative {
-        edge_continuities: records.edge_continuities,
-        edge_ownerships: records.edge_ownerships,
-        vertex_ownerships: records.vertex_ownerships,
-        face_sidedness: records.face_sidedness,
-        face_native_keys: records.face_native_keys,
-        tolerant_coedge_parameters: records.tolerant_coedge_parameters,
-        tolerant_edge_tails: records.tolerant_edge_tails,
-        tolerant_vertex_tails: records.tolerant_vertex_tails,
-        mesh_surface_sentinels: records.mesh_surface_sentinels,
-        transform_hints: records.transform_hints,
+        edge_continuities: retain(compact, "edge_continuities", records.edge_continuities),
+        edge_ownerships: retain(compact, "edge_ownerships", records.edge_ownerships),
+        vertex_ownerships: retain(compact, "vertex_ownerships", records.vertex_ownerships),
+        face_sidedness: retain(compact, "face_sidedness", records.face_sidedness),
+        face_native_keys: retain(compact, "face_native_keys", records.face_native_keys),
+        tolerant_coedge_parameters: retain(
+            compact,
+            "tolerant_coedge_parameters",
+            records.tolerant_coedge_parameters,
+        ),
+        tolerant_edge_tails: retain(compact, "tolerant_edge_tails", records.tolerant_edge_tails),
+        tolerant_vertex_tails: retain(
+            compact,
+            "tolerant_vertex_tails",
+            records.tolerant_vertex_tails,
+        ),
+        mesh_surface_sentinels: retain(
+            compact,
+            "mesh_surface_sentinels",
+            records.mesh_surface_sentinels,
+        ),
+        transform_hints: retain(compact, "transform_hints", records.transform_hints),
         body_native_keys: records.body_native_keys,
-        wire_topologies: records.wire_topologies,
-        sketch_curve_links,
+        wire_topologies: retain(compact, "wire_topologies", records.wire_topologies),
+        sketch_curve_links: retain(compact, "sketch_curve_links", sketch_curve_links),
         persistent_design_links,
         persistent_subentity_tags,
-        creation_timestamps,
+        creation_timestamps: retain(compact, "creation_timestamps", creation_timestamps),
         ..F3dNative::default()
     };
     Ok((ir, source_attributes, native, remainder))

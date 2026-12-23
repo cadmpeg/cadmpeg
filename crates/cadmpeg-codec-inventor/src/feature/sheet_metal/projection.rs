@@ -18,7 +18,7 @@ use super::{
 use crate::feature::maps::ProfileRead;
 use crate::feature::node::Node;
 use crate::feature::operation::{
-    operands::{Bend, EdgeRead, GeneratedEdge, InputEdge},
+    operands::{Bend, EdgeRead, GeneratedEdge, InputEdge, UnattachedPlate},
     Operation, Operations,
 };
 use crate::feature::result::FeatureResult;
@@ -519,16 +519,44 @@ fn plate_attachment<'a>(
     .then_some(attachment)
 }
 
+/// The one plate of `walls` that stores no attachment selection and whose wall
+/// the bend `source` joins to the sheet. `walls` gives the design feature of
+/// each plate record that precedes the bend.
+fn unattached_plate(
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+    inventory: &FeatureInventory,
+    walls: impl Fn(&PmDcFeature) -> Option<FeatureId>,
+) -> Option<UnattachedPlate> {
+    let token = source.identity.segment_token.as_str();
+    let mut pairs = inventory.features.iter().filter_map(|plate| {
+        let attachment = operands::unattached_bend(plate, source, |reference| {
+            resolve_property(token, reference.index(), index)
+        })?;
+        Some((plate, attachment))
+    });
+    let (Some((plate, attachment)), None) = (pairs.next(), pairs.next()) else {
+        return None;
+    };
+    Some(UnattachedPlate {
+        plate: walls(plate)?,
+        attachment: attachment.id(),
+    })
+}
+
 pub(in crate::feature) fn project_bend_with_unread_line(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
+    inventory: &FeatureInventory,
+    walls: impl Fn(&PmDcFeature) -> Option<FeatureId>,
 ) -> Option<Result<FeatureResult, CodecError>> {
     let form = match source.properties.references().len() {
         9 => operands::PlateForm::Body,
         11 => operands::PlateForm::Collection,
         _ => return None,
     };
+    let token = source.identity.segment_token.as_str();
     let inside_radius = cadmpeg_ir::scalar::NonNegativeLength::new(
         crate::feature::length_parameter(source, 1, index)?.get(),
     )?;
@@ -544,6 +572,13 @@ pub(in crate::feature) fn project_bend_with_unread_line(
         Operation::BendWithUnreadLine {
             native: source.id(),
             inside_radius,
+            plate: unattached_plate(source, index, inventory, walls),
+            controls: operands::bend_controls(
+                source,
+                style(&inventory.sheet_metal_styles, token),
+                |reference| resolve_property(token, reference.index(), index),
+                |reference| length_reference(token, reference.index(), index),
+            ),
         },
     );
     Some(Ok(result))

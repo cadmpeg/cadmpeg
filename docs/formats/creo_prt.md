@@ -5587,6 +5587,18 @@ define the neutral extrusion direction and blind extent. A
 body and new-body semantics when its evaluated topology forms an independent
 body.
 
+A two-cap table can also retain the states of entities that the section no
+longer holds. It has class `29`, the two source-less cap entries of classes
+`204` and `203`, and then class-`200` entries in which exactly one has no
+source. That entry is the materialized cylinder, and both caps are
+materialized planes. Every other class-`200` entry is non-surface and names a
+source. When the `segtab` table is complete and exactly one of those sources
+is a `segtab` or `order_table` external identifier of the section, and that
+entity is a circle, it is the closed one-entity profile of the sweep. A source
+that the section does not hold selects no profile entity. The cylinder itself
+names no source, so this profile is inferred by elimination. The decoder
+reports `creo/feature.sweep-profile-inferred`.
+
 A blind class-917 circular section sweep instead has four entries with classes
 `204, 203, 200, 200`. The first two entries are the cap uses. Exactly one cap
 use is rowless and exactly one is materialized; the materialized cap is a plane

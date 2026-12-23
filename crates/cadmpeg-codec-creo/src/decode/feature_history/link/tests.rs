@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::link::{
     link_feature_sketch_history, ordered_family_surface_bindings_for_feature, profile_segment_ids,
+    retained_table_circle_profile_source, retained_table_circle_source,
     section_entity_is_generated_profile,
 };
 
@@ -426,4 +427,145 @@ fn profile_segment_ids_match_profile_entities() {
         profile_segment_ids(2, &[&segment], &profiles),
         std::collections::BTreeSet::from([9]),
     );
+}
+
+fn retained_circle_fixture() -> (
+    crate::feature::entity::FeatureEntityTable,
+    [crate::surface::SurfaceRow; 3],
+) {
+    let entry =
+        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
+            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
+            entity_id,
+            prefixed: false,
+            offset: 0,
+            end_offset: 0,
+        };
+    let (_, rows) = two_cap_circular_profile_fixture();
+    let table = crate::feature::entity::FeatureEntityTable::new(
+        7,
+        29,
+        vec![
+            entry(29, 204, None),
+            entry(30, 203, None),
+            entry(41, 200, Some(3)),
+            entry(42, 200, Some(4)),
+            entry(31, 200, Some(11)),
+            entry(32, 200, None),
+        ],
+        &std::collections::BTreeSet::new(),
+        0,
+    )
+    .with_surface_ids([29, 30, 32]);
+    (table, rows)
+}
+
+#[test]
+fn retained_table_circle_binds_the_one_source_the_section_holds() {
+    let (table, rows) = retained_circle_fixture();
+    let tables = std::slice::from_ref(&table);
+    let section = std::collections::BTreeSet::from([0, 11]);
+    assert_eq!(
+        retained_table_circle_source(7, &section, tables, &rows),
+        Some(11)
+    );
+    // The strict two-cap and rowless forms do not admit this table.
+    assert!(!circular_profile_admitted(tables, &rows));
+}
+
+#[test]
+fn retained_table_circle_refuses_an_unproven_source() {
+    let (table, rows) = retained_circle_fixture();
+    let tables = std::slice::from_ref(&table);
+    let ids = |ids: &[u32]| {
+        ids.iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    // A second source the section holds competes for the cylinder.
+    assert_eq!(
+        retained_table_circle_source(7, &ids(&[3, 11]), tables, &rows),
+        None
+    );
+    // The source the section holds is the only one named.
+    assert_eq!(
+        retained_table_circle_source(7, &ids(&[3]), tables, &rows),
+        Some(3)
+    );
+    // No source is in the section.
+    assert_eq!(
+        retained_table_circle_source(7, &ids(&[0]), tables, &rows),
+        None
+    );
+    // A second source-less entry leaves the cylinder unselected.
+    let mut competing = table.clone();
+    competing.entries[2] = competing.entries[5].clone();
+    competing.entries[2].entity_id = 41;
+    assert_eq!(
+        retained_table_circle_source(7, &ids(&[11]), std::slice::from_ref(&competing), &rows),
+        None
+    );
+    // A materialized retired source is not a retained state.
+    let materialized = table.clone().with_surface_ids([29, 30, 32, 41]);
+    assert_eq!(
+        retained_table_circle_source(7, &ids(&[11]), std::slice::from_ref(&materialized), &rows),
+        None
+    );
+}
+
+fn circle_section_definition(
+    owner_feature_id: Option<u32>,
+    declared_count: u32,
+) -> crate::feature::definitions::FeatureDefinition {
+    crate::feature::definitions::FeatureDefinition {
+        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
+            schema_id: std::num::NonZeroU32::new(917),
+            owner_feature_id,
+        },
+        body: Vec::new(),
+        parameter_frames: Vec::new(),
+        outlines: Vec::new(),
+        variables: None,
+        segments: Some(crate::feature::definitions::FeatureSegmentTable {
+            declared_count,
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: std::iter::once(crate::feature::segment_rows::SegmentRow::Circle(
+                crate::feature::definitions::FeatureCircleSegment {
+                    center_id: 0,
+                    radius_ref: 0,
+                    external_id: 11,
+                    offset: 0,
+                },
+            ))
+            .collect(),
+            offset: 0,
+        }),
+        trim_entities: None,
+        trim_vertices: None,
+        order_table: None,
+        section_3d: None,
+        dimensions: None,
+        relations: None,
+        saved_section: None,
+        offset: 0,
+    }
+}
+
+#[test]
+fn retained_table_circle_reads_the_complete_owned_section() {
+    let (table, rows) = retained_circle_fixture();
+    let tables = std::slice::from_ref(&table);
+    let admitted = |complete, owner| {
+        retained_table_circle_profile_source(
+            complete,
+            &circle_section_definition(owner, 1),
+            tables,
+            &rows,
+        )
+    };
+    assert_eq!(admitted(true, Some(7)), Some(11));
+    assert_eq!(admitted(false, Some(7)), None);
+    assert_eq!(admitted(true, None), None);
+    assert_eq!(admitted(true, Some(8)), None);
 }

@@ -40,11 +40,11 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, bridged, contest, held, history_owners, holding, inherited_bodies,
-    mark_current, marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped,
-    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop,
-    Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader,
-    Role, Rule, Scope, Tail, Tails, Walk,
+    attach_bound, bind, bridged, contest, creates, held, history_owners, holding, inherited_bodies,
+    linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed, project, resolve,
+    role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts, wants,
+    BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan,
+    Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -53,6 +53,7 @@ mod held_states;
 mod helix_axes;
 mod hidden_bodies;
 mod independent_stops;
+mod linked_scopes;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
@@ -163,13 +164,25 @@ struct Design {
     scope: Scope,
 }
 
-/// The operation of the fixture feature `name`: a joint, a body move, a
-/// body removal, a rigid group, or a new component where its name starts with that word,
-/// else an extrude.
+/// The operation of the fixture feature `name`: a joint, the placement of the
+/// occurrence that the name gives up to a `.`, a body move, a body removal, a
+/// rigid group, or a new component where its name starts with that word, else
+/// an extrude.
 fn operation(name: &str) -> FeatureOperation {
     let family = FeatureOperation::unresolved;
     match name {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
+        _ if name.starts_with("place") => {
+            let (occurrence, _) = name.split_once('.').unwrap_or((name, ""));
+            FeatureOperation::PlaceSet(Box::new(cadmpeg_ir::design::ops::assembly::PlaceSet {
+                occurrences: vec![cadmpeg_ir::ids::OccurrenceId::mint(format!(
+                    "test:model:occurrence#{occurrence}"
+                ))
+                .expect("identity grammar")],
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            }))
+        }
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
         _ if name.starts_with("remove") => family(OperationFamily::DeleteBodies),
@@ -271,6 +284,7 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
             previous: None,
             flags: Some(flags),
             history: None,
+            linked: &[],
         },
     )])
 }
@@ -321,6 +335,7 @@ fn stateless_tails(records: &[u64]) -> Tails<'static> {
                     previous: None,
                     flags: None,
                     history: None,
+                    linked: &[],
                 },
             )
         })
@@ -480,6 +495,7 @@ fn walk_deleting<'d>(
     deleted: &[Option<usize>],
     stored: &[Stored],
 ) -> (Vec<Entry<'d>>, Vec<(usize, String)>) {
+    let mut placed = std::collections::HashSet::new();
     let mut entries = design
         .scope
         .members
@@ -510,6 +526,8 @@ fn walk_deleting<'d>(
                 current: false,
                 deleted_in: deleted.get(position).copied().flatten(),
                 kind,
+                state_of: StateOf::Item,
+                creates: creates(&design.ir, feature, None, &mut placed),
             }
         })
         .collect::<Vec<_>>();
@@ -761,9 +779,16 @@ fn run_stopping(
         .collect::<Vec<_>>();
     if !planned.is_empty() {
         losses.extend(placed(definition, &entries, &histories, &inferred));
-        losses.extend(tails_assumed(definition, &entries, &histories, |index| {
-            reads.get(index).is_some_and(Result::is_ok)
-        }));
+        losses.extend(
+            tails_assumed(
+                definition,
+                &entries,
+                &histories,
+                |index| reads.get(index).is_some_and(Result::is_ok),
+                |_, _| Ok(false),
+            )
+            .expect("the tails"),
+        );
     }
     let wants = wants(&entries, &planned, consumed);
     let current = design
@@ -1207,6 +1232,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
         previous: Some(3),
         flags: None,
         history,
+        linked: &[],
     };
     assert_eq!(
         bind(&histories, &tail(Some("f3d:Breps/BREP.y:asm-history")), 5),
@@ -1230,62 +1256,6 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
         bind(&histories, &tail(None), 4),
         Kind::Unresolved(_)
     ));
-}
-
-#[test]
-fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
-    let design = design(&["a", "cut", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    let loss = outcome
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
-        .expect("unread occurrence membership");
-    assert!(loss.message.contains(feature_id("cut").as_str()));
-    assert!(loss.message.contains(feature_id("a").as_str()));
-}
-
-#[test]
-fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
-    let design = design(&["joint", "a", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![Kind::NoState, bound(0, 1, None), bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    assert_eq!(outcome.evaluations.len(), 1);
-    assert!(
-        outcome
-            .losses
-            .iter()
-            .all(|loss| loss.code != F3dLossCode::HistoryStatePosesAssumed.kind()),
-        "{:#?}",
-        outcome.losses
-    );
 }
 
 #[test]

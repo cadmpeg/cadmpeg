@@ -149,7 +149,7 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
             "member.f3d@",
             vec![feature],
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )
@@ -195,7 +195,7 @@ fn a_group_scope_with_its_own_bodies_is_retained() {
             "",
             Vec::new(),
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )
@@ -255,7 +255,7 @@ fn a_root_group_excludes_unplaced_member_bodies() {
             "",
             vec![feature],
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )

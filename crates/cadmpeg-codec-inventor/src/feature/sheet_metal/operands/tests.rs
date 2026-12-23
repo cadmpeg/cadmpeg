@@ -877,3 +877,103 @@ fn every_refusal_has_a_distinct_kebab_detail() {
             && !detail.ends_with('-')
     }));
 }
+
+fn shared_attachment(fixture: &Fixture) -> Option<String> {
+    unattached_bend(&fixture.plate, &fixture.bend, |reference| {
+        fixture.property(reference)
+    })
+    .map(PmDcFeatureProperty::id)
+}
+
+#[test]
+fn a_bend_repeats_the_operands_of_a_plate_without_an_attachment_selection() {
+    use crate::test_support::sheet_metal::{feature, reference};
+    let fixture = Fixture::unattached();
+    let attachment = fixture.property(reference(5)).expect("attachment").id();
+    assert_eq!(shared_attachment(&fixture), Some(attachment.clone()));
+
+    let mut body = Fixture::body();
+    body.plate = feature(100, &[1, 2, 3, 4, 5, 0, 46, 6, 7, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(shared_attachment(&body), Some(attachment));
+}
+
+#[test]
+fn a_bend_with_another_operand_or_a_stored_attachment_has_no_unattached_plate() {
+    use crate::test_support::sheet_metal::feature;
+    assert_eq!(shared_attachment(&Fixture::new()), None);
+    for plate in [
+        // A joined edge, a slot-6 reference, a selection list, and a relief of
+        // the plate.
+        [1, 2, 3, 4, 5, 6, 0, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
+        [1, 2, 3, 4, 5, 0, 46, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
+        [1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 0, 0, 11, 0, 0, 13, 14],
+        [1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 9, 0, 0, 0, 0, 13, 14],
+    ] {
+        let mut fixture = Fixture::unattached();
+        fixture.plate = feature(100, &plate);
+        assert_eq!(shared_attachment(&fixture), None, "{plate:?}");
+    }
+    for bend in [
+        // The edge collection, radius, thickness, attachment, and result.
+        [7, 25, 4, 5, 9, 0, 7, 10, 44, 13, 45],
+        [6, 26, 4, 5, 9, 0, 7, 10, 44, 13, 45],
+        [6, 25, 25, 5, 9, 0, 7, 10, 44, 13, 45],
+        [6, 25, 4, 9, 9, 0, 7, 10, 44, 13, 45],
+        [6, 25, 4, 5, 9, 0, 7, 10, 44, 14, 45],
+    ] {
+        let mut fixture = Fixture::unattached();
+        fixture.bend = feature(200, &bend);
+        assert_eq!(shared_attachment(&fixture), None, "{bend:?}");
+    }
+    let mut fixture = Fixture::unattached();
+    fixture.edit(6, |kind| {
+        *kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::EdgeCollection,
+            items: crate::test_support::sheet_metal::list(&[1]),
+        };
+    });
+    assert_eq!(shared_attachment(&fixture), None);
+}
+
+fn controls_of(fixture: &Fixture) -> Option<BendControls> {
+    bend_controls(
+        &fixture.bend,
+        Some(&fixture.style),
+        |reference| fixture.property(reference),
+        Fixture::length,
+    )
+}
+
+#[test]
+fn a_bend_states_the_relief_and_transition_of_its_own_records() {
+    let read = controls_of(&Fixture::unattached()).expect("controls");
+    assert_eq!(read.relief.width.get(), 13.0);
+    assert_eq!(read.relief.depth.get(), 17.0);
+    assert_eq!(read.relief.minimum_remnant.get(), 0.0);
+    assert_eq!(read.relief.seam_gap.get(), 19.0);
+    assert_eq!(read.transition.get(), 23.0);
+}
+
+#[test]
+fn a_bend_control_of_another_form_states_no_relief() {
+    let mut fixture = Fixture::unattached();
+    fixture.edit(32, |kind| {
+        *kind = PmDcFeaturePropertyKind::SheetMetal {
+            definition: SheetMetalProperty::Enumeration {
+                type_value: 4,
+                value: 1,
+            },
+        };
+    });
+    assert_eq!(controls_of(&fixture), None);
+    let mut fixture = Fixture::unattached();
+    fixture.edit(31, |kind| {
+        *kind = PmDcFeaturePropertyKind::SheetMetal {
+            definition: SheetMetalProperty::Enumeration {
+                type_value: 304,
+                value: 1,
+            },
+        };
+    });
+    assert_eq!(controls_of(&fixture), None);
+}

@@ -14,12 +14,17 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeNameValue};
+use cadmpeg_ir::design::ops::sheet_metal::{CornerBreak, SheetMetalKind};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ProductDefinitionId};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 use serde_json::Value;
 
-use super::super::{Between, BlendUnavailable, End, Held, Reader, Resolved};
+use super::super::{carriers, Between, BlendUnavailable, End, Held, Reader, Resolved};
 use super::{has_source_geometry, Resolution};
 
 fn resolve_operation(operation: &FeatureOperation, state: &HeldState) -> Resolution {
@@ -688,6 +693,7 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<
         features,
         solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
         caps: None,
+        corner_breaks: &BTreeMap::new(),
     };
     let end = End {
         configuration: None,
@@ -1467,4 +1473,197 @@ fn arc_bounded_fillet_and_chamfer_picks_bind_side_generator_and_witness() {
             } if id == &arc_id
         )));
     }
+}
+
+fn break_corner_operation(shape: &str, corners: &Value) -> FeatureOperation {
+    operation(
+        "sheet_metal",
+        json!({"kind": {"kind": "break_corner", "value": {
+            "corners": corners, "size": {"kind": "literal", "value": 1.0},
+            "shape": {"kind": shape}
+        }}}),
+    )
+}
+
+#[test]
+fn break_corner_round_and_chamfer_join_the_unique_thickness_edge() {
+    for shape in ["round", "chamfer"] {
+        let operation = break_corner_operation(shape, &picks(&[3, 2]));
+        let (joined, fields) = resolved(&operation, &cube(&FACES)).unwrap();
+        let value = json::to_value(joined).unwrap();
+        let edge = &value["value"]["kind"]["value"]["corners"]["picks"]["value"][0]["resolved"][0];
+        assert_eq!(edge["kind"], "edge");
+        assert_eq!(fields.len(), 1);
+        assert_eq!(value["value"]["kind"]["value"]["shape"]["kind"], shape);
+    }
+}
+
+#[test]
+fn break_corner_with_one_unresolved_corner_does_not_partly_join() {
+    let mut corners = picks(&[3, 2]);
+    let missing = picks(&[99, 2])["picks"]["value"][0].clone();
+    corners["picks"]["value"]
+        .as_array_mut()
+        .unwrap()
+        .push(missing);
+    let operation = break_corner_operation("round", &corners);
+    assert!(resolved(&operation, &cube(&FACES)).is_none());
+}
+
+#[test]
+fn break_corner_with_two_shared_edges_does_not_join() {
+    let operation = break_corner_operation("chamfer", &picks(&[3, 2]));
+    let state = cube(&[("front", 3), ("back", 3), ("top", 2)]);
+    assert!(resolved(&operation, &state).is_none());
+}
+
+/// The unit cube after `broken` replaces the surface of its left face.
+fn cube_with(broken: SolvedSurfaceGeometry) -> HeldState {
+    let mut state = cube(&FACES);
+    let left = state
+        .records
+        .faces
+        .iter()
+        .find(|face| face.id.as_str().ends_with("#left"))
+        .unwrap()
+        .surface
+        .clone();
+    let surface = state.records.surfaces.iter_mut();
+    let mut surface = surface.filter(|surface| surface.id == left);
+    surface.next().unwrap().geometry = SurfaceGeometry::Solved(broken);
+    state
+}
+
+/// What the states before and after a break corner of `corners`, whose
+/// operation states no shape, settle: the operation, and what is missing.
+fn settled(corners: &Value, after: &HeldState) -> (Option<Value>, Option<&'static str>) {
+    settled_from(corners, Some(after), None)
+}
+
+/// [`settled`] where the file stores the state `after` directly after the
+/// feature, or none, and holds the current state `current`.
+fn settled_from(
+    corners: &Value,
+    after: Option<&HeldState>,
+    current: Option<&HeldState>,
+) -> (Option<Value>, Option<&'static str>) {
+    let mut operation = break_corner_operation("round", corners);
+    let FeatureOperation::SheetMetal(sheet) = &mut operation else {
+        panic!("sheet metal")
+    };
+    let SheetMetalKind::BreakCorner { shape, size, .. } = &mut sheet.kind else {
+        panic!("break corner")
+    };
+    *shape = CornerBreak::Native(cadmpeg_core::nonblank_literal!("sldprt:break_corner"));
+    *size = Some(Dimension::Literal(PositiveLength::new(2.0).unwrap()));
+    let features = [feature("a", dome(&[1])), feature("b", dome(&[2]))];
+    let stated = BTreeMap::from([(features[1].id.clone(), operation)]);
+    let records = HashMap::new();
+    let persistent = Persistent {
+        faces: &[],
+        wrapped: &[],
+        bodies: &[],
+    };
+    let names = Names::new(persistent, &[], &records);
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let reader = Reader {
+        ctx: &ctx,
+        workers: 1,
+        names: &names,
+        definition: &ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
+        features: &features,
+        solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
+        caps: None,
+        corner_breaks: &stated,
+    };
+    let end = End {
+        configuration: None,
+        base: StateBase::Empty,
+        status: EvaluationStatus::Current,
+        held: Held::Empty,
+    };
+    let mut between = Between::default();
+    let before = cube(&FACES);
+    let stored = std::iter::once(&before).chain(after);
+    for (feature, state) in features.iter().zip(stored) {
+        let found = reader
+            .resolve_state(&end, &feature.id, state, &identities(state))
+            .unwrap();
+        between.corner_solids.extend(found.corner_solids);
+    }
+    let current = current.map(carriers);
+    between.prove_corners(&stated, current.as_deref(), &[]);
+    between.settle(None, &[]);
+    let operation = between.resolved.first().map(|resolved| {
+        assert_eq!(resolved.derived.len(), 2);
+        json::to_value(&resolved.operation).unwrap()["value"]["kind"]["value"].clone()
+    });
+    let missing = between.corners_unproven.get(&features[1].id).copied();
+    (operation, missing)
+}
+
+#[test]
+fn the_states_beside_a_break_corner_prove_its_round_or_its_chamfer() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let along = Vector3::new(0.0, 0.0, 1.0);
+    let round = CylinderSurface::try_new(
+        Point3::new(8.0, 2.0, 0.0),
+        along,
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    );
+    let chamfer = PlaneSurface::try_new(
+        Point3::new(8.0, 0.0, 0.0),
+        Vector3::new(half, -half, 0.0),
+        along,
+    );
+    for (shape, surface) in [
+        ("round", SolvedSurfaceGeometry::Cylinder(round.unwrap())),
+        ("chamfer", SolvedSurfaceGeometry::Plane(chamfer.unwrap())),
+    ] {
+        let after = cube_with(surface);
+        let (operation, missing) = settled(&picks(&[3, 4]), &after);
+        assert_eq!(missing, None, "{shape}");
+        let operation = operation.unwrap();
+        assert_eq!(operation["shape"]["kind"], shape);
+        assert_eq!(
+            operation["corners"]["picks"]["value"][0]["resolved"][0]["kind"],
+            "edge"
+        );
+        let (operation, missing) = settled(&picks(&[3, 99]), &after);
+        assert_eq!(operation, None, "{shape}");
+        assert!(missing.unwrap().contains("input state"), "{shape}");
+    }
+}
+
+#[test]
+fn the_current_state_stands_for_a_state_after_a_break_corner_that_is_not_stored() {
+    let round = CylinderSurface::try_new(
+        Point3::new(8.0, 2.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    );
+    let broken = cube_with(SolvedSurfaceGeometry::Cylinder(round.unwrap()));
+    let corners = picks(&[3, 4]);
+    let (operation, missing) = settled_from(&corners, None, Some(&broken));
+    assert_eq!(missing, None);
+    assert_eq!(operation.unwrap()["shape"]["kind"], "round");
+
+    let whole = cube(&FACES);
+    let (operation, missing) = settled_from(&corners, Some(&whole), Some(&broken));
+    assert_eq!(operation, None);
+    assert!(missing.unwrap().contains("round"));
+
+    let (operation, missing) = settled_from(&corners, None, None);
+    assert_eq!(operation, None);
+    assert!(missing.unwrap().contains("no state after"));
+}
+
+#[test]
+fn a_break_corner_that_leaves_no_broken_face_stays_unproven() {
+    let (operation, missing) = settled(&picks(&[3, 4]), &cube(&FACES));
+    assert_eq!(operation, None);
+    assert!(missing.unwrap().contains("round"));
 }

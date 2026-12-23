@@ -424,6 +424,7 @@ pub(crate) fn project_with_states(
         .flat_map(|(_, projected)| &projected.features)
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
+    let listed = sketch::listed(scope_records, &records.design_sketch_placements);
     for (prefix, owners) in sketch::outside(sketches, &stored, &restated, &listing) {
         let enclosing = if scopes.contains_key(&prefix) {
             prefix.clone()
@@ -439,7 +440,15 @@ pub(crate) fn project_with_states(
                 timeline::Projected::default(),
             )
         });
-        sketch::hold(ctx, &prefix, owners, &stored, &tails, into, losses)?;
+        sketch::hold(
+            ctx,
+            &prefix,
+            owners,
+            &stored,
+            (&tails, &listed),
+            into,
+            losses,
+        )?;
     }
     definitions.extend(
         scopes
@@ -1168,6 +1177,7 @@ impl<'a> StateTailsIndex<'a> {
                     previous: scope.previous_history_state_id(),
                     flags: scope.tail_flags,
                     history: histories.get(&scope.id).map(String::as_str),
+                    linked: &scope.linked_scopes,
                 },
             );
         }
@@ -1221,6 +1231,7 @@ pub(crate) fn state_tails<'a>(
                     history: histories
                         .and_then(|histories| histories.get(&scope.id))
                         .map(String::as_str),
+                    linked: &scope.linked_scopes,
                 },
             ))
         })
