@@ -21,6 +21,7 @@ use crate::resolved_features::projections::{
 };
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
@@ -92,12 +93,24 @@ impl Hops {
                 )));
             }
             for vector in &lane.edge_selections {
-                if let Some(hops) = hops.remove(&vector.offset) {
+                let hops = hops
+                    .remove(&vector.offset)
+                    .or_else(|| exact_profiles.edge_ref(&lane.id, vector.offset).cloned());
+                if let Some(hops) = hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
+            let faces = exact_profiles
+                .face_refs(&lane.id)
+                .iter()
+                .map(|face| (u64_from_index(face.marker), face))
+                .collect::<HashMap<_, _>>();
             for vector in &lane.surface_selections {
-                if let Some(hops) = hops.remove(&vector.offset) {
+                let hops = hops.remove(&vector.offset).or_else(|| {
+                    let face = faces.get(&vector.offset)?;
+                    Some(vec![face.hops.first()?.list()?])
+                });
+                if let Some(hops) = hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
