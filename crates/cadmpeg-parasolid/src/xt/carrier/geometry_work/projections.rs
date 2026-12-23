@@ -548,7 +548,7 @@ mod tests {
             let point = Point3::new(0.2, 0.3, 0.0);
             for limit in [0, 1, 10, 100, 1_000, 10_000] {
                 let run = |budget: &WorkBudget| {
-                    super::super::super::nurbs_fit::fit_nurbs_surface_parameter(
+                    super::super::super::nurbs_fit::search_nurbs_surface_parameter(
                         ctx, &surface, point, None, 1.0e-10, budget,
                     )
                     .unwrap()
@@ -626,7 +626,7 @@ mod tests {
             let point = Point3::new(0.2, 0.3, 0.0);
             for limit in [0, 1, 10, 100, 1_000, 10_000] {
                 let run = |budget: &WorkBudget| {
-                    super::super::super::nurbs_fit::fit_nurbs_surface_parameter(
+                    super::super::super::nurbs_fit::search_nurbs_surface_parameter(
                         ctx, &surface, point, None, 1.0e-10, budget,
                     )
                     .unwrap()

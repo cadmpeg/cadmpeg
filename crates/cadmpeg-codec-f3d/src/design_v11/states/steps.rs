@@ -47,7 +47,7 @@ pub(crate) struct Source {
     pub(super) helix_axes_assumed: usize,
 }
 
-pub(crate) type CompactStepPayload = (Box<StateDelta>, Target, usize);
+pub(crate) type CompactStepPayload = (Box<StateDelta>, Target);
 
 /// Immutable context shared across segment workers to compact consecutive state
 /// deltas in parallel.
@@ -86,6 +86,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
                 outcome: Err("the records of the state stepped from are not held".to_owned()),
                 sequence: curr.sequence,
                 records: None,
+                count: curr.records.entity_count(),
             };
         };
         let dirty = prior.as_ref().and_then(|_| {
@@ -95,17 +96,12 @@ impl WalkStepCompactor for StepCompactor<'_> {
                 revised_included: dirty.revised_included,
             })
         });
-        let (revision_charge, revisions) = match revisions {
-            StepRevisions::Delta {
-                changed,
-                after,
-                active_count,
-                revision_charge,
-            } => (
-                revision_charge,
-                RevisionDiff::from_delta(changed, after, active_count),
-            ),
-        };
+        let StepRevisions::Delta {
+            changed,
+            after,
+            active_count,
+        } = revisions;
+        let revisions = RevisionDiff::from_delta(changed, after, active_count);
         let mut delta = StateDelta::default();
         let stepped = step_with_revisions(
             before,
@@ -141,7 +137,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
                         source: Some(source),
                     }
                 };
-                let payload: CompactStepPayload = (Box::new(delta), target, revision_charge);
+                let payload: CompactStepPayload = (Box::new(delta), target);
                 let boxed: Box<dyn std::any::Any + Send> = Box::new(payload);
                 Ok(boxed)
             }
@@ -151,6 +147,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
             outcome,
             sequence: curr.sequence,
             records: None,
+            count: curr.records.entity_count(),
         }
     }
 }
@@ -226,6 +223,8 @@ pub(crate) struct Stepper<'c, 'r> {
     names: &'c HashSet<&'c str>,
     /// The number of later targets that each wanted state is.
     uses: BTreeMap<Want, usize>,
+    /// Whether each target is a state that an earlier step goes into.
+    repeated: Vec<bool>,
     revisions: BTreeMap<i64, Revisions>,
     revision_work: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
     head_records: Option<Topology>,
@@ -245,6 +244,8 @@ pub(crate) struct Stepper<'c, 'r> {
     previous_named: Option<HashSet<String>>,
     /// The wanted states read and not yet stepped into.
     pending: BTreeMap<Want, Result<StateRecords, String>>,
+    /// The number of records of the states in `pending`.
+    kept: usize,
     first: Target,
     changes: Vec<Change>,
     stop: Stopping<'c>,
@@ -282,6 +283,7 @@ impl Sink for Stepper<'_, '_> {
             None => false,
             Some(Some(next)) => {
                 head == Some(next)
+                    || self.pending.contains_key(next)
                     || self.uses.get(next).copied().unwrap_or(0) != 1
                     || self
                         .targets
@@ -330,12 +332,6 @@ impl Sink for Stepper<'_, '_> {
                 return;
             }
         };
-        if !self.revision_work.charge_by(after.len()) {
-            self.changes.push(Change::Failed(
-                "the state revision comparison work bound is reached".to_owned(),
-            ));
-            return;
-        }
         self.advance_one(Some(want.clone()), next, Some(&revisions));
         self.advance();
     }
@@ -411,7 +407,7 @@ impl Sink for Stepper<'_, '_> {
             self.settled = true;
         }
         if self.uses.contains_key(want) {
-            self.pending.insert(want.clone(), records);
+            self.keep(want.clone(), records);
             self.advance();
         }
     }
@@ -445,6 +441,10 @@ impl Sink for Stepper<'_, '_> {
             self.released = Some(state.records.clone());
         }
         Some(*state)
+    }
+
+    fn kept(&self) -> usize {
+        self.kept
     }
 
     fn restore(&mut self, records: StateRecords) {
@@ -517,37 +517,31 @@ impl Sink for Stepper<'_, '_> {
         let change = match step.outcome {
             Ok(payload) => match payload.downcast::<CompactStepPayload>() {
                 Ok(boxed) => {
-                    let (delta, mut target, revision_charge) = *boxed;
-                    if self.revision_work.charge_by(revision_charge) {
-                        if !self.names.is_empty() {
-                            if let Some(prev_named) = self.previous_named.as_ref() {
-                                target.named = apply_named_delta(prev_named, self.names, &delta);
-                            }
-                            self.previous_named = Some(target.named.clone());
+                    let (delta, mut target) = *boxed;
+                    if !self.names.is_empty() {
+                        if let Some(prev_named) = self.previous_named.as_ref() {
+                            target.named = apply_named_delta(prev_named, self.names, &delta);
                         }
-                        if let Some(uses) = self.uses.get_mut(want) {
-                            if let Some(left) = uses.checked_sub(1) {
-                                *uses = left;
-                            }
-                        }
-                        if let (
-                            Stopping::Checked(stop),
-                            Target {
-                                source: Some(source),
-                                ..
-                            },
-                        ) = (&mut self.stop, &target)
-                        {
-                            if stop.stops(&delta, source) {
-                                self.stop = Stopping::Stopped;
-                            }
-                        }
-                        Change::Stepped(delta, target)
-                    } else {
-                        Change::Failed(
-                            "the state revision comparison work bound is reached".to_owned(),
-                        )
+                        self.previous_named = Some(target.named.clone());
                     }
+                    if let Some(uses) = self.uses.get_mut(want) {
+                        if let Some(left) = uses.checked_sub(1) {
+                            *uses = left;
+                        }
+                    }
+                    if let (
+                        Stopping::Checked(stop),
+                        Target {
+                            source: Some(source),
+                            ..
+                        },
+                    ) = (&mut self.stop, &target)
+                    {
+                        if stop.stops(&delta, source) {
+                            self.stop = Stopping::Stopped;
+                        }
+                    }
+                    Change::Stepped(delta, target)
                 }
                 Err(_) => Change::Failed("unexpected compact step payload type".to_owned()),
             },
@@ -576,6 +570,12 @@ impl Sink for Stepper<'_, '_> {
     }
 }
 
+fn record_count(state: &Result<StateRecords, String>) -> usize {
+    state
+        .as_ref()
+        .map_or(0, |state| state.records.entity_count())
+}
+
 impl<'c, 'r> Stepper<'c, 'r> {
     /// A stepper along `targets` of a history whose states keep the
     /// `unnamed` bodies of the head, and whose record ids begin with
@@ -588,8 +588,17 @@ impl<'c, 'r> Stepper<'c, 'r> {
         space: &'c str,
     ) -> Self {
         let mut uses = BTreeMap::<Want, usize>::new();
-        for want in targets.iter().skip(1).flatten() {
-            *uses.entry(want.clone()).or_default() += 1;
+        let mut repeated = Vec::with_capacity(targets.len());
+        for (at, target) in targets.iter().enumerate() {
+            let earlier = match target {
+                Some(want) if at > 0 => {
+                    let uses = uses.entry(want.clone()).or_default();
+                    *uses += 1;
+                    *uses > 1
+                }
+                _ => false,
+            };
+            repeated.push(earlier);
         }
         let first = targets.first().cloned().flatten();
         Self {
@@ -599,6 +608,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
             current,
             names,
             uses,
+            repeated,
             revisions: BTreeMap::new(),
             revision_work: std::rc::Rc::new(cadmpeg_core::decode::WorkBudget::new(usize::MAX)),
             head_records: None,
@@ -611,6 +621,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
             previous: (first, Held::Empty),
             previous_named: None,
             pending: BTreeMap::new(),
+            kept: 0,
             first: Target::default(),
             changes: Vec::new(),
             stop: Stopping::Unchecked,
@@ -675,6 +686,21 @@ impl<'c, 'r> Stepper<'c, 'r> {
         }
     }
 
+    /// Keeps the state `want` until a step goes into it.
+    fn keep(&mut self, want: Want, records: Result<StateRecords, String>) {
+        self.kept += record_count(&records);
+        if let Some(replaced) = self.pending.insert(want, records) {
+            self.kept -= record_count(&replaced);
+        }
+    }
+
+    /// The kept state `want`, which the sink no longer keeps.
+    fn take(&mut self, want: &Want) -> Option<Result<StateRecords, String>> {
+        let records = self.pending.remove(want)?;
+        self.kept -= record_count(&records);
+        Some(records)
+    }
+
     fn advance(&mut self) {
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
             if self.stopped() {
@@ -685,7 +711,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 None => Held::Empty,
                 Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
                     if self.unnamed {
-                        match self.pending.remove(want) {
+                        match self.take(want) {
                             Some(Ok(records)) => Held::State(Box::new(records)),
                             Some(Err(_)) => Held::Head,
                             None if self.settled => Held::Head,
@@ -695,7 +721,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                         Held::Head
                     }
                 }
-                Some(want) => match self.pending.remove(want) {
+                Some(want) => match self.take(want) {
                     None => return,
                     Some(Err(reason)) => {
                         self.changes.push(Change::Failed(reason));
@@ -752,18 +778,24 @@ impl<'c, 'r> Stepper<'c, 'r> {
             let revisions = match direct_revisions {
                 Some(revs) => Ok(revs),
                 None => {
-                    computed_revisions = RevisionDiff::between(
-                        self.previous
-                            .0
-                            .as_ref()
-                            .and_then(|want| self.revisions.get(&want.state)),
-                        target
-                            .as_ref()
-                            .and_then(|want| self.revisions.get(&want.state)),
-                        head.and_then(|head| self.revisions.get(&head)),
-                        &self.revision_work,
-                    );
-                    computed_revisions.as_ref().map_err(Clone::clone)
+                    let revisions_of =
+                        |want: &Option<Want>| self.revisions.get(&want.as_ref()?.state);
+                    let after = revisions_of(&target);
+                    // The decode of a state pays for the first comparison of its table.
+                    let work = match after {
+                        Some(after) if self.repeated[self.changes.len() + 1] => after.len(),
+                        _ => 0,
+                    };
+                    if work > 0 && !self.revision_work.charge_by(work) {
+                        Err("the state revision comparison work bound is reached".to_owned())
+                    } else {
+                        computed_revisions = RevisionDiff::from_revisions(
+                            revisions_of(&self.previous.0),
+                            after,
+                            head.and_then(|head| self.revisions.get(&head)),
+                        );
+                        Ok(&computed_revisions)
+                    }
                 }
             };
             let stepped = revisions
@@ -876,7 +908,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
             let (left, records) = std::mem::replace(&mut self.previous, (target, next));
             if let (Some(want), Held::State(records)) = (left, records) {
                 if self.uses.get(&want).is_some_and(|uses| *uses > 0) {
-                    self.pending.insert(want, Ok(*records));
+                    self.keep(want, Ok(*records));
                 }
             }
             let previous = self.previous.0.as_ref().map(|want| want.state);
@@ -1428,21 +1460,6 @@ impl Default for RevisionDiff<'_> {
 }
 
 impl<'a> RevisionDiff<'a> {
-    pub(super) fn between(
-        before: Option<&Revisions>,
-        after: Option<&Revisions>,
-        head: Option<&Revisions>,
-        budget: &cadmpeg_core::decode::WorkBudget,
-    ) -> Result<Self, String> {
-        let Some(after) = after else {
-            return Ok(Self::default());
-        };
-        if !budget.charge_by(after.len()) {
-            return Err("the state revision comparison work bound is reached".to_owned());
-        }
-        Ok(Self::from_revisions(before, Some(after), head))
-    }
-
     pub(super) fn from_revisions(
         before: Option<&Revisions>,
         after: Option<&Revisions>,
