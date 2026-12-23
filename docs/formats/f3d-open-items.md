@@ -570,7 +570,8 @@ component occurrence" give the scope transforms for the source and the seed.
 
 **Conflict.** When the source or seed carrier is an identity frame and the scope
 transform is not the identity, the two placements disagree. The decoder uses
-the scope transform.
+the scope transform where no component-path record or direct operation table
+(`f3d.md` §1.4) gives the pose of the occurrence.
 
 ### DR-78. Symmetric Extrude distance measurement without a measurement word
 
@@ -4104,7 +4105,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** Source and carrier matrices can differ.
 
-**Note.** A unique affine source placement supplies the neutral occurrence pose. Disagreement reports `feature.derived-instance-scope-placement-assumed`. An absent, conflicting or unusable source placement uses the carrier pose and reports `feature.derived-instance-carrier-placement-assumed`. A placement that exceeds finite millimetre coordinates remains native and reports `feature.derived-instance-placement-unrepresentable`. An independently bound finite current pose can supply its occurrence; unresolved occurrence membership remains in the neutral insertion.
+**Note.** Where no component-path record or direct operation table (`f3d.md` §1.4) gives the pose of the occurrence, a unique affine source placement supplies the neutral occurrence pose. Disagreement reports `feature.derived-instance-scope-placement-assumed`. An absent, conflicting or unusable source placement uses the carrier pose and reports `feature.derived-instance-carrier-placement-assumed`. A placement that exceeds finite millimetre coordinates remains native and reports `feature.derived-instance-placement-unrepresentable`. An independently bound finite current pose can supply its occurrence; unresolved occurrence membership remains in the neutral insertion.
 
 ### DR-487. DerivedInstance context transform and auxiliary fields
 

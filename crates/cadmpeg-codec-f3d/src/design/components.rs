@@ -469,6 +469,8 @@ struct Projector<'a> {
     rejected: BTreeSet<&'a str>,
     /// Root-contained carriers placed at their component-path pose.
     current_poses: usize,
+    /// Those of them that a component operation placed first.
+    operation_current_poses: usize,
     /// Local occurrences placed at their component-path pose.
     path_poses: PathPoseOutcome,
     /// Component-path carriers whose stored occurrence chain is superseded.
@@ -744,6 +746,7 @@ impl<'a> Projector<'a> {
             unplaced: BTreeMap::new(),
             rejected: BTreeSet::new(),
             current_poses: 0,
+            operation_current_poses: 0,
             path_poses: PathPoseOutcome::default(),
             superseded_paths: paths::superseded_paths(
                 sources.paths,
@@ -811,7 +814,25 @@ impl<'a> Projector<'a> {
         (root.root_entity == carrier.owner_entity).then_some(rows)
     }
 
-    /// Place one occurrence once. The first placement of an occurrence wins.
+    /// Give a root-contained occurrence that a component operation placed the
+    /// pose of its component-path carrier.
+    fn pose_placed_carrier(&mut self, key: &str, carrier: &DesignComponentOccurrence) {
+        let Some(pose) = self.root_contained_pose(carrier).and_then(neutral_affine) else {
+            return;
+        };
+        let Some((occurrence, Some(placed))) = self.occurrences.get_mut(key) else {
+            return;
+        };
+        if placed.id != carrier.id || !self.path_poses.applied_instances.insert(key.to_owned()) {
+            return;
+        }
+        occurrence.transform = Some(pose);
+        self.current_poses += 1;
+        self.operation_current_poses += 1;
+    }
+
+    /// Place one occurrence once. The first placement of an occurrence wins;
+    /// [`Self::pose_placed_carrier`] replaces that of a component operation.
     fn place(
         &mut self,
         stream: &str,
@@ -889,17 +910,22 @@ impl<'a> Projector<'a> {
             if self.occurrences.contains_key(occurrence.as_str()) {
                 continue;
             }
+            let posed = native
+                .flatten()
+                .and_then(|native| self.root_contained_pose(native))
+                .and_then(neutral_affine)
+                .is_some();
             let carrier_transform: [[f64; 4]; 4] = carrier.transform.into();
             let transform = match construction.placement_for(source.reference.target) {
                 Some(placement) if neutral_affine(placement.value()).is_some() => {
                     let value = placement.value();
-                    if value != carrier_transform {
+                    if !posed && value != carrier_transform {
                         self.derived.scope_placements += 1;
                     }
                     value
                 }
                 _ if neutral_affine(carrier_transform).is_some() => {
-                    self.derived.carrier_placements += 1;
+                    self.derived.carrier_placements += usize::from(!posed);
                     carrier_transform
                 }
                 _ => {
@@ -920,8 +946,9 @@ impl<'a> Projector<'a> {
         Ok(())
     }
 
-    /// Place every carrier that the root component contains and that no
-    /// component operation placed, at the carrier's own transform.
+    /// Place every carrier that the root component contains at its
+    /// component-path pose. A carrier without one keeps the placement of a
+    /// component operation, or takes its own transform.
     fn place_root_contained_carriers(&mut self) -> Result<(), cadmpeg_core::CodecError> {
         let bodies_owned = match self.sources.bodies {
             None => Err(Unplaced::BodiesPending),
@@ -956,6 +983,7 @@ impl<'a> Projector<'a> {
                 &carrier.occurrence_guid,
             );
             if self.occurrences.contains_key(occurrence_id.as_str()) {
+                self.pose_placed_carrier(occurrence_id.as_str(), carrier);
                 continue;
             }
             let unplaced = if self
@@ -1949,8 +1977,14 @@ impl<'a> Projector<'a> {
             })
             .collect();
         if self.current_poses != 0 {
+            let operations = match self.operation_current_poses {
+                0 => String::new(),
+                count => format!(
+                    ", and the placements that component operations state for {count} of them stay in the native scopes"
+                ),
+            };
             losses.push(F3dLossCode::LocalOccurrenceCurrentPose.note(format!(
-                "{} local occurrence(s) in the root component take their current pose from a component-path carrier; their stored placements stay in the native frames",
+                "{} local occurrence(s) in the root component take their current pose from a component-path carrier; their stored placements stay in the native frames{operations}",
                 self.current_poses
             )));
         }
