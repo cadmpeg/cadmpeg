@@ -1570,8 +1570,22 @@ fn store_bodyless_design(
     let tails = std::mem::take(&mut design.body_history_tails);
     let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
+    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
     design.store(native);
-    attach_design(ctx, scan, native, sketches, &parameters, ir, losses)?;
+    attach_design(
+        ctx,
+        scan,
+        native,
+        &crate::history::owners::AttachInputs {
+            sketches,
+            parameters: &parameters,
+            scope_histories: &scope_histories,
+            inactive_outputs: &inactive_outputs,
+            history_owners: &std::collections::HashMap::new(),
+        },
+        ir,
+        losses,
+    )?;
     losses.extend(crate::history::body_history_tail::losses(
         &tails,
         &ir.model.product_definitions,
@@ -1586,13 +1600,12 @@ pub(crate) fn attach_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
-    sketches: &crate::design::sketches::Sketches,
-    parameters: &[crate::design::parameters::Parameter],
+    inputs: &crate::history::owners::AttachInputs<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
-    crate::history::owners::attach(ctx, scan, native, sketches, parameters, ir, losses)?;
+    crate::history::owners::attach(ctx, scan, native, inputs, ir, losses)?;
     crate::design::configurations::configure(native, &producers);
     Ok(())
 }
@@ -2712,14 +2725,20 @@ impl<'a> F3dDecodeSession<'a> {
                     let tails = std::mem::take(&mut design.body_history_tails);
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
                     self.parameters = std::mem::take(&mut design.parameters);
+                    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
                     let roots_unbound = design.configuration_roots_unbound;
                     design.store(&mut self.native);
                     attach_design(
                         ctx,
                         scan,
                         &mut self.native,
-                        &self.sketches,
-                        &self.parameters,
+                        &crate::history::owners::AttachInputs {
+                            sketches: &self.sketches,
+                            parameters: &self.parameters,
+                            scope_histories: &self.scope_histories,
+                            inactive_outputs: &inactive_outputs,
+                            history_owners: &self.history_owners,
+                        },
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
