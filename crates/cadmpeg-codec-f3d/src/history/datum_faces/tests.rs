@@ -2,14 +2,14 @@
 
 use super::bind_datum_face_history;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalEntityKind, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalTopology, AsmHistory,
+    AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
 };
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::{Located, RecordedValue};
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
+use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use cadmpeg_ir::ids::FaceId;
 
