@@ -528,8 +528,9 @@ pub(crate) enum F3dLossCode {
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
     FeatureDerivedInstanceUnplacedSuppressed,
-    /// The occurrences of a suppressed or rolled-back item are stated by an
-    /// assumed reading.
+    /// The suppression of an occurrence follows its creating item by an
+    /// assumed reading, or the item or its state is not joined to the
+    /// occurrence.
     FeatureOccurrenceSuppressionAssumed,
     FeatureDerivedInstanceScopePlacementAssumed,
     FeatureDerivedInstanceContextTransformAssumed,

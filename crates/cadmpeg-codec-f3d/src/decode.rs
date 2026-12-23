@@ -2670,9 +2670,6 @@ impl<'a> F3dDecodeSession<'a> {
             .occurrences
             .extend(unresolved_component_inserts);
         self.report.losses.extend(component_inserts.losses());
-        if geometry_only(self.ctx, self.scan, &self.report_scope) {
-            return Ok(finalize_path);
-        }
         self.report
             .losses
             .extend(crate::design::components::suppressed::state(
@@ -2688,6 +2685,10 @@ impl<'a> F3dDecodeSession<'a> {
                         .map_or(&[], |table| table.references.as_slice()),
                 },
             ));
+        if geometry_only(self.ctx, self.scan, &self.report_scope) {
+            prereqs.design_new_components.clear();
+            return Ok(finalize_path);
+        }
         let occurrence_paths = crate::design::components::paths::LocalOccurrencePaths::new(
             &prereqs.design_component_occurrences,
             prereqs

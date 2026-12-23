@@ -66,6 +66,28 @@ fn a_suppressed_component_mirror_takes_its_copies_out() {
     );
 }
 
+/// A geometry decode leaves the same occurrences out of the product.
+#[test]
+fn a_geometry_decode_states_the_same_suppression() {
+    let inputs = [
+        (
+            "component_step_suppressed_nested",
+            include_bytes!("../../../../corpus/f3d/component_step_suppressed_nested.f3d").to_vec(),
+        ),
+        (
+            "component_mirror_suppressed",
+            include_bytes!("../../../../corpus/f3d/component_mirror_suppressed.f3d").to_vec(),
+        ),
+        (
+            "component_step_rolled_back",
+            include_bytes!("../../../../corpus/f3d/component_step_rolled_back.f3d").to_vec(),
+        ),
+    ];
+    let summary =
+        cadmpeg_test_support::depth::assert_geometry_agrees_with_full(&crate::F3dCodec, &inputs);
+    assert_eq!(summary.cut, inputs.len(), "{summary:?}");
+}
+
 /// The occurrence exists from its creating item on, and the marker stands
 /// before that item.
 #[test]

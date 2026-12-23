@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+use cadmpeg_ir::design::configuration::DesignConfiguration;
+use cadmpeg_ir::design::feature::FeatureDefinition;
+use cadmpeg_ir::design::ids::ConfigurationId;
+use cadmpeg_ir::design::ops::assembly::PlaceSet;
+use cadmpeg_ir::design::scope::DesignScope;
+
+use super::*;
+
+fn occurrence(key: &str, suppressed: Option<bool>) -> Occurrence {
+    let mut occurrence = Occurrence::new(
+        OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap(),
+        crate::ids::archive_product_definition_id(),
+        None,
+    );
+    occurrence.suppressed = suppressed;
+    occurrence
+}
+
+fn feature(key: &str, suppressed: bool, operation: FeatureOperation) -> Feature {
+    Feature {
+        unstated: None,
+        id: FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap(),
+        name: None,
+        suppressed: Some(Dimension::Literal(suppressed)),
+        definition: FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: None,
+    }
+}
+
+/// The operation of an item of kind `kind` that places `occurrence`.
+fn places(kind: &str, occurrence: &Occurrence) -> FeatureOperation {
+    FeatureOperation::PlaceSet(Box::new(PlaceSet {
+        occurrences: vec![occurrence.id.clone()],
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::from([(
+            cadmpeg_ir::codec_name!("f3d:item_kind"),
+            NativeOption::Text(Dimension::Literal(
+                cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
+            )),
+        )]),
+    }))
+}
+
+fn configuration(key: &str, features: &[(&Feature, bool)]) -> DesignConfiguration {
+    DesignConfiguration {
+        id: ConfigurationId::mint(format!("f3d:configuration:variant#{key}")).unwrap(),
+        scope: crate::tree::file_root_id(),
+        name: None,
+        position: None,
+        parent: None,
+        comment: None,
+        overrides: Overrides {
+            features: features
+                .iter()
+                .map(|(feature, suppressed)| {
+                    (
+                        feature.id.clone(),
+                        FeatureStateOverride {
+                            suppressed: Some(*suppressed),
+                            definition: None,
+                        },
+                    )
+                })
+                .collect(),
+            ..Overrides::default()
+        },
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        native_ref: None,
+        unstated: None,
+    }
+}
+
+/// The occurrence states of the configuration `other` beside an active one
+/// without overrides, and the number of losses.
+fn stated(
+    features: Vec<Feature>,
+    occurrences: &[Occurrence],
+    cells: &[(&Feature, bool)],
+) -> (Vec<(OccurrenceId, Option<bool>)>, usize) {
+    let active = configuration("active", &[]);
+    let mut design = Design {
+        scopes: vec![DesignScope {
+            definition: active.scope.clone(),
+            active_configuration: Some(active.id.clone()),
+            roots: Vec::new(),
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        }],
+        configurations: vec![active, configuration("other", cells)],
+        features,
+        ..Design::default()
+    };
+    let mut losses = Vec::new();
+    state(&mut design, occurrences, &mut losses);
+    let code = F3dLossCode::FeatureOccurrenceSuppressionAssumed.kind();
+    assert!(losses.iter().all(|loss| loss.code == code), "{losses:?}");
+    assert_eq!(design.configurations[0].overrides, Overrides::default());
+    let other = &design.configurations[1].overrides;
+    let placements = Placements::new(&design.features, occurrences);
+    assert!(placements.follow(other));
+    let mut changed = other.clone();
+    for state in changed.occurrences.values_mut() {
+        state.suppressed = state.suppressed.map(|suppressed| !suppressed);
+    }
+    assert_eq!(placements.follow(&changed), other.occurrences.is_empty());
+    (
+        other
+            .occurrences
+            .iter()
+            .map(|(id, state)| (id.clone(), state.suppressed))
+            .collect(),
+        losses.len(),
+    )
+}
+
+#[test]
+fn a_row_states_an_occurrence_whose_state_its_cells_change() {
+    for active in [true, false] {
+        let copy = occurrence("copy", active.then_some(true));
+        let paste = feature("paste", active, places("CopyPaste", &copy));
+        let occurrences = [copy];
+        for cell in [true, false] {
+            let expected = if cell == active {
+                Vec::new()
+            } else {
+                vec![(occurrences[0].id.clone(), Some(cell))]
+            };
+            assert_eq!(
+                stated(vec![paste.clone()], &occurrences, &[(&paste, cell)]),
+                (expected, 0)
+            );
+        }
+        assert_eq!(
+            stated(vec![paste], &occurrences, &[]),
+            (Vec::new(), 0),
+            "a row without a cell"
+        );
+    }
+}
+
+#[test]
+fn a_move_creates_no_occurrence_and_every_creating_feature_must_be_suppressed() {
+    let copy = occurrence("copy", None);
+    let first = feature("first", false, places("CopyPaste", &copy));
+    let second = feature("second", false, places("DerivedInstance", &copy));
+    let moved = feature("moved", false, places("CutPaste", &copy));
+    let features = vec![first.clone(), second.clone(), moved.clone()];
+    let occurrences = [copy];
+    let both = [(&first, true), (&second, true)];
+    let read = |cells: &[(&Feature, bool)]| stated(features.clone(), &occurrences, cells);
+    assert_eq!(
+        read(&both),
+        (vec![(occurrences[0].id.clone(), Some(true))], 0)
+    );
+    assert_eq!(read(&both[..1]), (Vec::new(), 0));
+    assert_eq!(read(&[(&moved, true)]), (Vec::new(), 0));
+}
+
+#[test]
+fn a_state_that_follows_a_component_insert_is_an_assumed_one() {
+    let part = occurrence("part", None);
+    let insert = feature("insert", false, places("Component Insert", &part));
+    let occurrences = [part];
+    assert_eq!(
+        stated(vec![insert.clone()], &occurrences, &[(&insert, true)]),
+        (vec![(occurrences[0].id.clone(), Some(true))], 1)
+    );
+}
+
+#[test]
+fn a_state_that_the_features_leave_open_is_charged() {
+    let copy = occurrence("copy", Some(true));
+    let unnamed = feature(
+        "unnamed",
+        true,
+        FeatureOperation::unresolved(OperationFamily::Place),
+    );
+    // The cell changes a feature that names no occurrence, and no feature
+    // names the suppressed occurrence.
+    assert_eq!(
+        stated(
+            vec![unnamed.clone()],
+            std::slice::from_ref(&copy),
+            &[(&unnamed, false)]
+        ),
+        (Vec::new(), 2)
+    );
+    // The active row suppresses the paste, and the occurrence states no
+    // suppression.
+    let copy = occurrence("copy", None);
+    let paste = feature("paste", true, places("CopyPaste", &copy));
+    assert_eq!(
+        stated(vec![paste.clone()], &[copy], &[(&paste, false)]),
+        (Vec::new(), 1)
+    );
+}

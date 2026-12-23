@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrences that a suppressed timeline item creates.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::design::decode::new_component::GROUP_TYPE;
 use crate::design::decode::scopes::base_feature::BODY_TO_COMPONENT_TYPE_GUID;
+use crate::design::decode::scopes::parameter_scope::family::from_type_guid;
+use crate::design::features::item_suppressed;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::new_component::DesignNewComponent;
-use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
+use crate::records::feature::occurrence_transfer::{
+    DesignOccurrenceTransferMode, DesignOccurrenceTransferSource,
+};
 use crate::records::feature::patterns::DesignRectangularPatternInstances;
-use crate::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::xref::XrefReference;
 
 const PCB_TYPE_GUID: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
@@ -30,47 +36,279 @@ pub(crate) struct Sources<'a> {
     pub(crate) references: &'a [XrefReference],
 }
 
+/// The kinds of timeline item that create occurrences.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Creator {
+    NewComponent,
+    Paste,
+    DerivedInstance,
+    Insert,
+    Pattern,
+    BodyToComponent,
+    Pcb,
+}
+
+impl Creator {
+    fn of_type(guid: &str) -> Option<Self> {
+        [
+            (GROUP_TYPE, Self::NewComponent),
+            (BODY_TO_COMPONENT_TYPE_GUID, Self::BodyToComponent),
+            (PCB_TYPE_GUID, Self::Pcb),
+        ]
+        .into_iter()
+        .find(|(registered, _)| registered.eq_ignore_ascii_case(guid))
+        .map(|(_, creator)| creator)
+        .or_else(|| Self::of_kind(&from_type_guid(guid)?))
+    }
+
+    fn of_kind(kind: &DesignFeatureKind) -> Option<Self> {
+        match kind {
+            DesignFeatureKind::CopyPaste => Some(Self::Paste),
+            DesignFeatureKind::DerivedInstance => Some(Self::DerivedInstance),
+            DesignFeatureKind::ComponentInsert => Some(Self::Insert),
+            DesignFeatureKind::RPattern
+            | DesignFeatureKind::RectangularPattern
+            | DesignFeatureKind::CPattern
+            | DesignFeatureKind::CircularPattern
+            | DesignFeatureKind::PathPattern => Some(Self::Pattern),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::NewComponent => "new-component",
+            Self::Paste => "CopyPaste",
+            Self::DerivedInstance => "DerivedInstance",
+            Self::Insert => "Component Insert",
+            Self::Pattern => "pattern",
+            Self::BodyToComponent => "body-to-component",
+            Self::Pcb => "PCB",
+        }
+    }
+
+    /// Whether it is assumed that the suppression of the item takes its
+    /// occurrences out of the product.
+    fn assumed(self) -> bool {
+        matches!(self, Self::Insert | Self::Pattern)
+    }
+}
+
 /// What the items that create one occurrence state.
 struct Created {
     /// Each of them is suppressed.
     suppressed: bool,
-    /// One of them is of a family whose suppression is assumed to take its
-    /// occurrences out of the product.
+    /// The suppression of one of them is an assumed one.
     assumed: bool,
 }
 
-/// The state of each created occurrence, by its native record or, for an
-/// insert that joins no record, by its own identity.
+/// The occurrences that one item creates, by native record or, for an insert
+/// that joins no record, by neutral identity.
 #[derive(Default)]
-struct Creations(BTreeMap<String, Created>);
+struct Joined {
+    keys: Vec<String>,
+    /// The item creates no other occurrence.
+    complete: bool,
+}
 
-impl Creations {
-    fn add(&mut self, key: &str, suppressed: bool, assumed: bool) {
-        self.0
-            .entry(key.to_owned())
-            .and_modify(|created| {
-                created.suppressed &= suppressed;
-                created.assumed |= assumed;
-            })
-            .or_insert(Created {
-                suppressed,
-                assumed,
-            });
+/// The records that name occurrences, by Design stream.
+struct Joins<'a> {
+    /// The local placement and the container references of each carrier.
+    by_record: HashMap<(&'a str, u64), Vec<&'a str>>,
+    /// The one carrier that stores each occurrence GUID.
+    by_guid: HashMap<(&'a str, String), Option<u64>>,
+    /// The carrier that the step of each new-component group names.
+    groups: HashMap<(&'a str, u64), u64>,
+    references: &'a [XrefReference],
+}
+
+impl<'a> Joins<'a> {
+    fn new(sources: &Sources<'a>) -> Self {
+        let local = sources.carriers.iter().filter_map(|carrier| {
+            Some((
+                native_stream(&carrier.id)?,
+                u64::from(carrier.record_index),
+                carrier.id.as_str(),
+                Some(carrier.occurrence_guid.as_str()),
+            ))
+        });
+        let external = sources.references.iter().filter_map(|reference| {
+            let source = reference.placement_source.as_ref()?;
+            Some((
+                source.stream.as_str(),
+                source.carrier_record_index,
+                reference.id.as_str(),
+                source
+                    .occurrence_guid
+                    .as_ref()
+                    .map(DesignRelaxedGuidText::as_str),
+            ))
+        });
+        let mut by_record = HashMap::<_, Vec<_>>::new();
+        let mut by_guid = HashMap::new();
+        for (stream, record, id, guid) in local.chain(external) {
+            by_record.entry((stream, record)).or_default().push(id);
+            if let Some(guid) = guid {
+                by_guid
+                    .entry((stream, guid.to_ascii_lowercase()))
+                    .and_modify(|held| {
+                        if *held != Some(record) {
+                            *held = None;
+                        }
+                    })
+                    .or_insert(Some(record));
+            }
+        }
+        Self {
+            by_record,
+            by_guid,
+            groups: sources
+                .groups
+                .iter()
+                .filter_map(|group| {
+                    Some((
+                        (native_stream(&group.id)?, u64::from(group.record_index)),
+                        u64::from(group.occurrence_record_index),
+                    ))
+                })
+                .collect(),
+            references: sources.references,
+        }
+    }
+
+    /// The occurrences of the carriers `records` of `stream`; `None` is a
+    /// carrier that the item does not name.
+    fn joined(&self, stream: &str, records: impl IntoIterator<Item = Option<u64>>) -> Joined {
+        let mut joined = Joined {
+            keys: Vec::new(),
+            complete: true,
+        };
+        for record in records {
+            match record.and_then(|record| self.by_record.get(&(stream, record))) {
+                Some(ids) => joined.keys.extend(ids.iter().map(|id| (*id).to_owned())),
+                None => joined.complete = false,
+            }
+        }
+        joined
+    }
+
+    /// The occurrences that the item `record` of `stream` creates.
+    fn created(
+        &self,
+        creator: Creator,
+        stream: &str,
+        record: u64,
+        scope: Option<&DesignParameterScope>,
+    ) -> Joined {
+        match (creator, scope) {
+            (Creator::NewComponent, _) => {
+                self.joined(stream, [self.groups.get(&(stream, record)).copied()])
+            }
+            (Creator::Paste, Some(scope)) => self.joined(stream, [pasted(scope)]),
+            (Creator::DerivedInstance, Some(scope)) => {
+                let Some(construction) = scope.derived_instance_construction() else {
+                    return Joined::default();
+                };
+                if construction.places_no_source() {
+                    return self.joined(stream, []);
+                }
+                self.joined(
+                    stream,
+                    construction.sources.iter().map(|source| {
+                        let relation = source.relation.as_ref()?;
+                        Some(relation.carrier_reference.target)
+                    }),
+                )
+            }
+            (Creator::Insert, Some(scope)) => self.inserted(scope),
+            (Creator::Pattern, Some(scope)) => {
+                match scope
+                    .rectangular_pattern_construction()
+                    .and_then(|construction| construction.instances())
+                {
+                    Some(DesignRectangularPatternInstances::Bodies(_)) => self.joined(stream, []),
+                    Some(DesignRectangularPatternInstances::Components { generated, .. }) => self
+                        .joined(
+                            stream,
+                            generated.iter().map(|instance| {
+                                let guid = instance.occurrence_guid.as_str().to_ascii_lowercase();
+                                self.by_guid.get(&(stream, guid)).copied().flatten()
+                            }),
+                        ),
+                    None => Joined::default(),
+                }
+            }
+            (Creator::BodyToComponent | Creator::Pcb, _) | (_, None) => Joined::default(),
+        }
+    }
+
+    fn inserted(&self, scope: &DesignParameterScope) -> Joined {
+        let key = match crate::xref::component_insert_scope_reference(self.references, scope) {
+            Some(reference) => reference.id.clone(),
+            None if scope.component_insert_construction().is_some()
+                || scope.component_insert_placement().is_some() =>
+            {
+                Identity::from(crate::record_ids::neutral_component_insert_occurrence_id(
+                    scope,
+                ))
+                .as_str()
+                .to_owned()
+            }
+            None => return Joined::default(),
+        };
+        Joined {
+            keys: vec![key],
+            complete: true,
+        }
     }
 }
 
-/// State each occurrence whose creating items are all suppressed as
+/// The carrier of the copy that the `CopyPaste` scope `scope` creates.
+fn pasted(scope: &DesignParameterScope) -> Option<u64> {
+    let operation = scope
+        .copy_paste_component_operation()
+        .map(|operation| operation.copied_occurrence_record_index);
+    let transfer = || {
+        scope
+            .occurrence_transfer
+            .as_ref()
+            .filter(|transfer| {
+                matches!(transfer.source, DesignOccurrenceTransferSource::Copy { .. })
+            })
+            .map(|transfer| transfer.occurrence_record_index)
+    };
+    let intent = || {
+        scope
+            .occurrence_transfer_intent
+            .as_ref()
+            .filter(|intent| {
+                intent.mode == DesignOccurrenceTransferMode::Copy && intent.valid_for_scope(scope)
+            })
+            .and_then(|intent| intent.occurrence_record_index)
+    };
+    operation.or_else(transfer).or_else(intent).map(u64::from)
+}
+
+/// An item out of the built design whose occurrences are not all joined.
+struct Open<'a> {
+    creator: Creator,
+    stream: &'a str,
+    record: u64,
+    state: &'static str,
+}
+
+/// State each occurrence whose creating timeline items are all suppressed as
 /// suppressed. An item after the rollback marker states nothing here: its
 /// feature stands after the marker, and the occurrence exists from there on.
 pub(crate) fn state(occurrences: &mut [Occurrence], sources: &Sources<'_>) -> Vec<LossNote> {
-    let creations = creations(sources);
+    let (creations, open) = creations(sources);
     let mut assumed = 0_usize;
     for occurrence in occurrences {
         let created = occurrence
             .native_ref
             .as_ref()
-            .and_then(|native| creations.0.get(native.as_str()))
-            .or_else(|| creations.0.get(occurrence.id.as_str()));
+            .and_then(|native| creations.get(native.as_str()))
+            .or_else(|| creations.get(occurrence.id.as_str()));
         if let Some(created) = created.filter(|created| created.suppressed) {
             occurrence.suppressed = Some(true);
             assumed += usize::from(created.assumed);
@@ -79,177 +317,135 @@ pub(crate) fn state(occurrences: &mut [Occurrence], sources: &Sources<'_>) -> Ve
     let mut losses = Vec::new();
     if assumed != 0 {
         losses.push(F3dLossCode::FeatureOccurrenceSuppressionAssumed.note(format!(
-            "{assumed} occurrence(s) that a suppressed Component Insert or component pattern creates are stated as suppressed (open item DR-4567)"
+            "{assumed} occurrence(s) that a suppressed Component Insert or rectangular component pattern creates are stated as suppressed (open item DR-4567)"
         )));
     }
-    losses.extend(unjoined(sources));
+    losses.extend(
+        open.iter()
+            .filter_map(|item| unjoined(item, &creations, sources)),
+    );
     losses
 }
 
-fn creations(sources: &Sources<'_>) -> Creations {
-    let mut by_record = BTreeMap::new();
-    let mut by_guid = BTreeMap::new();
-    for carrier in sources.carriers {
-        let Some(stream) = native_stream(&carrier.id) else {
-            continue;
-        };
-        by_record.insert((stream, u64::from(carrier.record_index)), carrier);
-        by_guid
-            .entry((
-                stream,
-                carrier.occurrence_guid.as_str().to_ascii_lowercase(),
-            ))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(carrier));
-    }
-    let mut creations = Creations::default();
-    for group in sources.groups {
-        let Some(stream) = native_stream(&group.id) else {
-            continue;
-        };
-        let Some(flags) = item_flags(sources, stream, u64::from(group.record_index)) else {
-            continue;
-        };
-        if let Some(carrier) = by_record.get(&(stream, u64::from(group.occurrence_record_index))) {
-            creations.add(&carrier.id, flags.suppressed(), false);
-        }
-    }
-    for scope in sources.scopes {
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let suppressed = crate::design::features::suppressed(scope, &mut Vec::new());
-        let mut records = Vec::new();
-        if let Some(operation) = scope.copy_paste_component_operation() {
-            records.push(u64::from(operation.copied_occurrence_record_index));
-        }
-        if let Some(intent) = scope.occurrence_transfer_intent.as_ref().filter(|intent| {
-            intent.mode == DesignOccurrenceTransferMode::Copy && intent.valid_for_scope(scope)
-        }) {
-            records.extend(intent.occurrence_record_index.map(u64::from));
-        }
-        if let Some(construction) = scope
-            .derived_instance_construction()
-            .filter(|construction| !construction.places_no_source())
-        {
-            records.extend(
-                construction
-                    .sources
-                    .iter()
-                    .filter_map(|source| source.relation.as_ref())
-                    .map(|relation| relation.carrier_reference.target),
-            );
-        }
-        for record in records {
-            if let Some(carrier) = by_record.get(&(stream, record)) {
-                creations.add(&carrier.id, suppressed, false);
-            }
-        }
-        if let Some(DesignRectangularPatternInstances::Components { generated, .. }) = scope
-            .rectangular_pattern_construction()
-            .and_then(|construction| construction.instances())
-        {
-            for instance in generated {
-                let guid = instance.occurrence_guid.as_str().to_ascii_lowercase();
-                if let Some(Some(carrier)) = by_guid.get(&(stream, guid)) {
-                    creations.add(&carrier.id, suppressed, true);
-                }
-            }
-        }
-        if let Some(reference) =
-            crate::xref::component_insert_scope_reference(sources.references, scope)
-        {
-            creations.add(&reference.id, suppressed, true);
-        } else if scope.component_insert_construction().is_some()
-            || scope.component_insert_placement().is_some()
-        {
-            let own = crate::record_ids::neutral_component_insert_occurrence_id(scope);
-            creations.add(Identity::from(own).as_str(), suppressed, true);
-        }
-    }
-    creations
-}
-
-/// The stored state of the timeline item `record` of `stream`, from its
-/// record or from its parameter scope.
-fn item_flags<'a>(
-    sources: &Sources<'a>,
-    stream: &str,
-    record: u64,
-) -> Option<&'a DesignScopeTailFlags> {
-    let timeline = sources.timelines.iter().find(|timeline| {
-        native_stream(timeline.id()) == Some(stream)
-            && timeline
-                .frame()
-                .items()
-                .iter()
-                .any(|item| item.value == record)
-    })?;
-    timeline.item_tail(record).or_else(|| {
-        sources
-            .scopes
-            .iter()
-            .find(|scope| {
-                u64::from(scope.record_index) == record && native_stream(&scope.id) == Some(stream)
-            })
-            .and_then(|scope| scope.tail_flags.as_ref())
-    })
-}
-
-/// A loss for each item out of the built design whose record type creates
-/// occurrences that the decoder joins to no item.
-fn unjoined(sources: &Sources<'_>) -> Vec<LossNote> {
-    let creating = sources
-        .types
+fn creations<'a>(sources: &Sources<'a>) -> (BTreeMap<String, Created>, Vec<Open<'a>>) {
+    let joins = Joins::new(sources);
+    let scopes = sources
+        .scopes
         .iter()
-        .filter_map(|row| {
-            let guid = row.type_guid.as_str();
-            let kind = if guid.eq_ignore_ascii_case(BODY_TO_COMPONENT_TYPE_GUID) {
-                "body-to-component"
-            } else if guid.eq_ignore_ascii_case(PCB_TYPE_GUID) {
-                "PCB"
-            } else {
-                return None;
-            };
-            Some((kind, native_stream(row.id())?, row))
+        .filter_map(|scope| {
+            Some((
+                (native_stream(&scope.id)?, u64::from(scope.record_index)),
+                scope,
+            ))
         })
-        .collect::<Vec<_>>();
-    if creating.is_empty() {
-        return Vec::new();
-    }
-    let mut losses = Vec::new();
+        .collect::<HashMap<_, _>>();
+    let mut creations = BTreeMap::<String, Created>::new();
+    let mut open = Vec::new();
     for timeline in sources.timelines {
         let Some(stream) = native_stream(timeline.id()) else {
             continue;
         };
-        let Some(entry) = stream
-            .strip_prefix("f3d:")
-            .and_then(crate::ids::decode_identity_key_component)
-        else {
-            continue;
-        };
+        let types = creating_types(sources.types, stream);
         for item in timeline.frame().items() {
-            let Some((kind, ..)) = creating.iter().find(|(_, scope, row)| {
-                crate::design::decode::meta::meta_scope_matches_bulk(scope, &entry)
-                    && row.entities.values().any(|entity| *entity == item.value)
-            }) else {
+            let record = item.value;
+            let scope = scopes.get(&(stream, record)).copied();
+            let Some(creator) = scope
+                .and_then(|scope| Creator::of_kind(&scope.kind()))
+                .or_else(|| types.get(&record).copied())
+            else {
                 continue;
             };
-            let Some(flags) = item_flags(sources, stream, item.value) else {
-                continue;
+            let tail = timeline.item_tail(record);
+            let suppressed = item_suppressed(tail, scope);
+            let joined = joins.created(creator, stream, record, scope);
+            for key in joined.keys {
+                let created = creations.entry(key).or_insert(Created {
+                    suppressed: true,
+                    assumed: false,
+                });
+                created.suppressed &= suppressed;
+                created.assumed |= creator.assumed();
+            }
+            let rolled_back = scope
+                .and_then(|scope| scope.tail_flags.as_ref())
+                .or(tail)
+                .is_some_and(|flags| flags.rolled_back);
+            let state = match (suppressed, rolled_back) {
+                (true, _) => "suppressed",
+                (false, true) => "rolled back",
+                (false, false) => continue,
             };
-            let state = if flags.suppressed() {
-                "suppressed"
-            } else if flags.rolled_back {
-                "rolled back"
-            } else {
-                continue;
-            };
-            losses.push(F3dLossCode::FeatureOccurrenceSuppressionAssumed.note(format!(
-                "{kind} item {} of {stream} is {state}; the occurrences that it creates are not joined to it and are stated in the product (open item DR-4567)",
-                item.value
-            )));
+            if !joined.complete {
+                open.push(Open {
+                    creator,
+                    stream,
+                    record,
+                    state,
+                });
+            }
         }
     }
-    losses
+    (creations, open)
+}
+
+/// The records of the Design stream `stream` whose type creates occurrences.
+fn creating_types(types: &[SegmentType], stream: &str) -> HashMap<u64, Creator> {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return HashMap::new();
+    };
+    types
+        .iter()
+        .filter_map(|row| Some((Creator::of_type(row.type_guid.as_str())?, row)))
+        .filter(|(_, row)| {
+            native_stream(row.id()).is_some_and(|scope| {
+                crate::design::decode::meta::meta_scope_matches_bulk(scope, &entry)
+            })
+        })
+        .flat_map(|(creator, row)| row.entities.values().map(move |entity| (*entity, creator)))
+        .collect()
+}
+
+/// The loss for the item `item`. A pattern can repeat bodies, so its loss
+/// needs a repeated occurrence that no item is joined to.
+fn unjoined(
+    item: &Open<'_>,
+    creations: &BTreeMap<String, Created>,
+    sources: &Sources<'_>,
+) -> Option<LossNote> {
+    let Open {
+        creator,
+        stream,
+        record,
+        state,
+    } = *item;
+    let label = creator.label();
+    let text = if creator == Creator::Pattern {
+        let local = sources.carriers.iter().filter(|carrier| {
+            native_stream(&carrier.id) == Some(stream)
+                && carrier.occurrence_ordinal() > 1
+                && !creations.contains_key(&carrier.id)
+        });
+        let external = sources.references.iter().filter(|reference| {
+            reference.occurrence_ordinal > 0
+                && !creations.contains_key(&reference.id)
+                && reference
+                    .placement_source
+                    .as_ref()
+                    .is_some_and(|source| source.stream == stream)
+        });
+        let copies = local.count() + external.count();
+        if copies == 0 {
+            return None;
+        }
+        format!("the instances of {label} item {record} of {stream}, which is {state}, are not read; {copies} repeated occurrence(s) that no item is joined to can be its instances and stay in the product")
+    } else {
+        format!("{label} item {record} of {stream} is {state}; not every occurrence that it creates is joined to it, and an occurrence that is not joined stays in the product")
+    };
+    Some(
+        F3dLossCode::FeatureOccurrenceSuppressionAssumed
+            .note(format!("{text} (open item DR-4567)")),
+    )
 }
