@@ -203,7 +203,7 @@ fn shown_colors(bytes: Vec<u8>) -> (Vec<Option<f64>>, usize, usize) {
             appearances
                 .find(|appearance| appearance.id == binding.appearance)
                 .and_then(|appearance| appearance.base_color)
-                .map(|color| color.r())
+                .map(cadmpeg_ir::topology::Color::r)
         })
         .collect();
     (reds, unread, assumed)
