@@ -409,6 +409,62 @@ must name a part with a mirror or pattern function:
 carrier under `feature.chain-assumed`. Conflicting carriers leave the chain
 unread. References to groups in predecessor slots resolve through their carriers.
 
+A pattern group can store the function name `JMUserDefinedPatternFunction` in
+its own object, as a `u32` byte count and the ASCII name with one zero byte.
+Such a group names no carrier. It stores these fields after the end of its
+function name, including the zero byte:
+
+| Bytes after the name | Field |
+| ---: | --- |
+| 32 | `u32` `0x80000010` |
+| 36 | `u32` member count `c` |
+| 40 | `u32` `0x80000000` |
+| 44 + 20·`k` | `u32` identifier of member `k`, from 0 to `c` − 1 |
+| 52 + 20·`c` | `u32` identifier of the item before the group |
+
+The members are parts of the chain, in chain order. Each member keeps its own
+operands and its own predecessor slot. The item before the group is the part
+or the group that precedes the first member. When it is a group, the last
+member of that group is the predecessor of the first member. The decoder
+states the group as a folder over its members, immediately before the first
+member. The decoder names this assumption in the text of
+`feature.chain-assumed`. An identifier `0` states no item before the group. A
+group does not get a place when its members are not one run of the chain, when
+its predecessor disagrees with the chain, or when another group lists one of
+its members. A rollback position that names such a group is the position after
+its last member.
+
+A mirror group can store the function name `JMMirrorCopyFunction` in its own
+object in the same form. It names no carrier and stores these fields after the
+end of its function name:
+
+| Bytes after the name | Field |
+| ---: | --- |
+| 40 | `u32` identifier of the part before the first created part |
+| 68 | `u32` identifier of the mirror plane |
+| 88 | `u32` `0x80000010` |
+| 92 | `u32` seed count `s` |
+| 96 | `u32` `0x80000000` |
+| 100 + 20·`k` | `u32` identifier of seed `k`, from 0 to `s` − 1 |
+
+A seed is a part or a group. A pattern group as a seed stands for its members.
+The mirror group lists its results before the function name: one part, or one
+group that stores no function name. That second group lists the created parts
+in its own object. A result list is a `u32` count and that many `u32`
+identifiers. In one form the first identifier is 5 bytes after the start of the
+count and the identifiers are 13 bytes apart. In the other form both distances
+are 16 bytes. The position of the list in the object varies.
+
+The created parts are one run of the chain, directly after the part that the
+mirror group names at 40. The list order can differ from the chain order. The
+mirror group replaces the created parts in the feature order and reads as a
+mirror of its seeds (§8.2) under `feature.mirror-layout-assumed`. A mirror
+group does not get a place when its plane does not read, when no result list
+or more than one run agrees with the chain, when another mirror group lists one
+of its parts, or when a seed is not in the feature order before it. Its created
+parts then stay in the order. A rollback position that names a created part of a
+placed mirror group is the position of that group. DR-4389 lists the fields of
+these groups that are not read.
 
 A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.6. Unread operands mark the feature unstated. See DR-1017.
 
@@ -634,6 +690,26 @@ repeated profile identifier is invalid. The decoder leaves out a profile that
 does not read and keeps the others with the extent offsets of the full run (§6). It marks the feature members unstated and charges
 `feature.extent-unread`. A run without a profile that reads leaves the feature
 unresolved.
+
+The profiles of a run are assumed to bound one set of regions, with
+`feature.profile-combination-assumed` (DR-1283). Their loops nest alternately:
+a profile that lies completely inside another profile bounds holes in it.
+Chains of several profiles that close only together bound one region and count
+as one profile here. In these two cases the decoder states one sketch. It has
+the identifier and the frame of the first profile and holds the curves of all
+profiles in that frame. Its native option `solidedge:combined-profiles` lists
+the profile identifiers in stored order. A native option of profile `k` of the
+run, for `k` from 2, has `-k` after its name.
+
+The decoder states one sketch for each profile in all other cases:
+
+- No profile lies inside another profile, and each profile closes alone.
+- A profile is partly inside another profile: one of its loops is inside a
+  loop of the other profile, and one is not.
+- The profiles have different planes or opposite normals.
+- Loops cross or touch, or a chain stays open after all profiles are joined.
+- A profile holds a spline or a curve that does not read, or the profile is a
+  standalone sketch (§5.1).
 
 A feature with function `JMLoftedProtrusionFunction` stores the identifiers
 of its section profiles in loft order. The first is the `u32` 72 bytes after
@@ -868,7 +944,8 @@ profile side does not change the extent, the side or the geometry of the
 feature.
 
 A profile is open when a curve end does not meet another curve end. Points,
-full circles and closed loops that touch do not make a profile open. For an
+full circles and closed loops that touch do not make a profile open. Profiles
+that the decoder states as one sketch (§5.3) are closed. For an
 open profile, the direction that left and right refer to is not settled
 (DR-4247). The decoder assumes these rules and charges
 `feature.open-profile-side-assumed` for each side that it states:
