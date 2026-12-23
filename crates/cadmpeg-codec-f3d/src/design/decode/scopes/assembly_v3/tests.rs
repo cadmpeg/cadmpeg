@@ -152,9 +152,7 @@ fn named_fixture(
     bytes.extend(0_f64.to_le_bytes());
     bytes.extend(9_u32.to_le_bytes());
     reference(&mut bytes, 61, typed);
-    if version == 5 {
-        bytes.extend([1, 1, 0]);
-    } else if version == 4 {
+    if extended {
         bytes.extend([1, 0, 0]);
     } else {
         bytes.extend([0, 0]);
@@ -1158,4 +1156,240 @@ fn version_four_expanded_connector_guids_preserve_frames_and_alignment() {
     });
     bytes[four_guid::FIRST_CONNECTOR_GUID] = 0;
     assert!(parse(&bytes, &scope, &types).is_none());
+}
+
+/// What a joint scope with stored state bytes states.
+struct StatedJoint {
+    scope: DesignParameterScope,
+    alignment: Option<DesignAssemblyAlignment>,
+    /// The codes of the losses of its tail state.
+    assumed: Vec<cadmpeg_ir::report::loss::LossKind>,
+}
+
+/// A version-`version` joint with paths, whose three state bytes are `state`
+/// and whose no-result and rolled-back flags are `flags`.
+fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint {
+    joint_with_marker(version, state, None, flags)
+}
+
+/// As [`joint_with_state`], with `marker` in the byte before the two flags.
+fn joint_with_marker(
+    version: u32,
+    state: [u8; 3],
+    marker: Option<u8>,
+    flags: [u8; 2],
+) -> StatedJoint {
+    let (mut bytes, scope, owners, mut types) =
+        versioned_fixture(version, 7, false, false, false, 0);
+    if version == 4 {
+        append_locator_paths(&mut bytes, &mut types, Some((false, 2)));
+    } else {
+        append_paths(&mut bytes, &mut types);
+    }
+    // The ordinal, eight zero bytes and the associated-reference count precede
+    // the state bytes.
+    let state_at = usize::try_from(scope.feature_ordinal_offset()).unwrap() + 16;
+    bytes[state_at..state_at + 3].copy_from_slice(&state);
+    // A reference and two zero bytes follow the two flags.
+    let end = usize::try_from(scope.paired_byte_offset()).unwrap();
+    let flags_at = end - 2 - 11 - 2;
+    bytes[flags_at..flags_at + 2].copy_from_slice(&flags);
+    if let Some(marker) = marker {
+        bytes[flags_at - 1] = marker;
+    }
+    let alignment = crate::test_support::with_decode_context(|ctx| {
+        alignment(
+            ctx,
+            &bytes,
+            &IndexedRecordOffsets::build(&bytes),
+            &scope,
+            &owners,
+            &types,
+        )
+    })
+    .unwrap();
+    let assumed = super::assumed_tail_state(&bytes, &scope, &types)
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect();
+    StatedJoint {
+        scope,
+        alignment,
+        assumed,
+    }
+}
+
+fn has_paths(joint: &StatedJoint) -> bool {
+    matches!(
+        joint.alignment.as_ref().unwrap().form,
+        Some(DesignAssemblyAlignmentForm::Qualified(_))
+    )
+}
+
+#[test]
+fn a_suppressed_joint_keeps_its_connector_frames_and_paths() {
+    for version in [3, 5] {
+        let active = joint_with_state(version, [0; 3], [0; 2]);
+        assert!(has_paths(&active));
+        assert!(active.assumed.is_empty());
+        for state in [[1, 0, 0], [0, 1, 0], [1, 1, 0]] {
+            let suppressed = joint_with_state(version, state, [1, 0]);
+            assert_eq!(
+                suppressed.alignment, active.alignment,
+                "version {version}, state {state:?}"
+            );
+            let settled =
+                [(3, [0, 1, 0]), (3, [1, 1, 0]), (5, [1, 1, 0])].contains(&(version, state));
+            assert_eq!(
+                suppressed.assumed,
+                (!settled)
+                    .then(|| crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.kind())
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                "version {version}, state {state:?}"
+            );
+        }
+        assert_eq!(
+            joint_with_state(version, [1, 1, 0], [1, 1]).assumed,
+            [crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.kind()]
+        );
+    }
+}
+
+#[test]
+fn a_version_five_tail_stores_a_marker_before_the_no_result_and_rolled_back_flags() {
+    let (bytes, scope, _, types) = versioned_fixture(5, 7, false, false, false, 0);
+    let end = usize::try_from(scope.paired_byte_offset()).unwrap();
+    let marker_at = end - 2 - 11 - 3;
+    let flags = |stored: [u8; 3]| {
+        let mut bytes = bytes.clone();
+        bytes[marker_at..marker_at + 3].copy_from_slice(&stored);
+        parse(&bytes, &scope, &types).map(|grammar| grammar.tail_state)
+    };
+    assert_eq!(flags([1, 0, 0]), Some([0, 0]));
+    assert_eq!(flags([1, 1, 0]), Some([1, 0]));
+    assert_eq!(flags([1, 0, 1]), Some([0, 1]));
+    assert_eq!(flags([1, 1, 1]), Some([1, 1]));
+    assert_eq!(flags([0, 0, 0]), Some([0, 0]));
+    assert_eq!(flags([0, 1, 0]), Some([1, 0]));
+    assert_eq!(flags([2, 0, 0]), None);
+    assert_eq!(flags([1, 2, 0]), None);
+}
+
+#[test]
+fn a_version_five_tail_with_a_zero_marker_keeps_its_joint_and_names_the_marker() {
+    use crate::loss::F3dLossCode::{AssemblyNoResultPathsAssumed, AssemblyTailMarkerAssumed};
+    let active = joint_with_state(5, [0; 3], [0; 2]);
+    let unmarked = joint_with_marker(5, [0; 3], Some(0), [0, 0]);
+    assert!(has_paths(&unmarked));
+    assert_eq!(unmarked.alignment, active.alignment);
+    assert_eq!(unmarked.assumed, [AssemblyTailMarkerAssumed.kind()]);
+    let without_result = joint_with_marker(5, [0; 3], Some(0), [1, 0]);
+    assert_eq!(without_result.alignment, active.alignment);
+    assert_eq!(
+        without_result.assumed,
+        [
+            AssemblyTailMarkerAssumed.kind(),
+            AssemblyNoResultPathsAssumed.kind()
+        ]
+    );
+    for (version, state, marker) in [(4, [0; 3], 0), (5, [1, 1, 0], 0), (5, [0; 3], 2)] {
+        let refused = joint_with_marker(version, state, Some(marker), [1, 0]);
+        assert_eq!(refused.alignment, None, "version {version}, {state:?}");
+        assert!(refused.assumed.is_empty());
+    }
+}
+
+#[test]
+fn a_joint_without_a_result_that_is_not_suppressed_assumes_no_suppression() {
+    for state in [[0, 0, 0], [0, 0, 1]] {
+        for version in [3, 4] {
+            let joint = joint_with_state(version, state, [1, 0]);
+            assert!(!has_paths(&joint), "version {version}, state {state:?}");
+            assert!(joint.assumed.is_empty());
+        }
+        let joint = joint_with_state(5, state, [1, 0]);
+        assert!(has_paths(&joint), "version 5, state {state:?}");
+        assert_eq!(
+            joint.assumed,
+            [crate::loss::F3dLossCode::AssemblyNoResultPathsAssumed.kind()]
+        );
+    }
+}
+
+#[test]
+fn a_joint_with_an_unproven_state_form_stays_native() {
+    let cases: [(&[u32], [u8; 3], [u8; 2]); 11] = [
+        // A suppressed version-4 scope.
+        (&[4], [1, 0, 0], [1, 0]),
+        (&[4], [0, 1, 0], [1, 0]),
+        (&[4], [1, 1, 0], [1, 0]),
+        // A set state byte without the no-result flag.
+        (&[3, 4, 5], [1, 0, 0], [0, 0]),
+        (&[3, 4, 5], [0, 1, 0], [0, 0]),
+        (&[3, 4, 5], [1, 1, 0], [0, 1]),
+        (&[3, 4, 5], [0, 0, 1], [0, 0]),
+        // State byte 2 in a suppressed scope.
+        (&[3, 4, 5], [1, 0, 1], [1, 0]),
+        (&[3, 4, 5], [0, 1, 1], [1, 0]),
+        (&[3, 4, 5], [1, 1, 1], [1, 0]),
+        // A state byte above 1.
+        (&[3, 4, 5], [2, 0, 0], [1, 0]),
+    ];
+    for (versions, state, flags) in cases {
+        for version in versions {
+            let joint = joint_with_state(*version, state, flags);
+            assert_eq!(
+                joint.alignment, None,
+                "version {version}, state {state:?}, flags {flags:?}"
+            );
+            assert!(joint.assumed.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_joint_that_its_scope_states_suppressed_is_not_assumed_active() {
+    for (version, suppressed) in [(3, false), (3, true), (4, false), (5, false), (5, true)] {
+        let StatedJoint {
+            mut scope,
+            alignment,
+            ..
+        } = joint_with_state(
+            version,
+            [0, u8::from(suppressed), 0],
+            [u8::from(suppressed), 0],
+        );
+        if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
+            *slot = alignment;
+        }
+        scope.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
+            suppression: [false, suppressed],
+            unevaluated: false,
+            wide_state: None,
+            state_offset: 0,
+            no_result: suppressed,
+            no_result_offset: 0,
+            rolled_back: false,
+            envelope_offset: None,
+        });
+        let projected = crate::design::assembly::project_assembly_joints(
+            &[scope],
+            &[],
+            &crate::design::components::ComponentInserts::default(),
+            &[],
+        );
+        assert_eq!(projected.joints.len(), 1);
+        let charged = |code: crate::loss::F3dLossCode| {
+            crate::test_support::loss_codes(&projected.losses).contains(&code.kind())
+        };
+        assert_eq!(
+            charged(crate::loss::F3dLossCode::AssemblyJointActivationAssumed),
+            !suppressed,
+            "version {version}"
+        );
+        assert!(!charged(
+            crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed
+        ));
+    }
 }

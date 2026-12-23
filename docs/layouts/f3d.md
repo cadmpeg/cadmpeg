@@ -12869,9 +12869,9 @@ Parsed by:
 | 906 | 8 | `tail_scalar` | `f64` | little | spec | Version 5 uses the same type GUID and field order |
 | 914 | 4 | `tail_word_b` | `u32` | little | spec | Version 5 uses the same type GUID and field order |
 | 918 | 11 | `second_tail_reference` | `bytes[11]` | little | spec | Version 5 uses the same type GUID and field order |
-| 929 | 1 | `first_boolean` | `u8` | little | spec | Version 5 uses the same type GUID and field order |
-| 930 | 1 | `second_boolean` | `u8` | little | spec | Version 5 uses the same type GUID and field order |
-| 931 | 1 | `tail_separator` | `bytes[1]` | little | spec | Version 5 uses the same type GUID and field order · value `[0]` |
+| 929 | 1 | `tail_marker` | `u8` | little | spec | Version 5 uses the same type GUID and field order · value `1` |
+| 930 | 1 | `no_result` | `u8` | little | spec | Version 5 uses the same type GUID and field order |
+| 931 | 1 | `second_flag` | `u8` | little | spec | Version 5 uses the same type GUID and field order |
 | 932 | 11 | `last_tail_reference` | `bytes[11]` | little | spec | Version 5 uses the same type GUID and field order |
 | 943 | 2 | `tail_zeros` | `bytes[2]` | little | spec | Version 5 uses the same type GUID and field order · value `[0, 0]` |
 
@@ -14135,8 +14135,8 @@ Parsed by:
 | 49 | 8 | `scalar` | `f64` | little | spec | The extended version-three tail adds a nonnull reference |
 | 57 | 4 | `word_b` | `u32` | little | spec | The extended version-three tail adds a nonnull reference |
 | 61 | 11 | `middle_reference` | `bytes[11]` | little | spec | The extended version-three tail adds a nonnull reference |
-| 72 | 1 | `first_boolean` | `u8` | little | spec | The extended version-three tail adds a nonnull reference |
-| 73 | 1 | `second_boolean` | `u8` | little | spec | The extended version-three tail adds a nonnull reference |
+| 72 | 1 | `no_result` | `u8` | little | spec | The extended version-three tail adds a nonnull reference |
+| 73 | 1 | `rolled_back` | `u8` | little | spec | The extended version-three tail adds a nonnull reference |
 | 74 | 11 | `last_reference` | `bytes[11]` | little | spec | The extended version-three tail adds a nonnull reference |
 | 85 | 2 | `tail_zeros` | `bytes[2]` | little | spec | The extended version-three tail adds a nonnull reference · value `[0, 0]` |
 
@@ -14160,8 +14160,8 @@ Parsed by:
 | 129 | 8 | `scalar` | `f64` | little | spec | The typed-reference extended tail has four 51-byte references |
 | 137 | 4 | `word_b` | `u32` | little | spec | The typed-reference extended tail has four 51-byte references |
 | 141 | 51 | `middle_reference` | `bytes[51]` | little | spec | The typed-reference extended tail has four 51-byte references |
-| 192 | 1 | `first_boolean` | `u8` | little | spec | The typed-reference extended tail has four 51-byte references |
-| 193 | 1 | `second_boolean` | `u8` | little | spec | The typed-reference extended tail has four 51-byte references |
+| 192 | 1 | `no_result` | `u8` | little | spec | The typed-reference extended tail has four 51-byte references |
+| 193 | 1 | `rolled_back` | `u8` | little | spec | The typed-reference extended tail has four 51-byte references |
 | 194 | 51 | `last_reference` | `bytes[51]` | little | spec | The typed-reference extended tail has four 51-byte references |
 | 245 | 2 | `tail_zeros` | `bytes[2]` | little | spec | The typed-reference extended tail has four 51-byte references · value `[0, 0]` |
 

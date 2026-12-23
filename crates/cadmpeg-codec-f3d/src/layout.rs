@@ -11333,8 +11333,6 @@ pub(crate) mod assembly_version_five_scope {
     pub(crate) const SECOND_MATRIX: usize = 277;
     /// Stated value of `angle_zeros` (`bytes[2]`). Spec §Assembly operands.
     pub(crate) const ANGLE_ZEROS_VALUE: [u8; 2] = [0x00, 0x00];
-    /// Stated value of `tail_separator` (`bytes[1]`). Spec §Assembly operands.
-    pub(crate) const TAIL_SEPARATOR_VALUE: [u8; 1] = [0x00];
 }
 
 /// Byte offsets for the `assembly_wide_null_matrix_locator` record.
