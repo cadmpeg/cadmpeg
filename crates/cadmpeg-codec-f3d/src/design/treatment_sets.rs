@@ -420,28 +420,6 @@ pub(crate) fn bevels<'a>(
     }
 }
 
-/// Whether the flag byte of `set` is the tangent-chain byte of its form: true
-/// for the equal-distance form with or without a face group and the
-/// two-distance and distance-angle forms, false for the compact
-/// equal-distance form (`f3d.md` §3.1, DR-460).
-pub(crate) fn tangent_chain_byte(set: &DesignChamferSet) -> bool {
-    use crate::layout::{
-        chamfer_set_distance_angle, chamfer_set_equal, chamfer_set_equal_face_group,
-        chamfer_set_two_distances,
-    };
-    let Ok(length) = usize::try_from(set.frame_length) else {
-        return false;
-    };
-    match set.spec {
-        DesignChamferSetSpec::EqualDistance { .. } => match set.face_group_record_index {
-            Some(_) => length == chamfer_set_equal_face_group::LEN,
-            None => length == chamfer_set_equal::LEN,
-        },
-        DesignChamferSetSpec::TwoDistances { .. } => length == chamfer_set_two_distances::LEN,
-        DesignChamferSetSpec::DistanceAngle { .. } => length == chamfer_set_distance_angle::LEN,
-    }
-}
-
 /// The sets that the scope names. The face groups beside the edge group of one
 /// set take its size.
 fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet<'a>> {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::scopes::combine::{
-    exact_combine_operation, take_external_reference_identity,
+    exact_combine_operation, take_external_reference_identity, MiddleLists,
 };
 use crate::design::decode::scopes::parameter_scope::{
     parse_parameter_scope, parse_parameter_scope_with_type_guid,
@@ -122,9 +122,15 @@ fn combine_tools_keep_first_and_additional_records() {
     .unwrap()
     .expect("Combine scope");
     let mut losses = Vec::new();
-    let operation = exact_combine_operation(&bytes, &records, &scope, &HashMap::new(), &mut losses)
-        .unwrap()
-        .expect("two admitted Combine tools");
+    let operation = exact_combine_operation(
+        &bytes,
+        &records,
+        &scope,
+        (&HashMap::new(), MiddleLists::Unstated),
+        &mut losses,
+    )
+    .unwrap()
+    .expect("two admitted Combine tools");
     assert_eq!(operation.tools.first.record_index, 92);
     assert_eq!(operation.tools.additional[0].record_index, 94);
     assert!(losses.is_empty(), "{losses:?}");
@@ -223,7 +229,7 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &scope,
-        &HashMap::new(),
+        (&HashMap::new(), MiddleLists::Unstated),
         &mut Vec::new(),
     )
     .unwrap()
@@ -285,7 +291,7 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
         &compact_bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&compact_bytes),
         &compact_scope,
-        &HashMap::new(),
+        (&HashMap::new(), MiddleLists::Unstated),
         &mut Vec::new(),
     )
     .unwrap()
@@ -313,7 +319,7 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
         &malformed_compact_tail,
         &crate::design::test_support::indexed_record_offsets_for_test(&malformed_compact_tail),
         &compact_scope,
-        &HashMap::new(),
+        (&HashMap::new(), MiddleLists::Unstated),
         &mut Vec::new()
     )
     .unwrap()
@@ -438,10 +444,15 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         })
         .unwrap();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let operation =
-        exact_combine_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new())
-            .unwrap()
-            .expect("extended-reference Combine construction");
+    let operation = exact_combine_operation(
+        &bytes,
+        &records,
+        &scope,
+        (&HashMap::new(), MiddleLists::Unstated),
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .expect("extended-reference Combine construction");
     assert_eq!(operation.form, DesignCombineForm::ExtendedReference);
     assert_eq!(
         operation.operation,
@@ -487,10 +498,15 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         let mut changed = bytes.clone();
         changed[epoch_at..epoch_at + 4].copy_from_slice(&epoch.to_le_bytes());
         changed[scalar_at..scalar_at + 8].copy_from_slice(&scalar.to_le_bytes());
-        let operation =
-            exact_combine_operation(&changed, &records, &scope, &HashMap::new(), &mut Vec::new())
-                .unwrap()
-                .expect("complete external selector");
+        let operation = exact_combine_operation(
+            &changed,
+            &records,
+            &scope,
+            (&HashMap::new(), MiddleLists::Unstated),
+            &mut Vec::new(),
+        )
+        .unwrap()
+        .expect("complete external selector");
         let identity = operation.tools.first.external_identity.as_ref().unwrap();
         assert_eq!(identity.tail_values(), [11, scalar.to_bits()]);
         assert_eq!(
@@ -504,10 +520,15 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
     for scalar in [-0.375_f64, f64::INFINITY, f64::NAN] {
         let mut changed = bytes.clone();
         changed[scalar_at..scalar_at + 8].copy_from_slice(&scalar.to_le_bytes());
-        let operation =
-            exact_combine_operation(&changed, &records, &scope, &HashMap::new(), &mut Vec::new())
-                .unwrap()
-                .expect("operation retains its native selector");
+        let operation = exact_combine_operation(
+            &changed,
+            &records,
+            &scope,
+            (&HashMap::new(), MiddleLists::Unstated),
+            &mut Vec::new(),
+        )
+        .unwrap()
+        .expect("operation retains its native selector");
         assert!(operation.tools.first.external_identity.is_none());
     }
 
@@ -523,7 +544,7 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         &bytes,
         &records,
         &malformed_scope,
-        &HashMap::new(),
+        (&HashMap::new(), MiddleLists::Unstated),
         &mut Vec::new()
     )
     .unwrap()
@@ -534,7 +555,7 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         &malformed_reference,
         &crate::design::test_support::indexed_record_offsets_for_test(&malformed_reference),
         &scope,
-        &HashMap::new(),
+        (&HashMap::new(), MiddleLists::Unstated),
         &mut Vec::new()
     )
     .unwrap()
@@ -546,7 +567,7 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         &malformed_external_asset,
         &crate::design::test_support::indexed_record_offsets_for_test(&malformed_external_asset),
         &scope,
-        &HashMap::new(),
+        (&HashMap::new(), MiddleLists::Unstated),
         &mut Vec::new(),
     )
     .unwrap()
@@ -601,6 +622,8 @@ struct OperandListFixture {
     truncated_identity: Option<usize>,
     tool_bodies: FixtureToolBodies,
     reference_form: FixtureReferenceForm,
+    /// The list form that the type table states.
+    stated_lists: MiddleLists,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -652,6 +675,7 @@ impl OperandListFixture {
             truncated_identity: None,
             tool_bodies: FixtureToolBodies::default(),
             reference_form: FixtureReferenceForm::default(),
+            stated_lists: MiddleLists::Unstated,
         }
     }
 
@@ -902,17 +926,18 @@ impl OperandListFixture {
             .iter()
             .map(|record| (u64::from(*record), (self.companion_type, 0)))
             .collect();
-        decode_combine_frame_with(&self.bytes(), &types)
+        decode_combine_frame_with(&self.bytes(), &types, self.stated_lists)
     }
 }
 
 fn decode_combine_frame(bytes: &[u8]) -> Option<DesignCombineOperation> {
-    decode_combine_frame_with(bytes, &HashMap::new()).0
+    decode_combine_frame_with(bytes, &HashMap::new(), MiddleLists::Unstated).0
 }
 
 fn decode_combine_frame_with(
     bytes: &[u8],
     stream_types: &HashMap<u64, (&str, u32)>,
+    middle_lists: MiddleLists,
 ) -> (Option<DesignCombineOperation>, Vec<LossNote>) {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     let class_tag = crate::records::references::DesignClassTag::try_from("412".to_owned()).unwrap();
@@ -927,8 +952,14 @@ fn decode_combine_frame_with(
     .unwrap()
     .expect("Combine scope");
     let mut losses = Vec::new();
-    let operation =
-        exact_combine_operation(bytes, &records, &scope, stream_types, &mut losses).unwrap();
+    let operation = exact_combine_operation(
+        bytes,
+        &records,
+        &scope,
+        (stream_types, middle_lists),
+        &mut losses,
+    )
+    .unwrap();
     (operation, losses)
 }
 
@@ -1042,7 +1073,8 @@ fn operand_list_prologue_admits_any_operation_identity_value() {
 /// Decode an operand-list frame and return the loss codes, after checking
 /// that its tool list is read after the last operation entry.
 fn operation_entry_codes(bytes: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    let (operation, losses) = decode_combine_frame_with(bytes, &HashMap::new());
+    let (operation, losses) =
+        decode_combine_frame_with(bytes, &HashMap::new(), MiddleLists::Unstated);
     let operation = operation.expect("operand-list Combine");
     assert_eq!(operation.form, DesignCombineForm::OperandLists);
     assert_eq!(
@@ -1659,6 +1691,90 @@ fn combine_two_middle_lists_preserve_consumed_tools_in_source_order() {
 }
 
 #[test]
+fn combine_lists_of_base_version_one_are_created_and_consumed_bodies() {
+    for keep in [false, true] {
+        let mut fixture = OperandListFixture::new(0, u8::from(keep)).two_tools();
+        fixture.omit_consumed = true;
+        fixture.stated_lists = MiddleLists::Two;
+        fixture.property_block = true;
+        fixture.new_component = 1;
+        fixture.created_nodes = vec![600];
+        fixture.middle_lists = [vec![600], if keep { vec![] } else { vec![192, 194] }];
+        let (operation, losses) = fixture.decode_with_losses();
+        let operation = operation.expect("two-list Combine");
+        assert_eq!(operation.created_body_nodes, [600]);
+        assert_eq!(
+            operation.consumed_body_nodes,
+            if keep { vec![] } else { vec![192, 194] }
+        );
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::FeatureCombineMiddleListOmittedAssumed.kind()));
+    }
+}
+
+#[test]
+fn combine_lists_of_another_count_than_the_base_version_states_are_not_read() {
+    let mut two = OperandListFixture::new(0, 0).two_tools();
+    two.omit_consumed = true;
+    two.middle_lists[1] = vec![192, 194];
+    let three = OperandListFixture::new(0, 0).two_tools();
+    for (mut fixture, own, other) in [
+        (two, MiddleLists::Two, MiddleLists::Three),
+        (three, MiddleLists::Three, MiddleLists::Two),
+    ] {
+        fixture.stated_lists = own;
+        let operation = fixture.decode().expect("the stated count");
+        assert_eq!(operation.form, DesignCombineForm::OperandLists);
+        fixture.stated_lists = other;
+        assert!(fixture
+            .decode()
+            .is_none_or(|operation| operation.form != DesignCombineForm::OperandLists));
+    }
+}
+
+#[test]
+fn the_combine_base_type_version_states_the_list_form() {
+    const COMBINE: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7";
+    const BASE: &str = "2EDC2536-D95B-4469-8ACA-DC07124D9C43";
+    let row = |guid, base, version| {
+        crate::records::entity_header::SegmentType::try_new(
+            "f3d:Design/MetaStream.dat:design-type#0".into(),
+            crate::design::test_support::design_type(guid, base, version, "Fusion", vec![]),
+        )
+        .unwrap()
+    };
+    let bytes = OperandListFixture::new(0, 0).bytes();
+    let scope = parse_parameter_scope_with_type_guid(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        90,
+        &"412".to_owned().try_into().unwrap(),
+        0,
+        Some(COMBINE),
+    )
+    .unwrap()
+    .unwrap();
+    let derived = row(COMBINE, Some(BASE), 1);
+    let underived = row(COMBINE, None, 1);
+    let bases = [1, 2, 3].map(|version| row(BASE, None, version));
+    let of = |rows: &[(u32, &crate::records::entity_header::SegmentType)]| {
+        MiddleLists::of(&scope, &rows.iter().copied().collect())
+    };
+    assert_eq!(of(&[(412, &derived), (300, &bases[0])]), MiddleLists::Two);
+    assert_eq!(of(&[(412, &derived), (300, &bases[1])]), MiddleLists::Three);
+    for rows in [
+        vec![(412, &derived), (300, &bases[2])],
+        vec![(412, &derived)],
+        vec![(412, &underived), (300, &bases[0])],
+        vec![(413, &derived), (300, &bases[0])],
+        vec![(412, &derived), (300, &bases[0]), (301, &bases[1])],
+    ] {
+        assert_eq!(of(&rows), MiddleLists::Unstated);
+    }
+}
+
+#[test]
 fn named_combine_tail_keeps_component_reference_separate_from_destination_node() {
     let mut fixture = OperandListFixture::new(0, 1).creating(vec![700]);
     fixture.property_block = true;
@@ -1712,9 +1828,15 @@ fn named_combine_tail_keeps_component_reference_separate_from_destination_node()
     );
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let mut losses = Vec::new();
-    let operation = exact_combine_operation(&bytes, &records, &scope, &HashMap::new(), &mut losses)
-        .unwrap()
-        .unwrap();
+    let operation = exact_combine_operation(
+        &bytes,
+        &records,
+        &scope,
+        (&HashMap::new(), MiddleLists::Unstated),
+        &mut losses,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(
         operation.operation,
         crate::records::feature::combine::BooleanKind::Join
@@ -1893,10 +2015,15 @@ fn combine_compact_and_extended_reference_accept_localized_and_non_387_tags() {
         )
         .unwrap()
         .expect(kind_name);
-        let operation =
-            exact_combine_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new())
-                .unwrap()
-                .expect(kind_name);
+        let operation = exact_combine_operation(
+            &bytes,
+            &records,
+            &scope,
+            (&HashMap::new(), MiddleLists::Unstated),
+            &mut Vec::new(),
+        )
+        .unwrap()
+        .expect(kind_name);
         (scope, operation)
     };
 

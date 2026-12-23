@@ -1636,6 +1636,34 @@ fn exact_extended_circular_pattern_axis(
     )
 }
 
+/// Where the entries of the circular distribution block at `at` start, and
+/// their count. The older form has no zero run and no sentinel.
+fn circular_distribution_entries(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    use crate::layout::circular_pattern_older_payload_distribution as older;
+    use crate::layout::circular_pattern_payload_distribution as current;
+    /// Largest Compute option: `0` Optimized, `1` Identical, `2` Adjust.
+    const LAST_COMPUTE_OPTION: u32 = 2;
+
+    let controls = |compute_option: usize, fixed_one: usize| {
+        View::u32_le_at(bytes, at + compute_option)
+            .is_some_and(|option| option <= LAST_COMPUTE_OPTION)
+            && bytes.get(at + fixed_one) == Some(&1)
+    };
+    let (entry_count, len) = if bytes.get(at + current::ZERO_RUN..at + current::COMPUTE_OPTION)
+        == Some(&[0; 8])
+        && View::u32_le_at(bytes, at + current::SENTINEL) == Some(u32::MAX)
+        && controls(current::COMPUTE_OPTION, current::FIXED_ONE)
+    {
+        (current::ENTRY_COUNT, current::LEN)
+    } else if controls(older::COMPUTE_OPTION, older::FIXED_ONE) {
+        (older::ENTRY_COUNT, older::LEN)
+    } else {
+        return None;
+    };
+    let entries = usize::try_from(View::u32_le_at(bytes, at + entry_count)?).ok()?;
+    Some((at + len, entries))
+}
+
 /// The symmetric byte and the suppressed-instance keys of the one pattern
 /// payload that names the count owner, the total-angle owner, and the axis
 /// record of `scope`. The payload reads only when its reference, entry, and
@@ -1651,13 +1679,10 @@ fn exact_circular_pattern_symmetric(
     crate::records::identity::Located<bool>,
     crate::records::identity::Located<Vec<u32>>,
 )> {
-    use crate::layout::circular_pattern_payload_distribution as block;
     use crate::layout::circular_pattern_payload_prefix as prefix;
     use crate::layout::rectangular_pattern_payload_suffix as suffix;
     const ENTRY_LEN: usize = 16;
     const MARKED_REFERENCE_LEN: usize = 11;
-    /// Largest Compute option: `0` Optimized, `1` Identical, `2` Adjust.
-    const LAST_COMPUTE_OPTION: u32 = 2;
 
     let mut found = None;
     for (_, offsets) in records.records() {
@@ -1679,19 +1704,8 @@ fn exact_circular_pattern_symmetric(
                 let at = references
                     .checked_mul(MARKED_REFERENCE_LEN)?
                     .checked_add(start + prefix::LEN + 4)?;
-                if bytes.get(at + block::ZERO_RUN..at + block::COMPUTE_OPTION) != Some(&[0; 8])
-                    || View::u32_le_at(bytes, at + block::COMPUTE_OPTION)
-                        .is_none_or(|option| option > LAST_COMPUTE_OPTION)
-                    || View::u32_le_at(bytes, at + block::SENTINEL) != Some(u32::MAX)
-                    || bytes.get(at + block::FIXED_ONE) != Some(&block::FIXED_ONE_VALUE)
-                {
-                    return None;
-                }
-                let entries =
-                    usize::try_from(View::u32_le_at(bytes, at + block::ENTRY_COUNT)?).ok()?;
-                let instance_count_at = entries
-                    .checked_mul(ENTRY_LEN)?
-                    .checked_add(at + block::LEN)?;
+                let (entries_at, entries) = circular_distribution_entries(bytes, at)?;
+                let instance_count_at = entries.checked_mul(ENTRY_LEN)?.checked_add(entries_at)?;
                 if View::u32_le_at(bytes, instance_count_at) != Some(count) {
                     return None;
                 }

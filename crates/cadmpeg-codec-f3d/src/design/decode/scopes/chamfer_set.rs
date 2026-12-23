@@ -272,7 +272,7 @@ const SET_FORMS: [SetForm; 5] = [
     },
     SetForm {
         len: compact::LEN,
-        tangent_chain: compact::FLAG,
+        tangent_chain: compact::TANGENT_CHAIN,
         distance_reversed: None,
         spec: SpecForm::EqualDistance,
         owners: [compact::DISTANCE_OWNER_REFERENCE, 0],

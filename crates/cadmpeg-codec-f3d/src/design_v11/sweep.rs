@@ -256,11 +256,18 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
     if along.is_none() || against.is_none() {
         source.unstated("a fraction of the path");
     }
-    let unit = stored.record_indexes[..2].iter().all(|record| {
-        let owner = source.read.scalar_owner(source.scope, *record);
-        owner.is_some_and(|owner| owner.evaluated_value().get() == 1.0)
+    let fractions = [0, 1].map(|slot| {
+        source
+            .read
+            .scalar_owner(source.scope, stored.record_indexes[slot])
+            .map(|owner| owner.evaluated_value().get())
     });
-    if (along.is_some() || against.is_some()) && !(unit && stored.point_selection.is_none()) {
+    let whole_path = stored.point_selection.is_none()
+        && fractions.contains(&Some(1.0))
+        && fractions
+            .iter()
+            .all(|fraction| matches!(fraction, Some(value) if *value == 0.0 || *value == 1.0));
+    if (along.is_some() || against.is_some()) && !whole_path {
         source.assume(
             F3dLossCode::FeaturePipePathParameterizationAssumed,
             "its forward and reverse fractions are assumed to be the fractions along and against the path",

@@ -142,25 +142,41 @@ fn a_full_turn_with_an_axis_separator_and_suppressed_instances_keeps_the_assumpt
     assert!(stated.lost("a suppressed instance"));
 }
 
-/// `circular_suppressed_symmetric.f3d`: a symmetric run keeps the
-/// equal-spacing assumption (DR-1030) and its omitted per-side count and angle.
+/// `circular_suppressed_symmetric.f3d`: a symmetric partial turn has equal
+/// steps, and its per-side count and angle stay omitted.
 #[test]
-fn a_symmetric_run_with_a_read_payload_keeps_the_equal_spacing_assumption() {
+fn a_symmetric_partial_turn_with_a_read_payload_has_equal_spacing() {
     let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
-    let stated = Document::new([circular_with(
-        5,
-        std::f64::consts::FRAC_PI_2,
-        Some((true, vec![2, 5])),
-        false,
-    )])
-    .groups(seeds())
-    .stated();
-    assert!(noted_with(
-        &stated,
-        F3dLossCode::FeatureCircularPatternControlsAssumed,
-        "equal spacing (DR-1030)"
-    ));
-    assert!(stated.lost("the count and angle on each side of the angular run"));
+    for (count, keys) in [(5, vec![2, 5]), (4, Vec::new())] {
+        let stated = Document::new([circular_with(
+            count,
+            std::f64::consts::FRAC_PI_2,
+            Some((true, keys)),
+            false,
+        )])
+        .groups(seeds())
+        .stated();
+        assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+        assert!(stated.lost("the count and angle on each side of the angular run"));
+    }
+}
+
+#[test]
+fn a_symmetric_full_turn_or_an_axis_separator_keeps_the_equal_spacing_assumption() {
+    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
+    for (angle, separator) in [
+        (std::f64::consts::TAU, false),
+        (std::f64::consts::FRAC_PI_2, true),
+    ] {
+        let stated = Document::new([circular_with(5, angle, Some((true, Vec::new())), separator)])
+            .groups(seeds())
+            .stated();
+        assert!(noted_with(
+            &stated,
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            "equal spacing"
+        ));
+    }
 }
 
 /// A one-sided run that is not a full turn keeps the equal-spacing
