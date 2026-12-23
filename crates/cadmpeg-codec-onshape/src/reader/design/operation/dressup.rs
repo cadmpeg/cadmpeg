@@ -876,7 +876,7 @@ pub(super) fn hole(
         _ => return Err("endStyle is outside the blind and through hole forms".into()),
     };
     let targets = if let Ok(scope) = features::parameter(source.record, "scope") {
-        let ids = picks::ids(source, "scope")?;
+        let ids = picks::references(source, "scope")?;
         if ids.is_empty() {
             if crate::reader::query::has_unresolved_ids(scope) {
                 source.usage.remark("scope", picks::UNREADABLE);

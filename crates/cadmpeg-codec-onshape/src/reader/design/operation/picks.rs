@@ -134,7 +134,7 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a
 pub(super) fn references<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
     let mut references = ids(source, key)?;
     if source.suppressed == Some(true) {
-        for query in features::queries(source.record, key)? {
+        for query in rows(features::parameter(source.record, key)?, "queries").unwrap_or_default() {
             let text = query
                 .get("queryString")
                 .and_then(serde_json::Value::as_str)

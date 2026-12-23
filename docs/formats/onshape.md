@@ -1671,12 +1671,18 @@ suppression flag. Its selections refer to the state before the feature, which
 is found as for an active feature: the rollback response at its index, or the
 final snapshot topology with `onshape/snapshot.input-state-assumed`.
 A deterministic id that names an entity of that state carries the witness of
-that entity. An id that names none stays a native pick without a witness. A
+that entity. An id that names none stays a native pick without a witness.
+
+In the selections of a fillet, chamfer, shell, sheet-metal feature or surface
+feature, in the `scope` of a hole and in the `booleanScope` of a Boolean, a
 query with an expression and no deterministic id is a native pick named by the
-stored query text; the decoder does not select an entity for it.
+stored query text; the decoder does not select an entity for it. Another
+selection with such a query is unresolved, as it is for an active feature: a
+split, a face deletion and a construction plane stay native operations.
 
 A suppressed feature makes no result, so a control or a selection that the
 history replay cannot resolve is not a failed step. Where the operation is
 typed, the loss is `onshape/history.parameter-not-projected`, and it names the
-unresolved id or the parameter. Later features read the body without a change
+unresolved id or the parameter. A parameter that the operation needs and the
+feature does not store charges the same loss. Later features read the body without a change
 from the suppressed feature, and no entity has it as its producer.

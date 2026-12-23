@@ -693,7 +693,7 @@ pub(super) fn project<'a>(
         if let Some(legacy) = legacy.filter(|_| !restated) {
             if typed.is_err() || source.suppressed != Some(true) {
                 notes.push(legacy.note.clone());
-            } else if !matches!(&legacy.cause, Cause::Parameter(key) if !source.usage.read(key)) {
+            } else if !matches!(&legacy.cause, Cause::Parameter(key) if source.usage.reports(key)) {
                 note(
                     notes,
                     OnshapeLossCode::DesignParameterUnprojected,

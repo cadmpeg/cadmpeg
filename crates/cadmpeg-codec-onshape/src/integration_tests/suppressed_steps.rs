@@ -168,3 +168,86 @@ fn a_later_fillet_reads_the_body_that_a_suppressed_fillet_leaves_unchanged() {
     assert!(!later.to_string().contains(&suppressed), "{later}");
     review::validate(result);
 }
+
+/// The suppressed hole `Bore` under the name `Corner round`, with the added parameters.
+fn suppressed_hole(end: &str, added: &[Value]) -> DecodeResult {
+    review::decode(&review::edit(&fixture("hole"), |path, value| {
+        if path.ends_with("/features.json") {
+            let hole = &mut value["features"][3];
+            hole["suppressed"] = json!(true);
+            hole["name"] = json!("Corner round");
+            hole["parameters"][0]["parameterId"] = json!("locations");
+            review::parameter(hole, "endStyle")["value"] = json!(end);
+            hole["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .extend_from_slice(added);
+        }
+    }))
+}
+
+fn assert_named_once(result: &DecodeResult, key: &str) {
+    let unprojected = losses(result, "onshape/history.parameter-not-projected");
+    assert_eq!(
+        unprojected.iter().filter(|loss| loss.contains(key)).count(),
+        1,
+        "{key}: {unprojected:?}"
+    );
+}
+
+#[test]
+fn a_suppressed_hole_names_a_control_that_it_does_not_store() {
+    let result = suppressed_hole(
+        "BLIND",
+        &[
+            json!({"parameterId": "tipAngle", "expression": "118 deg"}),
+            json!({"parameterId": "holeDepth", "expression": "1 mm"}),
+        ],
+    );
+    let operation = review::design_operation(result.ir(), "Bore");
+    assert_eq!(operation["kind"], "hole", "{operation}");
+    assert_named_once(&result, "depthToTip");
+    review::validate(result);
+}
+
+#[test]
+fn a_suppressed_hole_keeps_the_text_of_a_scope_query_without_ids() {
+    let result = suppressed_hole(
+        "THROUGH",
+        &[json!({"parameterId": "scope", "queries": [
+            {"deterministicIds": [], "queryString": QUERY}]})],
+    );
+    let operation = review::design_operation(result.ir(), "Bore");
+    assert_eq!(operation["kind"], "hole", "{operation}");
+    assert!(operation.to_string().contains("qCreatedBy"), "{operation}");
+    assert_named_once(&result, "scope");
+    review::validate(result);
+}
+
+#[test]
+fn a_suppressed_boolean_scope_names_a_query_without_ids_by_its_text() {
+    let result = review::decode(&suppressed(|feature| {
+        feature["featureType"] = json!("extrude");
+        feature["parameters"] = json!([
+            {"parameterId": "bodyType", "value": "SOLID"},
+            {"parameterId": "operationType", "value": "REMOVE"},
+            {"parameterId": "entities", "queries": [
+                {"btType": "BTMIndividualSketchRegionQuery-140", "featureId": "Base sketch"}]},
+            {"parameterId": "endBound", "value": "THROUGH_ALL"},
+            {"parameterId": "defaultScope", "value": false},
+            {"parameterId": "booleanScope", "queries": [
+                {"deterministicIds": [], "queryString": QUERY}]}
+        ]);
+    }));
+    assert_suppressed(&result, "extrude");
+    let targets = review::design_operation(result.ir(), "Corner round")["value"]["output"]
+        ["boolean"]["targets"]
+        .to_string();
+    assert!(targets.contains("qCreatedBy"), "{targets}");
+    let unprojected = losses(&result, "onshape/history.parameter-not-projected");
+    assert!(
+        unprojected.iter().any(|loss| loss.contains("booleanScope")),
+        "{unprojected:?}"
+    );
+    review::validate(result);
+}
