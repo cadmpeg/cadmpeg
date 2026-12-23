@@ -955,14 +955,17 @@ fn a_bound_colour_reaches_the_faces_of_the_current_geometry_and_of_each_state() 
     assert_eq!(colours_of(&states[&4].geometry), [Some(red), Some(blue)]);
 }
 
+fn codes(
+    stats: &cadmpeg_asm::brep::stats::Stats,
+) -> Vec<(cadmpeg_ir::report::loss::LossKind, String)> {
+    super::kernel_stats_losses(stats)
+        .into_iter()
+        .map(|loss| (loss.code, loss.message))
+        .collect()
+}
+
 #[test]
 fn kernel_stats_report_assumed_helix_axes_and_undecoded_procedural_surfaces() {
-    let codes = |stats: &cadmpeg_asm::brep::stats::Stats| {
-        super::kernel_stats_losses(stats)
-            .into_iter()
-            .map(|loss| (loss.code, loss.message))
-            .collect::<Vec<_>>()
-    };
     let mut stats = cadmpeg_asm::brep::stats::Stats::default();
     assert!(codes(&stats).is_empty());
     stats.helix_axes_assumed = 3;
@@ -985,12 +988,6 @@ fn kernel_stats_report_assumed_helix_axes_and_undecoded_procedural_surfaces() {
 
 #[test]
 fn kernel_stats_report_unread_tolerant_coedge_extensions() {
-    let codes = |stats: &cadmpeg_asm::brep::stats::Stats| {
-        super::kernel_stats_losses(stats)
-            .into_iter()
-            .map(|loss| (loss.code, loss.message))
-            .collect::<Vec<_>>()
-    };
     let mut stats = cadmpeg_asm::brep::stats::Stats::default();
     assert!(codes(&stats).is_empty());
     stats

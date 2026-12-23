@@ -29,7 +29,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{
     is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
-    lp_utf16_bounded_view, take_owned_reference, take_reference, Reference,
+    lp_utf16_bounded_view, matrix_rows_at, take_owned_reference, take_reference, Reference,
 };
 use crate::container::ContainerScan;
 use crate::layout::component_insert_grouped_identity_carrier as grouped_identity_layout;
@@ -1355,39 +1355,33 @@ fn typed_records(
     module: &str,
     type_guid: &str,
 ) -> Result<Vec<IndexedRecord>, CodecError> {
-    let mut placement_entities = std::collections::HashMap::new();
-    for (ordinal, design_type) in meta.types.iter().enumerate().filter(|(_, design_type)| {
-        design_type.module == module
-            && design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(type_guid)
-    }) {
-        for &entity in design_type.entities.values() {
-            placement_entities.insert(entity, ordinal);
-        }
-    }
-    let mut records = Vec::new();
-    for frame in crate::metastream::primary_record_frames(meta, bytes.len())? {
-        let Some(&ordinal) = placement_entities.get(&frame.entity_id) else {
-            continue;
-        };
-        let header = bytes.get(frame.start..frame.member_end).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "F3D {module} record index is outside its BulkStream"
-            ))
-        })?;
-        if !crate::metastream::indexed_header_selects(header, ordinal, frame.entity_id) {
-            return Err(CodecError::malformed(format_args!(
-                "F3D {module} record header disagrees with its registered primary index"
-            )));
-        }
-        records.push(IndexedRecord {
+    let frames = crate::metastream::typed_record_frames(
+        bytes,
+        meta,
+        module,
+        type_guid,
+        format_args!("{module} record"),
+    )?;
+    Ok(frames
+        .into_iter()
+        .map(|frame| IndexedRecord {
             offset: frame.start,
             end: frame.member_end,
-        });
-    }
-    Ok(records)
+        })
+        .collect())
+}
+
+/// The record bytes that the type table of one Design stream registers as
+/// component paths.
+fn component_path_bodies<'a>(
+    bytes: &'a [u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<impl Iterator<Item = &'a [u8]>, CodecError> {
+    Ok(
+        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
+            .into_iter()
+            .filter_map(move |record| bytes.get(record.offset..record.end)),
+    )
 }
 
 #[derive(Debug)]
@@ -1588,7 +1582,8 @@ fn occurrence_placement(
     let Some(record_index) = View::u32_le_at(body, 7) else {
         return Ok(None);
     };
-    let Some((link_name, _)) = grouped_component_insert_identity(body, 0, body.len(), record_index)
+    let Some((link_name, _)) =
+        grouped_component_insert_identity(body, 0, body.len(), record_index, "382")
     else {
         return Ok(None);
     };
@@ -2385,7 +2380,7 @@ fn reference_role_offset(body: &[u8], start: usize) -> Option<usize> {
     at = at.checked_add(5)?;
     at = lp_utf16_bounded_view(body, at, 0..=64)?.1.checked_add(1)?;
     if let Some((guid, end)) = lp_ascii_strict(body, at, 36..=36) {
-        if crate::bytes::is_guid_hyphenated(guid) {
+        if cadmpeg_core::text::is_guid_hyphenated(guid) {
             at = end;
         }
     }
@@ -2444,77 +2439,11 @@ pub(crate) fn repeated_target_component_insert_carrier(
     )))
 }
 
-/// Parse the grouped identity carrier used by the compact `Component Insert`
-/// generation. The carrier has no matrix; its placement is the stored
-/// identity transform. The repeated GUID and role fields are part of the
+/// Parse the grouped identity carrier of a `Component Insert` generation, which
+/// `expected_class_tag` selects. The carrier has no matrix; its placement is the
+/// stored identity transform. The repeated GUID and role fields are part of the
 /// carrier grammar, not an occurrence-count signal.
-pub(crate) fn grouped_component_insert_identity(
-    bytes: &[u8],
-    carrier_at: usize,
-    relation_at: usize,
-    carrier_record_index: u32,
-) -> Option<(Utf16View<'_>, usize)> {
-    grouped_component_insert_identity_with_layout(
-        bytes,
-        carrier_at,
-        relation_at,
-        carrier_record_index,
-        "382",
-    )
-}
-
-/// Parse the class-380 grouped identity carrier used by the class-410/class-261
-/// `Component Insert` generation.
-pub(crate) fn grouped_component_insert_identity_class380(
-    bytes: &[u8],
-    carrier_at: usize,
-    relation_at: usize,
-    carrier_record_index: u32,
-) -> Option<(Utf16View<'_>, usize)> {
-    grouped_component_insert_identity_with_layout(
-        bytes,
-        carrier_at,
-        relation_at,
-        carrier_record_index,
-        "380",
-    )
-}
-
-/// Parse the class-369 grouped identity carrier used by the class-426/class-258
-/// `Component Insert` generation.
-pub(crate) fn grouped_component_insert_identity_class369(
-    bytes: &[u8],
-    carrier_at: usize,
-    relation_at: usize,
-    carrier_record_index: u32,
-) -> Option<(Utf16View<'_>, usize)> {
-    grouped_component_insert_identity_with_layout(
-        bytes,
-        carrier_at,
-        relation_at,
-        carrier_record_index,
-        "369",
-    )
-}
-
-/// Parse the variable-role grouped identity carrier used by the class-434/
-/// class-266 `Component Insert` generation.
-pub(crate) fn grouped_component_insert_identity_class341(
-    bytes: &[u8],
-    carrier_at: usize,
-    relation_at: usize,
-    carrier_record_index: u32,
-) -> Option<(Utf16View<'_>, usize)> {
-    grouped_component_insert_identity_with_layout(
-        bytes,
-        carrier_at,
-        relation_at,
-        carrier_record_index,
-        "341",
-    )
-}
-
-fn grouped_component_insert_identity_with_layout<'a>(
+pub(crate) fn grouped_component_insert_identity<'a>(
     bytes: &'a [u8],
     carrier_at: usize,
     relation_at: usize,
@@ -3794,13 +3723,9 @@ pub(crate) fn local_component_path_poses(
     meta: &crate::metastream::MetaStream,
     serializer_magic: Option<u32>,
 ) -> Result<Vec<LocalComponentPathPose>, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .iter()
-            .filter_map(|record| bytes.get(record.offset..record.end))
-            .filter_map(|body| local_component_path_pose(body, serializer_magic))
-            .collect(),
-    )
+    Ok(component_path_bodies(bytes, meta)?
+        .filter_map(|body| local_component_path_pose(body, serializer_magic))
+        .collect())
 }
 
 /// A component-path carrier whose path elements are all local records.
@@ -3871,13 +3796,9 @@ pub(crate) fn component_path_carriers(
     meta: &crate::metastream::MetaStream,
     serializer_magic: Option<u32>,
 ) -> Result<Vec<ComponentPathCarrier>, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .iter()
-            .filter_map(|record| bytes.get(record.offset..record.end))
-            .filter_map(|body| component_path_carrier(body, serializer_magic))
-            .collect(),
-    )
+    Ok(component_path_bodies(bytes, meta)?
+        .filter_map(|body| component_path_carrier(body, serializer_magic))
+        .collect())
 }
 
 /// Count the component-path records of one Design stream whose path elements
@@ -3888,13 +3809,9 @@ pub(crate) fn unadmitted_local_component_paths(
     meta: &crate::metastream::MetaStream,
     serializer_magic: Option<u32>,
 ) -> Result<usize, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .iter()
-            .filter_map(|record| bytes.get(record.offset..record.end))
-            .filter(|body| local_component_path_unadmitted(body, serializer_magic))
-            .count(),
-    )
+    Ok(component_path_bodies(bytes, meta)?
+        .filter(|body| local_component_path_unadmitted(body, serializer_magic))
+        .count())
 }
 
 /// Count the component-path records of one Design stream, whatever their form.
@@ -3913,16 +3830,12 @@ pub(crate) fn unread_component_paths(
     meta: &crate::metastream::MetaStream,
     serializer_magic: Option<u32>,
 ) -> Result<usize, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .iter()
-            .filter_map(|record| bytes.get(record.offset..record.end))
-            .filter(|body| {
-                local_component_path_pose(body, serializer_magic).is_none()
-                    && component_path_carrier(body, serializer_magic).is_none()
-            })
-            .count(),
-    )
+    Ok(component_path_bodies(bytes, meta)?
+        .filter(|body| {
+            local_component_path_pose(body, serializer_magic).is_none()
+                && component_path_carrier(body, serializer_magic).is_none()
+        })
+        .count())
 }
 
 /// Whether a component-path record has only local path elements and matches
@@ -4393,28 +4306,14 @@ fn placement_tail_with(
 
 /// A matrix whose linear block is orthonormal with determinant `1` or `-1`.
 fn decode_orthonormal_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
-    let mut view = View::over_retained(bytes);
-    view.seek(at)?;
-    let mut rows = [[0.0; 4]; 4];
-    for row in &mut rows {
-        for value in row {
-            *value = view.f64_le()?;
-        }
-    }
+    let rows = matrix_rows_at(bytes, at)?;
     crate::records::component_path::ComponentPathTransform::try_from(rows)
         .ok()
         .map(crate::records::component_path::ComponentPathTransform::rows)
 }
 
 fn decode_rigid_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
-    let mut view = View::over_retained(bytes);
-    view.seek(at)?;
-    let mut rows = [[0.0; 4]; 4];
-    for row in &mut rows {
-        for value in row {
-            *value = view.f64_le()?;
-        }
-    }
+    let rows = matrix_rows_at(bytes, at)?;
     crate::records::xref::XrefPlacementTransform::try_from(rows)
         .ok()
         .map(crate::records::xref::XrefPlacementTransform::rows)

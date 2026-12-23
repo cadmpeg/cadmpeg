@@ -17,6 +17,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::edge_ranges::open_edge_ranges;
+use cadmpeg_ir::codec::write::required_edge_ends;
 use cadmpeg_ir::codec::write::{
     output_empty, record_invalid, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
     NativeDispositions, WritePath,
@@ -1593,19 +1594,6 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     shell_face_counts.values().any(|count| *count > 1)
 }
 
-/// The two vertices that bound an edge. IGES bounds every edge it writes by
-/// two vertices.
-fn edge_ends(
-    edge: &cadmpeg_ir::topology::Edge,
-) -> Result<&cadmpeg_ir::topology::EdgeEnds, CodecError> {
-    edge.ends.as_ref().ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "IGES writer does not encode edge {} with no vertex",
-            edge.id
-        ))
-    })
-}
-
 fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote>, CodecError> {
     let ir = index.ir;
     let mut surface_count = 0;
@@ -2602,7 +2590,7 @@ fn brep_entities(
                         CodecError::malformed(format_args!("IGES B-rep edge {edge_id} is missing"))
                     })?;
                     let curve_index = edge_curve_indices[edge_id];
-                    let ends = edge_ends(edge)?;
+                    let ends = required_edge_ends("IGES", edge)?;
                     let start_index = vertex_indices[ends.start.as_str()];
                     let end_index = vertex_indices[ends.end.as_str()];
                     write!(
@@ -2660,7 +2648,7 @@ fn brep_entities(
                     .ok_or_else(|| CodecError::Malformed("IGES loop use count overflows".into()))?;
                 let mut parameters = use_count.to_string();
                 let ring = loop_.coedges();
-                for position in edge_use_positions(ring.len(), face.sense) {
+                for position in face_order(0..ring.len(), face.sense) {
                     let coedge_id = &ring[position];
                     let coedge = topology
                         .coedges
@@ -2952,12 +2940,12 @@ fn edge_use_sense(coedge: Sense, face: Sense) -> Sense {
     }
 }
 
-/// The pcurve uses of a pole-vertex use in Type 508 order. A reversed face
-/// writes its loops backward, so it writes the uses in reverse order.
-fn pole_use_order(uses: &[PcurveUse], face: Sense) -> Vec<&PcurveUse> {
+/// `items` of a loop in Type 508 order. A reversed face writes its loops
+/// backward, so it writes the items in reverse order.
+fn face_order<T>(items: impl DoubleEndedIterator<Item = T>, face: Sense) -> Vec<T> {
     match face {
-        Sense::Forward => uses.iter().collect(),
-        Sense::Reversed => uses.iter().rev().collect(),
+        Sense::Forward => items.collect(),
+        Sense::Reversed => items.rev().collect(),
     }
 }
 
@@ -2983,7 +2971,7 @@ fn write_pole_uses(
     pcurve_indices: &BTreeMap<String, usize>,
     entities: &mut Vec<Entity>,
 ) -> Result<(), CodecError> {
-    for pcurve_use in pole_use_order(uses, face) {
+    for pcurve_use in face_order(uses.iter(), face) {
         let id = pcurve_use.pcurve.as_str();
         let entity = match pole_use_entity(face, pcurve_use) {
             CarrierEntity::Stored => pcurve_indices.get(id).copied(),
@@ -3009,14 +2997,6 @@ fn write_pole_uses(
         .map_err(CodecError::malformed)?;
     }
     Ok(())
-}
-
-/// The ring positions of a loop in Type 508 edge-use order.
-fn edge_use_positions(count: usize, face: Sense) -> Vec<usize> {
-    match face {
-        Sense::Forward => (0..count).collect(),
-        Sense::Reversed => (0..count).rev().collect(),
-    }
 }
 
 fn brep_sense(sense: Sense) -> i32 {
@@ -3999,7 +3979,7 @@ fn validate_trimmed_sheet_topology<'a>(
                             &flatten_curve(solved_curve(curve)?)?,
                         )?)
                     })?;
-                    let ends = edge_ends(edge)?;
+                    let ends = required_edge_ends("IGES", edge)?;
                     let start_vertex = index
                         .vertices
                         .get(ends.start.as_str())
@@ -5111,18 +5091,10 @@ fn oriented_pcurve_entity(
     index: &TopologyIndex<'_>,
     pcurve: &Pcurve,
 ) -> Result<Entity, CodecError> {
-    let id = pcurve.id.as_str();
-    let pcurve = source_pcurve(ctx, index, pcurve)?;
-    let range = pcurve.parameter_range().ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "IGES semantic writer requires a parameter range for pcurve {}",
-            pcurve.id
-        ))
-    })?;
-    let nurbs = lifted_pcurve(&pcurve, range)?;
+    let (nurbs, range) = lifted_source_pcurve(ctx, index, pcurve)?;
     let (reversed, range) = reverse_nurbs(&nurbs, range)?;
     let mut entity = encode_nurbs(ctx, &reversed, range, "PCURVE")?;
-    entity.restates.push(id.to_owned());
+    entity.restates.push(pcurve.id.as_str().to_owned());
     Ok(entity)
 }
 
@@ -5161,7 +5133,18 @@ fn pcurve_entity(
     index: &TopologyIndex<'_>,
     pcurve: &Pcurve,
 ) -> Result<Entity, CodecError> {
-    let id = pcurve.id.as_str();
+    let (nurbs, range) = lifted_source_pcurve(ctx, index, pcurve)?;
+    let mut entity = encode_nurbs(ctx, &nurbs, range, "PCURVE")?;
+    entity.restates.push(pcurve.id.as_str().to_owned());
+    Ok(entity)
+}
+
+/// [`lifted_pcurve`] of the source form of `pcurve`, with its parameter range.
+fn lifted_source_pcurve(
+    ctx: &DecodeContext<'_>,
+    index: &TopologyIndex<'_>,
+    pcurve: &Pcurve,
+) -> Result<(NurbsCurve, FiniteVector<2>), CodecError> {
     let pcurve = source_pcurve(ctx, index, pcurve)?;
     let range = pcurve.parameter_range().ok_or_else(|| {
         CodecError::NotImplemented(format!(
@@ -5169,9 +5152,7 @@ fn pcurve_entity(
             pcurve.id
         ))
     })?;
-    let mut entity = encode_nurbs(ctx, &lifted_pcurve(&pcurve, range)?, range, "PCURVE")?;
-    entity.restates.push(id.to_owned());
-    Ok(entity)
+    Ok((lifted_pcurve(&pcurve, range)?, range))
 }
 
 /// The pcurve as a NURBS curve in the plane z = 0. A NURBS or a line keeps
@@ -7308,7 +7289,7 @@ fn curve_reference_span_inner(
                                 )));
                             }
                         }
-                        let ends = edge_ends(edge)?;
+                        let ends = required_edge_ends("IGES", edge)?;
                         let start = point_position(ir, &vertex_point_id(ir, &ends.start)?)?.get();
                         let end = point_position(ir, &vertex_point_id(ir, &ends.end)?)?.get();
                         let edge_tolerance = edge_topology_tolerance(ir, edge)?;
@@ -7842,7 +7823,7 @@ fn edge_span(
             edge.id
         )));
     }
-    let ends = edge_ends(edge)?;
+    let ends = required_edge_ends("IGES", edge)?;
     let start = point_position(records, &vertex_point_id(records, &ends.start)?)?.get();
     let end = point_position(records, &vertex_point_id(records, &ends.end)?)?.get();
     if matches!(

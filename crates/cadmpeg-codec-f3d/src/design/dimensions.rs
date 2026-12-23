@@ -2472,15 +2472,7 @@ fn concentric_circle_dimension_definition(
         SketchConstraintDefinition as Definition, SketchDistanceMeasurement as Measurement,
     };
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let evaluated_mm = parameter.evaluated_value().get() * 10.0;
-    if !evaluated_mm.is_finite() {
-        return None;
-    }
+    let evaluated_mm = linear_dimension_length(parameter)?;
     let circles = entities
         .iter()
         .filter(|entity| {
@@ -2536,6 +2528,90 @@ fn concentric_circle_dimension_definition(
     }
 }
 
+/// The length in millimetres that a linear dimension parameter evaluates to.
+fn linear_dimension_length(parameter: &DesignParameter) -> Option<f64> {
+    if !parameter.source_kind_str().starts_with("Linear Dimension")
+        || !design_dimension_unit(parameter)
+    {
+        return None;
+    }
+    let millimetres = parameter.evaluated_value().get() * 10.0;
+    millimetres.is_finite().then_some(millimetres)
+}
+
+/// The item of `items`, or `None` when there is not exactly one.
+fn only_item<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let item = items.next()?;
+    items.next().is_none().then_some(item)
+}
+
+/// Each pair of `items`, in order of the first member and then the second.
+fn unordered_pairs<T: Copy>(
+    items: impl Iterator<Item = T> + Clone,
+) -> impl Iterator<Item = (T, T)> {
+    items.clone().enumerate().flat_map(move |(ordinal, first)| {
+        items
+            .clone()
+            .skip(ordinal + 1)
+            .map(move |second| (first, second))
+    })
+}
+
+/// Group `lines` into carriers of mutually collinear members, and return the
+/// only two carriers, not both of one line, whose span distance `rejects`
+/// does not drop. `None` also when a line joins more than one carrier.
+fn only_line_carrier_pair<T: Copy>(
+    lines: Vec<T>,
+    collinear: impl Fn(T, T) -> bool,
+    span_distance: impl Fn(T, T) -> Option<f64>,
+    rejects: impl Fn(f64) -> bool,
+) -> Option<(Vec<T>, Vec<T>)> {
+    let mut carriers = Vec::<Vec<T>>::new();
+    for line in lines {
+        let matches = carriers
+            .iter()
+            .enumerate()
+            .filter_map(|(index, carrier)| {
+                carrier
+                    .iter()
+                    .all(|member| collinear(*member, line))
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [] => carriers.push(vec![line]),
+            [index] => carriers[*index].push(line),
+            _ => return None,
+        }
+    }
+    let mut matched = None;
+    for first in 0..carriers.len() {
+        for second in first + 1..carriers.len() {
+            if carriers[first].len() == 1 && carriers[second].len() == 1 {
+                continue;
+            }
+            let measured = carriers[first].iter().find_map(|first| {
+                carriers[second]
+                    .iter()
+                    .find_map(|second| span_distance(*first, *second))
+            });
+            let Some(measured) = measured else {
+                continue;
+            };
+            if rejects(measured) {
+                continue;
+            }
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some((first, second));
+        }
+    }
+    let (first, second) = matched?;
+    let second = carriers.swap_remove(second);
+    Some((carriers.swap_remove(first), second))
+}
+
 /// Resolve an owner-scoped linear dimension when exactly one point-line pair
 /// has the evaluated perpendicular separation.
 fn unique_point_line_dimension_definition(
@@ -2547,15 +2623,7 @@ fn unique_point_line_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let evaluated_mm = parameter.evaluated_value().get() * 10.0;
-    if !evaluated_mm.is_finite() {
-        return None;
-    }
+    let evaluated_mm = linear_dimension_length(parameter)?;
     let points = entities.iter().filter(|entity| {
         &entity.sketch == sketch
             && matches!(
@@ -2572,18 +2640,13 @@ fn unique_point_line_dimension_definition(
                 )
         })
     };
-    let mut matched = None;
-    for point in points {
-        for line in lines() {
-            if point_line_separation(point, line, evaluated_mm, linear_tolerance) {
-                if matched.is_some() {
-                    return None;
-                }
-                matched = Some((point, line));
-            }
-        }
-    }
-    let (point, line) = matched?;
+    let (point, line) = only_item(
+        points
+            .flat_map(|point| lines().map(move |line| (point, line)))
+            .filter(|(point, line)| {
+                point_line_separation(point, line, evaluated_mm, linear_tolerance)
+            }),
+    )?;
     Some(Definition::Distance {
         entities: vec![point.id().clone(), line.id().clone()],
         parameter: parameter_id.clone(),
@@ -2601,15 +2664,7 @@ fn unique_parallel_line_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let evaluated_mm = parameter.evaluated_value().get() * 10.0;
-    if !evaluated_mm.is_finite() {
-        return None;
-    }
+    let evaluated_mm = linear_dimension_length(parameter)?;
     let lines = || {
         entities.iter().filter(|entity| {
             &entity.sketch == sketch
@@ -2619,18 +2674,9 @@ fn unique_parallel_line_dimension_definition(
                 )
         })
     };
-    let mut matched = None;
-    for (first_ordinal, first) in lines().enumerate() {
-        for second in lines().skip(first_ordinal + 1) {
-            if parallel_line_separation(first, second, evaluated_mm, linear_tolerance) {
-                if matched.is_some() {
-                    return None;
-                }
-                matched = Some((first, second));
-            }
-        }
-    }
-    let (first, second) = matched?;
+    let (first, second) = only_item(unordered_pairs(lines()).filter(|(first, second)| {
+        parallel_line_separation(first, second, evaluated_mm, linear_tolerance)
+    }))?;
     Some(Definition::Distance {
         entities: vec![first.id().clone(), second.id().clone()],
         parameter: parameter_id.clone(),
@@ -2647,17 +2693,10 @@ fn owner_scoped_parallel_line_set_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let evaluated_mm = parameter.evaluated_value().get() * 10.0;
-    if !evaluated_mm.is_finite() {
-        return None;
-    }
+    let evaluated_mm = linear_dimension_length(parameter)?;
     let lines = entities
         .iter()
         .filter(|entity| {
@@ -2668,69 +2707,25 @@ fn owner_scoped_parallel_line_set_dimension_definition(
                 )
         })
         .collect::<Vec<_>>();
-    let collinear = |first: &crate::design::sketches::SketchEntity,
-                     second: &crate::design::sketches::SketchEntity| {
-        parallel_line_distance(first, second).is_some_and(|distance| distance <= linear_tolerance)
-    };
-    let mut carriers = Vec::<Vec<&crate::design::sketches::SketchEntity>>::new();
-    for line in lines {
-        let matches = carriers
-            .iter()
-            .enumerate()
-            .filter_map(|(index, carrier)| {
-                carrier
-                    .iter()
-                    .all(|member| collinear(member, line))
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        match matches.as_slice() {
-            [] => {
-                let carrier = vec![line];
-                carriers.push(carrier);
-            }
-            [index] => carriers[*index].push(line),
-            _ => return None,
-        }
-    }
-    let mut matched = None;
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            if carriers[first].len() == 1 && carriers[second].len() == 1 {
-                continue;
-            }
-            let measured = carriers[first].iter().find_map(|first| {
-                carriers[second]
-                    .iter()
-                    .find_map(|second| parallel_line_span_distance(first, second, linear_tolerance))
-            });
-            let Some(measured) = measured else {
-                continue;
-            };
+    let (first, second) = only_line_carrier_pair(
+        lines,
+        |first, second| {
+            parallel_line_distance(first, second)
+                .is_some_and(|distance| distance <= linear_tolerance)
+        },
+        |first, second| parallel_line_span_distance(first, second, linear_tolerance),
+        |measured| {
             let expected = evaluated_mm.abs();
             let tolerance = linear_tolerance.max(
                 EPS_DIMENSIONS_OWNER_SCOPED_PARALLEL_LINE_SET_DIMENSION_DEFINITION_E9
                     * (1.0 + measured.abs().max(expected.abs())),
             );
-            if (measured - expected).abs() > tolerance {
-                continue;
-            }
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some((first, second));
-        }
-    }
-    let (first, second) = matched?;
+            (measured - expected).abs() > tolerance
+        },
+    )?;
     Some(Definition::ParallelLineSetDistance {
-        first: carriers[first]
-            .iter()
-            .map(|entity| entity.id().clone())
-            .collect(),
-        second: carriers[second]
-            .iter()
-            .map(|entity| entity.id().clone())
-            .collect(),
+        first: first.iter().map(|entity| entity.id().clone()).collect(),
+        second: second.iter().map(|entity| entity.id().clone()).collect(),
         parameter: parameter_id.clone(),
     })
 }
@@ -2745,17 +2740,10 @@ fn owner_scoped_line_length_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let expected = parameter.evaluated_value().get() * 10.0;
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?;
     let matches = entities
         .iter()
         .filter(|entity| {
@@ -2797,17 +2785,10 @@ fn unique_point_class_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?.abs();
     let points = entities
         .iter()
         .filter(|entity| &entity.sketch == sketch)
@@ -3577,17 +3558,10 @@ fn owner_scoped_spatial_line_length_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?.abs();
     let mut matches = Vec::new();
     for entity in entities
         .iter()
@@ -3630,38 +3604,13 @@ fn unique_spatial_parallel_line_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
-    let lines = entities
-        .iter()
-        .filter(|entity| {
-            &entity.sketch == sketch
-                && matches!(entity.geometry, SpatialSketchGeometry::Line { .. })
-        })
-        .collect::<Vec<_>>();
-    let mut matched = None;
-    for first in 0..lines.len() {
-        for second in first + 1..lines.len() {
-            if spatial_parallel_line_distance_matches(
-                &lines[first].geometry,
-                &lines[second].geometry,
-                expected,
-            ) {
-                if matched.is_some() {
-                    return None;
-                }
-                matched = Some((lines[first], lines[second]));
-            }
-        }
-    }
-    let (first, second) = matched?;
+    let expected = linear_dimension_length(parameter)?.abs();
+    let lines = entities.iter().filter(|entity| {
+        &entity.sketch == sketch && matches!(entity.geometry, SpatialSketchGeometry::Line { .. })
+    });
+    let (first, second) = only_item(unordered_pairs(lines).filter(|(first, second)| {
+        spatial_parallel_line_distance_matches(&first.geometry, &second.geometry, expected)
+    }))?;
     Some(Definition::ParallelLineDistance {
         first: first.id().clone(),
         second: second.id().clone(),
@@ -3678,15 +3627,7 @@ fn owner_scoped_spatial_repeated_profile_line_distance_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?.abs();
     let mut entities_by_id = HashMap::new();
     for entity in entities.iter().filter(|entity| &entity.sketch == sketch) {
         entities_by_id.insert(entity.id(), entity);
@@ -3743,17 +3684,10 @@ fn owner_scoped_spatial_parallel_line_set_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?.abs();
     let lines = entities
         .iter()
         .filter(|entity| {
@@ -3761,76 +3695,29 @@ fn owner_scoped_spatial_parallel_line_set_dimension_definition(
                 && matches!(entity.geometry, SpatialSketchGeometry::Line { .. })
         })
         .collect::<Vec<_>>();
-    let collinear = |first: &crate::design::sketches::SpatialSketchEntity,
-                     second: &crate::design::sketches::SpatialSketchEntity| {
-        spatial_parallel_line_distance(&first.geometry, &second.geometry)
-            .is_some_and(|distance| distance <= linear_tolerance)
-    };
-    let mut carriers = Vec::<Vec<&crate::design::sketches::SpatialSketchEntity>>::new();
-    for line in lines {
-        let matches = carriers
-            .iter()
-            .enumerate()
-            .filter_map(|(index, carrier)| {
-                carrier
-                    .iter()
-                    .all(|member| collinear(member, line))
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        match matches.as_slice() {
-            [] => {
-                let carrier = vec![line];
-                carriers.push(carrier);
-            }
-            [index] => carriers[*index].push(line),
-            _ => return None,
-        }
-    }
-    let mut matched = None;
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            if carriers[first].len() == 1 && carriers[second].len() == 1 {
-                continue;
-            }
-            let measured = carriers[first].iter().find_map(|first| {
-                carriers[second].iter().find_map(|second| {
-                    spatial_parallel_line_span_distance(
-                        &first.geometry,
-                        &second.geometry,
-                        linear_tolerance,
-                    )
-                })
-            });
-            let Some(measured) = measured else {
-                continue;
-            };
+    let (first, second) = only_line_carrier_pair(
+        lines,
+        |first, second| {
+            spatial_parallel_line_distance(&first.geometry, &second.geometry)
+                .is_some_and(|distance| distance <= linear_tolerance)
+        },
+        |first, second| {
+            spatial_parallel_line_span_distance(&first.geometry, &second.geometry, linear_tolerance)
+        },
+        |measured| {
             if !measured.is_finite() {
-                continue;
+                return true;
             }
             let tolerance = linear_tolerance.max(
                 EPS_DIMENSIONS_OWNER_SCOPED_SPATIAL_PARALLEL_LINE_SET_DIMENSION_DEFINITION_E9
                     * (1.0 + measured.abs().max(expected.abs())),
             );
-            if (measured - expected).abs() > tolerance {
-                continue;
-            }
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some((first, second));
-        }
-    }
-    let (first, second) = matched?;
+            (measured - expected).abs() > tolerance
+        },
+    )?;
     Some(Definition::ParallelLineSetDistance {
-        first: carriers[first]
-            .iter()
-            .map(|entity| entity.id().clone())
-            .collect(),
-        second: carriers[second]
-            .iter()
-            .map(|entity| entity.id().clone())
-            .collect(),
+        first: first.iter().map(|entity| entity.id().clone()).collect(),
+        second: second.iter().map(|entity| entity.id().clone()).collect(),
         parameter: parameter_id.clone(),
     })
 }
@@ -4099,16 +3986,25 @@ fn spatial_radial_dimension_definition(
     } else {
         return None;
     };
+    distance_matches(
+        measured,
+        expected,
+        EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9,
+    )
+    .then(|| SpatialSketchConstraintDefinition::Radial {
+        entity: entity.id().clone(),
+        measure,
+        parameter: parameter.clone(),
+    })
+}
+
+/// Whether the finite distance `measured` is the magnitude of `expected` within
+/// `relative` of one plus the larger of the two.
+fn distance_matches(measured: f64, expected: f64, relative: f64) -> bool {
     let scale = 1.0 + measured.max(expected.abs());
-    (measured.is_finite()
-        && expected.is_finite()
-        && (measured - expected.abs()).abs()
-            <= EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9 * scale)
-        .then(|| SpatialSketchConstraintDefinition::Radial {
-            entity: entity.id().clone(),
-            measure,
-            parameter: parameter.clone(),
-        })
+    expected.is_finite()
+        && measured.is_finite()
+        && (measured - expected.abs()).abs() <= relative * scale
 }
 
 fn spatial_point_distance_matches(
@@ -4124,11 +4020,11 @@ fn spatial_point_distance_matches(
         return false;
     };
     let measured = first.distance(second.get());
-    let scale = 1.0 + measured.max(expected.abs());
-    expected.is_finite()
-        && measured.is_finite()
-        && (measured - expected.abs()).abs()
-            <= EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9 * scale
+    distance_matches(
+        measured,
+        expected,
+        EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9,
+    )
 }
 
 fn spatial_parallel_line_distance_matches(
@@ -4139,11 +4035,11 @@ fn spatial_parallel_line_distance_matches(
     let Some(measured) = spatial_parallel_line_distance(first, second) else {
         return false;
     };
-    let scale = 1.0 + measured.max(expected.abs());
-    expected.is_finite()
-        && measured.is_finite()
-        && (measured - expected.abs()).abs()
-            <= EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_MATCHES_E9 * scale
+    distance_matches(
+        measured,
+        expected,
+        EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_MATCHES_E9,
+    )
 }
 
 /// The point and the line of a point-line pair whose point lies at the

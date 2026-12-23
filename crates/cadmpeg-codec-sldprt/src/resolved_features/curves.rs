@@ -3,17 +3,19 @@
 use super::compact_reference_planes::principal_sketch_frame;
 use super::endpoints::{
     compact_legacy_code_one_line_endpoint_indices, compact_legacy_curve_endpoint_indices,
-    marker_profile_curve_role, minor_arc_angles, minor_arc_geometry, one_based_u16_endpoint_pair,
-    unique_arc_center_marker, wide_indexed_curve_endpoint_indices,
+    distinct_one_based_u16_endpoint_pair, distinct_u16_endpoints, marker_profile_curve_role,
+    minor_arc_angles, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
+    wide_indexed_curve_endpoint_indices,
 };
 use super::grid::quantize;
 use super::markers::{
-    compact_legacy_marker_body, finite_coordinate_pair, marker_native_code, sketch_marker_prefix_at,
+    compact_legacy_marker_body, finite_coordinate_pair, marker_head, marker_native_code,
+    sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
-use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
+use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD, SKETCH_MARKER};
 use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
 use crate::design_read::sketches::{
     SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
@@ -104,11 +106,7 @@ fn current_linked_semicircle_record(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 68..offset + 72) == Some(&1u32.to_le_bytes())
         && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 80..offset + 84) == Some(&1u32.to_le_bytes())
-        && payload.get(offset + 86..offset + 102)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        && payload.get(offset + 86..offset + 102) == Some(&MINUS_TWO_QUAD)
         && payload.get(offset + 102..offset + 104) == Some(&[0; 2])
 }
 
@@ -1585,40 +1583,21 @@ pub(crate) fn lane_sketch_plane_frames(
 }
 
 pub(super) fn ordered_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]> {
-    let [_, _, _, _] = points else {
-        return None;
-    };
-    let mut u = points.iter().map(|point| point.u).collect::<Vec<_>>();
-    u.sort_by(f64::total_cmp);
-    u.dedup();
-    let mut v = points.iter().map(|point| point.v).collect::<Vec<_>>();
-    v.sort_by(f64::total_cmp);
-    v.dedup();
-    let ([u0, u1], [v0, v1]) = (u.as_slice(), v.as_slice()) else {
-        return None;
-    };
-    let corners = [
-        Point2::new(*u0, *v0),
-        Point2::new(*u1, *v0),
-        Point2::new(*u1, *v1),
-        Point2::new(*u0, *v1),
-    ];
-    corners
-        .iter()
-        .all(|corner| points.iter().filter(|point| *point == corner).count() == 1)
-        .then_some(corners)
+    ordered_corners(points, |left, right| left == right)
 }
 
-fn ordered_tolerant_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]> {
+/// The corners of the axis-aligned rectangle that `points` state, in order
+/// around it, when `same` tells its two coordinates apart in each axis.
+fn ordered_corners(points: &[Point2], same: impl Fn(f64, f64) -> bool) -> Option<[Point2; 4]> {
     let [_, _, _, _] = points else {
         return None;
     };
     let mut u = points.iter().map(|point| point.u).collect::<Vec<_>>();
     u.sort_by(f64::total_cmp);
-    u.dedup_by(|left, right| same_dimension_length(*left, *right));
+    u.dedup_by(|left, right| same(*left, *right));
     let mut v = points.iter().map(|point| point.v).collect::<Vec<_>>();
     v.sort_by(f64::total_cmp);
-    v.dedup_by(|left, right| same_dimension_length(*left, *right));
+    v.dedup_by(|left, right| same(*left, *right));
     let ([u0, u1], [v0, v1]) = (u.as_slice(), v.as_slice()) else {
         return None;
     };
@@ -1633,10 +1612,7 @@ fn ordered_tolerant_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]> 
         .all(|corner| {
             points
                 .iter()
-                .filter(|point| {
-                    same_dimension_length(point.u, corner.u)
-                        && same_dimension_length(point.v, corner.v)
-                })
+                .filter(|point| same(point.u, corner.u) && same(point.v, corner.v))
                 .count()
                 == 1
         })
@@ -1979,7 +1955,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
         return None;
     }
     let corners = if edges.len() == 3 {
-        ordered_tolerant_rectangle_corners(&corners)
+        ordered_corners(&corners, same_dimension_length)
     } else {
         ordered_rectangle_corners(&corners)
     }?;
@@ -2016,18 +1992,14 @@ pub(super) fn compact_legacy_rectangle_line_endpoints(
     {
         return None;
     }
-    one_based_u16_endpoint_pair(payload, offset, 42)
-        .filter(|endpoints| endpoints[0] != endpoints[1])
+    distinct_one_based_u16_endpoint_pair(payload, offset, 42)
 }
 
 pub(super) fn legacy_extended_rectangle_line_endpoints(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || !matches!(marker_native_code(payload, offset), Some(1 | 2))
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || payload.get(offset + 27..offset + 29) != Some(&1u16.to_le_bytes())
@@ -2044,9 +2016,7 @@ pub(super) fn legacy_extended_rectangle_line_endpoints(
     let endpoint = |relative: usize| View::u16_le_at(payload, offset + relative).map(u32::from);
     let endpoints = [endpoint(56)?, endpoint(58)?];
     let terminal_state = View::u16_le_at(payload, offset + 74)?;
-    let continued = offset
-        .checked_add(84)
-        .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+    let continued = sketch_marker_follows(payload, offset, 84);
     let terminal = payload.get(offset + 72..offset + 84) == Some(&[0; 12]);
     (matches!(terminal_state, 0 | 2) && endpoints[0] != endpoints[1] && (continued || terminal))
         .then_some(endpoints)
@@ -2056,9 +2026,7 @@ pub(super) fn current_compact_rectangle_line_endpoints(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, SKETCH_MARKER)
         || !matches!(marker_native_code(payload, offset), Some(1 | 2))
         || !matches!(
             payload.get(offset + 23..offset + 27),
@@ -2077,9 +2045,7 @@ pub(super) fn current_compact_rectangle_line_endpoints(
     }
     let endpoints = one_based_u16_endpoint_pair(payload, offset, 56)?;
     let terminal_state = View::u16_le_at(payload, offset + 74)?;
-    let continued = offset
-        .checked_add(84)
-        .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+    let continued = sketch_marker_follows(payload, offset, 84);
     let terminal = payload.get(offset + 72..offset + 84) == Some(&[0; 12]);
     (matches!(terminal_state, 0 | 2) && endpoints[0] != endpoints[1] && (continued || terminal))
         .then_some(endpoints)
@@ -2101,15 +2067,11 @@ pub(super) fn current_wide_rectangle_line_endpoints(
             != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
         || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || wide_indexed_curve_endpoint_indices(payload, offset).is_none()
-        || !offset
-            .checked_add(92)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }
-    let endpoint = |relative: usize| View::u16_le_at(payload, offset + relative).map(u32::from);
-    let endpoints = [endpoint(64)?, endpoint(66)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [64, 66], |_| true)
 }
 
 pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
@@ -2118,10 +2080,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
 ) -> Option<cadmpeg_ir::units::FiniteVector<2>> {
     let offset = usize::try_from(marker.offset()).ok()?;
     if marker.kind() != SketchInputKind::LineOrCircle
-        || payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-            != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+        || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2142,14 +2101,10 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
             && payload
                 .get(offset + 142..offset + 146)
                 .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
-            && offset
-                .checked_add(146)
-                .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+            && sketch_marker_follows(payload, offset, 146);
         let terminal_end = payload.get(offset + 100..offset + 142) == Some(&[0; 42])
             && payload.get(offset + 142..offset + 146) == Some(&[0xff; 4])
-            && offset
-                .checked_add(146)
-                .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+            && sketch_marker_follows(payload, offset, 146);
         (
             payload.get(offset + 78..offset + 86)?,
             payload.get(offset + 86..offset + 94)?,

@@ -29,6 +29,7 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell,
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::geometry_admission::{self, Note};
+use crate::history::rows::Rows;
 
 use super::StateRecords;
 
@@ -226,36 +227,6 @@ enum ReachDelta {
 const UNLINKED_TARGET_LIMIT: usize = 2048;
 const SUSPECT_NODE_LIMIT: usize = 16_384;
 
-#[derive(Default)]
-#[cfg_attr(test, derive(Clone))]
-enum SlotNodes {
-    #[default]
-    Empty,
-    One(u32),
-    Many(Vec<u32>),
-}
-
-impl SlotNodes {
-    fn push(&mut self, node: u32) {
-        match self {
-            Self::Empty => *self = Self::One(node),
-            Self::One(first) => {
-                let first = *first;
-                *self = Self::Many(vec![first, node]);
-            }
-            Self::Many(nodes) => nodes.push(node),
-        }
-    }
-
-    fn as_slice(&self) -> &[u32] {
-        match self {
-            Self::Empty => &[],
-            Self::One(node) => std::slice::from_ref(node),
-            Self::Many(nodes) => nodes.as_slice(),
-        }
-    }
-}
-
 /// The ids of the graphs of a walk, and, of the last decoded graph, the ids
 /// each one depends on, as [`Brep::retain_bodies`] links them.
 #[derive(Default)]
@@ -264,7 +235,7 @@ struct Graph {
     nodes: FastMap<Box<str>, u32>,
     /// Graph nodes keyed by their `#<slot>` reference for `O(|changed_slots|)`
     /// revision lookup.
-    slot_nodes: FastMap<i64, SlotNodes>,
+    slot_nodes: FastMap<i64, Rows<u32>>,
     /// The nodes each node depends on, once for each row that links them.
     out: Vec<SmallAdj>,
     /// Multiset transpose of `out`, maintained alongside `link`/`unlink`.

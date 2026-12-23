@@ -91,19 +91,11 @@ fn native() -> crate::native::F3dNative {
 
 #[test]
 fn timeline_valid_records_keep_no_findings() {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let native = native();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::design_records::validate_feature_timelines(&ctx, &mut findings).unwrap();
-        assert!(findings.is_empty());
-    })
+    let native = native();
+    let findings = super::findings_of(&native, |ctx, findings| {
+        super::super::design_records::validate_feature_timelines(ctx, findings).unwrap();
+    });
+    assert!(findings.is_empty());
 }
 
 fn history_scope(
@@ -198,27 +190,19 @@ fn cyclic_history_native() -> crate::native::F3dNative {
 
 #[test]
 fn timeline_history_findings_keep_specific_messages() {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        for (native, message) in [
-            (
-                forward_history_native(),
-                "Fusion Design history edge runs forward in its feature timeline",
-            ),
-            (
-                cyclic_history_native(),
-                "Fusion Design scope history-state dependency is cyclic",
-            ),
-        ] {
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                service_ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let mut findings = Vec::new();
-            super::super::design_records::validate_feature_timelines(&ctx, &mut findings).unwrap();
-            assert!(findings.iter().any(|finding| finding.message == message));
-        }
-    })
+    for (native, message) in [
+        (
+            forward_history_native(),
+            "Fusion Design history edge runs forward in its feature timeline",
+        ),
+        (
+            cyclic_history_native(),
+            "Fusion Design scope history-state dependency is cyclic",
+        ),
+    ] {
+        let findings = super::findings_of(&native, |ctx, findings| {
+            super::super::design_records::validate_feature_timelines(ctx, findings).unwrap();
+        });
+        assert!(findings.iter().any(|finding| finding.message == message));
+    }
 }

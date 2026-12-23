@@ -703,8 +703,34 @@ pub(crate) fn warn_checksum(
     label: &str,
     warnings: &mut crate::loss::Diagnostics,
 ) -> Result<(), FramingError> {
+    warn_checksum_ranges(data, chunk, std::iter::once(chunk.body()), label, warnings)
+}
+
+/// [`warn_checksum`] for a container chunk whose checksum excludes `children`.
+pub(crate) fn warn_direct_checksum(
+    data: &[u8],
+    chunk: &Chunk,
+    children: &[std::ops::Range<usize>],
+    label: &str,
+    warnings: &mut crate::loss::Diagnostics,
+) -> Result<(), FramingError> {
+    let direct = direct_checksum_ranges(&chunk.body(), children)?;
+    warn_checksum_ranges(data, chunk, &direct, label, warnings)
+}
+
+fn warn_checksum_ranges<I, R>(
+    data: &[u8],
+    chunk: &Chunk,
+    ranges: I,
+    label: impl fmt::Display,
+    warnings: &mut crate::loss::Diagnostics,
+) -> Result<(), FramingError>
+where
+    I: Clone + IntoIterator<Item = R>,
+    R: Borrow<std::ops::Range<usize>>,
+{
     if matches!(
-        verify_checksum(data, chunk)?,
+        verify_checksum_ranges(data, chunk, ranges)?,
         ChecksumStatus::Mismatch { .. }
     ) {
         warnings.push_coded(
@@ -713,6 +739,79 @@ pub(crate) fn warn_checksum(
         );
     }
     Ok(())
+}
+
+/// Describes the checksum mismatch of a chunk, if it has one.
+pub(crate) fn checksum_note(data: &[u8], chunk: &Chunk) -> Result<Option<String>, FramingError> {
+    checksum_note_ranges(data, chunk, std::iter::once(chunk.body()))
+}
+
+/// [`checksum_note`] for a container chunk whose checksum excludes `children`.
+pub(crate) fn direct_checksum_note(
+    data: &[u8],
+    chunk: &Chunk,
+    children: &[std::ops::Range<usize>],
+) -> Result<Option<String>, FramingError> {
+    let direct = direct_checksum_ranges(&chunk.body(), children)?;
+    checksum_note_ranges(data, chunk, &direct)
+}
+
+/// [`checksum_note`] over the direct byte ranges of a container chunk.
+fn checksum_note_ranges<I, R>(
+    data: &[u8],
+    chunk: &Chunk,
+    ranges: I,
+) -> Result<Option<String>, FramingError>
+where
+    I: Clone + IntoIterator<Item = R>,
+    R: Borrow<std::ops::Range<usize>>,
+{
+    match verify_checksum_ranges(data, chunk, ranges)? {
+        ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
+            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
+            chunk.header_start, chunk.typecode
+        ))),
+        _ => Ok(None),
+    }
+}
+
+/// Reports the bytes of an anonymous chunk that its reader did not read.
+pub(crate) fn warn_unread_bytes(
+    child: &BoundedReader<'_>,
+    family: &str,
+    warnings: &mut crate::loss::Diagnostics,
+) {
+    let skipped = child.remaining();
+    if skipped != 0 {
+        warnings.push(format_args!(
+            "{family} anonymous chunk skipped {skipped} trailing bytes"
+        ));
+    }
+}
+
+/// Closes an anonymous chunk that `child` read: reports the unread bytes and a
+/// checksum mismatch over `ranges`, then moves `parent` past the chunk.
+pub(crate) fn finish_anonymous_chunk<I, R>(
+    parent: &mut BoundedReader<'_>,
+    chunk: &Chunk,
+    child: &BoundedReader<'_>,
+    ranges: I,
+    family: &str,
+    warnings: &mut crate::loss::Diagnostics,
+) -> Result<(), FramingError>
+where
+    I: Clone + IntoIterator<Item = R>,
+    R: Borrow<std::ops::Range<usize>>,
+{
+    warn_unread_bytes(child, family, warnings);
+    warn_checksum_ranges(
+        parent.backing_bytes(),
+        chunk,
+        ranges,
+        format_args!("{family} anonymous"),
+        warnings,
+    )?;
+    parent.skip(chunk.next_offset() - parent.position())
 }
 
 /// Verifies a parsed chunk's checksum without changing its recoverable boundary.

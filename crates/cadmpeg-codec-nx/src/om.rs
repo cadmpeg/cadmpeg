@@ -3,6 +3,7 @@
 
 pub(crate) mod journal_group;
 pub(crate) mod state_journal;
+use cadmpeg_core::text::is_decimal_digits;
 use journal_group::JournalGroup;
 pub(crate) mod state_counter;
 use state_counter::StateCounterMap;
@@ -76,7 +77,7 @@ pub(crate) mod parameter_name;
 pub(crate) mod scalar_pair;
 use scalar_pair::{DatumPairForm, SketchPairForm};
 pub(crate) mod scalar_run;
-use scalar_run::FramedScalarRun;
+use scalar_run::{FramedScalarRun, ScalarFrame};
 pub(crate) mod sketch_scalar;
 use sketch_scalar::{SketchMixedScalars, SketchScalarLaneForm, SketchScaledAtom};
 pub(crate) mod fixed;
@@ -513,9 +514,9 @@ pub(crate) fn offset_store_named_point<'a>(
     candidate
 }
 
-fn parse_positive_decimal_suffix(value: &str, prefix: &str) -> Option<u32> {
+pub(crate) fn parse_positive_decimal_suffix(value: &str, prefix: &str) -> Option<u32> {
     let suffix = value.strip_prefix(prefix)?;
-    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !is_decimal_digits(suffix) {
         return None;
     }
     let ordinal = suffix.parse::<u32>().ok()?;
@@ -2436,14 +2437,18 @@ pub(crate) fn datum_plane_descriptor_block(
     plane_descriptor::PlaneDescriptor::read(bytes)
 }
 
-/// Decode every complete scalar-vector frame in a reconstructed sketch
-/// payload.
-pub(crate) fn sketch_payload_scalar_lanes(
+/// Decode the zero-terminated scalar run after every occurrence of each form's
+/// discriminator, in source order. `read` returns an atom and its width.
+fn terminated_scalar_lanes<F: ScalarFrame, D: AsRef<[u8]>>(
     bytes: &[u8],
-) -> Vec<FramedScalarRun<SketchScalarLaneForm, ()>> {
+    forms: [F; 2],
+    discriminator: impl Fn(F) -> D,
+    read: impl Fn(&[u8]) -> Option<(F::Atom, usize)>,
+) -> Vec<FramedScalarRun<F, ()>> {
     let mut lanes = Vec::new();
-    for form in [SketchScalarLaneForm::Form03, SketchScalarLaneForm::Form07] {
-        let discriminator = form.discriminator();
+    for form in forms {
+        let discriminator = discriminator(form);
+        let discriminator = discriminator.as_ref();
         for (offset, window) in bytes.windows(discriminator.len()).enumerate() {
             if window != discriminator {
                 continue;
@@ -2454,10 +2459,10 @@ pub(crate) fn sketch_payload_scalar_lanes(
                 if bytes.get(at) == Some(&0x00) {
                     break true;
                 }
-                let Some(scalar) = bytes.get(at..).and_then(ShiftedScalar::read) else {
+                let Some((scalar, width)) = bytes.get(at..).and_then(&read) else {
                     break false;
                 };
-                at += scalar.raw().len();
+                at += width;
                 values.push((scalar, ()));
             };
             if !complete {
@@ -2476,6 +2481,23 @@ pub(crate) fn sketch_payload_scalar_lanes(
     }
     lanes.sort_by_key(FramedScalarRun::offset);
     lanes
+}
+
+/// Decode every complete scalar-vector frame in a reconstructed sketch
+/// payload.
+pub(crate) fn sketch_payload_scalar_lanes(
+    bytes: &[u8],
+) -> Vec<FramedScalarRun<SketchScalarLaneForm, ()>> {
+    terminated_scalar_lanes(
+        bytes,
+        [SketchScalarLaneForm::Form03, SketchScalarLaneForm::Form07],
+        SketchScalarLaneForm::discriminator,
+        |tail| {
+            let scalar = ShiftedScalar::read(tail)?;
+            let width = scalar.raw().len();
+            Some((scalar, width))
+        },
+    )
 }
 
 /// Decode every exactly framed scaled shifted-binary64 pair in a reconstructed sketch payload.
@@ -2646,41 +2668,12 @@ pub(crate) fn construction_binary64_lanes(
 pub(crate) fn draft_construction_binary32_lanes(
     bytes: &[u8],
 ) -> Vec<FramedScalarRun<DraftBinary32Branch, ()>> {
-    let mut lanes = Vec::new();
-    for branch in [DraftBinary32Branch::Form04, DraftBinary32Branch::Form03] {
-        let discriminator = branch.discriminator();
-        for (offset, window) in bytes.windows(discriminator.len()).enumerate() {
-            if window != discriminator {
-                continue;
-            }
-            let mut at = offset + discriminator.len();
-            let mut values = Vec::new();
-            let complete = loop {
-                if !matches!(bytes.get(at), Some(0x40..=0x5f | 0xc0..=0xdf)) {
-                    break bytes.get(at) == Some(&0x00);
-                }
-                let Some(scalar) = bytes.get(at..at + 4).and_then(ShiftedBinary32::read) else {
-                    break false;
-                };
-                values.push((scalar, ()));
-                at += 4;
-            };
-            if !complete {
-                continue;
-            }
-            let Some(values) = NonEmpty::from_admitted_vec(values) else {
-                continue;
-            };
-            let Ok(lane) =
-                FramedScalarRun::new(branch, cadmpeg_core::decode::u64_from_index(offset), values)
-            else {
-                continue;
-            };
-            lanes.push(lane);
-        }
-    }
-    lanes.sort_by_key(FramedScalarRun::offset);
-    lanes
+    terminated_scalar_lanes(
+        bytes,
+        [DraftBinary32Branch::Form04, DraftBinary32Branch::Form03],
+        DraftBinary32Branch::discriminator,
+        |tail| Some((ShiftedBinary32::read(tail.get(..4)?)?, 4)),
+    )
 }
 
 /// Decode a bounded datum-CSYS descriptor containing one unique maximal identity run.

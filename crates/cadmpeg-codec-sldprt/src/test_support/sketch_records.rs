@@ -2,22 +2,131 @@
 //! Synthetic `sgSketch` record lists (`docs/formats/sldprt.md`, "Sketch
 //! objects").
 
+use crate::layout::current_terminal_relation_carrier as terminal;
+use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks};
+use crate::test_support::put_class_declaration;
+
+/// The marker `id` of the feature `feature` in the lane `"lane"`, at `ordinal`
+/// and `offset`, with state value `1`.
+pub(crate) fn lane_marker(
+    id: &str,
+    feature: &str,
+    ordinal: u32,
+    offset: u64,
+    kind: SketchInputKind,
+    coordinates_m: Option<[f64; 2]>,
+) -> SketchInputEntity {
+    let mut marker = SketchInputEntity::new(id, "lane", ordinal, offset, kind);
+    marker.feature_ref = Some(feature.into());
+    marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
+    marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+    marker
+}
+
+/// The marker `id` of the feature `feature` in the lane `"lane"`, with no
+/// state value and no links.
+pub(crate) fn unstated_marker(
+    id: &str,
+    feature: &str,
+    ordinal: u32,
+    offset: u64,
+    kind: SketchInputKind,
+    coordinates_m: Option<[f64; 2]>,
+) -> SketchInputEntity {
+    let mut marker = lane_marker(id, feature, ordinal, offset, kind, coordinates_m);
+    marker.state_value = None;
+    marker
+}
+
+/// Appends a point record with the +17 value `code` at `u`, `v` and returns its
+/// offset.
+pub(crate) fn coded_point_record(out: &mut Vec<u8>, code: u32, u: f64, v: f64) -> usize {
+    let at = out.len();
+    coded_record_head(out, code, 4);
+    out.extend_from_slice(&0x1eu16.to_le_bytes());
+    out.extend_from_slice(&u.to_le_bytes());
+    out.extend_from_slice(&v.to_le_bytes());
+    out.extend_from_slice(&[0; 10]);
+    out.extend_from_slice(&(-2i32).to_le_bytes());
+    out.extend_from_slice(&[0; 46]);
+    at
+}
+
+/// The marker links of selector `selector`, one to each `(local_id, entity_ref)`.
+pub(crate) fn marker_links(selector: u16, links: &[(u16, &str)]) -> Option<SketchInputLinks> {
+    SketchInputLinks::new(
+        selector,
+        links
+            .iter()
+            .map(|&(local_id, entity_ref)| SketchInputLink {
+                local_id,
+                entity_ref: entity_ref.into(),
+            })
+            .collect(),
+    )
+}
+
+/// Writes the head of a sketch marker record at `at`: `marker`, eight `ff`
+/// bytes and the f32 `-1`.
+pub(crate) fn put_marker_head(payload: &mut [u8], at: usize, marker: &[u8]) {
+    payload[at..at + marker.len()].copy_from_slice(marker);
+    payload[at + 5..at + 13].fill(0xff);
+    payload[at + 13..at + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+}
+
+/// A zeroed payload of `len` bytes that opens with [`put_marker_head`].
+pub(crate) fn marker_payload(marker: &[u8], len: usize) -> Vec<u8> {
+    let mut payload = vec![0; len];
+    put_marker_head(&mut payload, 0, marker);
+    payload
+}
+
+/// Writes a coordinate record at `at`: the tag `1e 00`, then u and v as f64.
+pub(crate) fn put_marker_point(payload: &mut [u8], at: usize, [u, v]: [f64; 2]) {
+    payload[at..at + 2].copy_from_slice(&[0x1e, 0x00]);
+    payload[at + 2..at + 10].copy_from_slice(&u.to_le_bytes());
+    payload[at + 10..at + 18].copy_from_slice(&v.to_le_bytes());
+}
+
+/// Writes a spatial coordinate record at `at`: the tag `0e 00`, then x, y and z
+/// as f64.
+pub(crate) fn put_spatial_point(payload: &mut [u8], at: usize, coordinates: [f64; 3]) {
+    payload[at..at + 2].copy_from_slice(&[0x0e, 0x00]);
+    for (index, value) in coordinates.into_iter().enumerate() {
+        let start = at + 2 + index * 8;
+        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+/// Writes an operand link cell at `at`: the u16 `tag`, the u16 `local_id`, then
+/// four `ff` bytes.
+pub(crate) fn put_link_cell(payload: &mut [u8], at: usize, tag: u16, local_id: u16) {
+    payload[at..at + 2].copy_from_slice(&tag.to_le_bytes());
+    payload[at + 2..at + 4].copy_from_slice(&local_id.to_le_bytes());
+    payload[at + 4..at + 8].fill(0xff);
+}
+
 /// The 64-byte head of an `sgSketch` record (`docs/formats/sldprt.md`,
-/// "Sketch objects").
-pub(crate) fn sketch_record_head(out: &mut Vec<u8>) {
+/// "Sketch objects") with the u32 `code` at +17 and `selector` at +37.
+pub(crate) fn coded_record_head(out: &mut Vec<u8>, code: u32, selector: u16) {
     out.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
     out.extend_from_slice(&[0xff; 8]);
     out.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
-    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&code.to_le_bytes());
     out.extend_from_slice(&[0, 0, 0x04, 0x00, 0x02, 0x00]);
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
     out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&4u16.to_le_bytes());
+    out.extend_from_slice(&selector.to_le_bytes());
     out.extend_from_slice(&[0; 9]);
     out.extend_from_slice(&1.0f64.to_le_bytes());
     out.extend_from_slice(&[0; 8]);
+}
+
+/// [`coded_record_head`] with code `1` and selector `4`.
+pub(crate) fn sketch_record_head(out: &mut Vec<u8>) {
+    coded_record_head(out, 1, 4);
 }
 
 /// Where a record writes its u16 state.
@@ -285,4 +394,36 @@ pub(crate) fn shorter_arc_record(
     }
     out.extend_from_slice(&[0; 10]);
     at
+}
+
+/// A current terminal relation carrier of the sketch marker `marker`, followed
+/// by its `sgCircleDim` class declaration.
+pub(crate) fn current_terminal_relation_payload(marker: &[u8]) -> Vec<u8> {
+    const CLASS: &str = "sgCircleDim";
+    let mut payload = vec![0; terminal::LEN];
+    payload[terminal::MARKER..terminal::MARKER + marker.len()].copy_from_slice(marker);
+    payload[terminal::NATIVE_KIND..terminal::NATIVE_KIND + 4].copy_from_slice(&2u32.to_le_bytes());
+    payload[terminal::GEOMETRY_LOCUS..terminal::GEOMETRY_LOCUS + 4]
+        .copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
+    payload[terminal::ROLE..terminal::ROLE + 2].copy_from_slice(&1u16.to_le_bytes());
+    payload[terminal::STATE..terminal::STATE + 2].copy_from_slice(&1u16.to_le_bytes());
+    payload[terminal::SELECTOR..terminal::SELECTOR + 8]
+        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
+    payload[terminal::STATE_VALUE..terminal::STATE_VALUE + 8]
+        .copy_from_slice(&1.0f64.to_le_bytes());
+    payload[terminal::TERMINAL_HEADER..terminal::TERMINAL_HEADER + 4]
+        .copy_from_slice(&[1, 0, 1, 0]);
+    payload[terminal::ENDPOINT_SELECTOR..terminal::ENDPOINT_SELECTOR + 4]
+        .copy_from_slice(&1u32.to_le_bytes());
+    payload[terminal::SIGNED_SELECTOR..terminal::SIGNED_SELECTOR + 8]
+        .copy_from_slice(&(-1.0f64).to_le_bytes());
+    payload[terminal::TERMINAL_SELECTOR..terminal::TERMINAL_SELECTOR + 4]
+        .copy_from_slice(&1u32.to_le_bytes());
+    for relative in (terminal::REFERENCE_SENTINELS..terminal::REFERENCE_SENTINELS + 16).step_by(4) {
+        payload[relative..relative + 4].copy_from_slice(&(-2i32).to_le_bytes());
+    }
+    payload[terminal::TERMINAL_TAG..terminal::TERMINAL_TAG + 2]
+        .copy_from_slice(&3u16.to_le_bytes());
+    put_class_declaration(&mut payload, 1, CLASS);
+    payload
 }

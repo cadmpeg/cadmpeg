@@ -305,7 +305,12 @@ pub(crate) fn parse_attribute_userdata(
     let displacement = if let Some(descriptor) = displacement_descriptor {
         optional_modifier(
             warnings,
-            parse_displacement(ctx, bytes, descriptor.payload_range.clone(), archive),
+            parse_modifier(
+                ctx,
+                bytes,
+                descriptor.payload_range.clone(),
+                |ctx, xml, version| parse_xml(ctx, xml, version, archive),
+            ),
             "displacement",
             descriptor.range.start,
         )?
@@ -315,7 +320,12 @@ pub(crate) fn parse_attribute_userdata(
     let edge_softening = if let Some(descriptor) = edge_softening_descriptor {
         optional_modifier(
             warnings,
-            parse_edge_softening(ctx, bytes, descriptor.payload_range.clone()),
+            parse_modifier(
+                ctx,
+                bytes,
+                descriptor.payload_range.clone(),
+                parse_edge_softening_xml,
+            ),
             "edge-softening",
             descriptor.range.start,
         )?
@@ -325,7 +335,12 @@ pub(crate) fn parse_attribute_userdata(
     let thickening = if let Some(descriptor) = thickening_descriptor {
         optional_modifier(
             warnings,
-            parse_thickening(ctx, bytes, descriptor.payload_range.clone()),
+            parse_modifier(
+                ctx,
+                bytes,
+                descriptor.payload_range.clone(),
+                parse_thickening_xml,
+            ),
             "thickening",
             descriptor.range.start,
         )?
@@ -335,7 +350,12 @@ pub(crate) fn parse_attribute_userdata(
     let curve_piping = if let Some(descriptor) = curve_piping_descriptor {
         optional_modifier(
             warnings,
-            parse_curve_piping(ctx, bytes, descriptor.payload_range.clone()),
+            parse_modifier(
+                ctx,
+                bytes,
+                descriptor.payload_range.clone(),
+                parse_curve_piping_xml,
+            ),
             "curve-piping",
             descriptor.range.start,
         )?
@@ -345,7 +365,12 @@ pub(crate) fn parse_attribute_userdata(
     let shut_lining = if let Some(descriptor) = shut_lining_descriptor {
         optional_modifier(
             warnings,
-            parse_shut_lining(ctx, bytes, descriptor.payload_range.clone()),
+            parse_modifier(
+                ctx,
+                bytes,
+                descriptor.payload_range.clone(),
+                parse_shut_lining_xml,
+            ),
             "shut-lining",
             descriptor.range.start,
         )?
@@ -399,50 +424,15 @@ fn first_matching_descriptor(
         })
 }
 
-fn parse_displacement(
+/// Reads one modifier's XML userdata and parses the document with `parse`.
+fn parse_modifier<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     payload_range: std::ops::Range<usize>,
-    archive: ArchiveVersion,
-) -> Result<DisplacementModifier, FramingError> {
+    parse: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>, &str, i32) -> Result<T, FramingError>,
+) -> Result<T, FramingError> {
     let (xml_version, xml) = parse_xml_userdata(ctx, bytes, payload_range)?;
-    parse_xml(ctx, &xml, xml_version, archive)
-}
-
-fn parse_edge_softening(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    bytes: &[u8],
-    payload_range: std::ops::Range<usize>,
-) -> Result<EdgeSofteningModifier, FramingError> {
-    let (xml_version, xml) = parse_xml_userdata(ctx, bytes, payload_range)?;
-    parse_edge_softening_xml(ctx, &xml, xml_version)
-}
-
-fn parse_thickening(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    bytes: &[u8],
-    payload_range: std::ops::Range<usize>,
-) -> Result<ThickeningModifier, FramingError> {
-    let (xml_version, xml) = parse_xml_userdata(ctx, bytes, payload_range)?;
-    parse_thickening_xml(ctx, &xml, xml_version)
-}
-
-fn parse_curve_piping(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    bytes: &[u8],
-    payload_range: std::ops::Range<usize>,
-) -> Result<CurvePipingModifier, FramingError> {
-    let (xml_version, xml) = parse_xml_userdata(ctx, bytes, payload_range)?;
-    parse_curve_piping_xml(ctx, &xml, xml_version)
-}
-
-fn parse_shut_lining(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    bytes: &[u8],
-    payload_range: std::ops::Range<usize>,
-) -> Result<ShutLiningModifier, FramingError> {
-    let (xml_version, xml) = parse_xml_userdata(ctx, bytes, payload_range)?;
-    parse_shut_lining_xml(ctx, &xml, xml_version)
+    parse(ctx, &xml, xml_version)
 }
 
 fn parse_xml_userdata(
@@ -501,59 +491,81 @@ fn parse_xml_userdata(
     Ok((xml_version, xml))
 }
 
-fn parse_xml(
+/// Reads the `element` child of one modifier XML document with `read`. A
+/// refusal calls the modifier `label`.
+fn parse_modifier_xml<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     xml: &str,
-    xml_version: i32,
-    archive: ArchiveVersion,
-) -> Result<DisplacementModifier, FramingError> {
+    label: &str,
+    element: &str,
+    read: impl FnOnce(roxmltree::Node<'_, '_>) -> Result<T, FramingError>,
+) -> Result<T, FramingError> {
     let document = ctx
         .parse_xml(xml, "Rhino mesh modifier XML tree")
         .map_err(|error| {
             let cadmpeg_core::CodecError::Malformed(error) = error else {
                 return error.into();
             };
-            FramingError::unpositioned(format!("invalid displacement XML: {error}"))
+            FramingError::unpositioned(format!("invalid {label} XML: {error}"))
         })?;
     let root = document.root_element();
     if !same_name(root, "xml") {
         return Err(FramingError::unpositioned(format!(
-            "displacement XML root is `{}`, expected `xml`",
+            "{label} XML root is `{}`, expected `xml`",
             root.tag_name().name()
         )));
     }
-    let displacement = direct_child(root, DISPLACEMENT_ROOT).ok_or_else(|| {
-        FramingError::unpositioned(format!(
-            "displacement XML has no `{DISPLACEMENT_ROOT}` child"
-        ))
+    let node = direct_child(root, element).ok_or_else(|| {
+        FramingError::unpositioned(format!("{label} XML has no `{element}` child"))
     })?;
-    let sweep_resolution_formula = field_i32_optional(displacement, "sweep-res-formula")?
-        .unwrap_or_else(|| i32::from(archive.value() < 60));
-    let sub_items = displacement
-        .children()
-        .filter(|node| node.is_element() && same_name(*node, DISPLACEMENT_SUB))
-        .map(parse_sub_item)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(DisplacementModifier {
-        xml_version,
-        on: field_bool(displacement, "on", false)?,
-        texture: field_uuid(displacement, "texture"),
-        channel: field_i32(displacement, "channel", 0)?,
-        black_point: field_f64(displacement, "black-point", 0.0)?,
-        white_point: field_f64(displacement, "white-point", 1.0)?,
-        sweep_pitch: field_i32(displacement, "sweep-pitch", 1000)?,
-        refine_steps: field_i32(displacement, "refine-steps", 1)?,
-        refine_sensitivity: field_f64(displacement, "refine-sensitivity", 0.5)?,
-        face_count_limit_enabled: field_bool(displacement, "face-count-limit-enabled", false)?,
-        face_count_limit: field_i32(displacement, "face-count-limit", 10_000)?,
-        post_weld_angle: field_f64(displacement, "post-weld-angle", 40.0)?,
-        mesh_memory_limit: field_i32(displacement, "mesh-memory-limit", 512)?,
-        fairing_enabled: field_bool(displacement, "fairing-enabled", false)?,
-        fairing_amount: field_i32(displacement, "fairing-amount", 4)?,
-        sub_object_count: field_i32_optional(displacement, "sub-object-count")?,
-        sweep_resolution_formula,
-        sub_items,
-    })
+    read(node)
+}
+
+fn parse_xml(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    xml: &str,
+    xml_version: i32,
+    archive: ArchiveVersion,
+) -> Result<DisplacementModifier, FramingError> {
+    parse_modifier_xml(
+        ctx,
+        xml,
+        "displacement",
+        DISPLACEMENT_ROOT,
+        |displacement| {
+            let sweep_resolution_formula = field_i32_optional(displacement, "sweep-res-formula")?
+                .unwrap_or_else(|| i32::from(archive.value() < 60));
+            let sub_items = displacement
+                .children()
+                .filter(|node| node.is_element() && same_name(*node, DISPLACEMENT_SUB))
+                .map(parse_sub_item)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(DisplacementModifier {
+                xml_version,
+                on: field_bool(displacement, "on", false)?,
+                texture: field_uuid(displacement, "texture"),
+                channel: field_i32(displacement, "channel", 0)?,
+                black_point: field_f64(displacement, "black-point", 0.0)?,
+                white_point: field_f64(displacement, "white-point", 1.0)?,
+                sweep_pitch: field_i32(displacement, "sweep-pitch", 1000)?,
+                refine_steps: field_i32(displacement, "refine-steps", 1)?,
+                refine_sensitivity: field_f64(displacement, "refine-sensitivity", 0.5)?,
+                face_count_limit_enabled: field_bool(
+                    displacement,
+                    "face-count-limit-enabled",
+                    false,
+                )?,
+                face_count_limit: field_i32(displacement, "face-count-limit", 10_000)?,
+                post_weld_angle: field_f64(displacement, "post-weld-angle", 40.0)?,
+                mesh_memory_limit: field_i32(displacement, "mesh-memory-limit", 512)?,
+                fairing_enabled: field_bool(displacement, "fairing-enabled", false)?,
+                fairing_amount: field_i32(displacement, "fairing-amount", 4)?,
+                sub_object_count: field_i32_optional(displacement, "sub-object-count")?,
+                sweep_resolution_formula,
+                sub_items,
+            })
+        },
+    )
 }
 
 fn parse_edge_softening_xml(
@@ -561,37 +573,25 @@ fn parse_edge_softening_xml(
     xml: &str,
     xml_version: i32,
 ) -> Result<EdgeSofteningModifier, FramingError> {
-    let document = ctx
-        .parse_xml(xml, "Rhino mesh modifier XML tree")
-        .map_err(|error| {
-            let cadmpeg_core::CodecError::Malformed(error) = error else {
-                return error.into();
-            };
-            FramingError::unpositioned(format!("invalid edge-softening XML: {error}"))
-        })?;
-    let root = document.root_element();
-    if !same_name(root, "xml") {
-        return Err(FramingError::unpositioned(format!(
-            "edge-softening XML root is `{}`, expected `xml`",
-            root.tag_name().name()
-        )));
-    }
-    let edge_softening = direct_child(root, EDGE_SOFTENING_ROOT).ok_or_else(|| {
-        FramingError::unpositioned(format!(
-            "edge-softening XML has no `{EDGE_SOFTENING_ROOT}` child"
-        ))
-    })?;
-    Ok(EdgeSofteningModifier {
-        xml_version,
-        on: field_bool(edge_softening, "on", false)?,
-        softening: field_f64(edge_softening, "softening", 0.1)?,
-        options: EdgeSofteningOptions {
-            chamfer: field_bool(edge_softening, "chamfer", false)?,
-            faceted: field_bool(edge_softening, "unweld", false)?,
-            force_softening: field_bool(edge_softening, "force-softening", false)?,
+    parse_modifier_xml(
+        ctx,
+        xml,
+        "edge-softening",
+        EDGE_SOFTENING_ROOT,
+        |edge_softening| {
+            Ok(EdgeSofteningModifier {
+                xml_version,
+                on: field_bool(edge_softening, "on", false)?,
+                softening: field_f64(edge_softening, "softening", 0.1)?,
+                options: EdgeSofteningOptions {
+                    chamfer: field_bool(edge_softening, "chamfer", false)?,
+                    faceted: field_bool(edge_softening, "unweld", false)?,
+                    force_softening: field_bool(edge_softening, "force-softening", false)?,
+                },
+                edge_angle_threshold: field_f64(edge_softening, "edge-threshold", 5.0)?,
+            })
         },
-        edge_angle_threshold: field_f64(edge_softening, "edge-threshold", 5.0)?,
-    })
+    )
 }
 
 fn parse_thickening_xml(
@@ -599,33 +599,17 @@ fn parse_thickening_xml(
     xml: &str,
     xml_version: i32,
 ) -> Result<ThickeningModifier, FramingError> {
-    let document = ctx
-        .parse_xml(xml, "Rhino mesh modifier XML tree")
-        .map_err(|error| {
-            let cadmpeg_core::CodecError::Malformed(error) = error else {
-                return error.into();
-            };
-            FramingError::unpositioned(format!("invalid thickening XML: {error}"))
-        })?;
-    let root = document.root_element();
-    if !same_name(root, "xml") {
-        return Err(FramingError::unpositioned(format!(
-            "thickening XML root is `{}`, expected `xml`",
-            root.tag_name().name()
-        )));
-    }
-    let thickening = direct_child(root, THICKENING_ROOT).ok_or_else(|| {
-        FramingError::unpositioned(format!("thickening XML has no `{THICKENING_ROOT}` child"))
-    })?;
-    Ok(ThickeningModifier {
-        xml_version,
-        on: field_bool(thickening, "on", false)?,
-        options: ThickeningOptions {
-            solid: field_bool(thickening, "solid", true)?,
-            both_sides: field_bool(thickening, "both-sides", false)?,
-            offset_only: field_bool(thickening, "offset-only", false)?,
-        },
-        distance: field_f64(thickening, "distance", 0.1)?,
+    parse_modifier_xml(ctx, xml, "thickening", THICKENING_ROOT, |thickening| {
+        Ok(ThickeningModifier {
+            xml_version,
+            on: field_bool(thickening, "on", false)?,
+            options: ThickeningOptions {
+                solid: field_bool(thickening, "solid", true)?,
+                both_sides: field_bool(thickening, "both-sides", false)?,
+                offset_only: field_bool(thickening, "offset-only", false)?,
+            },
+            distance: field_f64(thickening, "distance", 0.1)?,
+        })
     })
 }
 
@@ -634,35 +618,23 @@ fn parse_curve_piping_xml(
     xml: &str,
     xml_version: i32,
 ) -> Result<CurvePipingModifier, FramingError> {
-    let document = ctx
-        .parse_xml(xml, "Rhino mesh modifier XML tree")
-        .map_err(|error| {
-            let cadmpeg_core::CodecError::Malformed(error) = error else {
-                return error.into();
-            };
-            FramingError::unpositioned(format!("invalid curve-piping XML: {error}"))
-        })?;
-    let root = document.root_element();
-    if !same_name(root, "xml") {
-        return Err(FramingError::unpositioned(format!(
-            "curve-piping XML root is `{}`, expected `xml`",
-            root.tag_name().name()
-        )));
-    }
-    let curve_piping = direct_child(root, CURVE_PIPING_ROOT).ok_or_else(|| {
-        FramingError::unpositioned(format!(
-            "curve-piping XML has no `{CURVE_PIPING_ROOT}` child"
-        ))
-    })?;
-    Ok(CurvePipingModifier {
-        xml_version,
-        on: field_bool(curve_piping, "on", false)?,
-        radius: field_f64(curve_piping, "radius", 1.0)?,
-        segments: field_i32(curve_piping, "segments", 16)?,
-        faceted: !field_bool(curve_piping, "weld", true)?,
-        accuracy: field_i32(curve_piping, "accuracy", 50)?,
-        cap_type: field_cap_type(curve_piping, "cap-type"),
-    })
+    parse_modifier_xml(
+        ctx,
+        xml,
+        "curve-piping",
+        CURVE_PIPING_ROOT,
+        |curve_piping| {
+            Ok(CurvePipingModifier {
+                xml_version,
+                on: field_bool(curve_piping, "on", false)?,
+                radius: field_f64(curve_piping, "radius", 1.0)?,
+                segments: field_i32(curve_piping, "segments", 16)?,
+                faceted: !field_bool(curve_piping, "weld", true)?,
+                accuracy: field_i32(curve_piping, "accuracy", 50)?,
+                cap_type: field_cap_type(curve_piping, "cap-type"),
+            })
+        },
+    )
 }
 
 fn parse_shut_lining_xml(
@@ -670,38 +642,22 @@ fn parse_shut_lining_xml(
     xml: &str,
     xml_version: i32,
 ) -> Result<ShutLiningModifier, FramingError> {
-    let document = ctx
-        .parse_xml(xml, "Rhino mesh modifier XML tree")
-        .map_err(|error| {
-            let cadmpeg_core::CodecError::Malformed(error) = error else {
-                return error.into();
-            };
-            FramingError::unpositioned(format!("invalid shut-lining XML: {error}"))
-        })?;
-    let root = document.root_element();
-    if !same_name(root, "xml") {
-        return Err(FramingError::unpositioned(format!(
-            "shut-lining XML root is `{}`, expected `xml`",
-            root.tag_name().name()
-        )));
-    }
-    let shut_lining = direct_child(root, SHUT_LINING_ROOT).ok_or_else(|| {
-        FramingError::unpositioned(format!("shut-lining XML has no `{SHUT_LINING_ROOT}` child"))
-    })?;
-    let curves = shut_lining
-        .children()
-        .filter(|node| node.is_element() && same_name(*node, "curve"))
-        .map(parse_shut_lining_curve)
-        .collect::<Result<_, _>>()?;
-    Ok(ShutLiningModifier {
-        xml_version,
-        on: field_bool(shut_lining, "on", false)?,
-        options: ShutLiningOptions {
-            faceted: field_bool(shut_lining, "faceted", false)?,
-            auto_update: field_bool(shut_lining, "auto-update", false)?,
-            force_update: field_bool(shut_lining, "force-update", false)?,
-        },
-        curves,
+    parse_modifier_xml(ctx, xml, "shut-lining", SHUT_LINING_ROOT, |shut_lining| {
+        let curves = shut_lining
+            .children()
+            .filter(|node| node.is_element() && same_name(*node, "curve"))
+            .map(parse_shut_lining_curve)
+            .collect::<Result<_, _>>()?;
+        Ok(ShutLiningModifier {
+            xml_version,
+            on: field_bool(shut_lining, "on", false)?,
+            options: ShutLiningOptions {
+                faceted: field_bool(shut_lining, "faceted", false)?,
+                auto_update: field_bool(shut_lining, "auto-update", false)?,
+                force_update: field_bool(shut_lining, "force-update", false)?,
+            },
+            curves,
+        })
     })
 }
 
@@ -1049,6 +1005,21 @@ mod tests {
         .expect("parse attribute userdata")
     }
 
+    /// Parses the one plugin userdata record that `descriptor` frames over
+    /// `payload` in a version 6 archive.
+    fn parse_v6(
+        payload: &[u8],
+        descriptor: fn(&[u8], Option<Uuid>) -> AttributeUserdataDescriptor,
+        warnings: &mut Diagnostics,
+    ) -> Option<super::MeshModifiers> {
+        parse_attribute_userdata(
+            payload,
+            &[descriptor(payload, Some(MESH_MODIFIER_PLUGIN))],
+            ArchiveVersion::V6,
+            warnings,
+        )
+    }
+
     fn descriptor(payload: &[u8], application_uuid: Option<Uuid>) -> AttributeUserdataDescriptor {
         descriptor_with_ids(
             0..payload.len(),
@@ -1177,12 +1148,7 @@ mod tests {
 
         let payload = v2_payload(&xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        );
+        let modifiers = parse_v6(&payload, descriptor, &mut warnings);
         assert!(modifiers.is_none());
         assert!(warnings.messages().any(|warning| warning.contains(field)));
     }
@@ -1256,13 +1222,8 @@ mod tests {
     fn parses_v2_displacement_fields_and_sub_item() {
         let payload = v2_payload(XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("displacement userdata");
+        let modifiers =
+            parse_v6(&payload, descriptor, &mut warnings).expect("displacement userdata");
         let displacement = modifiers.displacement.expect("displacement");
         assert_eq!(displacement.xml_version, 2);
         assert!(displacement.on);
@@ -1314,13 +1275,8 @@ mod tests {
     fn parses_v2_edge_softening_fields() {
         let payload = v2_payload(EDGE_SOFTENING_XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[edge_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("edge-softening userdata");
+        let modifiers =
+            parse_v6(&payload, edge_descriptor, &mut warnings).expect("edge-softening userdata");
         let edge_softening = modifiers.edge_softening.expect("edge softening");
         assert_eq!(edge_softening.xml_version, 2);
         assert!(edge_softening.on);
@@ -1343,13 +1299,8 @@ mod tests {
 </EDGE-SOFTENING-OBJECT-DATA></XML>";
         let payload = v2_payload(xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[edge_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("edge-softening userdata");
+        let modifiers =
+            parse_v6(&payload, edge_descriptor, &mut warnings).expect("edge-softening userdata");
         let edge_softening = modifiers.edge_softening.expect("edge softening");
         assert!(edge_softening.on);
         assert_eq!(edge_softening.softening.get(), 0.1);
@@ -1364,13 +1315,8 @@ mod tests {
     fn parses_v2_thickening_fields() {
         let payload = v2_payload(THICKENING_XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[thickening_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("thickening userdata");
+        let modifiers =
+            parse_v6(&payload, thickening_descriptor, &mut warnings).expect("thickening userdata");
         let thickening = modifiers.thickening.expect("thickening");
         assert_eq!(thickening.xml_version, 2);
         assert!(thickening.on);
@@ -1395,13 +1341,8 @@ mod tests {
 </THICKENING-OBJECT-DATA></XML>";
         let payload = v2_payload(xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[thickening_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("thickening userdata");
+        let modifiers =
+            parse_v6(&payload, thickening_descriptor, &mut warnings).expect("thickening userdata");
         let thickening = modifiers.thickening.expect("thickening");
         assert!(thickening.on);
         assert!(!thickening.options.solid);
@@ -1415,16 +1356,8 @@ mod tests {
     fn parses_v2_curve_piping_fields() {
         let payload = v2_payload(CURVE_PIPING_XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[curve_piping_descriptor(
-                &payload,
-                Some(MESH_MODIFIER_PLUGIN),
-            )],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("curve-piping userdata");
+        let modifiers = parse_v6(&payload, curve_piping_descriptor, &mut warnings)
+            .expect("curve-piping userdata");
         let curve_piping = modifiers.curve_piping.expect("curve piping");
         assert_eq!(curve_piping.xml_version, 2);
         assert!(curve_piping.on);
@@ -1448,16 +1381,8 @@ mod tests {
 </CURVE-PIPING-OBJECT-DATA></XML>";
         let payload = v2_payload(xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[curve_piping_descriptor(
-                &payload,
-                Some(MESH_MODIFIER_PLUGIN),
-            )],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("curve-piping userdata");
+        let modifiers = parse_v6(&payload, curve_piping_descriptor, &mut warnings)
+            .expect("curve-piping userdata");
         let curve_piping = modifiers.curve_piping.expect("curve piping");
         assert!(curve_piping.on);
         assert_eq!(curve_piping.radius.get(), 1.0);
@@ -1472,13 +1397,8 @@ mod tests {
     fn parses_v2_shut_lining_fields_and_ordered_curves() {
         let payload = v2_payload(SHUT_LINING_XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[shut_lining_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("shut-lining userdata");
+        let modifiers = parse_v6(&payload, shut_lining_descriptor, &mut warnings)
+            .expect("shut-lining userdata");
         let shut_lining = modifiers.shut_lining.expect("shut lining");
         assert_eq!(shut_lining.xml_version, 2);
         assert!(shut_lining.on);
@@ -1519,13 +1439,8 @@ mod tests {
 </SHUT-LINING-OBJECT-DATA></XML>";
         let payload = v2_payload(xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[shut_lining_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("shut-lining userdata");
+        let modifiers = parse_v6(&payload, shut_lining_descriptor, &mut warnings)
+            .expect("shut-lining userdata");
         let shut_lining = modifiers.shut_lining.expect("shut lining");
         assert!(!shut_lining.on);
         assert!(!shut_lining.options.faceted);

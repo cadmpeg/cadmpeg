@@ -2,6 +2,7 @@
 //! Declared geometry measures from saved mass-property caches.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
 use cadmpeg_ir::declared_measures::{
@@ -199,10 +200,7 @@ pub(crate) fn append(
 
 fn property_configuration_index(name: &str) -> Option<u32> {
     let digits = name.strip_prefix(PROPERTY_PREFIX)?;
-    if digits.is_empty()
-        || !digits.bytes().all(|byte| byte.is_ascii_digit())
-        || (digits.len() > 1 && digits.starts_with('0'))
-    {
+    if !is_decimal_digits(digits) || (digits.len() > 1 && digits.starts_with('0')) {
         return None;
     }
     digits.parse().ok()

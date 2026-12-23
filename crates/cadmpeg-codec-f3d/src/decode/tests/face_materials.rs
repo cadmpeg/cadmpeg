@@ -6,6 +6,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 
 use crate::materials::{EntryOwner, FaceAppearanceAssignment};
+use crate::test_support::body_map_fixture::resolved_body_binding;
 
 const FACE_GUID: &str = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
 const OTHER_GUID: &str = "cccccccc-1111-2222-3333-dddddddddddd";
@@ -731,33 +732,37 @@ fn synthetic_two_stream_presentation_archive(
     zip.finish().unwrap().into_inner()
 }
 
-fn make_body_binding(
-    stream: &str,
-    asm_key_offset: u64,
-    entity_suffix: u64,
-    body: &str,
-) -> crate::records::bodies::DesignBodyBinding {
-    crate::records::bodies::DesignBodyBinding::try_from(
-        crate::records::bodies::DesignBodyBindingWire {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: false,
-            selector_ordinal: false,
-            consumers: Vec::new(),
-            id: crate::ids::native_design_body_binding_id(stream, asm_key_offset),
-            stream: stream.into(),
-            pair_count: 1,
-            pair_ordinal: 0,
-            asm_body_key: 7,
-            asm_body_key_offset: asm_key_offset,
-            entity_suffix,
-            entity_suffix_offset: asm_key_offset + 8,
-            blob_name: "BREP.synthetic.smbh".into(),
-            blob_name_offset: asm_key_offset + 32,
-            body: Some(cadmpeg_ir::ids::BodyId::mint(body).expect("identity grammar")),
-        },
-    )
-    .unwrap()
+/// Apply the presentation names of `archive` to the model, whose first body has
+/// `name` and `visible`. Each `(stream, offset)` binds that body to `entity`.
+#[track_caller]
+fn apply_to_first_body(
+    archive: &[u8],
+    entity: u64,
+    name: Option<&str>,
+    visible: Option<bool>,
+    bindings: &[(&str, u64)],
+) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    crate::test_support::zip_fixture::with_scan(archive, |scan| {
+        let mut ir = model();
+        let body_id = ir.geometry.bodies[0].id.clone();
+        ir.geometry.bodies[0].name = name.map(str::to_owned);
+        ir.geometry.bodies[0].visible = visible;
+
+        let bindings = bindings
+            .iter()
+            .map(|&(stream, offset)| {
+                resolved_body_binding(
+                    stream,
+                    offset,
+                    entity,
+                    "BREP.synthetic.smbh",
+                    body_id.as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let losses = super::super::apply_body_presentation_names(&mut ir, scan, &bindings).unwrap();
+        (ir, losses)
+    })
 }
 
 #[test]
@@ -781,16 +786,8 @@ fn apply_body_presentation_names_joins_custom_name_stream_qualified() {
     let entity = 42u64;
     let archive = synthetic_body_presentation_archive(stream, entity, "Bottom");
 
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let mut ir = model();
-        let body_id = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].name = None;
-        ir.geometry.bodies[0].visible = Some(true);
-
-        let binding = make_body_binding(stream, 100, entity, body_id.as_str());
-        super::super::apply_body_presentation_names(&mut ir, scan, &[binding]).unwrap();
-        assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("Bottom"));
-    });
+    let (ir, _) = apply_to_first_body(&archive, entity, None, Some(true), &[(stream, 100)]);
+    assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("Bottom"));
 }
 
 #[test]
@@ -800,16 +797,8 @@ fn apply_body_presentation_names_skips_when_stream_mismatches() {
     let entity = 42u64;
     let archive = synthetic_body_presentation_archive(presentation_stream, entity, "Bottom");
 
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let mut ir = model();
-        let body_id = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].name = None;
-        ir.geometry.bodies[0].visible = Some(true);
-
-        let binding = make_body_binding(binding_stream, 100, entity, body_id.as_str());
-        super::super::apply_body_presentation_names(&mut ir, scan, &[binding]).unwrap();
-        assert_eq!(ir.geometry.bodies[0].name, None);
-    });
+    let (ir, _) = apply_to_first_body(&archive, entity, None, Some(true), &[(binding_stream, 100)]);
+    assert_eq!(ir.geometry.bodies[0].name, None);
 }
 
 #[test]
@@ -818,29 +807,24 @@ fn apply_body_presentation_names_skips_ambiguous_bindings_in_same_stream() {
     let entity = 42u64;
     let archive = synthetic_body_presentation_archive(stream, entity, "Bottom");
 
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let mut ir = model();
-        let body_id = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].name = None;
-        ir.geometry.bodies[0].visible = Some(true);
-
-        let binding1 = make_body_binding(stream, 100, entity, body_id.as_str());
-        let binding2 = make_body_binding(stream, 200, entity, body_id.as_str());
-        let losses =
-            super::super::apply_body_presentation_names(&mut ir, scan, &[binding1, binding2])
-                .unwrap();
-        assert_eq!(
-            ir.geometry.bodies[0].name, None,
-            "sole-pair check must skip ambiguous bindings"
-        );
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::BodyDisplayNameAmbiguous
-                .note("")
-                .code
-        );
-    });
+    let (ir, losses) = apply_to_first_body(
+        &archive,
+        entity,
+        None,
+        Some(true),
+        &[(stream, 100), (stream, 200)],
+    );
+    assert_eq!(
+        ir.geometry.bodies[0].name, None,
+        "sole-pair check must skip ambiguous bindings"
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::BodyDisplayNameAmbiguous
+            .note("")
+            .code
+    );
 }
 
 #[test]
@@ -852,26 +836,21 @@ fn apply_body_presentation_names_reports_loss_on_conflicting_body_names() {
         stream1, entity, "Bottom", stream2, entity, "Top",
     );
 
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let mut ir = model();
-        let body_id = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].name = None;
-        ir.geometry.bodies[0].visible = Some(true);
-
-        let binding1 = make_body_binding(stream1, 100, entity, body_id.as_str());
-        let binding2 = make_body_binding(stream2, 200, entity, body_id.as_str());
-        let losses =
-            super::super::apply_body_presentation_names(&mut ir, scan, &[binding1, binding2])
-                .unwrap();
-        assert_eq!(ir.geometry.bodies[0].name, None);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::BodyDisplayNameAmbiguous
-                .note("")
-                .code
-        );
-    });
+    let (ir, losses) = apply_to_first_body(
+        &archive,
+        entity,
+        None,
+        Some(true),
+        &[(stream1, 100), (stream2, 200)],
+    );
+    assert_eq!(ir.geometry.bodies[0].name, None);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::BodyDisplayNameAmbiguous
+            .note("")
+            .code
+    );
 }
 
 #[test]
@@ -881,16 +860,8 @@ fn apply_body_presentation_names_ignores_default_body_names() {
     for default_name in ["Body", "Body1", "Body42"] {
         let archive = synthetic_body_presentation_archive(stream, entity, default_name);
 
-        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-            let mut ir = model();
-            let body_id = ir.geometry.bodies[0].id.clone();
-            ir.geometry.bodies[0].name = None;
-            ir.geometry.bodies[0].visible = Some(true);
-
-            let binding = make_body_binding(stream, 100, entity, body_id.as_str());
-            super::super::apply_body_presentation_names(&mut ir, scan, &[binding]).unwrap();
-            assert_eq!(ir.geometry.bodies[0].name, None);
-        });
+        let (ir, _) = apply_to_first_body(&archive, entity, None, Some(true), &[(stream, 100)]);
+        assert_eq!(ir.geometry.bodies[0].name, None);
     }
 }
 
@@ -900,16 +871,8 @@ fn apply_body_presentation_names_renames_body_with_none_visibility() {
     let entity = 42u64;
     let archive = synthetic_body_presentation_archive(stream, entity, "Bottom");
 
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let mut ir = model();
-        let body_id = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].name = None;
-        ir.geometry.bodies[0].visible = None;
-
-        let binding = make_body_binding(stream, 100, entity, body_id.as_str());
-        super::super::apply_body_presentation_names(&mut ir, scan, &[binding]).unwrap();
-        assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("Bottom"));
-    });
+    let (ir, _) = apply_to_first_body(&archive, entity, None, None, &[(stream, 100)]);
+    assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("Bottom"));
 }
 
 #[test]
@@ -918,19 +881,17 @@ fn apply_body_presentation_names_preserves_existing_body_name() {
     let entity = 42u64;
     let archive = synthetic_body_presentation_archive(stream, entity, "Bottom");
 
-    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        let mut ir = model();
-        let body_id = ir.geometry.bodies[0].id.clone();
-        ir.geometry.bodies[0].name = Some("CustomExisting".to_string());
-        ir.geometry.bodies[0].visible = Some(true);
-
-        let binding = make_body_binding(stream, 100, entity, body_id.as_str());
-        super::super::apply_body_presentation_names(&mut ir, scan, &[binding]).unwrap();
-        assert_eq!(
-            ir.geometry.bodies[0].name.as_deref(),
-            Some("CustomExisting")
-        );
-    });
+    let (ir, _) = apply_to_first_body(
+        &archive,
+        entity,
+        Some("CustomExisting"),
+        Some(true),
+        &[(stream, 100)],
+    );
+    assert_eq!(
+        ir.geometry.bodies[0].name.as_deref(),
+        Some("CustomExisting")
+    );
 }
 
 #[test]
@@ -955,8 +916,20 @@ fn apply_body_presentation_names_does_not_alias_across_streams() {
         body2.visible = Some(true);
         ir.geometry.bodies.push(body2);
 
-        let binding1 = make_body_binding(stream1, 100, entity, body1_id.as_str());
-        let binding2 = make_body_binding(stream2, 200, entity, body2_id.as_str());
+        let binding1 = resolved_body_binding(
+            stream1,
+            100,
+            entity,
+            "BREP.synthetic.smbh",
+            body1_id.as_str(),
+        );
+        let binding2 = resolved_body_binding(
+            stream2,
+            200,
+            entity,
+            "BREP.synthetic.smbh",
+            body2_id.as_str(),
+        );
         super::super::apply_body_presentation_names(&mut ir, scan, &[binding1, binding2]).unwrap();
         assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("PlateOne"));
         assert_eq!(ir.geometry.bodies[1].name.as_deref(), Some("PlateTwo"));

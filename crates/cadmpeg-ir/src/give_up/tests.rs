@@ -2,6 +2,7 @@
 //! The give-up of a record: the part it leaves, the records it drops, and
 //! the records it states in a partial form.
 
+use crate::test_support::bare_feature;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +14,7 @@ mod lost_product_members;
 mod release_lost_ids;
 
 use super::{give_up, release_lost, take, Arena, References, Released, Seed};
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::document::CadIr;
 use crate::ids::{FaceId, Identity};
 use crate::report::loss::LossNote;
@@ -371,22 +372,10 @@ fn a_given_up_face_marks_its_shell_and_a_given_up_region_marks_its_body() {
 
 /// A design feature named `name` with `operation`.
 fn feature(name: &str, operation: serde_json::Value) -> Feature {
-    Feature {
-        unstated: None,
-        id: crate::design::ids::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: json::from_value(operation).unwrap(),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(
+        crate::design::ids::FeatureId::mint(format!("test:design:feature#{name}")).unwrap(),
+        json::from_value(operation).unwrap(),
+    )
 }
 
 #[test]
@@ -1467,7 +1456,7 @@ fn assert_base_withdrawn(ir: &CadIr) {
     let removed: BTreeSet<String> = delta(ir)
         .removed
         .iter()
-        .map(|record| crate::design::edit::states::record_ref_id(record).to_owned())
+        .map(|record| record.id().to_owned())
         .collect();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(removed, ids);

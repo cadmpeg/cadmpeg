@@ -80,13 +80,7 @@ impl Scalar<'_> {
 fn blend_controls(corner_style: Option<CornerStyle>) -> BlendControls {
     BlendControls {
         corner_style,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
+        ..BlendControls::default()
     }
 }
 
