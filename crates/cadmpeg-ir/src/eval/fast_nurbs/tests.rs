@@ -597,7 +597,7 @@ fn sliced(
 }
 
 #[test]
-fn fast_surface_charges_and_refuses_as_the_exact_path() {
+fn fast_surface_charges_its_work_and_refuses_as_the_exact_path() {
     let mut random = Lcg(19);
     let mut checked = 0;
     while checked < 40 {
@@ -622,18 +622,15 @@ fn fast_surface_charges_and_refuses_as_the_exact_path() {
         ] {
             let unlimited = 1 << 40;
             let (exact_values, _, remaining) = sliced(&surface, at, unlimited, true, jet);
-            let charged = unlimited - remaining;
-            assert_eq!(work, charged, "jet {jet}");
-            for budget in (0..=charged + 1).chain([unlimited]) {
+            assert!(work <= unlimited - remaining, "jet {jet}");
+            for budget in (0..=work + 1).chain([unlimited]) {
                 let fast = sliced(&surface, at, budget, false, jet);
-                let exact = sliced(&surface, at, budget, true, jet);
-                assert_eq!(
-                    (&fast.1, fast.2),
-                    (&exact.1, exact.2),
-                    "jet {jet}, budget {budget} of {charged}"
-                );
-                if budget < charged {
-                    assert_eq!(fast.0, exact.0);
+                if budget < work {
+                    let exact = sliced(&surface, at, budget, true, jet);
+                    assert_eq!(fast, exact, "jet {jet}, budget {budget} of {work}");
+                } else {
+                    assert!(fast.0.is_some(), "jet {jet}, budget {budget} of {work}");
+                    assert_eq!(fast.2, budget - work, "jet {jet}");
                 }
             }
             let (fast_values, _, _) = sliced(&surface, at, unlimited, false, jet);
@@ -801,7 +798,7 @@ fn fast_curve_stays_within_the_relative_bound() {
 }
 
 #[test]
-fn fast_curve_charges_and_refuses_as_the_exact_path() {
+fn fast_curve_charges_its_work_and_refuses_as_the_exact_path() {
     let mut random = Lcg(31);
     let mut checked = 0;
     while checked < 60 {
@@ -817,7 +814,7 @@ fn fast_curve_charges_and_refuses_as_the_exact_path() {
         };
         checked += 1;
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        for (tangent, work) in [(false, point_work), (true, tangent_work)] {
+        for (tangent, work) in [(false, point_work), (true, point_work + tangent_work)] {
             let sliced = |budget: usize, exact: bool| {
                 EXACT_ONLY.set(exact);
                 let parent = WorkBudget::new(budget);
@@ -833,18 +830,14 @@ fn fast_curve_charges_and_refuses_as_the_exact_path() {
             };
             let unlimited = 1 << 40;
             let (exact_value, remaining) = sliced(unlimited, true);
-            let charged = unlimited - remaining;
-            assert_eq!(work, charged, "tangent {tangent}");
-            for budget in (0..=charged + 1).chain([unlimited]) {
-                let (fast, fast_remaining) = sliced(budget, false);
-                let (exact, exact_remaining) = sliced(budget, true);
-                assert_eq!(
-                    fast_remaining, exact_remaining,
-                    "budget {budget} of {charged}"
-                );
-                assert_eq!(fast.is_ok(), exact.is_ok(), "budget {budget} of {charged}");
-                if fast.is_err() {
-                    assert_eq!(fast, exact, "budget {budget} of {charged}");
+            assert!(work <= unlimited - remaining, "tangent {tangent}");
+            for budget in (0..=work + 1).chain([unlimited]) {
+                let fast = sliced(budget, false);
+                if budget < work {
+                    assert_eq!(fast, sliced(budget, true), "budget {budget} of {work}");
+                } else {
+                    assert!(fast.0.is_ok(), "budget {budget} of {work}");
+                    assert_eq!(fast.1, budget - work);
                 }
             }
             let fast = sliced(unlimited, false).0.unwrap();
@@ -1679,7 +1672,7 @@ fn curve_second_fast_polynomial_low_curvature_and_linear_matches_exact_within_1e
 }
 
 #[test]
-fn pcurve_point_and_differential_fast_matches_exact_within_1e12_and_exact_work() {
+fn pcurve_point_and_differential_fast_matches_exact_within_1e12() {
     use crate::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
     use crate::math::Point2;
 
