@@ -308,31 +308,35 @@ impl TransformFact {
 struct Minted<'a> {
     scope: XtIdScope,
     profiles: XtProfiles<'a>,
-    definitions: BTreeMap<u32, ProductDefinitionId>,
+    /// The position in the definition arena of each part.
+    definitions: BTreeMap<u32, usize>,
+    /// The position in the definition arena of the root definition.
+    root: Option<usize>,
 }
 
 impl Minted<'_> {
-    /// The definition of one part, minted on its first use.
+    /// The position of the definition of one part, minted on its first use.
     fn definition(
         &mut self,
         ir: &mut CadIr,
         xmt: u32,
         bodies: Vec<BodyId>,
         node: &str,
-    ) -> Result<ProductDefinitionId, CodecError> {
-        if let Some(id) = self.definitions.get(&xmt) {
-            return Ok(id.clone());
+    ) -> Result<usize, CodecError> {
+        if let Some(&at) = self.definitions.get(&xmt) {
+            return Ok(at);
         }
         let id: ProductDefinitionId = self
             .scope
             .id_from_display_kind(self.profiles.identity.kind(XtIdentityKind::Part), xmt)?;
-        let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
+        let mut definition = ProductDefinition::new(id, Storage::Embedded);
         definition.kind = Some(ProductDefinitionKind::Part);
         definition.bodies = bodies;
         definition.native_ref = Some(self.native_ref(node, xmt)?);
+        let at = ir.model.product_definitions.len();
         ir.model.product_definitions.push(definition);
-        self.definitions.insert(xmt, id.clone());
-        Ok(id)
+        self.definitions.insert(xmt, at);
+        Ok(at)
     }
 
     /// The native identity of one part record.
@@ -341,26 +345,29 @@ impl Minted<'_> {
             .id_from_display_kind(&node.to_ascii_lowercase(), xmt)
     }
 
-    /// The root definition of the decode, stated on its first use. It owns
-    /// the root occurrences.
-    fn root(&self, ir: &mut CadIr) -> Result<ProductDefinitionId, CodecError> {
-        if let Some(root) = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-        {
-            return Ok(root.id.clone());
+    /// The position of the root definition of the decode, stated on its first
+    /// use. It owns the root occurrences.
+    fn root(&mut self, ir: &mut CadIr) -> Result<usize, CodecError> {
+        if let Some(at) = self.root {
+            return Ok(at);
         }
         let id: ProductDefinitionId = self
             .scope
             .id_from_display_kind(self.profiles.identity.kind(XtIdentityKind::Part), "root")?;
-        ir.model.product_definitions.push(ProductDefinition::root(
-            id.clone(),
-            ExternalDocument::default(),
-        ));
-        Ok(id)
+        let at = ir.model.product_definitions.len();
+        ir.model
+            .product_definitions
+            .push(ProductDefinition::root(id, ExternalDocument::default()));
+        self.root = Some(at);
+        Ok(at)
     }
+}
+
+/// The bodies of the decode that a BODY record can project to.
+struct KnownBodies<'a> {
+    ids: BTreeSet<BodyId>,
+    /// The derived region bodies of each replaced compound body.
+    decomposed: &'a BTreeMap<BodyId, Vec<BodyId>>,
 }
 
 /// One assembly definition whose instances wait for placement.
@@ -388,17 +395,13 @@ pub fn attach_assembly(
     decomposed: &BTreeMap<BodyId, Vec<BodyId>>,
     admitted: &mut u64,
 ) -> Result<Vec<AssemblyIssue>, CodecError> {
+    let known = KnownBodies {
+        ids: ir.geometry.bodies.iter().map(|b| b.id.clone()).collect(),
+        decomposed,
+    };
     let mut issues = Vec::new();
     for stream in streams {
-        attach_stream(
-            ctx,
-            ir,
-            profiles,
-            &stream,
-            decomposed,
-            admitted,
-            &mut issues,
-        )?;
+        attach_stream(ctx, ir, profiles, &stream, &known, admitted, &mut issues)?;
     }
     Ok(issues)
 }
@@ -408,7 +411,7 @@ fn attach_stream(
     ir: &mut CadIr,
     profiles: XtProfiles<'_>,
     stream: &StreamAssembly,
-    decomposed: &BTreeMap<BodyId, Vec<BodyId>>,
+    known: &KnownBodies<'_>,
     admitted: &mut u64,
     issues: &mut Vec<AssemblyIssue>,
 ) -> Result<(), CodecError> {
@@ -420,6 +423,11 @@ fn attach_stream(
         scope: profiles.identity.scope(XtScopeRole::Stream(ordinal))?,
         profiles,
         definitions: BTreeMap::new(),
+        root: ir
+            .model
+            .product_definitions
+            .iter()
+            .position(ProductDefinition::is_root),
     };
     let assemblies: BTreeSet<u32> = stream.assemblies.iter().map(|row| row.xmt).collect();
     let referenced: BTreeSet<u32> = stream
@@ -477,7 +485,7 @@ fn attach_stream(
     let mut part_bodies = BTreeMap::new();
     for assembly in &stream.assemblies {
         let rows = children.get(&assembly.xmt).map_or(&[][..], Vec::as_slice);
-        let leading = leading_bodies(ir, &minted, stream, rows, &part_uses, decomposed)?;
+        let leading = leading_bodies(&minted, stream, rows, &part_uses, known)?;
         part_bodies.insert(assembly.xmt, (assembly.pos, leading));
     }
     let owned = |xmt: u32| {
@@ -497,7 +505,7 @@ fn attach_stream(
         )?;
         let leading = part_bodies.get(&assembly.xmt).map(|(_, leading)| leading);
         let (definition, transform, nested) =
-            match root_form(ir, &minted, stream, rows, leading, decomposed)? {
+            match root_form(&minted, stream, rows, leading, known)? {
                 RootForm::Bodies(bodies) => {
                     placed.extend(rows.iter().map(|row| row.xmt));
                     issues.push(AssemblyIssue::RootAssumed {
@@ -552,9 +560,10 @@ fn attach_stream(
                 ),
             };
         let root = minted.root(ir)?;
+        let definition = ir.model.product_definitions[definition].id.clone();
         let mut occurrence = Occurrence::new(id, definition, Some(transform));
         occurrence.native_ref = Some(minted.native_ref("ASSEMBLY", assembly.xmt)?);
-        push_occurrence(ctx, ir, admitted, &root, occurrence)?;
+        push_occurrence(ctx, ir, admitted, root, occurrence)?;
         if let Some((assembly, path)) = nested {
             if expanded.insert(assembly) {
                 pending.push_back(Pending { assembly, path });
@@ -611,7 +620,7 @@ fn attach_stream(
                 }
                 (minted.definition(ir, part, owned(part), "ASSEMBLY")?, true)
             } else if stream.bodies.contains(&part) {
-                let bodies = neutral_bodies(ir, &minted, part, decomposed)?;
+                let bodies = neutral_bodies(&minted, part, known)?;
                 if bodies.is_empty() {
                     report(issues, instance, UnplacedCause::BodyNotTransferred(part));
                     continue;
@@ -634,9 +643,10 @@ fn attach_stream(
                 profiles.identity.kind(XtIdentityKind::Instance),
                 instance.xmt,
             )?;
+            let definition = ir.model.product_definitions[definition].id.clone();
             let mut occurrence = Occurrence::new(id, definition, Some(transform));
             occurrence.native_ref = Some(minted.native_ref("INSTANCE", instance.xmt)?);
-            push_occurrence(ctx, ir, admitted, &owner, occurrence)?;
+            push_occurrence(ctx, ir, admitted, owner, occurrence)?;
             placed.insert(instance.xmt);
             if nested && expanded.insert(part) {
                 let mut path = parent.path.clone();
@@ -675,12 +685,11 @@ enum RootForm<'a> {
 
 /// The occurrence form of one unreferenced ASSEMBLY with these instances.
 fn root_form<'a>(
-    ir: &CadIr,
     minted: &Minted<'_>,
     stream: &StreamAssembly,
     rows: &[&'a InstanceFact],
     leading: Option<&LeadingBodies>,
-    decomposed: &BTreeMap<BodyId, Vec<BodyId>>,
+    known: &KnownBodies<'_>,
 ) -> Result<RootForm<'a>, CodecError> {
     let positive = |row: &InstanceFact| row.kind == Some(POSITIVE_INSTANCE);
     if let [row] = rows {
@@ -691,7 +700,7 @@ fn root_form<'a>(
                 .map(|fact| fact.as_ref().map(TransformFact::placement))
             {
                 let bodies = if stream.bodies.contains(&part) {
-                    let bodies = neutral_bodies(ir, minted, part, decomposed)?;
+                    let bodies = neutral_bodies(minted, part, known)?;
                     (!bodies.is_empty()).then_some(Some(bodies))
                 } else {
                     stream
@@ -731,12 +740,11 @@ struct LeadingBodies {
 
 /// The leading INSTANCEs of one ASSEMBLY chain that state bodies of its part.
 fn leading_bodies(
-    ir: &CadIr,
     minted: &Minted<'_>,
     stream: &StreamAssembly,
     rows: &[&InstanceFact],
     part_uses: &BTreeMap<u32, usize>,
-    decomposed: &BTreeMap<BodyId, Vec<BodyId>>,
+    known: &KnownBodies<'_>,
 ) -> Result<LeadingBodies, CodecError> {
     let mut leading = LeadingBodies::default();
     for row in rows {
@@ -748,7 +756,7 @@ fn leading_bodies(
         }) else {
             break;
         };
-        let bodies = neutral_bodies(ir, minted, part, decomposed)?;
+        let bodies = neutral_bodies(minted, part, known)?;
         if bodies.is_empty() {
             break;
         }
@@ -780,19 +788,18 @@ fn assumptions(instance: &InstanceFact, stream: &StreamAssembly) -> Vec<AssumedC
 
 /// The neutral bodies one BODY record projects to.
 fn neutral_bodies(
-    ir: &CadIr,
     minted: &Minted<'_>,
     body_xmt: u32,
-    decomposed: &BTreeMap<BodyId, Vec<BodyId>>,
+    known: &KnownBodies<'_>,
 ) -> Result<Vec<BodyId>, CodecError> {
     let id: BodyId = minted.scope.id_from_display_kind(
         minted.profiles.identity.kind(XtIdentityKind::Body),
         body_xmt,
     )?;
-    if let Some(derived) = decomposed.get(&id) {
+    if let Some(derived) = known.decomposed.get(&id) {
         return Ok(derived.clone());
     }
-    Ok(if ir.geometry.bodies.iter().any(|body| body.id == id) {
+    Ok(if known.ids.contains(&id) {
         vec![id]
     } else {
         Vec::new()
@@ -805,16 +812,12 @@ fn push_occurrence(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     admitted: &mut u64,
-    owner: &ProductDefinitionId,
+    owner: usize,
     occurrence: Occurrence,
 ) -> Result<(), CodecError> {
-    let definition = ir
-        .model
-        .product_definitions
-        .iter_mut()
-        .find(|definition| &definition.id == owner)
-        .ok_or_else(|| CodecError::malformed("XT occurrence owner is not a definition"))?;
-    definition.occurrences.push(occurrence.id.clone());
+    ir.model.product_definitions[owner]
+        .occurrences
+        .push(occurrence.id.clone());
     ir.model.occurrences.push(occurrence);
     ctx.admit_entities(
         u64_from_index(ir.model.entity_count()),

@@ -1233,3 +1233,90 @@ fn rational_linear_degree_elevation_preserves_the_curve() {
 
 mod attachments;
 mod carrier_projection;
+
+#[test]
+fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
+    use super::{CompositeCurveError, MAX_COMPOSITE_POLES};
+
+    let base = CurveId::mint("test:model:curve#base").expect("identity grammar");
+    let vertex = VertexId::mint("test:model:vertex#base").expect("identity grammar");
+    let point = PointId::mint("test:model:point#base").expect("identity grammar");
+    let corner = Point3::new(0.0, 0.0, 0.0);
+    let mut ir = CadIr::empty();
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: base.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 2.0],
+            vec![corner, Point3::new(1.0, 0.0, 0.0), corner],
+            None,
+        ))),
+        source_object: None,
+    });
+    ir.geometry.points.push(Point::new(
+        point.clone(),
+        cadmpeg_ir::units::FinitePoint3::new(corner).expect("a finite position is a point"),
+        None,
+    ));
+    ir.geometry.vertices.push(Vertex {
+        id: vertex.clone(),
+        point,
+        tolerance: None,
+    });
+    ir.geometry.edges.push(Edge {
+        id: EdgeId::mint("test:model:edge#base").expect("identity grammar"),
+        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(base.clone()), Some([0.0, 2.0]))
+            .unwrap(),
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
+        tolerance: None,
+    });
+    let mut levels = vec![base];
+    for level in 1..=50 {
+        let id =
+            CurveId::mint(format!("test:model:curve#level-{level}")).expect("identity grammar");
+        let segment = CompositeCurveSegment {
+            curve: levels[level - 1].clone(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        };
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(vec![
+                    segment.clone(),
+                    segment,
+                ])
+                .unwrap(),
+                self_intersect: None,
+            }),
+            source_object: None,
+        });
+        levels.push(id);
+    }
+
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 64;
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).unwrap();
+    let (nurbs, range) = bounded_nurbs_for_curve(&ir, &levels[6], &ctx, None)
+        .unwrap()
+        .expect("the composite flattens");
+    assert_eq!(nurbs.pole_count(), 2 * 64 + 1);
+    assert_eq!(range, [0.0, 128.0]);
+
+    // The last level states 2^50 repeated children.
+    let refusal = bounded_nurbs_for_curve(&ir, &levels[50], &ctx, None)
+        .expect_err("the children hold more poles than one composite admits")
+        .non_resource()
+        .expect("the limit refuses this composite alone");
+    assert!(matches!(
+        refusal,
+        CompositeCurveError::PoleLimit {
+            limit: MAX_COMPOSITE_POLES
+        }
+    ));
+    ctx.charge_entities(64, "later entities of the file")
+        .expect("poles are not entities");
+}

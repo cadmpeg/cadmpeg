@@ -164,6 +164,7 @@ fn wire_path_keeps_its_edges_in_chain_order_with_their_witnesses() {
 fn input_faces_keep_their_selectors_and_the_items_that_did_not_join() {
     let value = faces(&FaceRead::Historical {
         faces: vec![InputFace {
+            sample: None,
             id: HistoricalFaceId::mint("inventor:input-face#synthetic-9").expect("id"),
             selector: 9,
         }],
@@ -178,4 +179,41 @@ fn input_faces_keep_their_selectors_and_the_items_that_did_not_join() {
             NativeNameValue::Integers(vec![9]),
         ]
     );
+}
+
+#[test]
+fn a_joined_face_with_a_surface_states_only_that_surface_as_witness() {
+    use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let surface = InlineSurface::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0., 0., 0.),
+            Vector3::new(0., 0., 1.),
+            Vector3::new(1., 0., 0.),
+        )
+        .unwrap(),
+    );
+    let read = FaceRead::Historical {
+        faces: vec![InputFace {
+            id: HistoricalFaceId::mint("inventor:input-face#synthetic-7").unwrap(),
+            selector: 7,
+            sample: Some(surface.clone()),
+        }],
+        unresolved: vec![],
+        native: "synthetic".into(),
+    };
+    let selection = faces(&read).unwrap();
+    let Picks::Named(members) = selection.picks else {
+        panic!("named");
+    };
+    let pick = &members.as_slice()[0];
+    assert_eq!(
+        pick.witness,
+        Some(Witness {
+            surface: Some(surface),
+            ..Witness::default()
+        })
+    );
+    assert!(pick.resolved.is_none());
+    assert_eq!(pick.native, source_pick(7).native);
 }

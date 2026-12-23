@@ -1072,9 +1072,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         ),
     );
     losses.extend(
-        crate::design::decode::placement_construction::work_planes::bind_feature_names(
+        crate::design::decode::placement_construction::work_planes::bind_constructed_planes(
             scan,
             &mut design.design_parameter_scopes,
+            &prereqs.design_types,
         ),
     );
     losses.extend(
