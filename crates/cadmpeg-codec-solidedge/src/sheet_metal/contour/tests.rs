@@ -475,6 +475,31 @@ fn an_arc_joins_the_walk_in_its_stored_direction() {
 }
 
 #[test]
+fn an_elliptical_arc_joins_the_walk_in_its_stored_direction() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let line = || Member2d::Line([0.0, 0.0, 0.05, 0.0]);
+    let arc = || Member2d::EllipticalArc([0.05, 0.01, 0.02, 0.0, 0.5, -quarter, 0.0], 1);
+    for (members, expected) in [
+        ([line(), arc()], WallSide::Left),
+        // The walk runs from the end of the counterclockwise arc to its start.
+        ([arc(), line()], WallSide::Right),
+        // The sketch states this arc from the end of its stored travel, which
+        // is the start of the walk.
+        (
+            [
+                Member2d::EllipticalArc([0.05, -0.01, 0.02, 0.0, 0.5, quarter, 0.0], 0),
+                Member2d::Line([0.05, 0.0, 0.0, 0.0]),
+            ],
+            WallSide::Left,
+        ),
+    ] {
+        let result = decode(&members, &full_slots());
+        assert_eq!(thickness(&result).1, Some(expected));
+        assert_eq!(codes(&result), [ASSUMED, UNREAD]);
+    }
+}
+
+#[test]
 fn a_walk_without_a_free_first_end_states_a_side() {
     let single = vec![Member2d::Line([0.0, 0.0, 0.05, 0.0])];
     let inner = vec![

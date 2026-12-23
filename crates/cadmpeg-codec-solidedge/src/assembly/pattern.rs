@@ -201,6 +201,7 @@ fn read_copy(
     types: &TypeTable,
     id: u32,
     circular: bool,
+    one_row: bool,
 ) -> Result<(u32, Vec<i32>), String> {
     let copy = cluster
         .object(id)
@@ -211,7 +212,10 @@ fn read_copy(
     let second = word(&copy, asm_pattern_occurrence::SECOND_INDEX, "second index")?;
     let mut coordinates =
         vec![i32::try_from(first).map_err(|_| "the first index is too large".to_owned())?];
-    if !circular {
+    if one_row && second != 0 {
+        return Err("a pattern of one row states a second index".to_owned());
+    }
+    if !circular && !one_row {
         coordinates
             .push(i32::try_from(second).map_err(|_| "the second index is too large".to_owned())?);
     }
@@ -232,6 +236,7 @@ fn read_pattern(
         .ok_or_else(|| format!("the seed {seed_object:#x} is not a stated occurrence"))?;
     let layout = pattern_layout(cluster, types, object)?;
     let circular = matches!(layout, PatternLayout::Circular(_));
+    let one_row = matches!(&layout, PatternLayout::Linear(linear) if linear.second.is_none());
     let mut native_options = NativeOptions::new();
     let layout = if let PatternLayout::Circular(circle) = layout {
         let Spacing::Pitch {
@@ -261,7 +266,7 @@ fn read_pattern(
     let mut indices = BTreeSet::new();
     let mut unstated = None;
     for id in listed {
-        let (reference, coordinates) = match read_copy(cluster, types, id, circular) {
+        let (reference, coordinates) = match read_copy(cluster, types, id, circular, one_row) {
             Ok(copy) => copy,
             Err(reason) => {
                 losses.push(note(format!(

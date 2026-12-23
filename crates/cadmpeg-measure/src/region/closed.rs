@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Regions on closed domains: spheres, ring tori and selected spindle-torus
-//! sheets.
+//! Regions on closed domains: spheres, ring tori, horn tori and selected
+//! spindle-torus sheets.
 //!
 //! - A face with no ring loop, or whose ring loops hold only seam pieces
 //!   and synthesized pieces, covers the whole carrier (`whole_surface`).
@@ -11,9 +11,9 @@
 //! The domain is the strip `u ∈ [0, 2π)` by `v ∈ [base, base + span]`. On a
 //! sphere `base = −π/2`; on a selected spindle-torus sheet `[base, base +
 //! span]` is the sheet's `v` range. Both ends of these strips are poles on
-//! the axis. A ring torus is cut at the level `base` midway in the widest
-//! gap of the loops' `v` values; each piece is split where it crosses the
-//! cut and its `v` is taken in `[base, base + 2π)`. Green's theorem on the
+//! the axis. A ring or horn torus is cut at the level `base` midway in the
+//! widest gap of the loops' `v` values; each piece is split where it crosses
+//! the cut and its `v` is taken in `[base, base + 2π)`. Green's theorem on the
 //! strip adds the parts of the upper edge in the region to the loops'
 //! integrals: on a sphere or sheet the whole edge when the region reaches
 //! the upper pole beyond every boundary point; on a ring torus the
@@ -57,7 +57,8 @@ struct Crossing {
     downward: bool,
 }
 
-/// The region of a face on a sphere, a ring torus or a spindle sheet.
+/// The region of a face on a sphere, a ring or horn torus or a spindle
+/// sheet.
 pub(super) fn classify(
     face: &Face,
     chart: &Chart<'_>,
@@ -69,7 +70,7 @@ pub(super) fn classify(
         return Err(MeasureFailure::unavailable(
             UnavailableReason::RegionDomainUnsupported,
             Some(face.id.as_str()),
-            "regions on horn tori and on spindle tori without a selected sheet are not classified",
+            "regions on spindle tori without a selected sheet are not classified",
         ));
     }
     let (ring, poles) = match chart {

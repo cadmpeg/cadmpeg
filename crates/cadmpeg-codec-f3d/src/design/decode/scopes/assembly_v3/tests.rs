@@ -7,6 +7,7 @@ use crate::test_support::indexed_header;
 
 mod extended_tails;
 mod owner_runs;
+mod separate_joint;
 mod short_closing;
 mod skipped_wrapper_index;
 
