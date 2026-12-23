@@ -477,6 +477,10 @@ impl Reader<'_> {
         .unwrap_or_default();
         let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
         let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
+            // The kind of the spacing states the turn; the option keeps its dimension.
+            options.extend(
+                angle.and_then(|name| self.kept(name, &ANGLE, Angle::new, NativeOption::Angle)),
+            );
             Spacing::Fit {
                 count: self.count(count),
             }
