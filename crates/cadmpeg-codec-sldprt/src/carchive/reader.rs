@@ -899,6 +899,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
     /// The body mirrors whose plane names one entity, in stream order.
     pub(crate) mirrors: Vec<WalkedMirror>,
+    /// Where the closing word of each `moCombineBodies_c` object read stands, and that word, in
+    /// stream order.
+    pub(crate) combine_words: Vec<(usize, u32)>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
@@ -1101,6 +1104,7 @@ pub(crate) struct Snapshot {
     chamfers: usize,
     mesh_sources: usize,
     mirrors: usize,
+    combine_words: usize,
     hop_reads: usize,
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     entity_reads: usize,
@@ -1176,6 +1180,7 @@ impl<'b> Reader<'b> {
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
             mirrors: Vec::new(),
+            combine_words: Vec::new(),
             hop_reads: Vec::new(),
             entities: SharedMap::default(),
             entity_reads: Vec::new(),
@@ -1300,6 +1305,7 @@ impl<'b> Reader<'b> {
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
             mirrors: self.mirrors.len(),
+            combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
@@ -1364,6 +1370,7 @@ impl<'b> Reader<'b> {
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
         self.mirrors.truncate(snapshot.mirrors);
+        self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);

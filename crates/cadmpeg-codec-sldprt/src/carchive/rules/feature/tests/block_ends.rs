@@ -1,5 +1,5 @@
 use crate::carchive::rules::feature::{
-    block, fillet_end_len, geo_frame, head_end_len, short_block_behind, zero_block_end,
+    block, combine_end, fillet_end_len, geo_frame, head_end_len, short_block_behind, zero_block_end,
 };
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
@@ -356,4 +356,18 @@ fn the_children_of_a_hole_wizard_block_end_at_its_block_tail() {
         crate::carchive::rules::feature::block_owner("moHoleWzd_c").as_deref(),
         Some("moHoleWzd_c")
     );
+}
+
+/// The closing word of a combine, which an optional zero byte and the next object follow.
+#[test]
+fn a_combine_keeps_its_closing_word_before_the_next_object() {
+    let read = |lead: &[u8]| {
+        read_with(&[lead, OBJECT].concat(), None, |reader| {
+            (combine_end(reader), reader.combine_words.clone())
+        })
+    };
+    assert_eq!(read(&[0, 0, 0, 0]), (true, vec![(0, 0)]));
+    assert_eq!(read(&[1, 0, 0, 0]), (true, vec![(0, 1)]));
+    assert_eq!(read(&[1, 0, 0, 0, 0]), (true, vec![(0, 1)]));
+    assert_eq!(read(&[2, 0, 0, 0]), (false, vec![]));
 }
