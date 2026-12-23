@@ -674,7 +674,7 @@ pub(crate) fn bind(
                 }
             }
             _ => {
-                if let Some(selection) = two_clause_selection(group, operands, identities) {
+                if let Some(selection) = two_clause_selection(group, operands) {
                     group.selected = Some(selection);
                 }
             }
@@ -682,51 +682,49 @@ pub(crate) fn bind(
     }
 }
 
-/// The edges of a group with an edge that only the two-clause tail of a recipe
-/// selects. The edges of its other members are those of the other rules, and
-/// all edges are of one history state.
+/// The edges of the members whose edge only the two-clause tail of a recipe
+/// selects, when they are of one history state. The other members keep the
+/// edges and the assumptions of their operands.
 fn two_clause_selection(
     group: &DesignConstructionOperandGroup,
     operands: &OperandIndex<'_>,
-    identities: &IdentityIndex<'_>,
 ) -> Option<DesignGroupSelection> {
-    let mut states = BTreeSet::new();
-    let mut tail_alone = false;
-    let mut inferred = false;
-    let mut member_slots = Vec::new();
-    for member in group.members() {
-        let slot = find_group_operand(group, member.value, operands).and_then(|operand| {
-            let other = resolved_edge_operand(operand);
-            let slot = other.or(operand.two_clause_edge_slot.0)?;
-            tail_alone |= other.is_none();
-            inferred |= super::side_neighbor_assumed(operand);
-            states.insert(operand.recipe_state_id);
-            Some(slot)
-        });
-        member_slots.push(slot);
-    }
-    let [Some(state_id)] = states.into_iter().collect::<Vec<_>>()[..] else {
-        return None;
+    let tail = |member: u32| {
+        let operand = find_group_operand(group, member, operands)?;
+        let slot = operand.two_clause_edge_slot.0?;
+        resolved_edge_operand(operand)
+            .is_none()
+            .then_some((operand.recipe_state_id?, slot))
     };
-    if !tail_alone {
+    let members = group
+        .members()
+        .iter()
+        .map(|member| tail(member.value))
+        .collect::<Vec<_>>();
+    let mut states = members.iter().flatten().map(|(state, _)| *state);
+    let state_id = states.next()?;
+    if states.any(|state| state != state_id) {
         return None;
     }
-    let whole = member_slots.iter().all(Option::is_some);
+    let member_slots = members
+        .iter()
+        .map(|member| member.map(|(_, slot)| slot))
+        .collect::<Vec<_>>();
     let mut slots = Vec::new();
-    for slot in member_slots.iter().flatten().filter(|_| whole) {
-        if !slots.contains(slot) {
-            slots.push(*slot);
+    if member_slots.iter().all(Option::is_some) {
+        for slot in member_slots.iter().flatten() {
+            if !slots.contains(slot) {
+                slots.push(*slot);
+            }
         }
     }
-    let member_evidence =
-        member_evidence(group, state_id, &member_slots, whole, operands, identities);
     Some(DesignGroupSelection {
         entity: DesignGroupEntity::Edge,
         state_id,
         member_slots,
         slots,
-        inferred,
-        member_evidence,
+        inferred: false,
+        member_evidence: Vec::new(),
     })
 }
 

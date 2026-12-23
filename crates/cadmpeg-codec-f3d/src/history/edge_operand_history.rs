@@ -1065,7 +1065,8 @@ pub(super) fn historical_edge_axis(
 
 /// The edge that the two-clause tail of a `SurfaceExtend` operand selects in
 /// `topology`, for a standard prefix whose operands have one Design reference
-/// each and a shared face reference of one face.
+/// each, a shared face reference of one face, and a program prologue that names
+/// the shared edge and the shared face.
 fn surface_extend_edge_slot<'a>(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
     topology: &'a AsmHistoricalTopology,
@@ -1084,6 +1085,16 @@ fn surface_extend_edge_slot<'a>(
         &first.face_reference_ordinals,
         &second.face_reference_ordinals,
     )?;
+    let edge = common_surface_patch_reference(
+        &first.edge_reference_ordinals,
+        &second.edge_reference_ordinals,
+    )?;
+    let [named_edge, _, 1, named_face, ..] = operand.recipe_program[..] else {
+        return None;
+    };
+    if u32::try_from(named_edge) != Ok(edge) || u32::try_from(named_face) != Ok(face) {
+        return None;
+    }
     let face = references.get(usize::try_from(face).ok()?)?;
     if face.candidate_faces.len() != 1 {
         return None;

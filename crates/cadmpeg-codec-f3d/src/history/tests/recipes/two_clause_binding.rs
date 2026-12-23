@@ -298,6 +298,8 @@ fn an_extension_keeps_the_standard_edge_where_the_two_rules_differ() {
             references[1].candidate_faces = vec![face(12)];
             references[3].candidate_edges =
                 vec![EdgeId::mint(format!("f3d:brep:entity#{tail_edge}")).unwrap()];
+            // The prologue names the shared edge reference of the clauses.
+            records.operand.recipe_program[0] = 3;
             let structure = records.operand.surface_patch_recipe_structure.take();
             assert!(structure.is_some());
             if tail {
@@ -567,6 +569,33 @@ fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
         let kept = bind(12, &[(1, &other_face), (other_state, &second)]);
         assert_eq!(kept, alone);
         assert_eq!(kept.two_clause_edge_slot.0, None);
+    }
+}
+
+#[test]
+fn an_extension_takes_a_tail_edge_only_with_the_names_of_the_prologue() {
+    let topology = topology([21, TARGET, 23, 24]);
+    let bind = |kind: &DesignFeatureKind, word: usize, value: i32| {
+        let mut records = decoded(kind.clone());
+        let references = &mut records.operand.recipe_references;
+        references[0].candidate_edges =
+            vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
+        references[1].candidate_faces =
+            vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
+        records.operand.recipe_program[word] = value;
+        bound_records(records, false, &topology).resolved_edge_slot
+    };
+    for (word, value, expected) in [
+        (0, 0, Some(TARGET)),
+        (0, 2, None),
+        (0, -1, None),
+        (2, 2, None),
+        (3, 2, None),
+    ] {
+        let extend = bind(&DesignFeatureKind::SurfaceExtend, word, value);
+        assert_eq!(extend, expected, "{word} {value}");
+        let patch = bind(&DesignFeatureKind::SurfacePatch, word, value);
+        assert_eq!(patch, Some(TARGET), "{word} {value}");
     }
 }
 

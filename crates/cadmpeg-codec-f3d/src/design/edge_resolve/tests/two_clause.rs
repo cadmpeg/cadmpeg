@@ -6,7 +6,7 @@ use crate::design::edge_resolve::bind_two_clause_edge;
 use crate::design::edge_resolve::group_edges::{bind, BindInputs};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignGroupSelection, DesignMemberEvidence,
+    DesignConstructionOperandGroup, DesignGroupSelection,
 };
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
@@ -25,8 +25,8 @@ fn an_edge_of_the_tail_alone_is_stored_and_marked() {
 }
 
 /// The operands with the record indices 100, 101 and so on, and their group.
-/// Each entry gives the edge of the tail alone, or the edge of another rule,
-/// with its state.
+/// Each entry gives the edge of the tail and the edge of another rule, with
+/// the state.
 fn group_of(
     members: &[(Option<i64>, Option<i64>, i64)],
 ) -> (DesignConstructionOperandGroup, Vec<DesignEdgeOperand>) {
@@ -81,31 +81,38 @@ fn selection_of(members: &[(Option<i64>, Option<i64>, i64)]) -> Option<DesignGro
 
 #[test]
 fn a_group_stores_the_edges_that_only_the_tail_selects() {
-    let selected = selection_of(&[(Some(17), None, 4), (None, Some(20), 4)]).unwrap();
-    assert_eq!(selected.state_id, 4);
-    assert_eq!(selected.member_slots, [Some(17), Some(20)]);
-    assert_eq!(selected.slots, [17, 20]);
-    assert!(!selected.inferred);
-    assert!(selected.member_evidence.is_empty());
-
-    let partial = selection_of(&[(Some(17), None, 4), (None, None, 4)]).unwrap();
-    assert_eq!(partial.member_slots, [Some(17), None]);
-    assert!(partial.slots.is_empty());
-    assert!(matches!(
-        partial.member_evidence[..],
-        [None, Some(DesignMemberEvidence::Unresolved(_))]
-    ));
+    let whole = selection_of(&[(Some(17), None, 4), (Some(20), None, 4)]).unwrap();
+    assert_eq!(whole.state_id, 4);
+    assert_eq!(whole.member_slots, [Some(17), Some(20)]);
+    assert_eq!(whole.slots, [17, 20]);
+    assert!(!whole.inferred);
+    assert!(whole.member_evidence.is_empty());
 
     let repeated = selection_of(&[(Some(17), None, 4), (Some(17), None, 4)]).unwrap();
     assert_eq!(repeated.member_slots, [Some(17), Some(17)]);
     assert_eq!(repeated.slots, [17]);
 }
 
+/// A member with an edge of another rule, in this or another state, and a
+/// member without an edge are not part of the selection.
+#[test]
+fn a_group_selection_of_the_tail_leaves_the_other_members_out() {
+    for other in [(None, Some(20), 4), (None, Some(20), 5), (None, None, 4)] {
+        let partial = selection_of(&[(Some(17), None, 4), other]).unwrap();
+        assert_eq!(partial.state_id, 4);
+        assert_eq!(partial.member_slots, [Some(17), None], "{other:?}");
+        assert!(partial.slots.is_empty());
+        assert!(!partial.inferred);
+        assert!(partial.member_evidence.is_empty());
+    }
+}
+
 #[test]
 fn a_group_without_an_edge_of_the_tail_alone_or_with_two_states_stores_none() {
     assert_eq!(selection_of(&[(None, Some(17), 4), (None, None, 4)]), None);
+    assert_eq!(selection_of(&[(Some(17), Some(17), 4)]), None);
     assert_eq!(
-        selection_of(&[(Some(17), None, 4), (None, Some(20), 5)]),
+        selection_of(&[(Some(17), None, 4), (Some(20), None, 5)]),
         None
     );
 }
