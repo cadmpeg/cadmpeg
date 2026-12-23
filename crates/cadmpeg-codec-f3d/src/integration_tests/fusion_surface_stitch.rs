@@ -52,14 +52,38 @@ fn check_stitch(bytes: &'static [u8], makers: &[&str], kind: BodyKind) {
 }
 
 #[test]
-fn a_stitch_of_two_adjacent_surfaces_leaves_one_surface_body() {
-    // Fusion: two New Body surface extrudes that share an edge, then a Stitch
-    // of both; 1 surface body of 2 faces.
-    check_stitch(
-        include_bytes!("../../../../corpus/f3d/stitch_two_surfaces.f3d"),
-        &["Extrude1", "Extrude2"],
-        BodyKind::Sheet,
-    );
+fn a_stitch_of_surfaces_in_two_components_leaves_one_body() {
+    // Fusion: one surface in each of two components, then a Stitch of both; 1
+    // surface body of 2 faces, in the component of the first surface.
+    let result = super::corpus_decode(include_bytes!(
+        "../../../../corpus/f3d/stitch_two_components.f3d"
+    ));
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    let [body] = result.ir().geometry.bodies.as_slice() else {
+        panic!("one body: {}", result.ir().geometry.bodies.len());
+    };
+    assert_eq!(body.kind, BodyKind::Sheet);
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let mut history_only: Vec<_> = native
+        .design_body_bindings
+        .iter()
+        .map(|binding| binding.history_only)
+        .collect();
+    history_only.sort_unstable();
+    assert_eq!(history_only, [false, true, true]);
+    // The companion RemoveBody scope belongs to the Stitch.
+    for code in [
+        "design.consumed-body-end-assumed",
+        "history.state-body-consumer-unresolved",
+        "geometry.brep-blob-undecoded",
+    ] {
+        let losses = &result.report().losses;
+        assert!(
+            !losses.iter().any(|loss| loss.code.local_code() == code),
+            "{code}"
+        );
+    }
 }
 
 #[test]

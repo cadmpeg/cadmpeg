@@ -322,7 +322,7 @@ Built through the Fusion API in Fusion `2706.1.17` in a new, empty design. `Surf
 
 | File | Input surfaces | Bodies | Volume (mm³) | Area (mm²) | Faces |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `stitch_two_surfaces.f3d` | Two surface extrudes of `20 mm`, from lines of `40` and `30 mm` that meet at `(40, 0) mm` | 1 surface body | `0` | `1400` | 2 |
+| `stitch_two_components.f3d` | Two surface extrudes of `20 mm`, from a line of `40 mm` in component `CA` and a line of `30 mm` in component `CB` that meet at `(40, 0) mm` | 1 surface body, in `CA` | `0` | `1400` | 2 |
 | `stitch_closed_box.f3d` | Four walls of a `40 × 30 × 10 mm` box, a bottom patch, and a top patch | 1 solid body | `12000` | `3800` | 6 |
 
 ### Reverse Normal

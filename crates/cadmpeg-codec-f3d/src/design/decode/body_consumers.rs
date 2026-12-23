@@ -172,7 +172,8 @@ struct ConsumedNode {
 /// `Combine`, a `SurfaceStitch`, or a join whose runs read ends a named body
 /// that its consumed-node run omits only where no other scope that is a
 /// timeline item ends the body. Each `RemoveBody` scope consumes for the item
-/// that owns it too.
+/// that owns it too. A `SurfaceStitch` that made no body ends only a body that
+/// no other timeline item ends.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -219,8 +220,11 @@ fn consumed_nodes(
     let mut runs = HashMap::<u64, Vec<u64>>::new();
     let run_of = |scope: &u64| {
         let frame = frames.get(scope)?;
-        consumed_node_run(bytes.get(frame.start..frame.member_end)?, &nodes, &groups)
+        body_runs(bytes.get(frame.start..frame.member_end)?, &nodes, &groups)
     };
+    let idle = idle_stitches(root, meta, &frames, &stitches, |scope| {
+        run_of(&scope).map(|runs| runs.created)
+    })?;
     let extrudes = extrudes
         .into_iter()
         .map(|(scope, version)| (scope, Some(version)));
@@ -231,7 +235,7 @@ fn consumed_nodes(
         if version == Some(EXTRUDE_TYPE_VERSION) && is_join_extrude(bytes, *frame) {
             joins.insert(scope);
         }
-        let Some(run) = run_of(&scope) else {
+        let Some(BodyRuns { consumed: run, .. }) = run_of(&scope) else {
             continue;
         };
         for node in run.iter().copied() {
@@ -300,7 +304,7 @@ fn consumed_nodes(
     runs.extend(
         combines
             .iter()
-            .filter_map(|combine| Some((*combine, run_of(combine)?))),
+            .filter_map(|combine| Some((*combine, run_of(combine)?.consumed))),
     );
     let (kept, ended): (Vec<_>, Vec<_>) = named
         .into_iter()
@@ -345,6 +349,7 @@ fn consumed_nodes(
                 other.entity == omitted.entity
                     && other.scope != omitted.scope
                     && timeline.contains(&other.scope)
+                    && !idle.contains(&other.scope)
             })
         })
         .map(|omitted| ConsumedNode {
@@ -356,7 +361,44 @@ fn consumed_nodes(
         })
         .collect();
     consumed.extend(unclaimed);
+    let ended: HashSet<u64> = consumed
+        .iter()
+        .filter(|other| timeline.contains(&other.scope) && !idle.contains(&other.scope))
+        .map(|other| other.entity)
+        .collect();
+    consumed.retain(|named| !idle.contains(&named.scope) || !ended.contains(&named.entity));
     Ok(consumed)
+}
+
+/// The `stitches` that made no body: a suppressed, rolled-back, or failed
+/// `SurfaceStitch` keeps its body runs, and no body map pairs the bodies of its
+/// `created` nodes.
+fn idle_stitches(
+    root: View<'_>,
+    meta: &MetaStream,
+    frames: &HashMap<u64, PrimaryRecordFrame>,
+    stitches: &HashSet<u64>,
+    created: impl Fn(u64) -> Option<Vec<u64>>,
+) -> Result<HashSet<u64>, CodecError> {
+    let made: Vec<(u64, Vec<u64>)> = stitches
+        .iter()
+        .filter_map(|scope| {
+            let bodies = created(*scope)?
+                .iter()
+                .map(|node| Some(node_references(root.window(), *frames.get(node)?)?.entity))
+                .collect::<Option<Vec<_>>>()?;
+            (!bodies.is_empty()).then_some((*scope, bodies))
+        })
+        .collect();
+    if made.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mapped = super::body::mapped_entities(root.window(), meta)?;
+    Ok(made
+        .into_iter()
+        .filter(|(_, bodies)| !bodies.iter().any(|body| mapped.contains(body)))
+        .map(|(scope, _)| scope)
+        .collect())
 }
 
 /// The records that `record` names by a same-segment reference.
@@ -377,11 +419,11 @@ fn named_records(
 }
 
 /// The item that owns each `RemoveBody` scope that is not in the
-/// `timeline`: the one `Combine`, Boundary Fill, paste, or body-to-component
-/// record that names the scope by a same-segment reference. A scope that
-/// several of these records name has no owner. A paste or body-to-component
-/// object stands in the timeline as the `Base Feature` scope that it owns,
-/// which is given too.
+/// `timeline`: the one `Combine`, Boundary Fill, `SurfaceStitch`, paste, or
+/// body-to-component record that names the scope by a same-segment reference. A
+/// scope that several of these records name has no owner. A paste or
+/// body-to-component object stands in the timeline as the `Base Feature` scope
+/// that it owns, which is given too.
 fn removal_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -400,7 +442,11 @@ fn removal_items(
     }
     let placements = of(&BODY_PLACEMENT_TYPE_GUIDS);
     let base_features = of(&[BASE_FEATURE_TYPE_GUID]);
-    let items = of(&[COMBINE_TYPE_GUID, BOUNDARY_FILL_TYPE_GUID]);
+    let items = of(&[
+        COMBINE_TYPE_GUID,
+        BOUNDARY_FILL_TYPE_GUID,
+        SURFACE_STITCH_TYPE_GUID,
+    ]);
     let mut owners = HashMap::<u64, Vec<BTreeSet<u64>>>::new();
     for item in items.union(&placements) {
         let named = named_records(bytes, frames, *item);
@@ -421,17 +467,19 @@ fn removal_items(
         .collect()
 }
 
-/// The browser nodes of the bodies that an `Extrude`, `Combine`, or
-/// `SurfaceStitch` scope consumes. Three counted runs end where the counted
-/// GUID of the scope starts: the created browser `nodes`, the consumed browser
-/// `nodes`, and the body-operand `groups`. The ordered-reference table of the
-/// scope follows the GUID. `None` unless exactly one counted GUID of the scope
-/// stands between three such runs and a table.
-fn consumed_node_run(
-    record: &[u8],
-    nodes: &HashSet<u64>,
-    groups: &HashSet<u64>,
-) -> Option<Vec<u64>> {
+/// The browser nodes of the bodies that a scope creates and consumes.
+struct BodyRuns {
+    created: Vec<u64>,
+    consumed: Vec<u64>,
+}
+
+/// The body runs of an `Extrude`, `Combine`, or `SurfaceStitch` scope. Three
+/// counted runs end where the counted GUID of the scope starts: the created
+/// browser `nodes`, the consumed browser `nodes`, and the body-operand
+/// `groups`. The ordered-reference table of the scope follows the GUID. `None`
+/// unless exactly one counted GUID of the scope stands between three such runs
+/// and a table.
+fn body_runs(record: &[u8], nodes: &HashSet<u64>, groups: &HashSet<u64>) -> Option<BodyRuns> {
     let mut runs = record
         .windows(size_of::<u32>())
         .enumerate()
@@ -443,8 +491,8 @@ fn consumed_node_run(
             }
             let (_, groups_at) = reference_run_before(record, guid_at, groups)?;
             let (consumed, consumed_at) = reference_run_before(record, groups_at, nodes)?;
-            reference_run_before(record, consumed_at, nodes)?;
-            Some(consumed)
+            let (created, _) = reference_run_before(record, consumed_at, nodes)?;
+            Some(BodyRuns { created, consumed })
         });
     runs.next().filter(|_| runs.next().is_none())
 }

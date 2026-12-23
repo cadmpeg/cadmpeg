@@ -1178,16 +1178,16 @@ sha256 = "f5b4e003ab022946c1bb83894d3413cbc2cee38dc7e77161b15043304140e1db"
 notes = "CC0 Fusion API save. Surface Revolve of one open sketch line on the XZ plane about the Z origin axis, Symmetric, 90 deg."
 
 [[file]]
-filename = "f3d/stitch_two_surfaces.f3d"
+filename = "f3d/stitch_two_components.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
 author = "ZorbaTHut"
 authoring_app = "Autodesk Fusion"
 authoring_app_version = "2706.1.17"
-acquisition_date = "2026-12-21"
+acquisition_date = "2026-12-23"
 license = "CC0-1.0"
-sha256 = "5887625b8ec8d58911d45eed8f904d074e554ba0c0ccb4e12942b3afca4e6ddd"
-notes = "CC0 Fusion API save. Stitch of two adjacent New Body surface extrudes, 40 x 20 mm and 30 x 20 mm, with a 0.1 mm tolerance; the result is one surface body."
+sha256 = "5c445efb0de53b1d62872126572df3d142065f23912b775ad2ecb4e084a1a0b0"
+notes = "CC0 Fusion API save. Stitch of two adjacent surface extrudes, 40 x 20 mm in component CA and 30 x 20 mm in component CB, with a 0.1 mm tolerance; the result is one surface body in CA."
 
 [[file]]
 filename = "f3d/stitch_closed_box.f3d"

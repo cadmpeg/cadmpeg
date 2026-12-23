@@ -932,6 +932,19 @@ pub(crate) fn body_bindings(
     Ok(bindings)
 }
 
+/// The entity suffixes of the bodies that the body maps of a Design stream
+/// pair with a BREP blob.
+pub(super) fn mapped_entities(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<HashSet<u64>, CodecError> {
+    Ok(selected_body_map_records(bytes, meta)?
+        .iter()
+        .flat_map(|record| &record.bindings)
+        .map(|binding| binding.entity_suffix)
+        .collect())
+}
+
 fn selected_body_map_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
