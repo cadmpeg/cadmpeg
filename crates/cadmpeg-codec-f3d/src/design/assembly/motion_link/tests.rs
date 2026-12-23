@@ -115,6 +115,10 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
         *slot = Some(alignment);
     }
     joints.remove(coupling_id.as_str());
+    let separate_id = neutral_assembly_joint_id(&separate);
+    let mut joint = joints.remove(first_id.as_str()).unwrap();
+    joint.id = separate_id.clone();
+    joints.insert(separate_id.as_str().to_owned(), joint);
     let mut scopes = [separate, second, scope];
     assert_eq!(project(&scopes, &motions, &paths, &mut joints), (1, 0));
     joints.remove(coupling_id.as_str());
