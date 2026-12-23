@@ -39,7 +39,8 @@ pub fn push_vertex(ir: &mut CadIr, key: &str, position: Point3) {
 }
 
 /// Appends the curve `key` and the edge `key` that bounds it to `range`, from
-/// the vertex `ends[0]` to the vertex `ends[1]`.
+/// the vertex `ends[0]` to the vertex `ends[1]`. An edge given `None` states no
+/// range.
 ///
 /// # Panics
 ///
@@ -49,7 +50,7 @@ pub fn push_edge(
     ir: &mut CadIr,
     key: &str,
     curve: SolvedCurveGeometry,
-    range: [f64; 2],
+    range: impl Into<Option<[f64; 2]>>,
     ends: [&str; 2],
 ) {
     ir.geometry.curves.push(Curve {
@@ -60,7 +61,7 @@ pub fn push_edge(
     });
     ir.geometry.edges.push(Edge {
         id: id(EdgeId::mint, "edge", key),
-        carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", key)), Some(range))
+        carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", key)), range.into())
             .expect("a bounded edge"),
         ends: Some(EdgeEnds::new(
             id(VertexId::mint, "vertex", ends[0]),

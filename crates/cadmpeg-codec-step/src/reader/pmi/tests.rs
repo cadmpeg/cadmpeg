@@ -8,6 +8,7 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::assert_retains_source;
 use crate::test_support::has_loss;
+use crate::test_support::retains_record_number;
 
 const EPS_PMI_NUMERIC: f64 = 1.0e-12;
 
@@ -35,6 +36,18 @@ mod presentations;
 mod shared_walks;
 mod source_text;
 mod words;
+
+/// The PMI annotation that record `#id` states.
+fn annotation(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    id: u64,
+) -> &cadmpeg_ir::pmi::PmiAnnotation {
+    let id = format!("step:presentation:pmi#{id}");
+    let mut annotations = result.ir().model.pmi.iter();
+    annotations
+        .find(|annotation| annotation.id.as_str() == id)
+        .expect("annotation")
+}
 
 #[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
@@ -770,12 +783,7 @@ fn annotation_text_requires_one_reachable_carrier() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PresentationAnnotationTextUnordered.kind()));
-    assert!(!single
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records")
-        .iter()
-        .any(|record| record.id.as_str().ends_with("#1")));
+    assert!(!retains_record_number(single.ir(), 1));
 
     let first = decode(include_bytes!("tests/data/ap04_composite_text_first.p21"));
     let reordered = decode(include_bytes!(
@@ -792,15 +800,9 @@ fn annotation_text_requires_one_reachable_carrier() {
             StepLossCode::PresentationAnnotationTextUnordered.kind(),
             &["2 reachable text carriers"]
         ));
-        let unknowns = result
-            .ir()
-            .native_unknowns("step")
-            .expect("STEP unknown records");
         for id in [1, 2, 3] {
             assert!(
-                unknowns
-                    .iter()
-                    .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+                retains_record_number(result.ir(), id),
                 "ambiguous text carrier #{id} was not retained"
             );
         }
@@ -831,15 +833,9 @@ fn composite_presentation_placement_does_not_depend_on_set_order() {
             StepLossCode::PresentationAnnotationPlacementAmbiguous.kind(),
             &["2 reachable placement carriers"]
         ));
-        let unknowns = result
-            .ir()
-            .native_unknowns("step")
-            .expect("STEP unknown records");
         for id in [11, 12, 13] {
             assert!(
-                unknowns
-                    .iter()
-                    .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+                retains_record_number(result.ir(), id),
                 "ambiguous presentation carrier #{id} was not retained"
             );
         }

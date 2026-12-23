@@ -12,7 +12,7 @@ use cadmpeg_test_support::design;
 use serde_json::Value;
 use zip::ZipArchive;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
 use crate::f3d_freecad::{pad, verify_pad};
 use crate::support::fixture;
 
@@ -27,12 +27,8 @@ fn source_less() -> cadmpeg_ir::CadIr {
 }
 
 fn convert(dir: &Path, input: &str, output: &str) -> PathBuf {
-    let result = cadmpeg()
-        .current_dir(dir)
-        .args(["convert", input, "-o", output, "--report", "-"])
-        .assert()
-        .success();
-    let report: Value = from_slice(&result.get_output().stdout).unwrap();
+    let result = run_in(dir, &["convert", input, "-o", output, "--report", "-"]).success();
+    let report = report_on_stdout(&result);
     let findings = report["check_report"]["findings"].as_array().unwrap();
     assert!(
         findings.iter().all(|f| f["severity"] != "error"),
@@ -87,19 +83,19 @@ fn freecad_refuses_a_suppressed_pad() {
     design::feature(&mut ir, "Pad").suppressed = Some(Dimension::Literal(true));
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path(), "pad.cadir.json", &ir);
-    let result = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let result = run_in(
+        dir.path(),
+        &[
             "convert",
             "pad.cadir.json",
             "-o",
             "pad.FCStd",
             "--report",
             "-",
-        ])
-        .assert()
-        .code(2);
-    let report: Value = from_slice(&result.get_output().stdout).unwrap();
+        ],
+    )
+    .code(2);
+    let report = report_on_stdout(&result);
     let refusal = &report["refusal"];
     assert_eq!(refusal["stage"], "plan");
     let message = refusal["message"].as_str().unwrap();

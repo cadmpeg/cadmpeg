@@ -3,6 +3,7 @@
 
 #![allow(clippy::default_trait_access)]
 
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::Point2;
@@ -11,7 +12,7 @@ use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::exchange::{decode_inline, equivalent_seam_source};
 use crate::test_support::has_loss;
-use crate::test_support::{assert_valid, reports_loss, retains_record};
+use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
 
 const EPS_PCURVE_PARAMETERS: f64 = 1.0e-12;
 
@@ -546,10 +547,10 @@ fn seam_source_with_one_endpoint_continuous_candidate() -> String {
     )
 }
 
-#[test]
-fn equivalent_same_surface_pcurve_candidates_remain_detached() {
-    let decoded = decode_source(equivalent_seam_source());
-
+/// Assert that no coedge has a pcurve and that two candidates are reported as
+/// ambiguous.
+#[track_caller]
+fn assert_two_candidates_detached(decoded: &DecodeResult) {
     assert!(decoded
         .ir()
         .geometry
@@ -561,6 +562,13 @@ fn equivalent_same_surface_pcurve_candidates_remain_detached() {
         StepLossCode::PcurveAssociationAmbiguous.kind(),
         &["2 pcurves"]
     ));
+}
+
+#[test]
+fn equivalent_same_surface_pcurve_candidates_remain_detached() {
+    let decoded = decode_source(equivalent_seam_source());
+
+    assert_two_candidates_detached(&decoded);
 
     assert_valid(decoded.ir());
 }
@@ -639,17 +647,7 @@ fn reordered_same_surface_pcurve_candidates_remain_detached() {
     );
     let decoded = decode_source(source);
 
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::PcurveAssociationAmbiguous.kind(),
-        &["2 pcurves"]
-    ));
+    assert_two_candidates_detached(&decoded);
 }
 
 #[test]
@@ -685,17 +683,7 @@ fn distinct_tied_seam_pcurve_candidates_are_reported_not_guessed() {
 fn endpoint_continuity_does_not_break_a_multiple_candidate_tie() {
     let decoded = decode_source(seam_source_with_one_endpoint_continuous_candidate());
 
-    assert!(decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.is_empty()));
-    assert!(has_loss(
-        &decoded.report().losses,
-        StepLossCode::PcurveAssociationAmbiguous.kind(),
-        &["2 pcurves"]
-    ));
+    assert_two_candidates_detached(&decoded);
 
     assert_valid(decoded.ir());
 }
@@ -922,9 +910,5 @@ fn free_surface_curve_keeps_its_three_dimensional_basis_reachable() {
             .map(|source| source.object_id.as_str()),
         Some("#84")
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(!validation.findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
-            && finding.entity.as_deref() == Some("step:data:curve#83")
-    }));
+    assert_carrier_reachable(result.ir(), "step:data:curve#83");
 }

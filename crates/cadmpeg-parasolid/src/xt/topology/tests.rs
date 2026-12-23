@@ -14,7 +14,7 @@ use crate::test_support::fixed_streams::{
 use crate::test_support::fixed_layout::{
     boundary_override, intersection_data_schema_header_end, TYPE_38_SCHEMA_HEADER,
 };
-use crate::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
+use crate::test_support::fixed_record::{self, put_f64, put_ref, put_vec3, record};
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::record::FixedLayout;
 
@@ -811,20 +811,8 @@ fn shell_record(xmt: u16, face: u16, last_face: u16) -> Vec<u8> {
 }
 
 fn face_record(xmt: u16, next_face: u16, shell: u16) -> Vec<u8> {
-    let mut face = record(14, 39);
-    put_ref(&mut face, 2, xmt);
-    put_f64(&mut face, 10, 0.000_2);
-    for (at, value) in [
-        (8, 1),
-        (18, next_face),
-        (20, 1),
-        (22, 5),
-        (24, shell),
-        (26, 6),
-    ] {
-        put_ref(&mut face, at, value);
-    }
-    face[28] = b'+';
+    let mut face = fixed_record::face_record(xmt, 0.000_2, [next_face, 1, 5, shell, 6]);
+    put_ref(&mut face, 8, 1);
     face
 }
 

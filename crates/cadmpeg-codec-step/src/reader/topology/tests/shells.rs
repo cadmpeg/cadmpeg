@@ -13,7 +13,7 @@ use cadmpeg_ir::CadIr;
 use crate::export::Builder;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_source;
-use crate::test_support::exchange::export;
+use crate::test_support::exchange::{export, written_record};
 use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss, retains_record};
 use crate::{StepCodec, StepSchema};
@@ -807,15 +807,8 @@ fn advanced_brep_mapped_representation_reuses_its_committed_solid_body() {
         "ADVANCED_BREP_SHAPE_REPRESENTATION",
         "ADVANCED_BREP_REPRESENTATION",
     );
-    let representation_line = source
-        .lines()
-        .find(|line| line.contains("ADVANCED_BREP_REPRESENTATION("))
-        .expect("written advanced B-rep representation");
-    let representation = representation_line
-        .split_once('=')
-        .and_then(|(id, _)| id.trim().strip_prefix('#'))
-        .and_then(|id| id.parse::<u64>().ok())
-        .expect("advanced B-rep representation id");
+    let (representation_line, representation, next_id) =
+        written_record(&source, "ADVANCED_BREP_REPRESENTATION");
     let context = representation_line
         .split_once('=')
         .and_then(|(_, record)| record.strip_suffix(';'))
@@ -823,16 +816,6 @@ fn advanced_brep_mapped_representation_reuses_its_committed_solid_body() {
         .and_then(|record| record.rsplit_once(','))
         .map(|(_, context)| context.trim())
         .expect("advanced B-rep representation context");
-    let next_id = source
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix('#')
-                .and_then(|line| line.split_once('='))
-                .and_then(|(id, _)| id.trim().parse::<u64>().ok())
-        })
-        .max()
-        .expect("written STEP entity")
-        + 1;
     let map = next_id;
     let mapped_item = next_id + 1;
     let mapped_representation = next_id + 2;

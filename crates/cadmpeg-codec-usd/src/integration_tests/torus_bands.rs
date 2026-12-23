@@ -3,32 +3,19 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
-};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
-};
+use cadmpeg_ir::geometry::analytic::TorusSurface;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
 
+use super::circle_sheets::{circle_sheet, CircleLoop};
 use crate::test_support::{assert_written_on, losses};
 
 /// Distance from the torus center to the tube center.
 const MAJOR: f64 = 10.0;
 /// Tube radius.
 const MINOR: f64 = 2.0;
-
-fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
-    mint(format!("test:model:torus-band#{key}")).unwrap()
-}
 
 /// Where a whole circle of the torus lies.
 #[derive(Clone, Copy)]
@@ -47,26 +34,31 @@ struct Circle {
     sense: Sense,
 }
 
-/// The center, axis, reference direction and radius of the circle at
-/// `place`, and the line pcurve of its parameter `t`: origin and direction.
-fn circle_frame(place: Place) -> (Point3, Vector3, Vector3, f64, [f64; 2], [f64; 2]) {
+/// The loop of `circle`: its whole circle with the line pcurve of its
+/// parameter.
+fn circle_loop(circle: &Circle) -> CircleLoop {
+    let Circle { key, place, sense } = *circle;
     match place {
-        Place::Parallel(v) => (
-            Point3::new(0.0, 0.0, MINOR * v.sin()),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            MAJOR + MINOR * v.cos(),
-            [0.0, v],
-            [1.0, 0.0],
-        ),
-        Place::Meridian(u) => (
-            Point3::new(MAJOR * u.cos(), MAJOR * u.sin(), 0.0),
-            Vector3::new(-u.sin(), u.cos(), 0.0),
-            Vector3::new(u.cos(), u.sin(), 0.0),
-            MINOR,
-            [u, 0.0],
-            [0.0, -1.0],
-        ),
+        Place::Parallel(v) => CircleLoop {
+            key,
+            center: Point3::new(0.0, 0.0, MINOR * v.sin()),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            reference: Vector3::new(1.0, 0.0, 0.0),
+            radius: MAJOR + MINOR * v.cos(),
+            pcurve_origin: [0.0, v],
+            pcurve_direction: [1.0, 0.0],
+            sense,
+        },
+        Place::Meridian(u) => CircleLoop {
+            key,
+            center: Point3::new(MAJOR * u.cos(), MAJOR * u.sin(), 0.0),
+            axis: Vector3::new(-u.sin(), u.cos(), 0.0),
+            reference: Vector3::new(u.cos(), u.sin(), 0.0),
+            radius: MINOR,
+            pcurve_origin: [u, 0.0],
+            pcurve_direction: [0.0, -1.0],
+            sense,
+        },
     }
 }
 
@@ -75,123 +67,22 @@ fn circle_frame(place: Place) -> (Point3, Vector3, Vector3, f64, [f64; 2], [f64;
 /// coedge on a whole circle, with the line pcurve of the circle's parameter
 /// over the edge range `t ∈ [0, 2π]`, run in the coedge direction.
 fn band(sense: Sense, circles: &[Circle]) -> CadIr {
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface"),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                MAJOR,
-                MINOR,
-            )
-            .unwrap(),
-        )),
-    });
-    for circle in circles {
-        let key = circle.key;
-        let (center, axis, reference, radius, origin, direction) = circle_frame(circle.place);
-        let start = Point3::new(
-            center.x + radius * reference.x,
-            center.y + radius * reference.y,
-            center.z + radius * reference.z,
-        );
-        ir.geometry.points.push(Point::new(
-            id(PointId::mint, key),
-            cadmpeg_ir::units::FinitePoint3::new(start).unwrap(),
-            None,
-        ));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, key),
-            point: id(PointId::mint, key),
-            tolerance: None,
-        });
-        ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, key),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                CircleCurve::try_new(center, axis, reference, radius).unwrap(),
-            )),
-        });
-        ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, key)), Some([0.0, TAU])).unwrap(),
-            ends: Some(EdgeEnds::new(
-                id(VertexId::mint, key),
-                id(VertexId::mint, key),
-            )),
-            tolerance: None,
-        });
-        ir.geometry.pcurves.push(Pcurve {
-            id: id(PcurveId::mint, key),
-            geometry: PcurveGeometry::Line(
-                LinePcurve::try_new(
-                    Point2::new(origin[0], origin[1]),
-                    Point2::new(direction[0], direction[1]),
-                )
-                .unwrap(),
-            ),
-            metadata: PcurveMetadata::general(None, None, None),
-        });
-        ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, key),
-            owner_loop: id(LoopId::mint, key),
-            edge: id(EdgeId::mint, key),
-            radial_next: id(CoedgeId::mint, key),
-            sense: circle.sense,
-            pcurves: vec![PcurveUse {
-                pcurve: id(PcurveId::mint, key),
-                isoparametric: None,
-                parameter_range: None,
-            }],
-            use_curve: None,
-        });
-        ir.geometry.loops.push(Loop {
-            id: id(LoopId::mint, key),
-            face: id(FaceId::mint, "face"),
-            boundary: LoopBoundary::Ring(
-                LoopRing::new(vec![id(CoedgeId::mint, key)], Vec::new()).unwrap(),
-            ),
-        });
-    }
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face"),
-        shell: id(ShellId::mint, "shell"),
-        surface: id(SurfaceId::mint, "surface"),
+    let surface = TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        MAJOR,
+        MINOR,
+    )
+    .unwrap();
+    let circles: Vec<CircleLoop> = circles.iter().map(circle_loop).collect();
+    circle_sheet(
+        "torus-band",
+        "Band",
+        SolvedSurfaceGeometry::Torus(surface),
         sense,
-        loops: FaceLoops::unspecified(
-            circles
-                .iter()
-                .map(|circle| id(LoopId::mint, circle.key))
-                .collect(),
-        ),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    ir.geometry.shells.push(Shell::new(
-        id(ShellId::mint, "shell"),
-        id(RegionId::mint, "region"),
-    ));
-    ir.geometry.regions.push(Region::new(
-        id(RegionId::mint, "region"),
-        id(BodyId::mint, "sheet"),
-        vec![id(ShellId::mint, "shell")],
-    ));
-    ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "sheet"),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: Some("Band".to_owned()),
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    ir.finalize();
-    ir
+        &circles,
+    )
 }
 
 /// The area of the tube band from `v0` to `v1 > v0` over a whole turn of

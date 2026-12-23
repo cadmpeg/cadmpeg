@@ -26,6 +26,16 @@ pub(crate) fn written_with_losses(ir: &CadIr, schema: StepSchema) -> (String, Ve
     (output, report.losses)
 }
 
+/// Write `ir` as AP214: the document and the messages of its losses.
+#[track_caller]
+pub(crate) fn written_with_messages(ir: &CadIr) -> (String, Vec<String>) {
+    let (output, losses) = written_with_losses(ir, StepSchema::Ap214);
+    (
+        output,
+        losses.into_iter().map(|loss| loss.message).collect(),
+    )
+}
+
 pub(crate) fn export(ir: &CadIr) -> String {
     written_step(ir, StepSchema::Ap214).0
 }
@@ -78,4 +88,27 @@ pub(crate) fn written_and_decoded(ir: &CadIr, schema: StepSchema) -> (String, Ex
     let (text, report) = written_step(ir, schema);
     let decoded = decode_source(&text).into_parts().0;
     (text, report, decoded)
+}
+
+/// The line and instance number of the first `entity` record of `source`, and
+/// the first instance number above every one that `source` uses.
+#[track_caller]
+pub(crate) fn written_record<'a>(source: &'a str, entity: &str) -> (&'a str, u64, u64) {
+    fn instance(line: &str) -> Option<u64> {
+        let (id, _) = line.split_once('=')?;
+        id.trim().strip_prefix('#')?.parse().ok()
+    }
+    let opening = format!("{entity}(");
+    let line = source
+        .lines()
+        .find(|line| line.contains(&opening))
+        .expect("a written record of the entity");
+    let id = instance(line).expect("an instance number");
+    let next_id = source
+        .lines()
+        .filter_map(instance)
+        .max()
+        .expect("written STEP entity")
+        + 1;
+    (line, id, next_id)
 }

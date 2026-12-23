@@ -19,6 +19,7 @@ use crate::test_support::assert_retains_source;
 use crate::test_support::exchange::decode_source;
 use crate::test_support::exchange::{decode_inline, decode_inline_result};
 use crate::test_support::has_loss;
+use crate::test_support::retains_record_number;
 use crate::test_support::with_service_context;
 use crate::test_support::{assert_valid, reports_loss, retains_record};
 use crate::StepCodec;
@@ -434,12 +435,7 @@ fn repositioned_annotation_mesh_transfers_one_placement() {
         &["tessellation item #7"]
     ));
     // The mesh and its placement are all that the set states.
-    assert!(!decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP native namespace")
-        .iter()
-        .any(|record| record.id.as_str().ends_with("#84")));
+    assert!(!retains_record_number(decoded.ir(), 84));
 }
 
 #[test]
@@ -503,12 +499,7 @@ fn repositioned_annotation_mesh_with_invalid_or_missing_placement_keeps_source_c
                 "unresolved placement is not applied"
             ]
         ));
-        assert!(decoded
-            .ir()
-            .native_unknowns("step")
-            .expect("STEP native namespace")
-            .iter()
-            .any(|record| record.id.as_str().ends_with("#5")));
+        assert!(retains_record_number(decoded.ir(), 5));
         if unresolved_placement {
             assert!(retains_record(
                 decoded.ir(),
@@ -543,12 +534,7 @@ fn unresolved_outer_repositioning_preserves_inner_valid_placement() {
             "unresolved placement is not applied"
         ]
     ));
-    assert!(decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP native namespace")
-        .iter()
-        .any(|record| record.id.as_str().ends_with("#88")));
+    assert!(retains_record_number(decoded.ir(), 88));
 }
 
 #[test]

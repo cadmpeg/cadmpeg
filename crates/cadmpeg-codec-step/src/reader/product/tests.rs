@@ -13,7 +13,7 @@ use cadmpeg_ir::products::{self, Occurrence, ProductDefinition};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::{decode_inline, export};
+use crate::test_support::exchange::{decode_inline, export, written_record};
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::has_loss;
 use crate::test_support::{assert_valid, reports_loss};
@@ -597,25 +597,8 @@ fn nested_drawing_mapped_items_do_not_place_exact_bodies() {
 #[test]
 fn two_dimensional_mapping_does_not_change_body_placement() {
     let mut source = export(&unit_cube().expect("unit cube fixture is admitted"));
-    let representation_line = source
-        .lines()
-        .find(|line| line.contains("ADVANCED_BREP_SHAPE_REPRESENTATION("))
-        .expect("written body representation");
-    let representation = representation_line
-        .split_once('=')
-        .and_then(|(id, _)| id.trim().strip_prefix('#'))
-        .and_then(|id| id.parse::<u64>().ok())
-        .expect("body representation id");
-    let next_id = source
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix('#')
-                .and_then(|line| line.split_once('='))
-                .and_then(|(id, _)| id.trim().parse::<u64>().ok())
-        })
-        .max()
-        .expect("written STEP entity")
-        + 1;
+    let (_, representation, next_id) =
+        written_record(&source, "ADVANCED_BREP_SHAPE_REPRESENTATION");
     let origin_point = next_id;
     let origin_direction = next_id + 1;
     let origin = next_id + 2;

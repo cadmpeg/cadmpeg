@@ -108,6 +108,25 @@ pub(crate) fn arc_payload(angle: [f64; 2], domain: [f64; 2]) -> Vec<u8> {
     payload
 }
 
+/// The version 1.1 payload of a degree-one NURBS curve on `[0, 1]` with the two
+/// poles `poles`, of `dimension` coordinates each.
+pub(crate) fn segment_curve_payload(dimension: i32, poles: &[f64]) -> Vec<u8> {
+    let mut bytes = vec![0x11];
+    for value in [dimension, 0, 2, 2, 0, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 48]);
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    for value in poles {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(0);
+    bytes
+}
+
 pub(crate) fn polyline_payload(points: &[[f64; 3]], parameters: &[f64]) -> Vec<u8> {
     let mut payload = vec![0x10];
     payload.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());

@@ -3,6 +3,7 @@
 use super::{find_color, style_application_order, ColorResolution, StyleDomain};
 use crate::test_support::assert_retains;
 use crate::test_support::has_loss;
+use crate::test_support::retains_record_number;
 use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::BTreeSet;
 
@@ -63,7 +64,7 @@ use crate::loss::StepLossCode;
 use crate::test_support::appearance::{bare_appearance, bare_binding};
 use crate::test_support::exchange::{decode_inline, export};
 use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::{assert_valid, reports_loss, retains_record};
+use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
 use crate::{StepSchema, StepWriteOptions};
 
 #[test]
@@ -385,15 +386,9 @@ fn composite_presentation_text_does_not_depend_on_set_order() {
         StepLossCode::PresentationAnnotationTextUnordered.kind(),
         &["2 reachable text carriers"]
     ));
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records");
     for id in [1, 2, 3] {
         assert!(
-            unknowns
-                .iter()
-                .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+            retains_record_number(result.ir(), id),
             "ambiguous text carrier #{id} was not retained"
         );
     }
@@ -416,21 +411,13 @@ fn presentation_graph_search_does_not_hide_unmodeled_tessellated_carriers() {
     );
     let result = decode_source(source);
 
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records");
     assert!(
-        unknowns
-            .iter()
-            .any(|record| record.id.as_str().ends_with("#11")),
+        retains_record_number(result.ir(), 11),
         "unmodeled tessellated wrapper #11 was not retained"
     );
     for id in [12, 13] {
         assert!(
-            !unknowns
-                .iter()
-                .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+            !retains_record_number(result.ir(), id),
             "decoded tessellated curve carrier #{id} was retained as opaque"
         );
     }
@@ -464,11 +451,7 @@ fn styled_free_curve_is_a_reachable_source_carrier() {
             .map(|source| source.object_id.as_str()),
         Some("#10")
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(!validation.findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
-            && finding.entity.as_deref() == Some("step:data:curve#7")
-    }));
+    assert_carrier_reachable(result.ir(), "step:data:curve#7");
 }
 
 #[test]

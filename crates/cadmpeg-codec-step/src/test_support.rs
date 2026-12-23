@@ -89,11 +89,32 @@ pub(crate) fn retains_record(ir: &cadmpeg_ir::CadIr, id: &str) -> bool {
         .any(|record| record.id.as_str() == id)
 }
 
+/// Whether the decode keeps a STEP record numbered `number`, of any entity, as
+/// unknown.
+#[track_caller]
+pub(crate) fn retains_record_number(ir: &cadmpeg_ir::CadIr, number: u64) -> bool {
+    let suffix = format!("#{number}");
+    ir.native_unknowns("step")
+        .expect("STEP unknown arena")
+        .iter()
+        .any(|record| record.id.as_str().ends_with(&suffix))
+}
+
 /// Fail unless the neutral model validates.
 #[track_caller]
 pub(crate) fn assert_valid(ir: &cadmpeg_ir::CadIr) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+/// Fail if neutral validation finds the carrier `id` unreachable.
+#[track_caller]
+pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(!validation.findings.iter().any(|finding| {
+        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
+            && finding.entity.as_deref() == Some(id)
+    }));
 }
 
 /// Fail unless the decode keeps each STEP record of `ids` as unknown.

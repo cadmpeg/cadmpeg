@@ -16,6 +16,7 @@ use cadmpeg_ir::Exactness;
 use crate::chunks::{ArchiveVersion, TCODE_CRC};
 use crate::loss::RhinoLossCode;
 use crate::settings::{StandardUnit, UnitSystem};
+use crate::test_support::test_archive::segment_curve_payload;
 use crate::test_support::test_dump::{
     anonymous_chunk, crc_chunk, long_chunk, minimal_document, nested_crc_chunk, short_chunk, table,
     tagged_attributes, utf16_bytes,
@@ -134,17 +135,7 @@ fn object(
 
 /// A border from (20, 10) to (100, 50) of the page.
 fn border() -> Vec<u8> {
-    let mut bytes = vec![0x11];
-    for value in [3_i32, 0, 2, 2, 0, 0] {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.extend([0; 48]);
-    bytes.extend(2_i32.to_le_bytes());
-    bytes.extend(doubles(&[0.0, 1.0]));
-    bytes.extend(2_i32.to_le_bytes());
-    bytes.extend(doubles(&[20.0, 10.0, 0.0, 100.0, 50.0, 0.0]));
-    bytes.push(0);
-    bytes
+    segment_curve_payload(3, &[20.0, 10.0, 0.0, 100.0, 50.0, 0.0])
 }
 
 fn detail(view: &[u8], ratio: Option<f64>, name: &str, page: Option<[u8; 16]>) -> Vec<u8> {

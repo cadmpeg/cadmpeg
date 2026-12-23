@@ -5,22 +5,7 @@
 
 use cadmpeg_ir::topology::{FaceLoops, RegionUnstated};
 
-fn write(ir: &cadmpeg_ir::CadIr) -> (String, Vec<String>) {
-    let mut bytes = Vec::new();
-    let report = super::write_step(
-        ir,
-        &mut bytes,
-        crate::StepSchema::Ap214,
-        &crate::StepWriteOptions::default(),
-    )
-    .unwrap();
-    let messages = report
-        .losses
-        .iter()
-        .map(|loss| loss.message.clone())
-        .collect();
-    (String::from_utf8(bytes).unwrap(), messages)
-}
+use crate::test_support::exchange::written_with_messages;
 
 fn count(text: &str, entity: &str) -> usize {
     text.matches(&format!("{entity}(")).count()
@@ -34,7 +19,7 @@ fn a_solid_with_a_partial_face_is_written_as_an_open_shell_of_its_complete_faces
     face.loops = FaceLoops::PartialUnspecified { loops };
     let partial = face.id.clone();
 
-    let (text, losses) = write(&ir);
+    let (text, losses) = written_with_messages(&ir);
     assert_eq!(count(&text, "MANIFOLD_SOLID_BREP"), 0, "{text}");
     assert_eq!(count(&text, "SHELL_BASED_SURFACE_MODEL"), 1, "{text}");
     assert_eq!(count(&text, "OPEN_SHELL"), 1, "{text}");
@@ -69,7 +54,7 @@ fn a_region_whose_voids_are_unstated_keeps_its_closed_exterior_as_a_shell() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     ir.geometry.regions[0].unstated = Some(RegionUnstated::Voids);
 
-    let (text, losses) = write(&ir);
+    let (text, losses) = written_with_messages(&ir);
     assert_eq!(count(&text, "MANIFOLD_SOLID_BREP"), 0, "{text}");
     assert_eq!(count(&text, "SHELL_BASED_SURFACE_MODEL"), 1, "{text}");
     assert_eq!(count(&text, "CLOSED_SHELL"), 1, "{text}");
@@ -85,7 +70,7 @@ fn a_region_whose_voids_are_unstated_keeps_its_closed_exterior_as_a_shell() {
 #[test]
 fn a_complete_solid_is_still_a_manifold_solid() {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let (text, losses) = write(&ir);
+    let (text, losses) = written_with_messages(&ir);
     assert_eq!(count(&text, "MANIFOLD_SOLID_BREP"), 1, "{text}");
     assert_eq!(count(&text, "SHELL_BASED_SURFACE_MODEL"), 0, "{text}");
     assert!(
@@ -111,7 +96,7 @@ fn a_write_names_each_design_record_with_unstated_children() {
             members: std::collections::BTreeSet::new(),
         });
 
-    let (_, losses) = write(&ir);
+    let (_, losses) = written_with_messages(&ir);
     let named: Vec<&String> = losses
         .iter()
         .filter(|loss| loss.contains("cannot state that the document omits members"))

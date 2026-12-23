@@ -2,14 +2,16 @@
 
 use std::fmt::Write as _;
 
+use super::annotation;
 use crate::loss::StepLossCode;
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
+use crate::test_support::retains_record_number;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::pmi::{
-    HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation,
-    PresentationForm, VerticalAnchor,
+    HorizontalAnchor, Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm,
+    VerticalAnchor,
 };
 use cadmpeg_ir::presentation::PresentationItem;
 
@@ -51,14 +53,6 @@ fn decode(records: &str) -> DecodeResult {
     result
 }
 
-fn annotation(result: &DecodeResult, id: u64) -> &PmiAnnotation {
-    let id = format!("step:presentation:pmi#{id}");
-    let mut annotations = result.ir().model.pmi.iter();
-    annotations
-        .find(|annotation| annotation.id.as_str() == id)
-        .expect("annotation")
-}
-
 fn presentation(result: &DecodeResult, id: u64) -> &Presentation {
     match &annotation(result, id).definition {
         PmiDefinition::Presentation(presentation) => presentation,
@@ -76,14 +70,6 @@ fn presentations(result: &DecodeResult) -> usize {
 fn charged(result: &DecodeResult, code: StepLossCode) -> bool {
     let mut losses = result.report().losses.iter();
     losses.any(|loss| loss.code == code.kind())
-}
-
-fn opaque(result: &DecodeResult, id: u64) -> bool {
-    let records = result.ir().native_unknowns("step").expect("unknowns");
-    let suffix = format!("#{id}");
-    records
-        .iter()
-        .any(|record| record.id.as_str().ends_with(&suffix))
 }
 
 fn origin(placement: &Placement) -> ([f64; 3], Option<[f64; 2]>) {
@@ -123,7 +109,7 @@ fn a_callout_is_one_presentation_of_its_contents_and_of_what_it_is_linked_to() {
         ([10., 20., 30.], Some([3., 4.]))
     );
     for id in [20, 21, 41, 42, 50, 51, 52, 53, 54] {
-        assert!(!opaque(&result, id), "#{id}");
+        assert!(!retains_record_number(result.ir(), id), "#{id}");
     }
 }
 
@@ -203,7 +189,7 @@ fn a_plane_name_that_the_presentation_does_not_hold_stays_with_its_record() {
 #51=DRAUGHTING_MODEL('',(#24,#50),#2);",
     );
     assert!(presentation(&result, 24).placement.is_some());
-    assert!(opaque(&result, 50));
+    assert!(retains_record_number(result.ir(), 50));
 }
 
 #[test]
@@ -447,7 +433,7 @@ fn a_plane_turned_from_the_text_is_not_read() {
         origin(placement.expect("placement")),
         ([13., 24., 30.], None)
     );
-    assert!(opaque(&result, 53));
+    assert!(retains_record_number(result.ir(), 53));
 }
 
 fn losses_of(result: &DecodeResult, code: StepLossCode) -> Vec<&str> {
@@ -484,7 +470,7 @@ fn the_strokes_of_a_tessellated_occurrence_are_placed_curves_of_its_presentation
         starts.collect::<Vec<_>>(),
         [[10., 20., 30.], [11., 20., 30.]]
     );
-    assert!(!opaque(&result, 53));
+    assert!(!retains_record_number(result.ir(), 53));
     assert!(losses_of(&result, StepLossCode::PmiPresentationElementOmitted).is_empty());
 }
 
@@ -504,7 +490,7 @@ fn strokes_at_two_placements_belong_to_no_presentation() {
         &result,
         StepLossCode::TessellationPlacementAmbiguous
     ));
-    assert!(opaque(&result, 54));
+    assert!(retains_record_number(result.ir(), 54));
 }
 
 #[test]
@@ -540,7 +526,7 @@ fn a_shared_set_of_strokes_is_followed_once() {
     records.push_str("#150=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#140);");
     let result = decode(&records);
     assert_eq!(presentation(&result, 150).curves.len(), 1);
-    assert!(!opaque(&result, 150));
+    assert!(!retains_record_number(result.ir(), 150));
 }
 
 #[test]
