@@ -1246,10 +1246,11 @@ removed.
 The proxy of the open faces holds one face record (§7.6) for each open face.
 Its stated record count is the number of open faces. A thin wall reads each
 record as one face pick with the stored surface, named by the object
-identifier of the proxy and the zero-based index of the record. A record that
-does not read is a pick without a surface. The selection is not complete if a
-record does not read or the number of records differs from the stated count. It
-is unread if no record reads.
+identifier of the proxy and the zero-based index of the record. As §7.6
+states, a face record that does not state a surface is a pick without a
+surface, and a record of an edge or a vertex leaves the selection unread. The
+selection is not complete if a record states no surface or the number of
+records differs from the stated count.
 
 ### 7.6 Topology proxies
 
