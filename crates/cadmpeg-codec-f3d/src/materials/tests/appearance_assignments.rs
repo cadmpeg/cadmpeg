@@ -294,3 +294,75 @@ fn modern_body_appearance_is_not_a_face_assignment() {
     );
     assert!(crate::materials::face_appearance_assignments(&bytes).is_empty());
 }
+
+/// The appearance library id alone states that a body has an appearance of its
+/// own. The physical-material library id leaves open whether it has one.
+#[test]
+fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
+    use super::super::occurrences::OwnAppearance::{Assumed, Set, Unclear};
+    use crate::records::presentation::{
+        APPEARANCE_LIBRARY_ID, MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
+    };
+
+    const NODE: &str = "1b5e92d0-eade-40d5-ab4d-35af2eb411b4";
+    const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
+    let nodes = std::collections::HashMap::from([(NODE.to_owned(), 985)]);
+    for (library, entity, expected) in [
+        (APPEARANCE_LIBRARY_ID, 985, vec![(985, Set)]),
+        // The browser node names another body than the record.
+        (
+            APPEARANCE_LIBRARY_ID,
+            986,
+            vec![(986, Assumed), (985, Assumed)],
+        ),
+        (MODERN_APPEARANCE_LIBRARY_IDS[0], 985, vec![(985, Assumed)]),
+        (USER_LIBRARY, 985, vec![(985, Assumed)]),
+        (PHYSICAL_MATERIAL_LIBRARY_ID, 985, vec![(985, Unclear)]),
+        (PHYSICAL_MATERIAL_LIBRARY_ID, 986, vec![(986, Unclear)]),
+    ] {
+        let strings = [
+            PHYSICAL_MATERIAL_LIBRARY_ID,
+            "PrismMaterial-018",
+            NODE,
+            "674E6024-4294-4322-B572-A88F64F0DA77",
+            library,
+            "Prism-090",
+        ]
+        .into_iter()
+        .map(|value| (0, value.to_owned()))
+        .collect::<Vec<_>>();
+        assert_eq!(
+            super::super::own_appearances(&strings, &nodes, entity),
+            expected,
+            "{library} {entity}"
+        );
+    }
+}
+
+/// The preset of an appearance of the physical-material library names its
+/// material. One of another material is not the appearance of the material of
+/// the body.
+#[test]
+fn a_preset_of_another_material_is_not_the_appearance_of_the_material() {
+    use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
+
+    const ASSET: &str = "99999999-8888-8777-A666-555555555555";
+    for (preset, expected) in [
+        ("PrismMaterial-018_physmat_aspects:Prism-256", false),
+        ("PrismMaterial-080_physmat_aspects:Prism-115", true),
+    ] {
+        let strings = [
+            ASSET,
+            PHYSICAL_MATERIAL_LIBRARY_ID,
+            "PrismMaterial-018",
+            "674E6024-4294-4322-B572-A88F64F0DA77",
+            PHYSICAL_MATERIAL_LIBRARY_ID,
+            preset,
+        ]
+        .into_iter()
+        .map(|value| (0, value.to_owned()))
+        .collect::<Vec<_>>();
+        let other = super::super::preset_names_another_material(&strings, 3);
+        assert_eq!(other, expected, "{preset}");
+    }
+}

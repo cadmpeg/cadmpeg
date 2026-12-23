@@ -52,6 +52,7 @@ mod gaps_and_stops;
 mod held_states;
 mod helix_axes;
 mod hidden_bodies;
+mod independent_stops;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
