@@ -222,9 +222,12 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                     }
                 }
             }
-            FeatureOperation::Knit(v) => resolve_selection(&mut v.elements, |w| {
-                claims.get(&(id.clone(), w.to_owned())).cloned()
-            })?,
+            // An open Knit takes at least two picks, so a sole operand stays unread.
+            FeatureOperation::Knit(v) if matches!(v.elements.picks, Picks::Named(_)) => {
+                resolve_selection(&mut v.elements, |w| {
+                    claims.get(&(id.clone(), w.to_owned())).cloned()
+                })?;
+            }
             FeatureOperation::TransformBodies(v) => resolve(&mut v.bodies)?,
             FeatureOperation::Shell(v) => {
                 if let Some(bodies) = &mut v.bodies {

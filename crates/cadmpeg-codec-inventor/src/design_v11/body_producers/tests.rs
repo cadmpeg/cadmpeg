@@ -355,15 +355,38 @@ fn a_stitch_and_a_surface_copy_make_the_bodies_that_later_features_name() {
 
 #[test]
 fn a_stitch_operand_names_the_feature_that_made_it() {
-    let (mut ir, _) = part(Boolean::NewBody, join());
-    let first = ir.design.features[0].id.clone();
-    ir.design.features[1].definition.operation = stitch("sheet");
-    project(&mut ir, &[result("first", "sheet")]).expect("project");
-    let FeatureOperation::Knit(value) = &ir.design.features[1].definition.operation else {
-        panic!("stitch")
-    };
-    let Picks::Named(picks) = &value.elements.picks else {
-        panic!("picks")
-    };
-    assert_eq!(picks.as_slice()[0].target, PickTarget::FeatureResult(first));
+    use super::super::operations::selections;
+    let named = |wrapper| selections::named(wrapper, None).expect("pick");
+    let pair = selections::selection(vec![named("sheet"), named("other")]).expect("pair");
+    for (case, elements) in [
+        ("two operands", pair),
+        ("one operand", selections::native("sheet").expect("one")),
+    ] {
+        let (mut ir, _) = part(Boolean::NewBody, join());
+        let first = ir.design.features[0].id.clone();
+        let FeatureOperation::Knit(mut knit) = stitch("sheet") else {
+            panic!("stitch")
+        };
+        knit.elements = elements.clone();
+        ir.design.features[1].definition.operation = FeatureOperation::Knit(knit);
+        project(&mut ir, &[result("first", "sheet")]).expect("project");
+        let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+            .expect("validation")
+            .findings;
+        assert!(
+            !findings.iter().any(|f| f.message.contains("Knit")),
+            "{case}: {findings:?}"
+        );
+        let FeatureOperation::Knit(value) = &ir.design.features[1].definition.operation else {
+            panic!("stitch")
+        };
+        match &value.elements.picks {
+            Picks::Named(picks) => {
+                assert_eq!(case, "two operands");
+                assert_eq!(picks.as_slice()[0].target, PickTarget::FeatureResult(first));
+                assert_eq!(picks.as_slice()[1], named("other"));
+            }
+            _ => assert_eq!(value.elements, elements, "{case}"),
+        }
+    }
 }
