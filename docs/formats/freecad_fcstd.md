@@ -2823,9 +2823,8 @@ objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
 and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
 non-literal parameter references. Admission requires one resolved product definition
 and one ordered scope with no occurrences, assemblies, configurations, suppression,
-rollback, unstated history, or unproduced bodies; typed numeric literal or
-direct-reference parameters without tolerances, display overrides, driven definitions,
-or untranslated source expressions; XY-plane sketches with one simple closed loop of
+rollback, unstated history, or unproduced bodies; typed numeric parameters without
+tolerances, display overrides, or driven definitions; XY-plane sketches with one simple closed loop of
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
@@ -2843,6 +2842,14 @@ modifiers, the writer assumes the origin XY plane and reports
 `fcstd/writer.record-omitted`; unrepresented arenas are reported through the export
 arena vocabulary, and native records from other formats are reported through native
 dispositions.
+
+A parameter becomes one spreadsheet cell with its expression as the formula. Arithmetic,
+comparisons, conditions, and every CADIR function except `sign` have a FreeCAD form. `ln`
+becomes `log`, `if` becomes `?:`, and `and`, `or`, and `not` become nested conditionals.
+A parameter whose expression has no FreeCAD form, such as a source expression that is not
+translated, becomes a cell with its stored value, and `export:parameter.flattened` names the
+parameter and the reason. With no stored value, the design history is outside the admission
+limits.
 
 Topology synthesis applies when the input has no design history, or a history that the
 parametric path does not admit. Each supported body

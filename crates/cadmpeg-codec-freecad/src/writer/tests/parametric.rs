@@ -1027,6 +1027,7 @@ fn parametric_unsupported_histories_refuse_without_topology_fallback() {
             tokens: vec![ExpressionToken::Text("10 mm".to_owned())],
             unplaced: Vec::new(),
         });
+        parameter.value = None;
         expect_bodies_without_history(&source_expression, "Expression::Source");
     }
 
@@ -1225,6 +1226,89 @@ fn bodies_of_a_stale_state_are_written_with_the_stale_loss() {
     let stale = losses_of(plan.report(), "evaluation.stale");
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert!(stale[0].contains(design::feature_id("Pocket").as_str()));
+}
+
+/// The content of the sheet cell with `alias`.
+fn cell_content(bytes: &[u8], alias: &str) -> String {
+    let xml = xml_text(bytes);
+    let document = roxmltree::Document::parse(&xml).expect("valid Document.xml");
+    let cell = document
+        .descendants()
+        .find(|node| node.has_tag_name("Cell") && node.attribute("alias") == Some(alias))
+        .expect("parameter cell");
+    cell.attribute("content").expect("cell content").to_owned()
+}
+
+#[test]
+fn functions_and_conditions_are_written_in_the_freecad_expression_language() {
+    let mut ir = authored_design(false);
+    for (text, expected) in [
+        (
+            "if($0 > 1[mm], max($0, 3[mm]), 2[mm])",
+            "=((A2 > 1 mm) ? max(A2; 3 mm) : 2 mm)",
+        ),
+        (
+            "if($0 > 1[mm] and not ($0 == 3[mm]), $0, 2[mm])",
+            "=(((A2 > 1 mm) ? (((A2 == 3 mm) ? 0 : 1) ? 1 : 0) : 0) ? A2 : 2 mm)",
+        ),
+        (
+            "if($0 < 1[mm] or $0 >= 2[mm], $0, 5[mm])",
+            "=(((A2 < 1 mm) ? 1 : ((A2 >= 2 mm) ? 1 : 0)) ? A2 : 5 mm)",
+        ),
+        ("abs(sin(30[deg])) * $0", "=(abs(sin(30 deg)) * A2)"),
+        ("mod($0, 3[mm])", "=mod(A2; 3 mm)"),
+        ("ln(e) * $0", "=(log(e) * A2)"),
+        ("ceil($0 / 3[mm]) * 1[mm]", "=(ceil((A2 / 3 mm)) * 1 mm)"),
+    ] {
+        ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
+        // The cell holds the formula, so the value the source stored is not needed.
+        ir.design.parameters[0].value = None;
+        let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+        assert!(losses_of(plan.report(), "parameter.flattened").is_empty());
+        assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        assert_eq!(cell_content(&bytes, "p_1"), expected, "{text}");
+        check_native_redecode(&bytes);
+    }
+}
+
+#[test]
+fn an_expression_without_a_freecad_form_is_written_as_its_stored_value() {
+    let base = authored_design(false);
+    let radius = &base.design.parameters[1].id;
+    let source = |dialect| {
+        ParameterDefinition::Expression(Expression::Source {
+            dialect,
+            tokens: vec![ExpressionToken::Text("height()".to_owned())],
+            unplaced: Vec::new(),
+        })
+    };
+    for (definition, reason) in [
+        (formula("sign($0) * $0", &[radius]), "no function sign"),
+        (source(ExpressionDialect::FreeCad), "Expression::Source"),
+        (source(ExpressionDialect::Spreadsheet), "Expression::Source"),
+    ] {
+        let mut ir = base.clone();
+        ir.design.parameters[0].definition = definition;
+        // A cell that reads the parameter keeps its formula.
+        ir.design.parameters[1].definition = formula("$0 / 5", &[&base.design.parameters[0].id]);
+        let plan = FcstdCodec.plan(EncodeInput::new(&ir, None)).unwrap();
+        assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+        let flattened = losses_of(plan.report(), "parameter.flattened");
+        assert_eq!(flattened.len(), 1, "{flattened:?}");
+        assert!(flattened[0].contains(ir.design.parameters[0].id.as_str()));
+        assert!(flattened[0].contains(reason), "{flattened:?}");
+        assert!(!flattened[0].contains(radius.as_str()), "{flattened:?}");
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        assert_eq!(cell_content(&bytes, "p_1"), "=10 mm");
+        assert_eq!(cell_content(&bytes, "p_2"), "=(A1 / 5)");
+        check_native_redecode(&bytes);
+
+        ir.design.parameters[0].value = None;
+        expect_bodies_without_history(&ir, reason);
+    }
 }
 
 #[test]

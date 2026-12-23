@@ -100,6 +100,7 @@ struct Entry<'a> {
 fn history<'a>(
     ir: &'a CadIr,
     scope: &DesignScope,
+    parameters: &Parameters,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entry<'a>>, CodecError> {
     let mut containers: BTreeMap<_, _> = ir.design.containers.iter().map(|c| (c.id(), c)).collect();
@@ -121,7 +122,10 @@ fn history<'a>(
                 (parameter.position.is_some(), "display position"),
                 (parameter.comment.is_some(), "comment"),
                 (parameter.decimals.is_some(), "decimal places"),
-                (parameter.value.is_some(), "cached value"),
+                (
+                    parameter.value.is_some() && !parameters.holds_stored_value(&parameter.id),
+                    "cached value",
+                ),
                 (parameter.unit.is_some(), "separate unit declaration"),
                 (
                     local_settings(&parameter.source_settings).next().is_some(),
@@ -238,8 +242,8 @@ fn selection_metadata<O: MemberOrder>(selection: &Selection<O>) -> bool {
 pub(super) fn lower<'a>(ir: &'a CadIr, losses: &mut Vec<LossNote>) -> Result<Plan<'a>, CodecError> {
     let scope = scope(ir)?;
     let design = &ir.design;
-    let order = history(ir, scope, losses)?;
-    let parameters = Parameters::lower(&design.parameters, &scope.definition)?;
+    let parameters = Parameters::lower(&design.parameters, &scope.definition, losses)?;
+    let order = history(ir, scope, &parameters, losses)?;
     let mut sketches: BTreeMap<_, _> = design
         .sketches
         .iter()
