@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{absolute, elements, write};
+use super::{elements, write};
+use crate::stage::resolve_relative;
 use crate::test_support::{decode, decode_bytes, with_context};
 use crate::text::grammar::parse_layer;
 
@@ -16,9 +17,9 @@ fn paths_split_into_prim_variant_and_property_elements() {
             ("points".to_owned(), true),
         ]
     );
-    assert_eq!(absolute("/A/B", "../C"), "/A/C");
-    assert_eq!(absolute("/A/B", "Child.attr"), "/A/B/Child.attr");
-    assert_eq!(absolute("/A/B", ".attr"), "/A/B.attr");
+    assert_eq!(resolve_relative("/A/B", "../C"), "/A/C");
+    assert_eq!(resolve_relative("/A/B", "Child.attr"), "/A/B/Child.attr");
+    assert_eq!(resolve_relative("/A/B", ".attr"), "/A/B.attr");
 }
 
 /// Every text fixture states the same model as its USDC form.
@@ -162,5 +163,30 @@ fn a_default_relationship_target_is_written_as_its_target_path() {
     assert_eq!(
         decode(text).ir().model,
         decode_bytes(&crate_bytes).ir().model
+    );
+}
+
+/// The empty path names nothing, and `<.>` names the prim that states it.
+#[test]
+fn empty_and_reflexive_targets_are_written_as_the_paths_they_name() {
+    use crate::text::syntax::{PathList, PropertySpec, RelationshipField};
+    let text = "#usda 1.0\ndef Xform \"World\"\n{\n    rel targets = [<>, <.>, <./../Other>]\n}\n";
+    let crate_bytes = with_context(text.as_bytes(), |ctx| {
+        let layer = parse_layer(ctx, text.as_bytes()).expect("parse");
+        write(&layer).expect("write").0
+    });
+    let (layer, _) = crate::test_support::with_root(&crate_bytes, |ctx, root| {
+        crate::usdc::read(ctx, root).expect("read")
+    });
+    let PropertySpec::Relationship(relationship) = &layer.prims[0].body.properties[0] else {
+        panic!("a relationship");
+    };
+    assert_eq!(
+        relationship.field,
+        RelationshipField::Targets(PathList::Paths(vec![
+            String::new(),
+            "/World".to_owned(),
+            "/Other".to_owned(),
+        ]))
     );
 }
