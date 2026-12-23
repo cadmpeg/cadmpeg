@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::ids::BodyId;
 
-use crate::test_support::test_bytes::{put_f64, put_ref, put_vec3, record};
+use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
 use cadmpeg_parasolid::xt::identity::XtIdScope;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology::{body_node_ids, Graph, Node};

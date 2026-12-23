@@ -14,7 +14,6 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use cadmpeg_core::decode::ResourceLimits;
-use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::edit::state_view::EvaluationResolver;
 use cadmpeg_ir::design::edit::DesignDependencies;
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent};
@@ -250,7 +249,7 @@ fn base_text(content: Option<&StateContent>) -> Option<String> {
     })
 }
 
-fn position_text(position: &Position) -> String {
+pub(super) fn position_text(position: &Position) -> String {
     match position {
         Position::Start(id) => format!("start:{}", id.as_str()),
         Position::After(member) => format!("after:{}", member_text(member)),
@@ -327,7 +326,7 @@ fn propagate_container_ranks(ir: &CadIr, containers: &mut BTreeMap<String, i64>)
     let mut parents: BTreeMap<String, String> = BTreeMap::new();
     for container in &ir.design.containers {
         let id = container.id().as_str();
-        for member in members_of(container) {
+        for member in container.members() {
             let Member::Container(child) = member else {
                 continue;
             };
@@ -351,15 +350,6 @@ fn propagate_container_ranks(ir: &CadIr, containers: &mut BTreeMap<String, i64>)
                 *slot = rank;
             }
             current = parent;
-        }
-    }
-}
-
-fn members_of(container: &Container) -> Vec<&Member> {
-    match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
         }
     }
 }

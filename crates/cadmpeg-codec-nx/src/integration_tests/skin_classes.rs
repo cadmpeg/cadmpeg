@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SKIN` operations resolve their parameter-class selector instead of defaulting to `Loft`.
 
-use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
+use crate::test_support::decode_prt;
+use crate::test_support::native_findings;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use std::io::Cursor;
 
 #[test]
 fn skin_operations_dispatch_by_parameter_class_and_not_as_loft() {
@@ -23,9 +23,7 @@ fn skin_operations_dispatch_by_parameter_class_and_not_as_loft() {
     );
     let file =
         crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let decoded = crate::NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("synthesized SKIN part should decode");
+    let decoded = decode_prt(file);
     let ir = decoded.ir();
     let skin_features = ir
         .design
@@ -57,13 +55,6 @@ fn skin_operations_dispatch_by_parameter_class_and_not_as_loft() {
     ));
 
     crate::test_support::with_decode_context(|ctx| {
-        assert!(<crate::NxCodec as CodecBackend>::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            ir,
-            None
-        )
-        .unwrap()
-        .is_empty());
+        assert!(native_findings(ctx, ir).is_empty());
     });
 }

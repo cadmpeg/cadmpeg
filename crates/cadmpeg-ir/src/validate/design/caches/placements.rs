@@ -19,7 +19,6 @@ use super::super::records::DesignRecords;
 use super::super::warning;
 use crate::design::construction::{AxisValue, PlaneValue};
 use crate::design::container::Container;
-use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::assembly::{
     MirrorComponents, MirrorOrientation, MirrorPivot, MirrorReversal, Place, PlacementBase,
@@ -127,7 +126,7 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
             distance,
         } => {
             let direction = direction.resolved.map(Vector3::from)?;
-            translation(direction.scale(literal(distance.as_ref()?)?.get()))
+            translation(direction.scale(distance.as_ref()?.literal()?.get()))
         }
         TransformStep::Components {
             frame: Some(frame),
@@ -135,9 +134,9 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
         } => {
             let frame = frame.resolved.as_ref()?;
             let [x, y, z] = [
-                literal(delta[0].as_ref()?)?.get(),
-                literal(delta[1].as_ref()?)?.get(),
-                literal(delta[2].as_ref()?)?.get(),
+                delta[0].as_ref()?.literal()?.get(),
+                delta[1].as_ref()?.literal()?.get(),
+                delta[2].as_ref()?.literal()?.get(),
             ];
             translation(
                 Vector3::from(frame.x_axis).scale(x)
@@ -149,7 +148,7 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
             translation(to.resolved?.get().vector_from(from.resolved?.get()))
         }
         TransformStep::Rotate { axis, angle } => {
-            rotation(axis.resolved.as_ref()?, literal(angle.as_ref()?)?.get())
+            rotation(axis.resolved.as_ref()?, angle.as_ref()?.literal()?.get())
         }
         TransformStep::FrameToFrame { from, to } => {
             let from = frame_transform(from.resolved.as_ref()?)?;
@@ -355,13 +354,6 @@ fn check_containers(index: &DesignRecords<'_>, within: Within, findings: &mut Ve
     }
 }
 
-fn literal<T: Copy>(dimension: &Dimension<T>) -> Option<T> {
-    match dimension {
-        Dimension::Literal(value) => Some(*value),
-        Dimension::Parameter(_) | Dimension::Negated(_) => None,
-    }
-}
-
 fn translation(by: Vector3) -> Option<Transform> {
     Transform::affine([
         [1.0, 0.0, 0.0, by.x],
@@ -438,16 +430,16 @@ fn reversal(reversed: MirrorReversal) -> Transform {
 fn scale_transform(scale: &ScaleFactors) -> Option<Transform> {
     let [x, y, z] = match scale {
         ScaleFactors::Uniform(factor) => {
-            let factor = literal(factor)?.get();
+            let factor = factor.literal()?.get();
             [factor; 3]
         }
         ScaleFactors::PerAxis {
             factors,
             frame: None,
         } => [
-            literal(factors[0].as_ref()?)?.get(),
-            literal(factors[1].as_ref()?)?.get(),
-            literal(factors[2].as_ref()?)?.get(),
+            factors[0].as_ref()?.literal()?.get(),
+            factors[1].as_ref()?.literal()?.get(),
+            factors[2].as_ref()?.literal()?.get(),
         ],
         ScaleFactors::PerAxis { frame: Some(_), .. } => return None,
     };

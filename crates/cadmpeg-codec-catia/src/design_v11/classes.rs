@@ -40,9 +40,11 @@ pub(super) fn operation(class: &str) -> Operation {
         "GSMCombine" => Operation::Curve(Curve::Combined),
         "Pad" => Operation::Extrude {
             effect: Effect::Add,
+            profile: None,
         },
         "Pocket" => Operation::Extrude {
             effect: Effect::Remove,
+            profile: None,
         },
         "GSMExtrude" => Operation::SurfaceExtrude,
         "Shaft" => Operation::Revolve {

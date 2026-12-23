@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Views, drawings, and view-dependent presentation relationships.
 
-use super::geometry::{resolve_transform, ProjectionOutcome};
+use super::geometry::{entry_transform, ProjectionOutcome};
 
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
@@ -335,13 +335,12 @@ pub(super) fn project(
                         .is_some_and(|target| target.entity_type == 124 && target.form == 0)
                 });
                 if target_valid {
-                    match resolve_transform(
-                        entry.transform,
+                    match entry_transform(
+                        entry,
                         &entries,
                         &records,
                         global.length_factor_mm(),
                         global.real_precision(),
-                        &mut BTreeSet::new(),
                         ctx,
                     ) {
                         Ok(transform) => {

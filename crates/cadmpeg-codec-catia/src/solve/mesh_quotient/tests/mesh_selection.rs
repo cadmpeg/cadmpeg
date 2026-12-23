@@ -7,13 +7,8 @@ use crate::solve::mesh_quotient::selection_state::edge_class_search_constraint;
 
 use crate::solve::missing_edge::MeshBoundaryEdgeCandidate;
 
+use super::open_selection_search;
 use crate::solve::mesh_quotient::selection_state::MeshSelectionSearch;
-
-use crate::solve::mesh_quotient::SearchOutcome;
-
-use crate::solve::mesh_quotient::selection_state::possible_face_equations;
-
-use crate::solve::mesh_quotient::selection_state::possible_face_choices;
 
 #[test]
 fn single_edge_class_choice_yields_a_search_constraint() {
@@ -25,8 +20,6 @@ fn single_edge_class_choice_yields_a_search_constraint() {
 fn selected_face_with_open_edge_direction_is_orientable() {
     use cadmpeg_core::decode::DecodeContext;
 
-    use std::cell::RefCell;
-    use std::collections::HashSet;
     catia_test_context!(service_ctx);
     let assignments = vec![vec![MeshFaceBoundaryAssignment {
         boundaries: vec![vec![MeshBoundaryEdgeCandidate {
@@ -36,27 +29,10 @@ fn selected_face_with_open_edge_direction_is_orientable() {
             reversed: None,
         }]],
     }]];
-    let equations = possible_face_equations(&assignments);
-    let face_choices = possible_face_choices(&assignments, &equations);
     let run = |ctx: &DecodeContext<'_>| {
         let search = MeshSelectionSearch {
-            ctx,
-            assignments: &assignments,
-            possible_face_equations: equations.clone(),
-            possible_face_choices: face_choices.clone(),
-            face_work: vec![Some(1)],
-            edge_candidates: &[],
-            edge_rows: &[],
-            vertex_points: &[],
-            candidate_gauge: None,
-            port_identities: None,
-            fixed_face_directions: Vec::new(),
-            fixed_edge_orientations: Vec::new(),
-            edge_has_fixed_direction: Vec::new(),
             selected: vec![Some((0, vec![vec![false]]))],
-            visited_states: HashSet::new(),
-            outcome: SearchOutcome::Open,
-            face_equation_cache: RefCell::default(),
+            ..open_selection_search(ctx, &assignments, &[])
         };
         search.selected_orientable()
     };
@@ -68,8 +44,6 @@ fn remaining_face_with_fixed_edge_direction_is_orientable() {
     use cadmpeg_core::decode::DecodeArena;
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::DecodePolicy;
-    use std::cell::RefCell;
-    use std::collections::HashSet;
     catia_test_context!(service_ctx);
     let assignments = vec![vec![MeshFaceBoundaryAssignment {
         boundaries: vec![vec![MeshBoundaryEdgeCandidate {
@@ -79,26 +53,7 @@ fn remaining_face_with_fixed_edge_direction_is_orientable() {
             reversed: Some(false),
         }]],
     }]];
-    let equations = possible_face_equations(&assignments);
-    let mut search = MeshSelectionSearch {
-        ctx: &service_ctx,
-        assignments: &assignments,
-        possible_face_equations: equations.clone(),
-        possible_face_choices: possible_face_choices(&assignments, &equations),
-        face_work: vec![Some(1)],
-        edge_candidates: &[],
-        edge_rows: &[],
-        vertex_points: &[],
-        candidate_gauge: None,
-        port_identities: None,
-        fixed_face_directions: Vec::new(),
-        fixed_edge_orientations: Vec::new(),
-        edge_has_fixed_direction: Vec::new(),
-        selected: vec![None],
-        visited_states: HashSet::new(),
-        outcome: SearchOutcome::Open,
-        face_equation_cache: RefCell::default(),
-    };
+    let mut search = open_selection_search(&service_ctx, &assignments, &[]);
     assert!(search.fixed_remaining_faces_are_orientable());
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -109,7 +64,6 @@ fn remaining_face_with_fixed_edge_direction_is_orientable() {
 
 #[test]
 fn selected_face_reports_its_boundary_edge() {
-    use std::cell::RefCell;
     use std::collections::HashSet;
     let assignments = vec![vec![MeshFaceBoundaryAssignment {
         boundaries: vec![vec![MeshBoundaryEdgeCandidate {
@@ -121,23 +75,10 @@ fn selected_face_reports_its_boundary_edge() {
     }]];
     let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         let search = MeshSelectionSearch {
-            ctx,
-            assignments: &assignments,
             possible_face_equations: Vec::new(),
             possible_face_choices: Vec::new(),
-            face_work: vec![Some(1)],
-            edge_candidates: &[],
-            edge_rows: &[],
-            vertex_points: &[],
-            candidate_gauge: None,
-            port_identities: None,
-            fixed_face_directions: Vec::new(),
-            fixed_edge_orientations: Vec::new(),
-            edge_has_fixed_direction: Vec::new(),
             selected: vec![Some((0, vec![vec![false]]))],
-            visited_states: HashSet::new(),
-            outcome: SearchOutcome::Open,
-            face_equation_cache: RefCell::default(),
+            ..open_selection_search(ctx, &assignments, &[])
         };
         search.selected_edges()
     };

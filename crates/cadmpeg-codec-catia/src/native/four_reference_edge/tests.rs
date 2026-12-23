@@ -151,14 +151,7 @@ fn wire_self_consistency_checks_all_derived_fields() {
 #[test]
 fn bounded_sources_keep_logical_offsets_and_physical_frame_identity() {
     let frame = framed(1, 3, 5, &[9, 15, 7, 11, 0x21]);
-    let mut bytes = vec![0xff; 3];
-    bytes.extend_from_slice(&frame);
-    let second = bytes.len();
-    bytes.extend_from_slice(&frame);
-    let records = crate::wire::records::consolidated_records_in_range_sources(
-        &bytes,
-        [Some(3..second), Some(second..bytes.len())],
-    );
+    let (bytes, second, records) = crate::test_support::two_bounded_frame_sources(&frame);
     let rows = crate::test_support::with_service_context(|ctx| derive(ctx, &bytes, &records))
         .expect("source admission");
     assert_eq!(rows.len(), 2);

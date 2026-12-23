@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_archive::archive_entries;
+use crate::test_support::test_archive::{archive_entries, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::report::Severity;
@@ -355,9 +355,7 @@ Sh 1001000 +4 0 *
 So 1001000 +3 0 *
 Co 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("cylindrical seam");
     let geometry = &result.ir().geometry;
     let [pcurve] = geometry.pcurves.as_slice() else {

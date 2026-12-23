@@ -51,22 +51,13 @@ fn edge_flange_operation_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn edge_flange_operation_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a DesignEdgeFlangeOperation,
-    }
     let operation: DesignEdgeFlangeOperation =
         json::from_value(edge_flange_wire_for_borrowed("two_sides_per_edge")).unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:edge-flange#0",
-        value: &operation,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:edge-flange#0",
+        &operation,
         "design_parameter_scopes",
-        || super::EDGE_FLANGE_OPERATION_CLONE_COUNT.with(|count| count.set(0)),
-        || super::EDGE_FLANGE_OPERATION_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::EDGE_FLANGE_OPERATION_CLONE_COUNT,
     );
 }
 
@@ -75,7 +66,7 @@ fn hem_operand_indices_derive_from_groups_and_reject_wire_disagreement() {
     let wire = cadmpeg_core::json!({
         "edge_wrapper_record_index":1, "edge_group_record_index":2, "edge_operand_record_index":5,
         "aggregate_group_record_index":6, "aggregate_operand_record_index":9,
-        "parameter_owners":{"kind":"gap_length", "gap_owner_record_index":10, "length_owner_record_index":11},
+        "parameter_owners":{"gap":10, "length":11}, "form":"open", "frame":"version_seven",
         "settings_record_index":12, "thickness_copy":0.25, "thickness_copy_offset":100,
         "bend_position": "adjacent", "flipped": false
     });
@@ -87,12 +78,33 @@ fn hem_operand_indices_derive_from_groups_and_reject_wire_disagreement() {
     for (field, value) in [
         ("flipped", cadmpeg_core::json!(2)),
         ("bend_position", cadmpeg_core::json!("unknown")),
-        ("bend_position", cadmpeg_core::json!("tangent")),
+        ("form", cadmpeg_core::json!("rolled")),
+        ("gap_form", cadmpeg_core::json!("open")),
         ("direction_reversal_byte", cadmpeg_core::json!(0)),
     ] {
         let mut invalid = wire.clone();
         invalid[field] = value;
         assert!(json::from_value::<DesignHemOperation>(invalid).is_err());
+    }
+    for (owners, admitted) in [
+        (cadmpeg_core::json!({"gap":10, "length":11}), true),
+        (cadmpeg_core::json!({"angle":10, "radius":11}), false),
+        (
+            cadmpeg_core::json!({"gap":10, "length":11, "radius":13}),
+            false,
+        ),
+    ] {
+        let mut unstated = wire.clone();
+        unstated["form"] = cadmpeg_core::json!("unstated");
+        unstated["parameter_owners"] = owners;
+        let hem: DesignHemOperation = json::from_value(unstated.clone()).unwrap();
+        assert!(hem.form_is_derived());
+        assert_eq!(hem.takes_gap_form(), admitted);
+        unstated["gap_form"] = cadmpeg_core::json!("open");
+        assert_eq!(
+            json::from_value::<DesignHemOperation>(unstated).is_ok(),
+            admitted
+        );
     }
     let mut operation: DesignHemOperation = json::from_value(wire.clone()).unwrap();
     assert_eq!(json::to_value(operation).unwrap(), wire);

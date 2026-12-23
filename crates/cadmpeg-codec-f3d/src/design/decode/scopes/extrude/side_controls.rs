@@ -19,6 +19,9 @@ const THROUGH_ALL_CONTROL: u32 = 2;
 const THROUGH_ALL_PREFIX: u16 = 1;
 const SECOND_PREFIX: usize = tapered_all::ZERO_RUN_2 - tapered_all::SECOND_SIDE_EXTENT;
 const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_SIDE_EXTENT;
+/// The offset, after the first-side extent, of the byte that follows the control
+/// word of the second side.
+pub(super) const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
 /// The distance between the side extents of a widened legacy extent lane.
 const WIDENED_LANE: usize = offset_lane::SECOND_SIDE_EXTENT - offset_lane::FIRST_SIDE_EXTENT;
 

@@ -296,39 +296,13 @@ fn cadir_encoder_census_matches_validation_counts() {
     assert_eq!(plan.report().census.counts, validation_counts);
 }
 
-struct NeutralEncoder;
-
-impl EncoderBackend for NeutralEncoder {
-    const FORMAT: FormatId = crate::format_id!("cadir");
-    const NAME: &'static str = "CADIR";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
-    const REUSES_SOURCE: bool = false;
-    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
-    type Target = DialectFree;
-    const TARGET: DialectFree = DialectFree;
-
-    fn plan_resolved(
-        &self,
-        _: &DecodeContext<'_>,
-        _token: crate::native::NativeToken,
-        input: EncodeInput<'_>,
-        (): (),
-    ) -> Result<ExportBody, CodecError> {
-        // The body carries no identity: whatever the backend does, the
-        // wrapper stamps FORMAT.
-        Ok(ExportBody::synthesized(
-            Vec::new(),
-            input.ir,
-            ArenaCoverage::Complete,
-            NativeDispositions::written(),
-        ))
-    }
-}
+/// The dialect-free encoder that carries every arena.
+const NEUTRAL_ENCODER: CoverageEncoder = CoverageEncoder(ArenaCoverage::Complete);
 
 #[test]
 fn the_wrapper_stamps_cadir_on_a_dialect_free_plan() {
     let ir = CadIr::empty();
-    let plan = NeutralEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    let plan = NEUTRAL_ENCODER.plan(EncodeInput::new(&ir, None)).unwrap();
     assert_eq!(plan.report().format(), "cadir");
     assert_eq!(
         wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
@@ -425,7 +399,7 @@ fn the_wrapper_copies_a_bodys_lowering_onto_the_report() {
 #[test]
 fn a_dialect_free_encoder_refuses_an_explicit_target() {
     let ir = CadIr::empty();
-    let error = NeutralEncoder
+    let error = NEUTRAL_ENCODER
         .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("any")))
         .unwrap_err();
     let EncodeError::UnsupportedTarget(refusal) = error else {
@@ -509,7 +483,7 @@ fn a_plan_notes_the_omitted_products_its_demand_reads() {
             .cloned()
             .collect()
     };
-    let design = NeutralEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    let design = NEUTRAL_ENCODER.plan(EncodeInput::new(&ir, None)).unwrap();
     assert_eq!(
         omits(&design.report().notes),
         [
@@ -768,22 +742,11 @@ fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::lo
 
 fn design_parameter(key: &str) -> crate::design::parameter::DesignParameter {
     crate::design::parameter::DesignParameter {
-        id: crate::design::ids::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
-        scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
-        owner: None,
-        position: None,
-        name: None,
-        kind: None,
-        unit: None,
         definition: crate::design::parameter::ParameterDefinition::Unset,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-        native_ref: None,
+        ..crate::test_support::driven_parameter(
+            crate::design::ids::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
+            crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+        )
     }
 }
 
@@ -869,18 +832,21 @@ fn an_omitted_design_sketch_arena_is_charged() {
     );
 }
 
+/// The unnamed method group `test:process:group#<ordinal>`.
+fn method_group(ordinal: u32) -> crate::process::groups::ProcessGroup {
+    crate::process::groups::ProcessGroup {
+        id: crate::design::ids::ProcessGroupId::try_from(format!("test:process:group#{ordinal}"))
+            .unwrap(),
+        kind: crate::process::groups::GroupKind::Method,
+        name: None,
+        parent: None,
+    }
+}
+
 #[test]
 fn an_omitted_process_arena_is_charged_as_a_process_record() {
     let mut ir = CadIr::empty();
-    ir.process
-        .groups
-        .push(crate::process::groups::ProcessGroup {
-            id: crate::design::ids::ProcessGroupId::try_from("test:process:group#1".to_owned())
-                .unwrap(),
-            kind: crate::process::groups::GroupKind::Method,
-            name: None,
-            parent: None,
-        });
+    ir.process.groups.push(method_group(1));
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
     dispositions.process.groups = ArenaDisposition::Omitted;
     let losses = coverage_losses(&ir, ArenaCoverage::Declared(dispositions));
@@ -934,17 +900,7 @@ fn the_wrapper_charges_one_loss_per_omitted_nonempty_arena() {
 fn an_arena_omitted_loss_states_the_count_of_the_omitted_arena() {
     let mut ir = CadIr::empty();
     for ordinal in [2, 10, 1] {
-        ir.process
-            .groups
-            .push(crate::process::groups::ProcessGroup {
-                id: crate::design::ids::ProcessGroupId::try_from(format!(
-                    "test:process:group#{ordinal}"
-                ))
-                .unwrap(),
-                kind: crate::process::groups::GroupKind::Method,
-                name: None,
-                parent: None,
-            });
+        ir.process.groups.push(method_group(ordinal));
     }
     let mut dispositions = uniform_dispositions(ArenaDisposition::Written);
     dispositions.process.groups = ArenaDisposition::Omitted;
@@ -1764,7 +1720,7 @@ fn a_writer_with_no_patch_or_replay_path_records_no_synthesis_cause() {
         }))
         .unwrap(),
     );
-    let plan = NeutralEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    let plan = NEUTRAL_ENCODER.plan(EncodeInput::new(&ir, None)).unwrap();
     assert_eq!(plan.report().synthesis_cause(), None);
 }
 

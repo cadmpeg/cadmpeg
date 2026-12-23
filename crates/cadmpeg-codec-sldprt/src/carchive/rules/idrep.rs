@@ -191,6 +191,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     }
     let f = r.obj(Some(&["moFR_c"]))?;
     if let Some(k) = wrap(&c) {
+        let outer = r.hop_marks();
         let kid = r.ptr(None)?;
         let mut tail = Vec::new();
         for i in 0..k {
@@ -238,6 +239,8 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             }
             tail.push(V::from(r.u32()?));
         }
+        let ids = r.fr_ids_of(&f);
+        r.note_wrapping_id_rep(&c, ids, outer, &tail);
         return Ok(V::map([
             ("fr", V::from(f)),
             ("kid", V::from(kid)),

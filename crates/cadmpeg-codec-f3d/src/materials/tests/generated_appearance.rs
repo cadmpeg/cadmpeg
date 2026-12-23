@@ -714,3 +714,38 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
 }
+
+/// Two body-map entries with the entity of one body-presentation record do not
+/// say which body it describes.
+#[test]
+fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
+    let vis = "11111111-2222-3333-4444-555555555511";
+    let phys = "22222222-2222-3333-4444-555555555511";
+    let aspect = "33333333-2222-3333-4444-555555555511";
+    let protein = synthetic_rgba_protein_zip(
+        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
+        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
+    );
+    let f3d = synthetic_rgba_f3d(
+        &[(42, 985), (43, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: phys,
+            phys_token: "PrismMaterial-018",
+            body_name: "LeftPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let model = &result.ir().model;
+    assert!(model.appearance_bindings.is_empty());
+    assert!(model.physical_materials.is_empty());
+    let bodies = &result.ir().geometry.bodies;
+    assert!(bodies.iter().all(|body| body.name.is_none()));
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()
+            && loss.message.contains("1 body entity or entities")
+    }));
+}

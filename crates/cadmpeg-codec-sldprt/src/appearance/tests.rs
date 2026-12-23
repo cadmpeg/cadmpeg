@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material and face-color decode tests.
 
+use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use std::io::Cursor;
 
 use cadmpeg_core::convert::{f32_from_f64, f64_from_index, truncate_f64_to_u8};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use crate::layout::visual_states_feature_appearance_prefix as feature_visual;
 use crate::test_support::appearance::material_payload;
@@ -13,23 +14,23 @@ use crate::test_support::container::add_solidworks_version;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
+use crate::test_support::cstring;
 use crate::test_support::parasolid::entity51;
-use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
 use crate::test_support::parasolid::owned_triangle;
+use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
-use crate::test_support::tessellation::descriptor;
+use crate::test_support::tessellation::face_table;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::parasolid::entity53_color;
+use cadmpeg_parasolid::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 
-#[test]
-fn appearance_from_nameless_block_keeps_source_owner() {
-    let payload = material_payload("Steel", [32, 64, 128]);
+/// The appearance definitions of a container whose one block, with no name, holds `payload`.
+fn definitions_of_block(payload: &[u8]) -> Vec<super::AppearanceDefinition> {
     let mut source = outer_header();
-    source.extend(make_block(0x43, "", &payload));
+    source.extend(make_block(0x43, "", payload));
     let scan = crate::test_support::container::scan(&source);
-
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &source,
@@ -37,23 +38,41 @@ fn appearance_from_nameless_block_keeps_source_owner() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    let definitions = super::definitions(&ctx, &scan).unwrap();
+    super::definitions(&ctx, &scan).unwrap()
+}
+
+/// The base color of the appearance that the first face binding of `result` names.
+fn bound_face_color(result: &DecodeResult) -> cadmpeg_ir::topology::Color {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+
+    let binding = result
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| matches!(&binding.target.entity, AppearanceTarget::Face(_)))
+        .expect("face binding");
+    result
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .find(|appearance| appearance.id == binding.appearance)
+        .unwrap()
+        .base_color
+        .unwrap()
+}
+
+#[test]
+fn appearance_from_nameless_block_keeps_source_owner() {
+    let payload = material_payload("Steel", [32, 64, 128]);
+    let definitions = definitions_of_block(&payload);
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].source_name.as_str(), "block@8");
 }
 
 fn display_table(x: f32) -> Vec<u8> {
-    let mut out = descriptor(4, 8, 1, &3_u32.to_le_bytes());
-    let positions = [x, 0.0_f32, 0.0, x + 1.0, 0.0, x, 0.0, 1.0, x]
-        .into_iter()
-        .flat_map(f32::to_le_bytes)
-        .collect::<Vec<_>>();
-    out.extend(descriptor(12, 100, 3, &positions));
-    out.extend(descriptor(12, 100, 3, &[0; 36]));
-    out.extend(descriptor(4, 8, 4, &[0; 16]));
-    out.extend(descriptor(4, 8, 1, &4_u32.to_le_bytes()));
-    out.extend(descriptor(1, 8, 4, &[0; 4]));
-    out
+    face_table([x, 0.0, 0.0, x + 1.0, 0.0, x, 0.0, 1.0, x])
 }
 
 fn display_class(out: &mut Vec<u8>, name: &str) {
@@ -102,12 +121,7 @@ fn feature_visual_record(source_id: u32, timestamp: u32, rgb: [u8; 3]) -> Vec<u8
 }
 
 fn framed_surface_reference(class: &str, source_id: u32, local_id: u32) -> Vec<u8> {
-    let units = format!("{class},{source_id},{local_id},opaque")
-        .encode_utf16()
-        .collect::<Vec<_>>();
-    let mut out = vec![0xff, 0xfe, 0xff, units.len().try_into().unwrap()];
-    out.extend(units.into_iter().flat_map(u16::to_le_bytes));
-    out
+    cstring(&format!("{class},{source_id},{local_id},opaque"))
 }
 
 fn display_fixture(
@@ -134,8 +148,7 @@ fn display_fixture(
     display_class(&mut display, "uoBodyPropInfo_c");
     display.extend(inline_display_appearance("Body default", body));
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &display));
+    let mut source = sldprt_with_body_and_display_payload(&triangle_body(), &display);
     if !features.is_empty() {
         let mut visual_states = Vec::new();
         display_class(&mut visual_states, "moCompFeature_c");
@@ -429,16 +442,9 @@ fn decode_preserves_ambiguous_materials_without_fabricating_ownership() {
 
 #[test]
 fn decode_binds_entity53_color_to_face() {
-    use cadmpeg_ir::appearance::AppearanceTarget;
     let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut body_nodes);
-    body_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[10, 0, 0, 0, 0, 900],
-    ));
-    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut body_nodes, 700, 10, 900, [0.25, 0.5, 0.75]);
     let body = body_nodes.stream_body();
     // The fixture declares a `swVersion` so the exact loss count below stays a
     // statement about appearance binding. Without one the part classifies as
@@ -463,21 +469,7 @@ fn decode_binds_entity53_color_to_face() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "topology.shell-edge-unpaired"));
-    let binding = result
-        .ir()
-        .model
-        .appearance_bindings
-        .iter()
-        .find(|binding| matches!(&binding.target.entity, AppearanceTarget::Face(_)))
-        .expect("face binding");
-    let appearance = result
-        .ir()
-        .model
-        .appearances
-        .iter()
-        .find(|appearance| appearance.id == binding.appearance)
-        .unwrap();
-    let color = appearance.base_color.unwrap();
+    let color = bound_face_color(&result);
     assert_eq!([color.r(), color.g(), color.b()], [0.25, 0.5, 0.75]);
 }
 
@@ -487,22 +479,8 @@ fn decode_does_not_bind_color_to_an_unemitted_face() {
 
     let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut body_nodes);
-    body_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[10, 0, 0, 0, 0, 900],
-    ));
-
-    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
-    body_nodes.record(&entity51(
-        1,
-        701,
-        FACE_COLOR_DEFINITION_ID,
-        &[110, 0, 0, 0, 0, 901],
-    ));
-
-    body_nodes.record(&entity53_color(901, [0.75, 0.5, 0.25]));
+    record_face_color(&mut body_nodes, 700, 10, 900, [0.25, 0.5, 0.75]);
+    record_face_color(&mut body_nodes, 701, 110, 901, [0.75, 0.5, 0.25]);
     body_nodes
         .plane(200, [2.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
         .face(110, 901, 1, 200, true, (1, 1), 701);
@@ -533,7 +511,6 @@ fn decode_does_not_bind_color_to_an_unemitted_face() {
 
 #[test]
 fn decode_binds_adjacent_entity53_color_to_disc14_face() {
-    use cadmpeg_ir::appearance::AppearanceTarget;
     let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut body_nodes);
     body_nodes.record(&entity51(
@@ -548,39 +525,14 @@ fn decode_binds_adjacent_entity53_color_to_disc14_face() {
     let result = SldprtCodec
         .decode(&mut cur, &DecodeOptions::default())
         .unwrap();
-    let binding = result
-        .ir()
-        .model
-        .appearance_bindings
-        .iter()
-        .find(|binding| matches!(&binding.target.entity, AppearanceTarget::Face(_)))
-        .expect("face binding");
-    let color = result
-        .ir()
-        .model
-        .appearances
-        .iter()
-        .find(|appearance| appearance.id == binding.appearance)
-        .unwrap()
-        .base_color
-        .unwrap();
+    let color = bound_face_color(&result);
     assert_eq!([color.r(), color.g(), color.b()], [1.0, 0.125, 0.0]);
 }
 
 #[test]
 fn visual_property_keeps_lossless_packed_hex_alongside_color() {
     let payload = material_payload("Steel", [32, 64, 128]);
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "", &payload));
-    let scan = crate::test_support::container::scan(&source);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &source,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let definitions = super::definitions(&ctx, &scan).unwrap();
+    let definitions = definitions_of_block(&payload);
     assert_eq!(definitions.len(), 1);
     assert_eq!(definitions[0].packed_hex, "00804020");
     let color = definitions[0].color;
@@ -651,18 +603,5 @@ fn appearance_utf16_name_decodes() {
     let mut payload = material_payload("x", [32, 64, 128]);
     let length = payload.len();
     payload[length - 2..].copy_from_slice(&0x0800_u16.to_le_bytes());
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "", &payload));
-    let scan = crate::test_support::container::scan(&source);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("empty root");
-    assert_eq!(
-        super::definitions(&ctx, &scan).expect("decode the appearance definitions")[0].name,
-        "ࠀ"
-    );
+    assert_eq!(definitions_of_block(&payload)[0].name, "ࠀ");
 }

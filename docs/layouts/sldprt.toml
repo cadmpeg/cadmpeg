@@ -7790,7 +7790,7 @@ name = "object_header"
 offset = 0
 type = "bytes[8]"
 source = "spec"
-anchor = "At name-end +0, the object header is `00 00 00 00 00 00 00 c0`"
+anchor = "At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0`"
 
 [[record.field]]
 name = "object_id"
@@ -7811,32 +7811,95 @@ name = "zero_before_position"
 offset = 227
 type = "bytes[16]"
 source = "spec"
-anchor = "At name-end +227 or +243, sixteen zero bytes precede the position"
+anchor = "At name-end +227, +231 or +243, sixteen zero bytes precede the position"
 
 [[record.field]]
 name = "position"
 offset = 243
 type = "f64[3]"
 source = "spec"
-anchor = "At name-end +243 or +259, three finite f64 LE values store xyz in metres"
+anchor = "At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres"
 
 [[record.field]]
 name = "construction_form"
 offset = 267
 type = "u16"
 source = "spec"
-anchor = "At name-end +267 or +283, a u16 LE construction form is `4` or `5`"
+anchor = "At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5`"
 
 [[record.field]]
 name = "zero_trailer"
 offset = 269
 type = "bytes[8]"
 source = "spec"
-anchor = "At name-end +269 or +285, eight zero bytes terminate the solved-position cache"
+anchor = "At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache"
 
 [[record.gap]]
 offset = 16
 size = 211
+note = "Native reference-point construction state; the solved datum position does not depend on its construction family."
+
+[[record]]
+name = "reference_point_middle_solved_cache"
+kind = "byte"
+section = "2"
+anchor = "The middle solved-point layout ends at name-end +281"
+size = 281
+endianness = "little"
+note = "Offsets begin at the byte after the UTF-16LE feature name. Unlisted bytes belong to the native construction state."
+
+[[record.field]]
+name = "object_header"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0`"
+
+[[record.field]]
+name = "object_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "name-end +8 stores the feature object ID as u32 LE"
+
+[[record.field]]
+name = "zero_after_id"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "name-end +12 stores four zero bytes"
+
+[[record.field]]
+name = "zero_before_position"
+offset = 231
+type = "bytes[16]"
+source = "spec"
+anchor = "At name-end +227, +231 or +243, sixteen zero bytes precede the position"
+
+[[record.field]]
+name = "position"
+offset = 247
+type = "f64[3]"
+source = "spec"
+anchor = "At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres"
+
+[[record.field]]
+name = "construction_form"
+offset = 271
+type = "u16"
+source = "spec"
+anchor = "At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5`"
+
+[[record.field]]
+name = "zero_trailer"
+offset = 273
+type = "bytes[8]"
+source = "spec"
+anchor = "At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache"
+
+[[record.gap]]
+offset = 16
+size = 215
 note = "Native reference-point construction state; the solved datum position does not depend on its construction family."
 
 [[record]]
@@ -7853,7 +7916,7 @@ name = "object_header"
 offset = 0
 type = "bytes[8]"
 source = "spec"
-anchor = "At name-end +0, the object header is `00 00 00 00 00 00 00 c0`"
+anchor = "At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0`"
 
 [[record.field]]
 name = "object_id"
@@ -7874,28 +7937,28 @@ name = "zero_before_position"
 offset = 243
 type = "bytes[16]"
 source = "spec"
-anchor = "At name-end +227 or +243, sixteen zero bytes precede the position"
+anchor = "At name-end +227, +231 or +243, sixteen zero bytes precede the position"
 
 [[record.field]]
 name = "position"
 offset = 259
 type = "f64[3]"
 source = "spec"
-anchor = "At name-end +243 or +259, three finite f64 LE values store xyz in metres"
+anchor = "At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres"
 
 [[record.field]]
 name = "construction_form"
 offset = 283
 type = "u16"
 source = "spec"
-anchor = "At name-end +267 or +283, a u16 LE construction form is `4` or `5`"
+anchor = "At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5`"
 
 [[record.field]]
 name = "zero_trailer"
 offset = 285
 type = "bytes[8]"
 source = "spec"
-anchor = "At name-end +269 or +285, eight zero bytes terminate the solved-position cache"
+anchor = "At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache"
 
 [[record.gap]]
 offset = 16

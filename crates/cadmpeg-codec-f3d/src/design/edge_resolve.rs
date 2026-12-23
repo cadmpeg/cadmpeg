@@ -11,7 +11,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) mod group_edges;
 mod surface_patch;
@@ -847,6 +847,9 @@ fn edge_group_with_transition_chain(
         }
     }
     if !has_member_conflict && exact_slots.is_none() {
+        exact_slots = clause_edge_group_assignment(&matched_operands, ctx)?;
+    }
+    if !has_member_conflict && exact_slots.is_none() {
         exact_slots = unique_edge_group_assignment(&matched_operands, ctx)?;
     }
     if !has_member_conflict && exact_slots.is_none() && allow_edge_treatment_transition_chain {
@@ -1237,6 +1240,38 @@ fn context_only_edge_group_candidates<'a>(
         }
     }
     (!edges.is_empty()).then_some(edges)
+}
+
+/// The edges of a group whose members each have a proven edge or endpoint
+/// clauses that bind edges. The members select distinct edges, so the
+/// selection is proven when one assignment is possible, or when the members
+/// name together as many edges as the group has members.
+fn clause_edge_group_assignment(
+    operands: &[&DesignEdgeOperand],
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<i64>>, CodecError> {
+    let mut candidate_sets = Vec::new();
+    for operand in operands {
+        let candidates = match resolved_edge_operand(operand) {
+            Some(edge) => vec![edge],
+            None if operand.clause_edge_slots.is_empty() => return Ok(None),
+            None => operand.clause_edge_slots.clone(),
+        };
+        candidate_sets.push(candidates);
+    }
+    if let Some(edges) = unique_bipartite_assignment(&candidate_sets, ctx)? {
+        return Ok(Some(edges));
+    }
+    let edges = candidate_sets
+        .iter()
+        .flatten()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    if edges.len() != operands.len() || bipartite_assignment(&candidate_sets, None, ctx)?.is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(edges.into_iter().collect()))
 }
 
 fn unique_edge_group_assignment(
@@ -1906,6 +1941,9 @@ fn is_absent_reference_context(
 }
 
 fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
+    if !operand.clause_edge_slots.is_empty() {
+        return None;
+    }
     let ordinals = primary_side_reference_ordinals(operand)?;
     if ordinals.len() < 3 {
         return None;
@@ -2064,17 +2102,9 @@ fn primary_side_reference_ordinals(operand: &DesignEdgeOperand) -> Option<Vec<us
         return None;
     }
     let side = structure.sides.first()?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        let ordinal = usize::try_from(value).ok()?.checked_sub(1)?;
-        if !ordinals.contains(&ordinal) {
-            ordinals.push(ordinal);
-        }
-    }
+    let mut ordinals = side.reference_ordinals().collect::<Option<Vec<_>>>()?;
     ordinals.sort_unstable_by(Ord::cmp);
+    ordinals.dedup();
     Some(ordinals)
 }
 
@@ -2088,8 +2118,12 @@ fn primary_side_changed_group_candidate_sets(
             candidate_sets.push(vec![edge]);
             continue;
         }
-        let candidates = primary_side_changed_reference_candidates(operand)
-            .or_else(|| first_side_pair_edge_candidates(operand))?;
+        let candidates = if operand.clause_edge_slots.is_empty() {
+            primary_side_changed_reference_candidates(operand)
+                .or_else(|| first_side_pair_edge_candidates(operand))?
+        } else {
+            operand.clause_edge_slots.clone()
+        };
         has_ambiguous_member = true;
         candidate_sets.push(candidates);
     }
@@ -2819,8 +2853,9 @@ fn secondary_side_neighbor_edge(operand: &DesignEdgeOperand) -> Option<i64> {
     selected.next().is_none().then_some(edge)
 }
 
+/// The first-side reading of an operand whose endpoint clauses bind no edge.
 fn primary_side_changed_reference_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
-    if operand.transition_deleted_edge_slots.is_empty() {
+    if operand.transition_deleted_edge_slots.is_empty() || !operand.clause_edge_slots.is_empty() {
         return None;
     }
     primary_side_changed_reference_evidence(operand)

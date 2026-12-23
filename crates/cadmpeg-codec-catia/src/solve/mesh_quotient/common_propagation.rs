@@ -446,10 +446,38 @@ pub(super) fn propagate_common_deferred_quotients(
     budget: &WorkBudget,
 ) -> Result<Option<()>, CodecError> {
     let node_count = options.base_nodes.len();
+    if merge_common_classes(&mut options.alternatives, node_count, quotient, |local| {
+        options.base_nodes[local]
+    })?
+    .is_none()
+    {
+        return Ok(None);
+    }
+    for local in 0..node_count {
+        let allowed = alternative_domain_union(&mut options.alternatives, local)?;
+        let root = quotient.union.find(options.base_nodes[local])?;
+        if narrow_domain(quotient, root, &allowed).is_none() {
+            return Ok(None);
+        }
+    }
+    let affected_edges = quotient.affected_edges_for_nodes(&options.base_nodes, edge_candidates)?;
+    Ok(quotient
+        .propagate_edge_domains(affected_edges, edge_candidates, Some(budget))?
+        .then_some(()))
+}
+
+/// Merge the nodes that every alternative places in one class. `quotient_node`
+/// maps an alternative node to its node in `quotient`.
+fn merge_common_classes(
+    alternatives: &mut [MeshQuotient],
+    node_count: usize,
+    quotient: &mut MeshQuotient,
+    quotient_node: impl Fn(usize) -> usize,
+) -> Result<Option<()>, CodecError> {
     let mut equivalence_classes = HashMap::<Vec<usize>, Vec<usize>>::new();
     for node in 0..node_count {
         let mut signature = Vec::new();
-        for alternative in &mut options.alternatives {
+        for alternative in &mut *alternatives {
             signature.push(alternative.union.find(node)?);
         }
         if let Some(members) = equivalence_classes.get_mut(&signature) {
@@ -465,43 +493,43 @@ pub(super) fn propagate_common_deferred_quotients(
         };
         for &node in rest {
             if quotient
-                .merge(options.base_nodes[representative], options.base_nodes[node])?
+                .merge(quotient_node(representative), quotient_node(node))?
                 .is_none()
             {
                 return Ok(None);
             }
         }
     }
-    for local in 0..node_count {
-        let mut allowed = HashSet::new();
-        for alternative in &mut options.alternatives {
-            let root = alternative.union.find(local)?;
-            for &point in alternative.domains[root].iter() {
-                allowed.insert(point);
-            }
-        }
-        let root = quotient.union.find(options.base_nodes[local])?;
-        let mut narrowed = HashSet::new();
-        for &point in quotient.domains[root].intersection(&allowed) {
-            narrowed.insert(point);
-        }
-        if narrowed.is_empty() {
-            return Ok(None);
-        }
-        quotient.domains[root] = Arc::new(narrowed);
-    }
-    let mut affected_edges = HashSet::new();
-    for node in options.base_nodes {
-        let root = quotient.union.find(node)?;
-        for edge in quotient.members(root).iter().map(|node| node / 2) {
-            if !edge_candidates[edge].is_empty() {
-                affected_edges.insert(edge);
-            }
+    Ok(Some(()))
+}
+
+/// The points that some alternative admits at `node`.
+fn alternative_domain_union(
+    alternatives: &mut [MeshQuotient],
+    node: usize,
+) -> Result<HashSet<usize>, CodecError> {
+    let mut allowed = HashSet::new();
+    for alternative in alternatives {
+        let root = alternative.union.find(node)?;
+        for &point in alternative.domains[root].iter() {
+            allowed.insert(point);
         }
     }
-    Ok(quotient
-        .propagate_edge_domains(affected_edges, edge_candidates, Some(budget))?
-        .then_some(()))
+    Ok(allowed)
+}
+
+/// Intersect the domain of `root` with `allowed`. `None` reports an empty
+/// intersection.
+fn narrow_domain(quotient: &mut MeshQuotient, root: usize, allowed: &HashSet<usize>) -> Option<()> {
+    let mut narrowed = HashSet::new();
+    for &point in quotient.domains[root].intersection(allowed) {
+        narrowed.insert(point);
+    }
+    if narrowed.is_empty() {
+        return None;
+    }
+    quotient.domains[root] = Arc::new(narrowed);
+    Some(())
 }
 
 pub(super) fn common_supported_corner_equations(
@@ -697,28 +725,8 @@ pub(super) fn propagate_common_full_quotients(
     quotient: &mut MeshQuotient,
 ) -> Result<Option<()>, CodecError> {
     let node_count = quotient.union.len();
-    let mut equivalence_classes = HashMap::<Vec<usize>, Vec<usize>>::new();
-    for node in 0..node_count {
-        let mut signature = Vec::new();
-        for alternative in &mut alternatives {
-            signature.push(alternative.union.find(node)?);
-        }
-        if let Some(members) = equivalence_classes.get_mut(&signature) {
-            members.push(node);
-        } else {
-            let members = vec![node];
-            equivalence_classes.insert(signature, members);
-        }
-    }
-    for nodes in equivalence_classes.into_values() {
-        let Some((&representative, rest)) = nodes.split_first() else {
-            continue;
-        };
-        for &node in rest {
-            if quotient.merge(representative, node)?.is_none() {
-                return Ok(None);
-            }
-        }
+    if merge_common_classes(&mut alternatives, node_count, quotient, |node| node)?.is_none() {
+        return Ok(None);
     }
 
     let mut roots = Vec::new();
@@ -729,21 +737,10 @@ pub(super) fn propagate_common_full_quotients(
     }
     for root in roots {
         let representative = quotient.members(root)[0];
-        let mut allowed = HashSet::new();
-        for alternative in &mut alternatives {
-            let alternative_root = alternative.union.find(representative)?;
-            for &point in alternative.domains[alternative_root].iter() {
-                allowed.insert(point);
-            }
-        }
-        let mut narrowed = HashSet::new();
-        for &point in quotient.domains[root].intersection(&allowed) {
-            narrowed.insert(point);
-        }
-        if narrowed.is_empty() {
+        let allowed = alternative_domain_union(&mut alternatives, representative)?;
+        if narrow_domain(quotient, root, &allowed).is_none() {
             return Ok(None);
         }
-        quotient.domains[root] = Arc::new(narrowed);
     }
     Ok(quotient.edge_domains_viable(edge_candidates)?.then_some(()))
 }

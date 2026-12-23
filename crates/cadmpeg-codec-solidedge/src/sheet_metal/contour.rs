@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Base contour flanges (`docs/formats/solidedge.md` §15.5): a
 //! `JMBaseContourFlangeFunction` feature states its open profile, its inside
-//! bend radius, its neutral factor, its thickness side, its projection side
+//! bend radius, its neutral factor, its thickness, its projection side
 //! and its finite extent as a typed contour flange with native controls.
 //!
 //! A feature whose profile is not a stated sketch stays unresolved and adds
@@ -15,17 +15,21 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, RadiusSide, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::SymmetricMeasure;
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 
-use super::{features_of, millimetres, option_key};
+use super::millimetres;
+use super::option_key;
+use super::positive;
 use crate::extents::{double_slot, is, measure_slot, profile_of, profile_selection};
-use crate::features::{feature_id, Listed};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
+
+mod side;
 
 /// The function of a base contour flange.
 const FUNCTION: &str = "JMBaseContourFlangeFunction";
@@ -34,6 +38,8 @@ const FUNCTION: &str = "JMBaseContourFlangeFunction";
 const KIND_FINITE: f64 = 13.0;
 /// The side values of the thickness side slot.
 const THICKNESS_SIDES: [(f64, i64); 2] = [(1.0, 1), (2.0, 2)];
+/// The thickness side value that is the left of the profile walk.
+const LEFT_OF_WALK: i64 = 1;
 /// The side values of the projection side slot (§6.2).
 const PROJECTION_SIDES: [(f64, i64); 3] = [(1.0, 1), (2.0, 2), (3.0, 3)];
 
@@ -43,6 +49,14 @@ fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
             "the contour flange of feature object {object:#x} does not state a field: {reason}"
         )),
     );
+}
+
+/// The thickness that the sheet-metal rule of the document states.
+fn rule_thickness(ir: &CadIr) -> Option<Dimension<PositiveLength>> {
+    ir.design
+        .sheet_metal_rules
+        .first()
+        .and_then(|rule| rule.thickness.clone())
 }
 
 /// State each base contour flange. A slot that does not read adds
@@ -61,7 +75,7 @@ pub(crate) fn project(
         .enumerate()
         .map(|(i, row)| (row.id.clone(), i))
         .collect::<std::collections::BTreeMap<_, _>>();
-    for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+    for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let id = feature_id(entry);
         let sketch = end
@@ -92,6 +106,7 @@ pub(crate) fn project(
         let mut radius_value = None;
         let mut distance = None;
         let mut projection = None;
+        let mut thickness_side = None;
         if let (Some(key), Some(profile)) = (option_key("profile"), profile) {
             native_options.insert(key, NativeOption::OrderedSelection(profile));
         }
@@ -154,6 +169,9 @@ pub(crate) fn project(
             match double_slot(cluster, types, &object, end, after, what) {
                 Ok(side) => match allowed.iter().find(|(stored, _)| is(side, *stored)) {
                     Some((_, code)) => {
+                        if name == "thickness_side" {
+                            thickness_side = Some(*code);
+                        }
                         if name == "projection_side" {
                             projection = Some(*code);
                         }
@@ -199,7 +217,69 @@ pub(crate) fn project(
             Ok(kind) => unread(losses, entry, &format!("the extent kind {kind} is not 13")),
             Err(reason) => unread(losses, entry, &reason),
         }
+        let typed =
+            has_profile && radius_value.is_some() && distance.is_some() && projection.is_some();
+        let mut assumed = Vec::new();
+        let thickness = match double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            contour_slots::THICKNESS,
+            "thickness",
+        )
+        .and_then(|metres| {
+            positive(metres)
+                .zip(millimetres(metres))
+                .ok_or_else(|| format!("the thickness {metres} is not positive"))
+        }) {
+            Ok((thickness, length)) => {
+                if let Some(key) = option_key("thickness") {
+                    native_options.insert(key, NativeOption::Length(Dimension::Literal(length)));
+                }
+                Some(thickness)
+            }
+            Err(reason) => {
+                let rule = rule_thickness(ir).filter(|_| typed);
+                if rule.is_some() {
+                    assumed.push(SolidEdgeLossCode::SheetMetalContourThicknessAssumed.note(
+                        format!(
+                            "the contour flange of feature object {entry:#x} does not state its \
+                             thickness: {reason}; it is assumed to have the thickness of the \
+                             sheet-metal rule"
+                        ),
+                    ));
+                } else {
+                    unread(losses, entry, &reason);
+                }
+                rule
+            }
+        };
+        let wall_side = thickness_side
+            .filter(|_| typed)
+            .zip(
+                end.checked_add(contour_slots::PROFILE)
+                    .and_then(|at| View::u32_le_at(object.bytes, at)),
+            )
+            .and_then(|(code, profile)| {
+                match side::thickness_side(ir, cluster, types, profile, code == LEFT_OF_WALK) {
+                    Ok((side, start)) => {
+                        assumed.push(SolidEdgeLossCode::SheetMetalContourThicknessAssumed.note(
+                            format!(
+                                "the thickness side of the contour flange of feature object \
+                                 {entry:#x} is assumed: {start}"
+                            ),
+                        ));
+                        Some(side)
+                    }
+                    Err(reason) => {
+                        unread(losses, entry, &format!("the thickness side: {reason}"));
+                        None
+                    }
+                }
+            });
         let incomplete = losses.len() != loss_start;
+        losses.extend(assumed);
         if incomplete {
             if let Some(feature) = feature_indices
                 .get(&id)
@@ -224,7 +304,7 @@ pub(crate) fn project(
         losses.push(
             SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
                 "the contour flange of feature object {entry:#x} states its profile, bend radius and extent; \
-                 its native thickness side and neutral factor are retained; its reliefs and width are not stated"
+                 its native neutral factor is retained; its reliefs and width are not stated"
             )),
         );
         if let Some(feature) = feature_indices
@@ -256,7 +336,12 @@ pub(crate) fn project(
                         edges: None,
                         width: None,
                         extent: Some(extent),
-                        thickness: None,
+                        thickness: (thickness.is_some() || wall_side.is_some()).then_some(
+                            Thickness::OneSide {
+                                value: thickness,
+                                side: wall_side,
+                            },
+                        ),
                         bend: BendSpec {
                             radius: Some(Dimension::Literal(radius)),
                             radius_side: Some(RadiusSide::Inside),

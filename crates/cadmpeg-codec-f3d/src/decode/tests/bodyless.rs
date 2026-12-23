@@ -81,18 +81,21 @@ fn presentation_only_design_is_not_a_geometry_loss() {
         .contains("1 reference-image timeline object(s)")));
 }
 
+/// Assert that `carriers` leave the three geometry losses of the BREP-less
+/// report in place.
+#[track_caller]
+fn assert_keeps_geometry_losses(carriers: &crate::decode::DesignCarriers) {
+    let mut report = brep_less_geometry_report();
+    crate::decode::apply_bodyless_design_classification(&mut report, carriers, false);
+    assert!(!report.transfer.geometry_transferred());
+    assert_eq!(report.losses.len(), 3);
+}
+
 /// A declared body whose BREP stream is absent is a real missing carrier. Its
 /// sketches do not stand in for the solid the document says it has.
 #[test]
 fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
-    let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(
-        &mut report,
-        &bodyless_carriers(0, 0, 1, 13, 0),
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
+    assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 1, 13, 0));
 }
 
 /// A document with no sketch entities transferred nothing, so nothing settles
@@ -100,41 +103,20 @@ fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
 /// produces exactly this: a document with no body and no sketch.
 #[test]
 fn a_document_without_sketch_entities_keeps_its_geometry_losses() {
-    let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(
-        &mut report,
-        &bodyless_carriers(0, 0, 0, 0, 0),
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
+    assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 0, 0, 0));
 }
 
 /// A present BREP stream that produced no geometry is a decode failure, not a
 /// sketch-only design, however many sketches the document also carries.
 #[test]
 fn a_present_brep_stream_is_never_reclassified_as_sketch_only() {
-    let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(
-        &mut report,
-        &bodyless_carriers(1, 0, 0, 13, 0),
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
+    assert_keeps_geometry_losses(&bodyless_carriers(1, 0, 0, 13, 0));
 }
 
 /// A text-encoded B-rep carrier is not sketch-only, regardless of sketch count.
 #[test]
 fn a_text_brep_carrier_is_never_reclassified_as_sketch_only() {
-    let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(
-        &mut report,
-        &bodyless_carriers(0, 2, 0, 13, 0),
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
+    assert_keeps_geometry_losses(&bodyless_carriers(0, 2, 0, 13, 0));
 }
 
 #[test]
@@ -157,6 +139,7 @@ fn empty_model_body_ownership_is_final_without_sketch_wire_ownership() {
                 count: 0,
                 unjoined: 0,
             },
+            occurrence_losses: Vec::new(),
         });
         let bodies = path.component_bodies(&decoded.ir().geometry.bodies, false);
         if model_body_maps_empty {
@@ -604,6 +587,7 @@ fn bodyless_finalization_reports_the_body_history_tails() {
                     model_body_maps_explicitly_empty,
                     has_appearance: false,
                     mesh_projection,
+                    occurrence_losses: Vec::new(),
                 }),
                 prereqs,
                 DesignState::Projected(Box::new(design)),

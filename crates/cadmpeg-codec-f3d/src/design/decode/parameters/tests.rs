@@ -6,10 +6,10 @@
     clippy::uninlined_format_args
 )]
 
+use crate::test_support::typed_local_reference;
+use crate::test_support::zip_fixture::manifest_archive;
+use crate::test_support::{counted_reference_record, put_reference};
 use cadmpeg_core::serde_erase::json;
-use std::io::{Cursor, Write};
-
-use zip::CompressionMethod;
 
 use super::{
     decode_parameters, parameter_comment, parse_design_parameter_record,
@@ -22,7 +22,6 @@ use crate::records::{
     recipes::{ConstructionRecipe, ConstructionRecipeKind},
 };
 use crate::test_support::lp_utf16;
-use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::zip_fixture::with_scan;
 
 mod class_287_form;
@@ -36,6 +35,38 @@ mod tail_forms;
 mod text_owner;
 mod typed_legacy_form;
 mod unparsed_frames;
+
+/// A `MetaStream` that registers record 19 under the parameter type.
+fn parameter_type_metadata() -> Vec<u8> {
+    crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
+            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
+            3,
+            "CommonData",
+            &[19],
+        )],
+        &[],
+    )
+}
+
+/// The owned dimension record that the wide frame fixtures edit.
+fn owned_dimension_record() -> Vec<u8> {
+    parameter_record(
+        Some(0xee),
+        "40.00 mm",
+        "Linear Dimension-2",
+        Some("mm"),
+        "d1",
+        4.0,
+    )
+}
+
+/// State `discriminator` in the wide form, which moves the later fields by four.
+fn widen_discriminator(frame: &mut Vec<u8>, discriminator: u64) {
+    frame[22..30].copy_from_slice(&discriminator.to_le_bytes());
+    frame.splice(22..22, [0; 4]);
+}
 
 /// The text scalar envelope of a text parameter's owner: `00` + LP-UTF16 `text`.
 fn text_envelope(text: &str) -> Vec<u8> {
@@ -403,16 +434,11 @@ fn parameter_record_rejects_noncanonical_tail() {
 #[test]
 fn duplicate_parameter_index_keeps_the_first_serialized_frame() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
     let mut bulk = parameter_record(Some(44), "first", "AlongDistance", Some("mm"), "d71", 1.0);
     let second = parameter_record(Some(44), "second", "AlongDistance", Some("mm"), "d71", 2.0);
     bulk.extend_from_slice(&second);
 
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(stream, &bulk)]);
 
     let parameters = with_scan(&archive, decode_parameters).unwrap();
     let [parameter] = parameters.parameters.as_slice() else {
@@ -425,25 +451,14 @@ fn duplicate_parameter_index_keeps_the_first_serialized_frame() {
 }
 
 fn compact_parameter_owner_frame() -> Vec<u8> {
-    let mut frame = vec![0; 103];
-    frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-    frame[4..7].copy_from_slice(b"406");
-    frame[7..11].copy_from_slice(&6653u32.to_le_bytes());
-    frame[19] = 1;
-    frame[20..24].copy_from_slice(&1u32.to_le_bytes());
-    frame[24] = 1;
-    frame[25..29].copy_from_slice(&6644u32.to_le_bytes());
+    let mut frame = counted_reference_record(103, *b"406", 6653, 1, 6644);
     frame[35..39].copy_from_slice(&0u32.to_le_bytes());
     frame[40..48].copy_from_slice(&8.2f64.to_le_bytes());
-    frame[48] = 1;
-    frame[49..53].copy_from_slice(&6654u32.to_le_bytes());
+    put_reference(&mut frame, 48, 6654);
     frame[59..63].copy_from_slice(&4u32.to_le_bytes());
-    frame[67] = 1;
-    frame[68..72].copy_from_slice(&6644u32.to_le_bytes());
-    frame[80] = 1;
-    frame[81..85].copy_from_slice(&6655u32.to_le_bytes());
-    frame[92] = 1;
-    frame[93..97].copy_from_slice(&6644u32.to_le_bytes());
+    put_reference(&mut frame, 67, 6644);
+    put_reference(&mut frame, 80, 6655);
+    put_reference(&mut frame, 92, 6644);
     frame
 }
 
@@ -483,123 +498,66 @@ fn legacy_parameter_owner_88_frame(class_tag: &str) -> Vec<u8> {
 }
 
 fn counted_parameter_owner_frame() -> Vec<u8> {
-    let mut frame = vec![0; 101];
-    frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-    frame[4..7].copy_from_slice(b"316");
-    frame[7..11].copy_from_slice(&44u32.to_le_bytes());
-    frame[19] = 1;
-    frame[20..24].copy_from_slice(&1u32.to_le_bytes());
-    frame[24] = 1;
-    frame[25..29].copy_from_slice(&12u32.to_le_bytes());
+    let mut frame = counted_reference_record(101, *b"316", 44, 1, 12);
     frame[35..39].copy_from_slice(&2u32.to_le_bytes());
-    frame[40] = 1;
-    frame[41..45].copy_from_slice(&6u32.to_le_bytes());
-    frame[45] = 1;
-    frame[46..50].copy_from_slice(&45u32.to_le_bytes());
+    put_reference(&mut frame, 40, 6);
+    put_reference(&mut frame, 45, 45);
     frame[56..60].copy_from_slice(&9u32.to_le_bytes());
-    frame[64] = 1;
-    frame[65..69].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 64, 12);
     frame[75] = 1;
     frame[76] = 1;
-    frame[78] = 1;
-    frame[79..83].copy_from_slice(&46u32.to_le_bytes());
-    frame[90] = 1;
-    frame[91..95].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 78, 46);
+    put_reference(&mut frame, 90, 12);
     frame
 }
 
 fn compact_typed_counted_parameter_owner_frame() -> Vec<u8> {
-    let mut frame = vec![0; 100];
-    frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-    frame[4..7].copy_from_slice(b"320");
-    frame[7..11].copy_from_slice(&44u32.to_le_bytes());
-    frame[19] = 1;
-    frame[20..24].copy_from_slice(&1u32.to_le_bytes());
-    frame[24] = 1;
-    frame[25..29].copy_from_slice(&12u32.to_le_bytes());
-    frame[40] = 1;
-    frame[41..45].copy_from_slice(&19u32.to_le_bytes());
-    frame[45] = 1;
-    frame[46..50].copy_from_slice(&46u32.to_le_bytes());
+    let mut frame = counted_reference_record(100, *b"320", 44, 1, 12);
+    put_reference(&mut frame, 40, 19);
+    put_reference(&mut frame, 45, 46);
     frame[56..60].copy_from_slice(&9u32.to_le_bytes());
-    frame[64] = 1;
-    frame[65..69].copy_from_slice(&12u32.to_le_bytes());
-    frame[77] = 1;
-    frame[78..82].copy_from_slice(&45u32.to_le_bytes());
-    frame[89] = 1;
-    frame[90..94].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 64, 12);
+    put_reference(&mut frame, 77, 45);
+    put_reference(&mut frame, 89, 12);
     frame
 }
 
 fn compact_counted_parameter_owner_frame() -> Vec<u8> {
-    let mut frame = vec![0; 99];
-    frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-    frame[4..7].copy_from_slice(b"457");
-    frame[7..11].copy_from_slice(&44u32.to_le_bytes());
-    frame[19] = 1;
-    frame[20..24].copy_from_slice(&1u32.to_le_bytes());
-    frame[24] = 1;
-    frame[25..29].copy_from_slice(&12u32.to_le_bytes());
+    let mut frame = counted_reference_record(99, *b"457", 44, 1, 12);
     frame[35..39].copy_from_slice(&2u32.to_le_bytes());
     frame[40..44].copy_from_slice(&6u32.to_le_bytes());
-    frame[44] = 1;
-    frame[45..49].copy_from_slice(&45u32.to_le_bytes());
+    put_reference(&mut frame, 44, 45);
     frame[55..59].copy_from_slice(&9u32.to_le_bytes());
-    frame[63] = 1;
-    frame[64..68].copy_from_slice(&12u32.to_le_bytes());
-    frame[76] = 1;
-    frame[77..81].copy_from_slice(&46u32.to_le_bytes());
-    frame[88] = 1;
-    frame[89..93].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 63, 12);
+    put_reference(&mut frame, 76, 46);
+    put_reference(&mut frame, 88, 12);
     frame
 }
 
 fn tagged_scalar_parameter_owner_frame() -> Vec<u8> {
-    let mut frame = vec![0; 107];
-    frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-    frame[4..7].copy_from_slice(b"406");
-    frame[7..11].copy_from_slice(&44u32.to_le_bytes());
-    frame[19] = 1;
-    frame[20..24].copy_from_slice(&1u32.to_le_bytes());
-    frame[24] = 1;
-    frame[25..29].copy_from_slice(&12u32.to_le_bytes());
+    let mut frame = counted_reference_record(107, *b"406", 44, 1, 12);
     frame[35..39].copy_from_slice(&2u32.to_le_bytes());
     frame[39] = 1;
     frame[44..52].copy_from_slice(&6.0f64.to_le_bytes());
-    frame[52] = 1;
-    frame[53..57].copy_from_slice(&45u32.to_le_bytes());
+    put_reference(&mut frame, 52, 45);
     frame[63..67].copy_from_slice(&9u32.to_le_bytes());
-    frame[71] = 1;
-    frame[72..76].copy_from_slice(&12u32.to_le_bytes());
-    frame[84] = 1;
-    frame[85..89].copy_from_slice(&46u32.to_le_bytes());
-    frame[96] = 1;
-    frame[97..101].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 71, 12);
+    put_reference(&mut frame, 84, 46);
+    put_reference(&mut frame, 96, 12);
     frame
 }
 
 fn tagged_scalar_variant_parameter_owner_frame() -> Vec<u8> {
-    let mut frame = vec![0; 108];
-    frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-    frame[4..7].copy_from_slice(b"299");
-    frame[7..11].copy_from_slice(&44u32.to_le_bytes());
-    frame[19] = 1;
-    frame[20..24].copy_from_slice(&1u32.to_le_bytes());
-    frame[24] = 1;
-    frame[25..29].copy_from_slice(&12u32.to_le_bytes());
+    let mut frame = counted_reference_record(108, *b"299", 44, 1, 12);
     frame[35..39].copy_from_slice(&1u32.to_le_bytes());
     frame[39] = 1;
     frame[44..52].copy_from_slice(&0.8f64.to_le_bytes());
-    frame[52] = 1;
-    frame[53..57].copy_from_slice(&45u32.to_le_bytes());
+    put_reference(&mut frame, 52, 45);
     frame[63..67].copy_from_slice(&73u32.to_le_bytes());
-    frame[71] = 1;
-    frame[72..76].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 71, 12);
     frame[82] = 1;
-    frame[85] = 1;
-    frame[86..90].copy_from_slice(&46u32.to_le_bytes());
-    frame[97] = 1;
-    frame[98..102].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 85, 46);
+    put_reference(&mut frame, 97, 12);
     frame
 }
 
@@ -1097,12 +1055,7 @@ fn parameter_companion_decode_emits_one_identified_companion() {
         class_tag: crate::records::references::DesignClassTag::try_from("408".to_owned()).unwrap(),
         byte_offset: 0,
     };
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(STREAM, stored).unwrap();
-    zip.write_all(&prefix).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(STREAM, &prefix)]);
     with_scan(&archive, |scan| {
         let decoded =
             super::decode_parameter_companions(scan, &[owner.clone()], &[header.clone()]).unwrap();
@@ -1125,14 +1078,6 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
         header[4..7].copy_from_slice(b"293");
         header[7..11].copy_from_slice(&44u32.to_le_bytes());
         header
-    }
-    fn archive(stream: &str, bulk: &[u8]) -> Vec<u8> {
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(stream, stored).unwrap();
-        zip.write_all(bulk).unwrap();
-        zip.finish().unwrap().into_inner()
     }
 
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -1177,7 +1122,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
 
     let mut exact = parameter_owner_frame();
     exact.extend_from_slice(&paired_header());
-    let owners = with_scan(&archive(stream, &exact), |scan| {
+    let owners = with_scan(&manifest_archive(&[(stream, &exact)]), |scan| {
         crate::design::decode::parameters::decode_parameter_owners(
             scan,
             std::slice::from_ref(&parameter),
@@ -1200,7 +1145,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
             offset: 270,
         }))
         .unwrap();
-    let owners = with_scan(&archive(stream, &exact), |scan| {
+    let owners = with_scan(&manifest_archive(&[(stream, &exact)]), |scan| {
         crate::design::decode::parameters::decode_parameter_owners(
             scan,
             std::slice::from_ref(&text),
@@ -1214,7 +1159,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     let mut text_frame = parameter_owner_frame();
     text_frame.splice(39..48, text_envelope("AB"));
     text_frame.extend_from_slice(&paired_header());
-    let owners = with_scan(&archive(stream, &text_frame), |scan| {
+    let owners = with_scan(&manifest_archive(&[(stream, &text_frame)]), |scan| {
         crate::design::decode::parameters::decode_parameter_owners(
             scan,
             std::slice::from_ref(&text),
@@ -1232,7 +1177,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
 
     let mut compact = without_variant_padding(parameter_owner_frame());
     compact.extend_from_slice(&paired_header());
-    let owners = with_scan(&archive(stream, &compact), |scan| {
+    let owners = with_scan(&manifest_archive(&[(stream, &compact)]), |scan| {
         crate::design::decode::parameters::decode_parameter_owners(
             scan,
             std::slice::from_ref(&parameter),
@@ -1247,7 +1192,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     assert!(owners.unparsed.is_empty());
     assert_eq!(owner.evaluated_value_offset(), 40);
 
-    let unresolved = with_scan(&archive(stream, &[]), |scan| {
+    let unresolved = with_scan(&manifest_archive(&[(stream, &[])]), |scan| {
         crate::design::decode::parameters::decode_parameter_owners(
             scan,
             std::slice::from_ref(&parameter),
@@ -1260,7 +1205,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
 
     let mut lone = paired_header().to_vec();
     lone.extend_from_slice(&[0; 19]);
-    let lone_owners = with_scan(&archive(stream, &lone), |scan| {
+    let lone_owners = with_scan(&manifest_archive(&[(stream, &lone)]), |scan| {
         crate::design::decode::parameters::decode_parameter_owners(
             scan,
             std::slice::from_ref(&parameter),
@@ -1274,7 +1219,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     let mut extended = parameter_owner_frame();
     extended.push(0);
     extended.extend_from_slice(&paired_header());
-    let unsupported = with_scan(&archive(stream, &extended), |scan| {
+    let unsupported = with_scan(&manifest_archive(&[(stream, &extended)]), |scan| {
         crate::design::decode::parameters::decode_parameter_owners(
             scan,
             std::slice::from_ref(&parameter),
@@ -1311,7 +1256,7 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
         byte_offset: supported_at,
     };
     let native_parameters = [parameter, supported_parameter];
-    let decoded = with_scan(&archive(stream, &extended), |scan| {
+    let decoded = with_scan(&manifest_archive(&[(stream, &extended)]), |scan| {
         crate::design::decode::parameters::decode_parameter_owners(
             scan,
             &native_parameters,
@@ -1591,14 +1536,6 @@ const TYPED_PARAMETER_TAIL_TYPE: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
 const TYPED_OWNER_TYPE: &str = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
 const TYPED_SCOPE_TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
-fn typed_reference(out: &mut Vec<u8>, target: u64, guid: &str) {
-    out.push(1);
-    out.extend_from_slice(&target.to_le_bytes());
-    out.extend_from_slice(&36u32.to_le_bytes());
-    out.extend_from_slice(guid.as_bytes());
-    out.extend_from_slice(&[0, 0]);
-}
-
 /// A typed compact parameter: owned through a typed owner reference, or a
 /// document parameter with the null owner reference.
 fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &str) -> Vec<u8> {
@@ -1610,7 +1547,7 @@ fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &s
     out.extend_from_slice(&8u32.to_le_bytes());
     let trailer: [u8; 5] = match owner {
         Some(owner) => {
-            typed_reference(&mut out, u64::from(owner), TYPED_OWNER_TYPE);
+            typed_local_reference(&mut out, u64::from(owner), TYPED_OWNER_TYPE);
             [0; 5]
         }
         None => {
@@ -1625,7 +1562,7 @@ fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &s
     lp_utf16(&mut out, "d1");
     out.extend_from_slice(&0.3f64.to_le_bytes());
     out.push(0);
-    typed_reference(&mut out, 167, TYPED_PARAMETER_TAIL_TYPE);
+    typed_local_reference(&mut out, 167, TYPED_PARAMETER_TAIL_TYPE);
     out
 }
 
@@ -1695,18 +1632,18 @@ fn typed_owner_frame(repeated_scope_tail: &[u8]) -> Vec<u8> {
     frame.extend_from_slice(&536u32.to_le_bytes());
     frame.extend_from_slice(&[0; 8]);
     frame.extend_from_slice(&[1, 1, 0, 0, 0]);
-    typed_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
+    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
     frame.extend_from_slice(&2u32.to_le_bytes());
     frame.push(0);
     frame.extend_from_slice(&0.3f64.to_le_bytes());
-    typed_reference(&mut frame, 537, TYPED_OWNER_TYPE);
+    typed_local_reference(&mut frame, 537, TYPED_OWNER_TYPE);
     frame.extend_from_slice(&1u32.to_le_bytes());
     frame.extend_from_slice(&[0; 4]);
-    typed_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
+    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
     frame.extend_from_slice(repeated_scope_tail);
-    typed_reference(&mut frame, 538, TYPED_OWNER_TYPE);
+    typed_local_reference(&mut frame, 538, TYPED_OWNER_TYPE);
     frame.push(0);
-    typed_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
+    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
     frame
 }
 
@@ -1775,7 +1712,7 @@ fn typed_companion_prefix_moves_the_timestamp_after_the_wide_owner_reference() {
     frame.extend_from_slice(b"408");
     frame.extend_from_slice(&538u32.to_le_bytes());
     frame.extend_from_slice(&[0; 20]);
-    typed_reference(&mut frame, 536, TYPED_OWNER_TYPE);
+    typed_local_reference(&mut frame, 536, TYPED_OWNER_TYPE);
     frame.extend_from_slice(&1_500_000_000_000_000u64.to_le_bytes());
     frame.extend_from_slice(&[0; 8]);
     assert_eq!(frame.len(), 98);
@@ -1891,9 +1828,9 @@ fn wide_owned_parameter_accepts_eleven_zero_bytes_after_expression() {
     assert_eq!(parameter.name(), "d1");
     assert_eq!(parameter.evaluated_value().get(), 1.0);
 
-    for extra_at in [expression_end + 9, expression_end + 10] {
+    for refused_at in [expression_end + 7, expression_end + 10] {
         let mut nonzero = frame.clone();
-        nonzero[extra_at] = 1;
+        nonzero[refused_at] = 1;
         assert!(parse_design_parameter_record(&nonzero).is_none());
     }
     let mut longer = frame.clone();

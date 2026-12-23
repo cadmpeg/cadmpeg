@@ -27,21 +27,17 @@ use super::{
     millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
     METHOD_CODE_MAX, METHOD_NEUTRAL_FACTOR,
 };
-use crate::extents::{
-    dimension_value, double_slot, is, named, slot, DIMENSION_CLASS, MM_PER_M, PART_CLASS,
-};
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::extents::{dimension_slot, double_slot, is, named, named_of_class, slot, MM_PER_M};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, sheet_edges, UNREAD_EDGE_RECORD};
+use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of a flange.
 const FUNCTION: &str = "JMMultiFlangeFunction";
-/// The class of an edge selection.
-const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 /// The class of the object that binds a flange value to a document variable.
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
 
@@ -118,23 +114,6 @@ fn bound_objects(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
         .collect()
 }
 
-/// The value of the `CLSID_JDim` in the slot `after` bytes past the name.
-fn jdim(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    after: usize,
-    what: &str,
-) -> Result<f64, String> {
-    let id = slot(object, end, after)?;
-    let (found, class) = named(cluster, types, id, what)?;
-    if class != DIMENSION_CLASS {
-        return Err(format!("the {what} object is of class {class}"));
-    }
-    dimension_value(&found, what)
-}
-
 fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
     positive(metres).ok_or_else(|| format!("the {what} {metres} is not positive"))
 }
@@ -175,7 +154,7 @@ impl Slots<'_, '_> {
     }
 
     fn jdim(&self, after: usize, what: &str) -> Result<f64, String> {
-        jdim(self.cluster, self.types, self.object, self.end, after, what)
+        dimension_slot(self.cluster, self.types, self.object, self.end, after, what)
     }
 
     /// Whether a relation binds the object in the slot to a document variable.
@@ -185,10 +164,7 @@ impl Slots<'_, '_> {
 
     fn edges(&self) -> Result<(OrderedSelection, bool), String> {
         let id = slot(self.object, self.end, flange_slots::EDGE)?;
-        let (proxy, class) = named(self.cluster, self.types, id, "edge")?;
-        if class != PROXY_CLASS {
-            return Err(format!("the edge object is of class {class}"));
-        }
+        let proxy = named_of_class(self.cluster, self.types, id, "edge", PROXY_CLASS)?;
         sheet_edges(&proxy)
     }
 
@@ -686,22 +662,9 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     let bound = bound_objects(cluster, types);
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if function != FUNCTION {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
+    for (object_id, _, object, end) in
+        part_functions(cluster, types, listed, |function| function == FUNCTION)
+    {
         let slots = Slots {
             cluster,
             types,
@@ -713,14 +676,10 @@ pub(crate) fn project(
             dropped: false,
         };
         let operation = FeatureOperation::SheetMetal(Box::new(flange(
-            &slots,
-            entry.object,
-            ir,
-            &bound,
-            &mut found,
+            &slots, object_id, ir, &bound, &mut found,
         )));
         let dropped = found.dropped;
-        let id = feature_id(entry.object);
+        let id = feature_id(object_id);
         if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
             feature.definition.operation = operation;
             if dropped {

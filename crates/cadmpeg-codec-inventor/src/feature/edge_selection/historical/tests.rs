@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::tests::line_edge_records;
 use super::*;
 use crate::feature::node::Node;
 use crate::feature::operation::{
     operands::{Bend, ChamferSize, EdgeRead, FilletSet, InputEdge},
     Operation, Operations,
 };
+use crate::test_support::selector::DirectSelector;
+use cadmpeg_asm::test_support::sab::record;
 use cadmpeg_ir::scalar::PositiveLength;
 
 mod ambiguity;
@@ -91,46 +94,15 @@ fn selector_bytes_with_words(
     topology: u32,
     naming: u32,
 ) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    for word in [0_u32, 0] {
-        bytes.extend_from_slice(&word.to_le_bytes());
+    DirectSelector {
+        form,
+        topology,
+        naming,
+        generators: generators.to_vec(),
+        secondary: secondary.to_vec(),
+        ..DirectSelector::new()
     }
-    if version >= 28 {
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-    }
-    for word in [0x8000_0003_u32, 9, u32::MAX] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    bytes.extend_from_slice(&[1, form]);
-    for word in [0x8000_000a_u32, topology] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    if !matches!(version, 16 | 17 | 19..=21) {
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-    }
-    bytes.extend_from_slice(&naming.to_le_bytes());
-    for values in [generators, secondary] {
-        bytes.extend_from_slice(&8_u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-        bytes.extend_from_slice(
-            &u32::try_from(values.len())
-                .expect("small list")
-                .to_le_bytes(),
-        );
-        if !values.is_empty() {
-            bytes.extend_from_slice(&[8, 0, 0, 0]);
-        }
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes.push(0);
-    for word in [0x8000_0008_u32, 0x8000_0004, 7] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    bytes
+    .bytes(version)
 }
 
 #[test]
@@ -210,16 +182,6 @@ fn selector_forms_check_array_counts_secondary_names_and_suffix() {
     }
 }
 
-fn record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index,
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
-
 fn attribute(index: usize, owner: i64, schema: u32, family: &str, suffix: &[i64]) -> Record {
     let mut tokens = vec![
         Token::Ref(-1),
@@ -250,78 +212,8 @@ fn records(schema: u32, generators: &[u32]) -> Vec<Record> {
         generated.extend([i64::from(*generator), -1]);
     }
     generated.extend([3, 0, 18]);
-    vec![
-        record(
-            1,
-            "edge",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(2),
-                Token::Double(1.0),
-                Token::Ref(3),
-                Token::Double(5.0),
-                Token::Ref(-1),
-                Token::Ref(6),
-                Token::False,
-            ],
-        ),
-        record(
-            2,
-            "vertex",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(1),
-                Token::Long(0),
-                Token::Ref(4),
-            ],
-        ),
-        record(
-            3,
-            "vertex",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Ref(1),
-                Token::Long(1),
-                Token::Ref(5),
-            ],
-        ),
-        record(
-            4,
-            "point",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([3.0, 0.0, 0.0]),
-            ],
-        ),
-        record(
-            5,
-            "point",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([11.0, 0.0, 0.0]),
-            ],
-        ),
-        record(
-            6,
-            "straight",
-            vec![
-                Token::Ref(-1),
-                Token::Long(-1),
-                Token::Ref(-1),
-                Token::Position([1.0, 0.0, 0.0]),
-                Token::Vector3([2.0, 0.0, 0.0]),
-            ],
-        ),
+    let mut records = line_edge_records();
+    records.extend([
         attribute(10, 1, schema, "NMx_Matched_Entity", &[1, 9, -1, 7, 0]),
         attribute(
             11,
@@ -330,7 +222,8 @@ fn records(schema: u32, generators: &[u32]) -> Vec<Record> {
             "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag",
             &generated,
         ),
-    ]
+    ]);
+    records
 }
 
 #[test]
@@ -564,6 +457,7 @@ pub(crate) fn fixture(
     } else {
         Operation::Fillet {
             sets: vec![FilletSet {
+                stations: Vec::new(),
                 edges: EdgeRead::Native(native),
                 radius: distance,
             }],

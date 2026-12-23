@@ -3,6 +3,7 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
@@ -45,6 +46,10 @@ pub(crate) struct SketchText {
     /// path, whose path curve the decoder does not resolve, and for a
     /// position that does not project.
     pub(crate) anchor: Option<Point2>,
+    /// The curves of each closed loop of its stored glyph outline, in the
+    /// sketch's coordinates. `None` for a text that is not on a path and where
+    /// the record leaves them open.
+    pub(crate) outline: Option<Vec<Vec<PlanarCurve>>>,
 }
 
 /// The size a sketch text's character format states.

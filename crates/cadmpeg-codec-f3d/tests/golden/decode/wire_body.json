@@ -238,9 +238,7 @@
             "source_brep": "Body1.smbh"
           }
         ],
-        "body_visibilities": [],
         "construction_recipes": [],
-        "creation_timestamps": [],
         "design_body_members": [],
         "design_configurations": [],
         "design_entity_headers": [],
@@ -252,65 +250,12 @@
         "design_parameters": [],
         "design_record_headers": [],
         "design_types": [],
-        "edge_continuities": [
-          {
-            "id": "f3d:asm:edge-continuity#6",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#6",
-            "record_index": 6,
-            "sense": "forward"
-          }
-        ],
-        "edge_ownerships": [
-          {
-            "id": "f3d:asm:edge-ownership#6",
-            "edge": "f3d:brep:entity#6",
-            "owner_coedge": "f3d:brep:entity#5",
-            "record_index": 6
-          }
-        ],
-        "face_sidedness": [],
-        "lost_edge_references": [],
-        "mesh_surface_sentinels": [],
         "persistent_design_links": [],
-        "persistent_references": [],
         "persistent_subentity_tags": [],
         "sketch_curve_identities": [],
-        "sketch_curve_links": [],
         "sketch_points": [],
         "sketch_relations": [],
-        "sketch_texts": [],
-        "tolerant_coedge_parameters": [],
-        "tolerant_edge_tails": [],
-        "tolerant_vertex_tails": [],
-        "transform_hints": [],
-        "vertex_ownerships": [
-          {
-            "id": "f3d:asm:vertex-ownership#7",
-            "endpoint_index": 0,
-            "owning_edge": "f3d:brep:entity#6",
-            "record_index": 7,
-            "vertex": "f3d:brep:entity#7"
-          },
-          {
-            "id": "f3d:asm:vertex-ownership#8",
-            "endpoint_index": 1,
-            "owning_edge": "f3d:brep:entity#6",
-            "record_index": 8,
-            "vertex": "f3d:brep:entity#8"
-          }
-        ],
-        "wire_topologies": [
-          {
-            "id": "f3d:asm:wire-topology#4",
-            "edges": [
-              "f3d:brep:entity#6"
-            ],
-            "record_index": 4,
-            "shell": "f3d:brep:entity#3",
-            "side": "out"
-          }
-        ]
+        "sketch_texts": []
       }
     }
   },

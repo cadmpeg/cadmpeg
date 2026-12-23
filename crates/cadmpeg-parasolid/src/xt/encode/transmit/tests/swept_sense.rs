@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `SWEPT_SURF` header sense against the model normal of a face.
 
+use crate::test_support::mesh::profile;
 use cadmpeg_ir::topology::Sense;
 
-use super::{derived_model, example_cube, framed, linear_sweep, read_back, transmit_profile};
+use super::{example_cube, framed, read_back};
 use crate::records::node_type::SWEPT_SURF;
+use crate::test_support::derived::{derived_model, linear_sweep};
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::node_kind::NodeKind;
 
@@ -14,7 +16,7 @@ fn swept_face_stream(face_sense: Sense, header: u8) -> Vec<u8> {
     let mut ir = derived_model(example_cube(), |ir| linear_sweep(ir, [0.0, 0.6, 0.8]));
     ir.geometry.faces[0].surface = ir.geometry.surfaces.last().expect("the sweep").id.clone();
     ir.geometry.faces[0].sense = face_sense;
-    let mut stream = write_transmit_stream(&ir, &transmit_profile()).expect("the sweep writes");
+    let mut stream = write_transmit_stream(&ir, &profile()).expect("the sweep writes");
     let at = framed(&stream)
         .nodes()
         .find(|node| node.kind() == SWEPT_SURF)

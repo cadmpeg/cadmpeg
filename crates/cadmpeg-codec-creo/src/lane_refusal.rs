@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sink for carrier records whose lanes the IR carrier refuses.
 
+use cadmpeg_core::text::write_separated;
+
 /// Every carrier record a reader refused, each named by the record that stated
 /// it.
 ///
@@ -24,13 +26,9 @@ pub(crate) struct JoinedLaneRecords<'a>(pub(crate) &'a [String]);
 
 impl std::fmt::Display for JoinedLaneRecords<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, record) in self.0.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str("; ")?;
-            }
-            formatter.write_str(record)?;
-        }
-        Ok(())
+        write_separated(formatter, self.0, "; ", |formatter, record| {
+            formatter.write_str(record)
+        })
     }
 }
 

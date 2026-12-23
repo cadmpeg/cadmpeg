@@ -139,22 +139,9 @@ fn a_chart_seam_crossing_charges_the_seam_crossing_assumption() {
     );
 }
 
-fn chart_line() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
-    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-    NurbsCurve::new(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        NurbsPoles3::Polynomial {
-            points: vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-        },
-        false,
-    )
-    .unwrap()
-}
-
 fn test_curve() -> cadmpeg_ir::geometry::CurveGeometry {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart_line()))
+    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(levelled_chart(0.0)))
 }
 
 #[test]
@@ -520,19 +507,25 @@ fn one_measured_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
 }
 
 fn measured_messages(model: &Topology) -> Vec<String> {
+    messages_after(|counts| {
+        counts.intersection_side_pcurves(model, None).unwrap();
+    })
+}
+
+fn messages_after(record: impl FnOnce(&mut ApproximationCounts)) -> Vec<String> {
     let mut counts = ApproximationCounts::default();
-    counts.intersection_side_pcurves(model, None).unwrap();
+    record(&mut counts);
     counts
         .take_notes()
         .into_iter()
         .map(|note| note.message)
-        .collect::<Vec<_>>()
+        .collect()
 }
 
 #[test]
 fn an_intersection_support_pcurve_measures_its_departure_from_the_chart() {
     let model = measured_model(
-        chart_line(),
+        levelled_chart(0.0),
         [
             (
                 Some(SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap()),
@@ -605,7 +598,7 @@ fn a_refused_sample_keeps_the_departure_of_the_samples_that_evaluated() {
 #[test]
 fn a_side_whose_support_surface_has_no_value_keeps_its_lane_unresolved() {
     let mut model = measured_model(
-        chart_line(),
+        levelled_chart(0.0),
         [
             (
                 Some(SurfaceId::mint(UNSOLVED_SUPPORT).unwrap()),
@@ -686,13 +679,9 @@ fn one_surface_side() -> [(Option<SurfaceId>, Option<SupportPcurve>); 2] {
 
 /// The support-surface distances the model states.
 fn support_messages(model: &Topology) -> Vec<String> {
-    let mut counts = ApproximationCounts::default();
-    counts.intersection_supports(model, None).unwrap();
-    counts
-        .take_notes()
-        .into_iter()
-        .map(|note| note.message)
-        .collect::<Vec<_>>()
+    messages_after(|counts| {
+        counts.intersection_supports(model, None).unwrap();
+    })
 }
 
 /// The note that states `count` curves whose chart stands `largest` mm from a

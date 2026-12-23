@@ -4814,22 +4814,34 @@ pub(crate) mod tests {
         COINCIDENT_TYPE, DIRECTION_TYPE, HORIZONTAL_TYPE, LINE_TYPE, MIDPOINT_TYPE, POINT_TYPE,
         SKETCH_TYPE, TRANSFORM_TYPE,
     };
-    use crate::container::InventorContainer;
+    use super::{FacePlacementPayload, PmDcContentHeader, FACE_PLACEMENT_TYPE};
     use crate::pmdc::{PmDcReference, PmDcReferenceList};
     use crate::record_identity::Located;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
     use crate::sketch::project;
+    use crate::test_support::located;
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
+    use crate::test_support::test_fixtures::with_first_record;
     use crate::test_support::test_fixtures::{
         content, content_at, parse, primary_envelope_fixture,
     };
     use cadmpeg_core::decode::unique_index;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn real(value: f64) -> FiniteReal {
         FiniteReal::new(value).expect("finite test scalar")
+    }
+
+    /// The projection of `inventory` under the service policy, with no placed
+    /// faces.
+    fn projection(inventory: &SketchInventory) -> super::SketchProjection {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        project(&ctx, inventory, &[]).expect("sketch projection")
     }
 
     #[test]
@@ -4916,12 +4928,13 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn sketch_projection_refuses_entity_limit_before_entity_creation() {
+    /// An inventory of one sketch that names the member record `member` and
+    /// one point record at `point_ordinal`.
+    fn sketch_with_point(member: u32, point_ordinal: u32) -> SketchInventory {
         let mut sketch_bytes = content(0);
         sketch_bytes.extend_from_slice(&0_i32.to_le_bytes());
         sketch_bytes.extend_from_slice(&1_u32.to_le_bytes());
-        sketch_bytes.extend(list(8, &[2]));
+        sketch_bytes.extend(list(8, &[member]));
         sketch_bytes.extend_from_slice(&0_u32.to_le_bytes());
         sketch_bytes.extend_from_slice(&0_u32.to_le_bytes());
         sketch_bytes.extend_from_slice(&[0; 8]);
@@ -4932,7 +4945,7 @@ pub(crate) mod tests {
         let point = parse(&point_bytes(1, 1, [0.0, 0.0]), |_, source| {
             parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
         });
-        let inventory = SketchInventory {
+        SketchInventory {
             projection_links: Vec::new(),
             edge_items: Vec::new(),
             selector_sources: Vec::new(),
@@ -4946,14 +4959,19 @@ pub(crate) mod tests {
                 point,
                 crate::record_identity::RecordTypeId::from_bytes(POINT_TYPE),
                 cadmpeg_ir::identity_key!("segment"),
-                1,
+                point_ordinal,
             )],
             transforms: Vec::new(),
             directions: Vec::new(),
             constraints: Vec::new(),
             text_members: Vec::new(),
             issues: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn sketch_projection_refuses_entity_limit_before_entity_creation() {
+        let inventory = sketch_with_point(2, 1);
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 0;
@@ -4972,42 +4990,7 @@ pub(crate) mod tests {
 
     #[test]
     fn sketch_reference_cannot_name_the_maximum_record_ordinal() {
-        let mut sketch_bytes = content(0);
-        sketch_bytes.extend_from_slice(&0_i32.to_le_bytes());
-        sketch_bytes.extend_from_slice(&1_u32.to_le_bytes());
-        sketch_bytes.extend(list(8, &[u32::MAX]));
-        sketch_bytes.extend_from_slice(&0_u32.to_le_bytes());
-        sketch_bytes.extend_from_slice(&0_u32.to_le_bytes());
-        sketch_bytes.extend_from_slice(&[0; 8]);
-        sketch_bytes.extend(list(2, &[]));
-        let sketch = parse(&sketch_bytes, |_, source| {
-            parse_sketch(source, 22).expect("sketch record")
-        });
-        let point = parse(&point_bytes(1, 1, [0.0, 0.0]), |_, source| {
-            parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
-        });
-        let inventory = SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
-            sketches: vec![Located::new(
-                sketch,
-                crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
-                cadmpeg_ir::identity_key!("segment"),
-                0,
-            )],
-            entities: vec![Located::new(
-                point,
-                crate::record_identity::RecordTypeId::from_bytes(POINT_TYPE),
-                cadmpeg_ir::identity_key!("segment"),
-                u32::MAX,
-            )],
-            transforms: Vec::new(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            issues: Vec::new(),
-        };
+        let inventory = sketch_with_point(u32::MAX, u32::MAX);
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");
@@ -5151,25 +5134,14 @@ pub(crate) mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<SketchInventory, CodecError> {
-        let bytes = primary_envelope_fixture();
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = SegmentKind::PmDc;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        inventory(&ctx, &container.rse)
+        with_first_record(
+            &primary_envelope_fixture(),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = SegmentKind::PmDc,
+            inventory,
+        )
     }
 
     #[test]
@@ -5188,21 +5160,9 @@ pub(crate) mod tests {
 
     #[test]
     fn sketch_parse_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(TRANSFORM_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor PmDc sketch issue"
-        ));
-        assert_eq!(
-            inventory_with_record(TRANSFORM_TYPE, &[], DecodePolicy::service())
-                .expect("build the record inventory")
-                .issues
-                .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor PmDc sketch issue", |policy| {
+            inventory_with_record(TRANSFORM_TYPE, &[], policy).map(|found| found.issues.len())
+        });
     }
 
     #[test]
@@ -6126,19 +6086,6 @@ pub(crate) mod tests {
         assert_eq!(projected.reads.sketches[0].profiles[0].len(), 2);
     }
 
-    fn located(
-        value: PmDcSketchEntityPayload,
-        type_id: [u8; 16],
-        ordinal: u32,
-    ) -> PmDcSketchEntity {
-        Located::new(
-            value,
-            crate::record_identity::RecordTypeId::from_bytes(type_id),
-            cadmpeg_ir::identity_key!("segment"),
-            ordinal,
-        )
-    }
-
     /// A block instance in sketch record 2 at `ordinal`, placing definition
     /// record 40 with the explicit cells of `placement`.
     fn block_instance(ordinal: u32, masks: [u16; 2], placement: &[f64]) -> PmDcSketchEntity {
@@ -6371,13 +6318,13 @@ pub(crate) mod tests {
 
     /// The same record read as a tangent relation.
     fn as_tangent(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-        let mut wire = json_wire::to_value(relation).expect("relation wire");
-        wire["kind"] = cadmpeg_core::json!({
-            "form": "tangent",
-            "first": wire["kind"]["first"].clone(),
-            "second": wire["kind"]["second"].clone(),
-        });
-        json_wire::from_value(wire).expect("tangent wire")
+        crate::test_support::sketch_relations::rewired(relation, "tangent wire", |wire| {
+            wire["kind"] = cadmpeg_core::json!({
+                "form": "tangent",
+                "first": wire["kind"]["first"].clone(),
+                "second": wire["kind"]["second"].clone(),
+            });
+        })
     }
 
     #[test]
@@ -6398,18 +6345,11 @@ pub(crate) mod tests {
         ordinal: u32,
         curve: cadmpeg_ir::design::ops::sketch::PlanarCurve,
     ) -> super::read::ReadEntity {
-        super::read::ReadEntity {
-            id: cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
-                "inventor:test:entity#{ordinal}"
-            ))
-            .expect("entity id"),
-            sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1")
-                .expect("sketch id"),
-            curve: super::read::ReadCurve::geometric(curve),
-            construction: false,
-            native_ref: None,
-            endpoint_refs: Vec::new(),
-        }
+        crate::test_support::read_entity(
+            format!("inventor:test:entity#{ordinal}"),
+            cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1").expect("sketch id"),
+            super::read::ReadCurve::geometric(curve),
+        )
     }
 
     fn test_line() -> cadmpeg_ir::design::ops::sketch::PlanarCurve {
@@ -6771,6 +6711,70 @@ pub(crate) mod tests {
             [1e12, 12e12 + 1.],
             [1e12 + 1., 12e12 + 13.]
         ));
+    }
+
+    /// The member losses of records of the types `ids`, of which the first
+    /// `unresolved` are unresolved and the first `admitted` are admitted.
+    fn generated_member_losses(
+        unresolved: u32,
+        admitted: u32,
+        ids: &[[u8; 16]],
+    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        let first = |count| (0..count).map(|ordinal| ("generated", ordinal)).collect();
+        super::curve::member_loss_counts(
+            &first(unresolved),
+            &first(admitted),
+            ids.iter()
+                .zip(0..)
+                .map(|(id, ordinal)| ("generated", ordinal, *id)),
+        )
+    }
+
+    /// Asserts that `losses` are the loss `code` for `retained` members without
+    /// a curve and the generic loss for one member, and returns the former.
+    #[track_caller]
+    fn assert_family_and_one_other_loss<'a>(
+        losses: &'a [cadmpeg_ir::report::loss::LossNote],
+        code: &str,
+        retained: &str,
+    ) -> &'a cadmpeg_ir::report::loss::LossNote {
+        let family = losses
+            .iter()
+            .find(|loss| loss.code.local_code() == code)
+            .expect("family loss");
+        assert!(family.message.contains(retained));
+        assert!(family.message.contains("stores no curve"));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "sketch.member-native"
+                && loss.message.contains("Retained 1")));
+        assert_eq!(losses.len(), 2);
+        family
+    }
+
+    /// Adds the hinted relation and lists it as member 12 of the sketch.
+    fn add_relation(inventory: &mut SketchInventory) {
+        inventory.constraints.push(hinted_relation(0));
+        text_member::list_member(inventory, 11);
+    }
+
+    /// The face placement record `ordinal` that names transform `transform_index`.
+    fn face_placement(
+        header: &PmDcContentHeader,
+        transform_index: u32,
+        ordinal: u32,
+    ) -> Located<FacePlacementPayload> {
+        Located::new(
+            FacePlacementPayload {
+                save_version_major: 22,
+                header: header.clone(),
+                transform: PmDcReference::new(transform_index, false)
+                    .expect("test reference index fits 31 bits"),
+            },
+            crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            ordinal,
+        )
     }
 
     mod amdc;
