@@ -81,11 +81,11 @@ parameters fixed.
 
 ### DR-1097. Body role values and the position of body records
 
-**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, and what is the layout of a body record whose byte 3 is not `0x84`?
+**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose byte 3 is not `0x84`, and does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies?
 
-**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`.
+**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`. In documents with one design body, the record lists the Boolean features of the body. No document read with two design bodies relates a cutout or a hole to one record.
 
-**Need.** A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion.
+**Need.** A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
 
@@ -383,7 +383,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which absent profile member identifiers state an empty entry, and what do the spline fields outside the poles and knots state?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`. The second member table (§5.1) names a curve at some of these entries. The curve replaces an entry that names no profile item, with `sketch.current-member-assumed`; at an entry `0xFFFFFFFF` it does so only when it closes the profile. At an entry `0xFFFFFFFD` it is not a boundary curve and is not stated. The state that the two identifiers record, and the role that they give to the curve of the second table, are not proven.
 
 **Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
 
@@ -472,7 +472,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 ### DR-4247. Material side of an open profile
 
 **Question.** Which direction do left and right refer to for an open profile?
-Does the member with the lowest object key set the walk, and does a member that
+Does the first member of the member list set the walk, and does a member that
 joins its stored start reverse the walk? Does the same walk apply to arcs and
 splines? Is the selected side the removed material of a cutout and the added
 material of a protrusion? With separate chains in one profile, which material
@@ -480,16 +480,20 @@ region does the side select? What does an empty profile-side reference select
 for an open protrusion?
 
 **Known.** The slot, its class and its values are in section 6.2. A closed
-profile needs no material side. The decoder assumes the walk rules of section
-6.2, expresses the side along the first written member and charges
-`feature.open-profile-side-assumed`. For several chains that agree it charges
-the code a second time. It states no side for chains that disagree.
+profile needs no material side. The first member of the member list and the
+member with the lowest object identifier can give opposite walks. The trimmed
+walls of cutouts then agree with the first member of the list. The decoder
+assumes the walk rules of section 6.2, expresses the side along the first curve
+of the sketch and charges `feature.open-profile-side-assumed`. For several
+chains that agree it charges the code a second time. It states no side for
+chains that disagree.
 
 **Need.** Save a body with an open line cutout and a copy with only the
 material side changed. Repeat with an arc, a connected line and arc, a spline,
 reversed member direction, reversed member order, reversed profile normal and
-an open protrusion. Compare the trimmed walls with the walk. Repeat with two
-separate open chains in matching and in opposing directions, and compare the
-selected material regions. Save an open protrusion with an empty side reference
-and a copy with an explicit side. Compare the side reference, dependent records
-and trimmed walls.
+an open protrusion. Include a member list whose first member does not have the
+lowest object identifier. Compare the trimmed walls with the walk. Repeat with
+two separate open chains in matching and in opposing directions, and compare
+the selected material regions. Save an open protrusion with an empty side
+reference and a copy with an explicit side. Compare the side reference,
+dependent records and trimmed walls.

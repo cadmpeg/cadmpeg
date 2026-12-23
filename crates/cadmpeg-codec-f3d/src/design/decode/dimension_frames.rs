@@ -12,6 +12,7 @@ use crate::design::decode::meta::{
 };
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
+use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
 use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
@@ -1491,6 +1492,8 @@ fn parse_dimension_null_locus_pair(
     .ok()
 }
 
+/// Whether the frames of the next dimension can stand directly after
+/// `parameter`: it has the null owner, or its owner record is not stored.
 pub(crate) fn annotation_can_follow_parameter(
     parameter: &DesignParameter,
     owners: &[DesignParameterOwner],
@@ -1499,13 +1502,12 @@ pub(crate) fn annotation_can_follow_parameter(
     let Some(stream) = native_stream(&parameter.id) else {
         return false;
     };
-    parameter.kind() == DesignParameterKind::User
-        || parameter.owner_record_index().is_some_and(|index| {
-            !stored_records.contains(&(stream, index))
-                && !owners.iter().any(|owner| {
-                    native_stream(owner.id()) == Some(stream) && owner.record_index() == index
-                })
-        })
+    parameter.owner_record_index().is_none_or(|index| {
+        !stored_records.contains(&(stream, index))
+            && !owners.iter().any(|owner| {
+                native_stream(owner.id()) == Some(stream) && owner.record_index() == index
+            })
+    })
 }
 
 /// Decode paired `EntityGenesis` dimensional frames carrying annotation data
@@ -2235,6 +2237,15 @@ enum MemberOf {
     Several,
 }
 
+/// Whether a companion interval passes `parameter` instead of ending there: a
+/// frame with the wide expression trailer and the null owner that is no
+/// document parameter (f3d-open-items.md DR-4322).
+fn companion_interval_passes(parameter: &DesignParameter) -> bool {
+    parameter.owner_record_index().is_none()
+        && parameter.kind() != DesignParameterKind::User
+        && parameter.expression_trailer_length() == Some(u64_from_index(wide_trailer::LEN))
+}
+
 /// Record offsets that end the byte interval a parameter companion owns,
 /// indexed by stream.
 pub(crate) struct CompanionBounds<'a> {
@@ -2242,6 +2253,8 @@ pub(crate) struct CompanionBounds<'a> {
     owner_scopes: HashMap<(&'a str, u32), u32>,
     /// Sorted offsets of owner, parameter and scope records.
     record_offsets: HashMap<&'a str, Vec<usize>>,
+    /// Offsets of the parameters that a companion interval passes.
+    passed_parameters: HashMap<&'a str, HashSet<usize>>,
     /// Record headers that a scope lists as a reference member, sorted by
     /// offset.
     member_headers: HashMap<&'a str, Vec<(usize, MemberOf)>>,
@@ -2263,14 +2276,21 @@ impl<'a> CompanionBounds<'a> {
             }
         }
         let mut record_offsets = HashMap::<_, Vec<usize>>::new();
+        let mut passed_parameters = HashMap::<_, HashSet<usize>>::new();
+        for parameter in parameters {
+            if let (Some(stream), Ok(offset)) = (
+                native_stream(&parameter.id),
+                usize::try_from(parameter.byte_offset()),
+            ) {
+                record_offsets.entry(stream).or_default().push(offset);
+                if companion_interval_passes(parameter) {
+                    passed_parameters.entry(stream).or_default().insert(offset);
+                }
+            }
+        }
         for (id, offset) in owners
             .iter()
             .map(|owner| (owner.id().as_str(), owner.byte_offset()))
-            .chain(
-                parameters
-                    .into_iter()
-                    .map(|parameter| (parameter.id.as_str(), parameter.byte_offset())),
-            )
             .chain(
                 scopes
                     .iter()
@@ -2318,6 +2338,7 @@ impl<'a> CompanionBounds<'a> {
         Self {
             owner_scopes,
             record_offsets,
+            passed_parameters,
             member_headers,
         }
     }
@@ -2333,7 +2354,8 @@ impl<'a> CompanionBounds<'a> {
 
     /// The byte interval `companion` owns: from its payload to the next owner,
     /// parameter, or scope record, or to the next reference member of a scope
-    /// other than the companion's owning scope.
+    /// other than the companion's owning scope. The interval passes the
+    /// parameters of `passed_parameters`.
     pub(super) fn interval(
         &self,
         companion: &DesignParameterCompanion,
@@ -2349,9 +2371,11 @@ impl<'a> CompanionBounds<'a> {
             .and_then(|offset| usize::try_from(offset).ok())?;
         let after = companion.byte_offset();
         let record = self.record_offsets.get(stream).and_then(|offsets| {
-            offsets
-                .get(offsets.partition_point(|&offset| u64_from_index(offset) <= after))
+            let passed = self.passed_parameters.get(stream);
+            offsets[offsets.partition_point(|&offset| u64_from_index(offset) <= after)..]
+                .iter()
                 .copied()
+                .find(|offset| passed.is_none_or(|passed| !passed.contains(offset)))
         });
         let header = self.member_headers.get(stream).and_then(|rows| {
             rows[rows.partition_point(|&(offset, _)| u64_from_index(offset) <= after)..]
@@ -2368,6 +2392,20 @@ impl<'a> CompanionBounds<'a> {
             .min()
             .unwrap_or(stream_length);
         (start <= end && end <= stream_length).then_some((start, end))
+    }
+
+    /// Whether the interval of `companion` passes a parameter.
+    pub(super) fn interval_passes_a_parameter(
+        &self,
+        companion: &DesignParameterCompanion,
+        stream_length: usize,
+    ) -> bool {
+        native_stream(companion.id())
+            .and_then(|stream| self.passed_parameters.get(stream))
+            .zip(self.interval(companion, stream_length))
+            .is_some_and(|(passed, (start, end))| {
+                passed.iter().any(|offset| (start..end).contains(offset))
+            })
     }
 }
 

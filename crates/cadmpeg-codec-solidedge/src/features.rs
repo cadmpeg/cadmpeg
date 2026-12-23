@@ -1349,7 +1349,8 @@ pub(crate) fn project<'a>(
             DesignEntries::Unproved => false,
         };
         if one_design_body {
-            crate::body_targets::project(&listed, ir);
+            let record = crate::body_records::sole_design_body(&cluster, &types);
+            crate::body_targets::project(&listed, record.as_ref(), ir, losses);
         }
     }
     let pending = ir

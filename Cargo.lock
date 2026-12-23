@@ -537,6 +537,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
+ "zmij",
 ]
 
 [[package]]
@@ -552,6 +553,7 @@ dependencies = [
  "crc32fast",
  "serde_json",
  "unicode-ident",
+ "zmij",
 ]
 
 [[package]]

@@ -1123,12 +1123,12 @@ pub(crate) fn project(
                     limit_note,
                 } = extrude(cluster, types, &object, end, cut, &run)?;
                 losses.extend(limit_note);
-                match open_side::read(cluster, types, &object, end, &profiles, &run) {
+                match open_side::read(ir, cluster, types, &object, end, &profiles, &run) {
                     Ok((options, several)) => {
                         if !options.is_empty() {
                             losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
                                 format!(
-                                    "feature object {:#x}: the side of the open profile is assumed to follow the walk that the member with the lowest object key sets, with the profile normal towards the viewer",
+                                    "feature object {:#x}: the side of the open profile is assumed to follow the walk that the first listed member sets, with the profile normal towards the viewer",
                                     object.id
                                 ),
                             ));

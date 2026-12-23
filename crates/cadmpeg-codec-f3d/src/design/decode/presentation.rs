@@ -23,12 +23,12 @@ use crate::design::decode::sketch::{
 
 use crate::records::entity_header::{DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
 use crate::records::presentation::{
-    is_physical_material_token, APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID,
-    BODY_PRESENTATION_MATERIAL_ENVELOPE_ID, BODY_PRESENTATION_TYPE_GUID,
-    BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
-    BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_BASE_TYPE_GUID,
-    BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, GUID_LEN, MODERN_APPEARANCE_LIBRARY_IDS,
-    PHYSICAL_MATERIAL_LIBRARY_ID,
+    is_physical_material_token, lp_visual_token, APPEARANCE_LIBRARY_ID,
+    BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_MATERIAL_ENVELOPE_ID,
+    BODY_PRESENTATION_TYPE_GUID, BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID,
+    BODY_SCENE_NODE_TYPE_VERSION, BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION,
+    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, GUID_LEN,
+    MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
 
 // resource-cap: MAX_ENVELOPE_GAP = 1
@@ -649,7 +649,7 @@ fn presentation_material(
         let Some(visual_at) = record_tail_visual_offset(bytes, after_name, end) else {
             continue;
         };
-        let Some((visual_guid, after_visual)) = lp_utf16_bounded(bytes, visual_at, 1..=256) else {
+        let Some((visual_guid, after_visual)) = lp_visual_token(bytes, visual_at) else {
             continue;
         };
         let Ok(visual_guid) = crate::records::references::DesignVisualToken::try_from(visual_guid)
@@ -786,7 +786,7 @@ fn bare_presentation_material(
         if visual_offsets.any(|offset| offset != visual_at) {
             continue;
         }
-        let Some((visual_guid, after_visual)) = lp_utf16_bounded(bytes, visual_at, 1..=256) else {
+        let Some((visual_guid, after_visual)) = lp_visual_token(bytes, visual_at) else {
             continue;
         };
         let Ok(visual_guid) = crate::records::references::DesignVisualToken::try_from(visual_guid)
@@ -1117,11 +1117,17 @@ mod tests {
 
     #[test]
     fn typed_presentation_joins_its_exact_browser_node() {
+        let guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE";
+        for suffixes in [1, 30] {
+            typed_presentation_reads(&format!("{guid}{}", "_Post2015".repeat(suffixes)));
+        }
+    }
+
+    fn typed_presentation_reads(visual_guid: &str) {
         let body_tag = 256u32;
         let node_tag = 257u32;
         let entity = (1u64 << 40) + 42;
         let node_guid = "11111111-2222-8333-A444-555555555555";
-        let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
         let mut bytes = Vec::new();
         lp_ascii(&mut bytes, &body_tag.to_string());
         bytes.extend_from_slice(&entity.to_le_bytes());

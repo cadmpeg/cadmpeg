@@ -33,7 +33,7 @@ use super::typed_relations::{
 };
 use crate::design_read::nodes::Node;
 use crate::design_read::relations::{
-    Named, SketchConstraint, SketchConstraintDefinitionInput, SketchLocus, SketchNativeOperand,
+    Named, SketchConstraint, SketchConstraintDefinitionInput, SketchNativeOperand,
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::{
@@ -1861,15 +1861,10 @@ pub(crate) fn project_relation_solved_point_geometry(
                 }
                 continue;
             }
-            let resolve = |index: usize| -> Result<Option<SketchLocus>, cadmpeg_core::CodecError> {
-                match relation.operands[index].entity_ref.as_deref() {
-                    Some(marker) => {
-                        marker_point_locus(ctx, marker, &markers_by_id, &loci_by_marker)
-                    }
-                    None => Ok(None),
-                }
-            };
-            let resolved = [resolve(0)?, resolve(1)?];
+            let resolved = [0, 1].map(|index: usize| {
+                let marker = relation.operands[index].entity_ref.as_deref()?;
+                marker_point_locus(marker, &markers_by_id, &loci_by_marker)
+            });
             let (known, missing_index) = match resolved {
                 [Some(known), None] => (known, 1),
                 [None, Some(known)] => (known, 0),

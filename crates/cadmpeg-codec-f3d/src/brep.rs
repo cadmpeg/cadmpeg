@@ -7,8 +7,10 @@ use crate::records::{
     sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
 };
 use cadmpeg_asm::brep::attributes::attribute_key;
+#[cfg(test)]
+use cadmpeg_asm::brep::decode_with_purpose;
 use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_asm::brep::{decode_with_header, decode_with_purpose, AsmBrep, DecodePurpose};
+use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::bounded_len;
@@ -263,9 +265,28 @@ pub(crate) fn decode(
     stream: &str,
     format: IdFormat,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
+    decode_with_workers(ctx, records, bytes, stream, format, 1)
+}
+
+pub(crate) fn decode_with_workers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    stream: &str,
+    format: IdFormat,
+    workers: usize,
+) -> Result<Brep, cadmpeg_core::CodecError> {
     model_graph(
         ctx,
-        decode_with_purpose(ctx, records, bytes, stream, format, model_purpose(ctx))?,
+        cadmpeg_asm::brep::decode_with_purpose_workers(
+            ctx,
+            records,
+            bytes,
+            stream,
+            format,
+            model_purpose(ctx),
+            workers,
+        )?,
     )
 }
 
