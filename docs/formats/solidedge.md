@@ -1102,9 +1102,15 @@ The decoder reads hole extent kind `14` as `Limit::Next`, with
 in §6.2 to the hole slot at name-end + 208. It does not use the retained
 finite depth as a limit. Other unlisted extent kinds stay unresolved.
 
-The decoder reads hole side `3` as drilling against the profile normal,
-with `feature.hole-side-assumed`. This assumption is specific to holes;
-side `3` retains its two-sided meaning for extruded features (§6.2).
+The decoder reads the side values of a hole with the meanings of §6.2: side
+`3` drills to both sides of the profile plane. Extent kind `16` then runs
+through all material on each side, and kind `14` ends at the next face on each
+side. A CADIR hole has one drilling direction and one extent. For side `3` the
+decoder states the direction against the profile normal and the stored extent
+in that direction. It adds the native option `solidedge:hole-side` with the
+text `both`, marks the feature members unstated and charges
+`feature.hole-side-assumed`. How a finite depth divides between the two sides
+is not settled (DR-1281).
 
 Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
