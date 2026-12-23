@@ -307,6 +307,9 @@ pub(crate) enum F3dLossCode {
     AssemblyAlignmentPartial,
     /// An `Assemble` copy differs from the solved `JointOrigin` carrier matrix.
     AssemblyJointOriginEnvelopeMatrixDiscarded,
+    /// A `JointOrigin` keeps another frame, or none, although its placement
+    /// carrier stores the identity marker.
+    AssemblyJointOriginIdentityMarkerDiscarded,
     /// Design assembly joints projected as fixed: their joint record's motion
     /// is not decoded, or, in a decode below the design depth, their freedom
     /// codes or limit lanes do not map to a joint kind.
@@ -451,6 +454,9 @@ pub(crate) enum F3dLossCode {
     DesignBodyBindingUnresolved,
     /// Design body-map pairs name a body outside the current model.
     HistoryOnlyBodyOmitted,
+    /// A history-only body that every read consumed-body run omits is assumed
+    /// to end at the item that names it.
+    ConsumedBodyEndAssumed,
     /// Snapshot body maps select the model bodies of a Design stream whose
     /// modern body maps are all empty beside a flagged `Base Feature` frame.
     FlaggedBaseFeatureBodySelected,
@@ -516,8 +522,14 @@ pub(crate) enum F3dLossCode {
     FeatureMeshImportStateAssumed,
     FeatureDerivedInstanceComponentInsertAssumed,
     FeatureComponentInsertMembershipAssumed,
+    /// A Component Insert frame outside the generation map read as one frame
+    /// of the map: a listed plain frame as the frame with the same prologue,
+    /// or a typed frame with the marked head or the identity placement as the
+    /// typed frame.
+    FeatureComponentInsertFrameFormAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
+    FeatureDerivedInstanceUnplacedSuppressed,
     FeatureDerivedInstanceScopePlacementAssumed,
     FeatureDerivedInstanceContextTransformAssumed,
     FeatureDerivedInstancePlacementUnrepresentable,
@@ -574,6 +586,9 @@ pub(crate) enum F3dLossCode {
     /// the one body that the transition into the state of its creating scope
     /// inserts.
     FeatureBodyTailSlotAssumed,
+    /// Slots of an operand that the input state omits are assumed to belong to
+    /// a body that an earlier item consumed, and the pick leaves them out.
+    FeatureConsumedBodySlotAssumed,
     /// A stored Design identity selects a body in the input states when the
     /// historical slot is unavailable or its face clauses name another body.
     FeatureBodyDesignLinkAssumed,
@@ -719,10 +734,12 @@ pub(crate) enum F3dLossCode {
     ParameterUnitUntyped,
     /// Material Distance properties retain unit tags without a length conversion.
     MaterialDistanceUnitUntyped,
-    /// A face material GUID names distinct visual tokens without a selection rule.
+    /// The entries of a face material GUID differ, or none is known to belong to the body of the face.
     FaceAppearanceAmbiguous,
-    /// Face assignments name visual tokens that no decoded appearance has, or that several have that differ.
+    /// Face assignments select no single decoded appearance or face.
     FaceAppearanceUnresolved,
+    /// Faces have an appearance entry that is not read.
+    FaceAppearanceUnread,
     /// Bodies do not state an appearance whose visual token their records store.
     BodyAppearanceUnread,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
@@ -807,6 +824,9 @@ pub(crate) enum F3dLossCode {
     /// head that the current geometry omits and that no timeline item
     /// consumes.
     HistoryStateBodyOmitted,
+    /// The evaluations of a timeline's states keep a body that consuming
+    /// scopes select, because no timeline item is known to own these scopes.
+    HistoryStateBodyConsumerUnresolved,
     /// A historical face slot of an extent or start pick is read as the
     /// unique model face with that slot in the bound BREP source.
     HistoricalFaceSlotIdentityAssumed,
@@ -883,8 +903,10 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeHistoryInferred,
     /// A scope takes the unique history whose blob agrees with its edge recipe faces.
     HistoricalEdgeRecipeHistoryInferred,
-    /// A body-recipe operand whose state pair several histories hold takes the
-    /// unique history whose BREP holds every candidate face of the operand.
+    /// A body-recipe operand takes an assumed history: the unique one whose BREP
+    /// holds every candidate face of the operand, where several histories hold
+    /// its state pair; or that of the operands with the same recipe, where no
+    /// one history has the state pair of the scope and the operand.
     HistoricalBodyRecipeHistoryInferred,
     /// A `Fillet` edge is the best-ranked deleted one of several geometric candidates.
     HistoricalFilletEdgeAmbiguous,
@@ -1500,6 +1522,9 @@ pub(crate) enum F3dLossCode {
     /// A Design body map names a body twice when its selectors are read as
     /// ASM body keys; its selectors are read as zero-based body ordinals.
     BodyMapSelectorsOrdinalAssumed,
+    /// A body group states a length other than the length of its Design id;
+    /// it is read as a link to that Design entity.
+    BodyLinkLengthAssumed,
     /// Solved-record application or refinement records were not transferred.
     SolvedRecordUntyped,
     /// Materials and appearances were not transferred.
@@ -1804,6 +1829,9 @@ impl F3dLossCode {
             Self::AssemblyJointOriginEnvelopeMatrixDiscarded => {
                 "assembly.joint-origin-envelope-matrix-discarded"
             }
+            Self::AssemblyJointOriginIdentityMarkerDiscarded => {
+                "assembly.joint-origin-identity-marker-discarded"
+            }
             Self::AssemblyLinkedMemberUnjoined => "assembly.linked-member-unjoined",
             Self::AssemblyJointUnprojected => "assembly.joint-unprojected",
             Self::AssemblyJointMotionUndecoded => "assembly.joint-motion-undecoded",
@@ -1877,6 +1905,7 @@ impl F3dLossCode {
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
             Self::DesignBodyBindingUnresolved => "design.body-binding-unresolved",
             Self::HistoryOnlyBodyOmitted => "design.history-only-body-omitted",
+            Self::ConsumedBodyEndAssumed => "design.consumed-body-end-assumed",
             Self::FlaggedBaseFeatureBodySelected => "design.flagged-base-feature-body-selected",
             Self::ReferenceImageFlagAssumed => "appearance.reference-image-flag-assumed",
             Self::DecalPlacementLayoutAssumed => "appearance.decal-placement-layout-assumed",
@@ -1909,11 +1938,17 @@ impl F3dLossCode {
             Self::FeatureComponentInsertMembershipAssumed => {
                 "feature.component-insert-membership-assumed"
             }
+            Self::FeatureComponentInsertFrameFormAssumed => {
+                "feature.component-insert-frame-form-assumed"
+            }
             Self::FeatureDerivedInstanceSourcesUnresolved => {
                 "feature.derived-instance-sources-unresolved"
             }
             Self::FeatureDerivedInstanceCarrierPlacementAssumed => {
                 "feature.derived-instance-carrier-placement-assumed"
+            }
+            Self::FeatureDerivedInstanceUnplacedSuppressed => {
+                "feature.derived-instance-unplaced-suppressed"
             }
             Self::FeatureDerivedInstanceScopePlacementAssumed => {
                 "feature.derived-instance-scope-placement-assumed"
@@ -1965,6 +2000,7 @@ impl F3dLossCode {
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
+            Self::FeatureConsumedBodySlotAssumed => "feature.consumed-body-slot-assumed",
             Self::FeatureBodyDesignLinkAssumed => "feature.body-design-link-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
@@ -2072,6 +2108,7 @@ impl F3dLossCode {
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
+            Self::FaceAppearanceUnread => "material.face-appearance-unread",
             Self::BodyAppearanceUnread => "material.body-appearance-unread",
             Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
             Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
@@ -2113,6 +2150,7 @@ impl F3dLossCode {
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
+            Self::HistoryStateBodyConsumerUnresolved => "history.state-body-consumer-unresolved",
             Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
@@ -2617,6 +2655,7 @@ impl F3dLossCode {
             Self::BlendSupportPartial => "geometry.blend-support-partial",
             Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::BodyMapSelectorsOrdinalAssumed => "geometry.body-map-selectors-ordinal-assumed",
+            Self::BodyLinkLengthAssumed => "geometry.body-link-length-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
             Self::GeometryNotTransferred => "geometry.not-transferred",
@@ -2908,6 +2947,7 @@ impl F3dLossCode {
             | Self::ComponentReferenceContextAssumed
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyJointOriginIdentityMarkerDiscarded
             | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
@@ -2948,6 +2988,7 @@ impl F3dLossCode {
             | Self::DesignBodyBindingUnresolved
             | Self::BodyPresentationOwnerUnresolved
             | Self::HistoryOnlyBodyOmitted
+            | Self::ConsumedBodyEndAssumed
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
@@ -2964,8 +3005,10 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
+            | Self::FeatureDerivedInstanceUnplacedSuppressed
             | Self::FeatureDerivedInstanceScopePlacementAssumed
             | Self::FeatureDerivedInstanceContextTransformAssumed
             | Self::FeatureDerivedInstancePlacementUnrepresentable
@@ -2989,6 +3032,7 @@ impl F3dLossCode {
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
+            | Self::FeatureConsumedBodySlotAssumed
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
@@ -3063,6 +3107,7 @@ impl F3dLossCode {
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
             | Self::FaceAppearanceUnresolved
+            | Self::FaceAppearanceUnread
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
@@ -3091,6 +3136,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
@@ -3396,6 +3442,7 @@ impl F3dLossCode {
             | Self::BlendSupportPartial
             | Self::HelixAxisAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
+            | Self::BodyLinkLengthAssumed
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
@@ -3649,8 +3696,10 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
+            | Self::FeatureDerivedInstanceUnplacedSuppressed
             | Self::FeatureDerivedInstanceScopePlacementAssumed
             | Self::FeatureDerivedInstanceContextTransformAssumed
             | Self::FeatureDerivedInstancePlacementUnrepresentable
@@ -3675,6 +3724,7 @@ impl F3dLossCode {
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
+            | Self::FeatureConsumedBodySlotAssumed
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
@@ -3779,6 +3829,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
@@ -4029,6 +4080,7 @@ impl F3dLossCode {
             | Self::FeaturePatternInstanceSearchCapped
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyJointOriginIdentityMarkerDiscarded
             | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
@@ -4064,12 +4116,14 @@ impl F3dLossCode {
             | Self::AssemblyOperandPathWordAssumed
             | Self::AssemblyOperandDescentAmbiguous
             | Self::AssemblyRootPathIdentitiesNative
-            | Self::HistoryOnlyBodyOmitted => LossTaxonomy::FeatureHistoryRetained,
+            | Self::HistoryOnlyBodyOmitted
+            | Self::ConsumedBodyEndAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
             | Self::FaceAppearanceUnresolved
+            | Self::FaceAppearanceUnread
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
@@ -4173,6 +4227,7 @@ impl F3dLossCode {
             Self::VertexToleranceWidened
             | Self::HelixAxisAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
+            | Self::BodyLinkLengthAssumed
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
@@ -4432,6 +4487,7 @@ mod tests {
                 "assembly.linked-member-unjoined",
                 "assembly.alignment-partial",
                 "assembly.joint-origin-envelope-matrix-discarded",
+                "assembly.joint-origin-identity-marker-discarded",
                 "assembly.joint-motion-undecoded",
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
@@ -4489,6 +4545,7 @@ mod tests {
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
                 "design.history-only-body-omitted",
+                "design.consumed-body-end-assumed",
                 "design.flagged-base-feature-body-selected",
                 "appearance.reference-image-flag-assumed",
                 "appearance.decal-placement-layout-assumed",
@@ -4522,8 +4579,10 @@ mod tests {
                 "feature.mesh-import-state-assumed",
                 "feature.derived-instance-component-insert-assumed",
                 "feature.component-insert-membership-assumed",
+                "feature.component-insert-frame-form-assumed",
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
+                "feature.derived-instance-unplaced-suppressed",
                 "feature.derived-instance-scope-placement-assumed",
                 "feature.derived-instance-context-transform-assumed",
                 "feature.derived-instance-placement-unrepresentable",
@@ -4548,6 +4607,7 @@ mod tests {
                 "feature.body-tail-unbound",
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
+                "feature.consumed-body-slot-assumed",
                 "feature.body-design-link-assumed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",
@@ -4621,6 +4681,7 @@ mod tests {
                 "material.distance-unit-untyped",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
+                "material.face-appearance-unread",
                 "material.body-appearance-unread",
                 "material.body-presentation-version-assumed",
                 "material.body-appearance-owner-assumed",
@@ -4656,6 +4717,7 @@ mod tests {
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
+                "history.state-body-consumer-unresolved",
                 "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",
                 "history.state-owner-assumed",
@@ -4991,6 +5053,7 @@ mod tests {
                 "geometry.blend-support-partial",
                 "geometry.helix-axis-assumed",
                 "geometry.body-map-selectors-ordinal-assumed",
+                "geometry.body-link-length-assumed",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
                 "geometry.not-transferred",
