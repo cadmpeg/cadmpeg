@@ -357,6 +357,15 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
     Ok(out)
 }
 
+/// The scopes that the linked-scope tables of the segment `meta`, whose bulk
+/// stream is `bytes`, link to each scope that they name.
+pub(super) fn segment_linked_scopes(
+    meta: &MetaStream,
+    bytes: &[u8],
+) -> Result<BTreeMap<u32, Vec<u32>>, CodecError> {
+    Ok(segment_tables(meta, bytes)?.linked)
+}
+
 /// Give each of `scopes` the scopes that its document links to it and the
 /// sketches that its result owners list. Returns the persistent identities of
 /// each Design stream.

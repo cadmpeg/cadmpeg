@@ -182,9 +182,13 @@ impl CreatingItems {
         Self { items }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
     /// The item that creates the component of the scope at `frame`.
     pub(super) fn of_scope(&self, bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
-        if self.items.is_empty() {
+        if self.is_empty() {
             return None;
         }
         let paired = bytes.get(frame.member_end..frame.end)?;

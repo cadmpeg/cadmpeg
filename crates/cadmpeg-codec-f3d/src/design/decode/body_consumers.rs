@@ -45,7 +45,8 @@ const TYPED_TABLE_ZERO_RUN: usize = 1;
 
 /// The Design entity suffix of each body whose hidden browser node a
 /// consuming scope selects, with the entity ids of the scopes that select it
-/// and of the timeline items that own these scopes or create their components.
+/// and of the timeline items that own these scopes, link them, or create their
+/// components.
 pub(super) fn consumed_body_entities(
     root: View<'_>,
     meta: &MetaStream,
@@ -141,7 +142,7 @@ pub(crate) fn mark_join_consumed_bodies(
 }
 
 /// The loss of the body `entity` that is assumed to end at the first of
-/// `scopes`, each with the item that creates its component.
+/// `scopes`, each with the item at which it stands.
 fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -> LossNote {
     let scopes = scopes
         .iter()
@@ -168,8 +169,9 @@ struct ConsumedNode {
     /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
-    /// The timeline item that creates the component of a scope that no
-    /// timeline lists and no other scope owns.
+    /// The timeline item at which a scope stands that no timeline lists, no
+    /// other scope owns, and a component of a PCB item holds: the item to
+    /// which the document links the scope, or else the PCB item.
     item: Option<u64>,
     /// Whether the scope stands at a timeline item, its consumed-node run
     /// omits the node, and it consumes the body because no other timeline item
@@ -183,9 +185,9 @@ struct ConsumedNode {
 /// hidden flag `0` or is `listed` in a Body container. A `Combine` or a join
 /// whose runs read ends a named body that its consumed-node run omits only
 /// where no other scope that stands at a timeline item ends the body: a
-/// timeline lists the scope, or the item that creates its component. Each
-/// `RemoveBody` scope consumes for the item that owns it too, and each scope
-/// for the item that creates its component.
+/// timeline lists the scope, or the item that links it or creates its
+/// component. Each `RemoveBody` scope consumes for the item that owns it too,
+/// and each scope for the item that links it or creates its component.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -222,11 +224,15 @@ fn consumed_nodes(
     });
     let timeline = timeline_records(bytes, meta, &frames);
     let creating = CreatingItems::read(bytes, meta, &frames);
+    let linking = if creating.is_empty() {
+        HashMap::new()
+    } else {
+        linking_items(bytes, meta, &timeline)?
+    };
     let item_of = |scope: u64| {
         let frame = frames.get(&scope).filter(|_| !timeline.contains(&scope))?;
-        creating
-            .of_scope(bytes, *frame)
-            .filter(|item| timeline.contains(item))
+        let item = creating.of_scope(bytes, *frame)?;
+        Some(linking.get(&scope).copied().unwrap_or(item)).filter(|item| timeline.contains(item))
     };
     let mut consumed = Vec::new();
     let mut joins = HashSet::new();
@@ -372,7 +378,7 @@ fn consumed_nodes(
 }
 
 /// The `RemoveBody` scopes that no timeline lists and whose owner stands at a
-/// timeline item of its own ([`removal_items`]).
+/// timeline item of its own ([`removal_items`]), or is linked to one.
 pub(super) fn removals_of_listed_items(
     bytes: &[u8],
     meta: &MetaStream,
@@ -382,10 +388,35 @@ pub(super) fn removals_of_listed_items(
         .map(|frame| (frame.entity_id, frame))
         .collect();
     let timeline = timeline_records(bytes, meta, &frames);
+    let linking = linking_items(bytes, meta, &timeline)?;
     Ok(removal_items(bytes, meta, &frames, &timeline)
         .into_iter()
-        .filter(|(_, owners)| owners.iter().any(|owner| timeline.contains(owner)))
+        .filter(|(_, owners)| {
+            owners
+                .iter()
+                .any(|owner| timeline.contains(owner) || linking.contains_key(owner))
+        })
         .map(|(removal, _)| removal)
+        .collect())
+}
+
+/// The item of the `timeline` to which the document links each scope that is
+/// none of its items.
+fn linking_items(
+    bytes: &[u8],
+    meta: &MetaStream,
+    timeline: &HashSet<u64>,
+) -> Result<HashMap<u64, u64>, CodecError> {
+    Ok(super::scope_tables::segment_linked_scopes(meta, bytes)?
+        .into_iter()
+        .map(|(item, linked)| (u64::from(item), linked))
+        .filter(|(item, _)| timeline.contains(item))
+        .flat_map(|(item, linked)| {
+            linked
+                .into_iter()
+                .map(move |scope| (u64::from(scope), item))
+        })
+        .filter(|(scope, _)| !timeline.contains(scope))
         .collect())
 }
 
@@ -403,8 +434,7 @@ fn timeline_records(
     .collect()
 }
 
-/// `consumed`, and each node again for the item that creates the component of
-/// its scope.
+/// `consumed`, and each node again for the item at which its scope stands.
 fn with_creating_items(mut consumed: Vec<ConsumedNode>) -> Vec<ConsumedNode> {
     let created = consumed
         .iter()

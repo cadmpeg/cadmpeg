@@ -839,6 +839,47 @@ fn a_pcb_item_owns_the_last_state_of_each_component_it_creates() {
 }
 
 #[test]
+fn an_item_owns_no_state_of_a_scope_that_the_document_links_to_another_item() {
+    let states_of = |linking: u32, linked: &[u32]| {
+        let mut feature = component(linking, (7, 9), 60, 44);
+        feature.linked_scopes = linked.to_vec();
+        let mut unread = scope(DesignFeatureKind::Extrude, 82, (4, 5));
+        unread.component_unread = true;
+        let records = document(
+            vec![
+                component(80, (7, 8), 50, 40),
+                component(81, (8, 9), 50, 40),
+                unread,
+                mirror(72, (2, 60), 51, false),
+                mirror(73, (2, 155), 51, false),
+                feature,
+            ],
+            &[50, 51, 90],
+        );
+        let bindings = HashMap::new();
+        let items = Items::new(&records, &bindings);
+        (states(&items, 50), states(&items, 51))
+    };
+    assert_eq!(
+        states_of(90, &[90, 81, 82, 73]),
+        (
+            vec![(Some(8), Some(7), true)],
+            vec![(Some(60), Some(2), false)]
+        )
+    );
+    let unlinked = (
+        vec![(Some(9), Some(8), true), (None, None, false)],
+        vec![(Some(60), Some(2), false), (Some(155), Some(2), false)],
+    );
+    assert_eq!(states_of(90, &[90]), unlinked);
+    assert_eq!(
+        states_of(91, &[91, 81, 82, 73]),
+        unlinked,
+        "record 91 is no timeline item"
+    );
+}
+
+#[test]
 fn a_body_that_the_item_of_its_component_ends_and_no_state_holds_charges_a_loss() {
     let design = design(&["a", "pcb", "c"], "c", Vec::new());
     let consumed = Consumed {

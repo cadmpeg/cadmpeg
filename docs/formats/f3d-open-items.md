@@ -463,7 +463,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the consuming scopes. It gives an unlisted `RemoveBody` scope to the one item whose primary record names the scope by a same-segment reference. The rule selects no item where no such record, or more than one, names the scope. A PCB item owns the consuming scopes of the components it creates that no timeline lists and no other item owns. A body that a timeline item also consumes leaves the states at that item.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the consuming scopes. It gives an unlisted `RemoveBody` scope to the one item whose primary record names the scope by a same-segment reference. The rule selects no item where no such record, or more than one, names the scope. A PCB item owns the consuming scopes of the components it creates that no timeline lists, the linked-scope table links to no timeline item, and no other item owns. The timeline item to which that table links a scope of such a component owns the scope. A body that a timeline item also consumes leaves the states at that item.
 
 **Need.** A save with an unlisted consuming scope that no item or several items name, with the bodies that Fusion lists after each timeline item.
 

@@ -750,6 +750,78 @@ fn an_owned_removal_scope_of_a_component_stands_where_its_owner_stands() {
     }
 }
 
+/// Appends a linked-scope table that links the scopes `linked` to `item`.
+fn link(bytes: &mut Vec<u8>, meta: &mut MetaStream, item: u64, linked: &[u64]) {
+    const TABLE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
+    const CONTEXT: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
+    let row = u8::try_from(meta.types.len()).unwrap();
+    let tag = [b'2', b'0' + (56 + row) / 10, b'0' + (56 + row) % 10];
+    meta.types.extend([
+        design_type(TABLE, None, 0, "Fusion", vec![950]),
+        design_type(CONTEXT, None, 0, "Fusion", vec![951]),
+    ]);
+    meta.records.push(primary_record(950, bytes.len()));
+    indexed_header(bytes, tag, 950);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    lp_utf16(bytes, UUID);
+    local(bytes, item);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    lp_utf16(bytes, UUID);
+    bytes.extend_from_slice(&u32::try_from(linked.len()).unwrap().to_le_bytes());
+    for scope in linked {
+        local(bytes, *scope);
+    }
+    local(bytes, 951);
+}
+
+/// The PCB item 11 creates the component of the scope 41, and the document
+/// links that scope to the `Combine` 42 of another component.
+#[test]
+fn a_linked_scope_of_a_component_consumes_at_the_item_that_links_it() {
+    for (listed, consumers) in [
+        (&[11, 42][..], [41, 42]),
+        (&[11][..], [11, 41]),
+        (&[42][..], [41, 42]),
+    ] {
+        let (mut bytes, mut meta) = component_source(&[(41, COMBINE_TYPE_GUID, &[30], 11)], listed);
+        link(&mut bytes, &mut meta, 42, &[42, 41]);
+        assert_eq!(
+            consumption(&bytes, &meta),
+            (
+                HashMap::from([(50, BTreeSet::from(consumers))]),
+                BTreeSet::new()
+            ),
+            "{listed:?}"
+        );
+    }
+}
+
+/// The `Combine` 60 names the `RemoveBody` scope 43, and the document links
+/// the `Combine` to the timeline item 42.
+#[test]
+fn a_removal_scope_whose_owner_is_linked_to_an_item_stands_there() {
+    let (mut bytes, mut meta) =
+        component_source(&[(43, REMOVE_BODY_TYPE_GUID, &[], 11)], &[11, 42]);
+    append_items(&mut bytes, &mut meta, &[(COMBINE_TYPE_GUID, 60, 43)]);
+    meta.secondary_records.push(primary_record(60, bytes.len()));
+    indexed_header(&mut bytes, *b"258", 60);
+    bytes.extend_from_slice(&[0; 8]);
+    local(&mut bytes, 911);
+    link(&mut bytes, &mut meta, 42, &[42, 60]);
+    assert_eq!(
+        consumption(&bytes, &meta),
+        (
+            HashMap::from([(50, BTreeSet::from([42, 43, 60]))]),
+            BTreeSet::new()
+        )
+    );
+    assert_eq!(
+        removals_of_listed_items(&bytes, &meta).unwrap(),
+        HashSet::from([43])
+    );
+}
+
 #[test]
 fn an_assumed_end_names_the_item_of_each_scope() {
     let loss = assumed_end(

@@ -96,6 +96,19 @@ impl<'a> Items<'a> {
             .iter()
             .map(|scope| (stream_of(scope), u64::from(scope.record_index)))
             .collect::<HashSet<_>>();
+        // The scopes that the document links to a timeline item, which holds
+        // their states.
+        let linked = scopes
+            .iter()
+            .filter(|scope| items.contains(&(stream_of(scope), u64::from(scope.record_index))))
+            .flat_map(|scope| {
+                let stream = stream_of(scope);
+                scope
+                    .linked_scopes
+                    .iter()
+                    .map(move |linked| (stream, u64::from(*linked)))
+            })
+            .collect::<HashSet<_>>();
         let mut components =
             BTreeMap::<(&str, u64), BTreeMap<Component, Vec<&DesignParameterScope>>>::new();
         // The streams with a component that no item is known to own, and
@@ -103,7 +116,8 @@ impl<'a> Items<'a> {
         let mut unread = HashSet::<(&'a str, bool)>::new();
         for scope in scopes {
             let stream = stream_of(scope);
-            if items.contains(&(stream, u64::from(scope.record_index))) {
+            let key = (stream, u64::from(scope.record_index));
+            if items.contains(&key) || linked.contains(&key) {
                 continue;
             }
             let derived = is_derived_base(scope);
