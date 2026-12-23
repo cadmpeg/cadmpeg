@@ -856,8 +856,11 @@ ANCHOR entries bind a resource name to an in-file parameter value and may carry
 ordered `{tag:value}` metadata tags. Anchor and tag values retain their source
 values after resource references resolve. Anchor names are unique. Resource
 values that name anchors resolve recursively before schema decoding and before
-omitted inherited `name` attributes are repaired. A cycle is a structural
-error. Resource references in tag values use the same recursive resolution
+omitted inherited `name` attributes are repaired. ISO 10303-21:2016 clause 10.2
+makes a circular reference invalid and gives it the value `$`. A reference in
+an anchor value is circular when the anchor that it names leads back to the
+anchor that holds it; each such reference is `$`, and the other parts of the
+values stay. Resource references in tag values use the same recursive resolution
 rules as anchor values.
 
 CADIR decision: after ANCHOR values and local REFERENCE occurrences resolve,
