@@ -174,6 +174,7 @@ fn a_sketch_nurbs_outside_the_layout_of_its_carrier_version_reports_the_assumpti
     let plain = (legacy_sketch_nurbs_payload(), 133 + 42);
     let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82);
     for (mut later, fit_tolerance_at) in [plain, typed] {
+        later[4..7].copy_from_slice(b"256");
         later[133 + 12..133 + 15].copy_from_slice(b"257");
         let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
         for (payload, version, assumed) in [
