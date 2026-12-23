@@ -463,7 +463,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#233",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#193"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -489,7 +492,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#233",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#192"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -515,7 +521,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#233",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#191"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -541,7 +550,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#233",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#190"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -567,7 +579,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#235",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#194"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -6450,7 +6465,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "10b535e7727893210f7e20179a7f0fd6ef7282fc0c1bd14371d146eaee650456",
+    "content_digest": "32a8dd5961ac8e808b87f5e5e37f5f27f3aeb2b7c97ebafbbc18464f27de9745",
     "decode_digest": "237d3734f343ee7ad045d0a738d1d6e80a31406cef5034b877a44b9decaecd95",
     "file_digests": {},
     "retained_records": {},
