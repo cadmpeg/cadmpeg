@@ -1757,10 +1757,13 @@ impl<'a> F3dDecodeSession<'a> {
             crate::scoped::join(
                 true,
                 || Some(crate::act::decode(scan)),
-                || build_geometry_ir(ctx, scan, primary_model_brep, brep),
+                || build_geometry_ir(ctx, scan, primary_model_brep, brep, native_compact),
             )
         } else {
-            (None, build_geometry_ir(ctx, scan, primary_model_brep, brep))
+            (
+                None,
+                build_geometry_ir(ctx, scan, primary_model_brep, brep, native_compact),
+            )
         };
         let (mut ir, source_attributes, mut native, asm_remainder) = ir_res?;
         crate::design::decode::up_axis::apply(
@@ -2906,32 +2909,37 @@ impl<'a> F3dDecodeSession<'a> {
             )?;
         }
         self.note_uninterpreted_design();
-        let records = geometry
-            .as_ref()
-            .map(|index| index.annotation_records.as_slice());
+        let has_geometry = geometry.is_some();
+        let brep_records = geometry.map(|index| index.annotation_records);
         let namespace = self.ir.native.own_mut(self.token);
         let annotations = if ctx.wants_native("f3d") {
             let mut f3d_namespace = std::mem::take(namespace);
             let compact = self.native_compact;
-            let annotate = || {
-                populate_annotations_filtered(
-                    &self.ir,
-                    &self.sketches,
-                    scan,
-                    &self.native,
-                    records,
-                    &self.unknowns,
-                    compact,
-                )
-            };
             let (stored, annotations) = crate::scoped::scope(|scope| {
-                let handle = scope.spawn(annotate);
+                let ir = &self.ir;
+                let sketches = &self.sketches;
+                let native = &self.native;
+                let unknowns = &self.unknowns;
+                let handle = scope.spawn(move || {
+                    populate_annotations_owned(
+                        ir,
+                        sketches,
+                        scan,
+                        native,
+                        brep_records,
+                        unknowns,
+                        compact,
+                    )
+                });
                 let stored =
                     self.native
                         .store_decoded_with_filter(ctx, &mut f3d_namespace, |arena| {
                             compact.keep_arena(arena)
                         });
-                (stored, handle.join().unwrap_or_else(|_| annotate()))
+                let annotations = handle
+                    .join()
+                    .unwrap_or_else(|_| Err(CodecError::malformed("annotation thread failed")));
+                (stored, annotations)
             });
             stored?;
             *self.ir.native.own_mut(self.token) = f3d_namespace;
@@ -2957,10 +2965,16 @@ impl<'a> F3dDecodeSession<'a> {
                         || (arena == DELTA_STATES && ctx.wants(Product::StoredStates))
                 },
             )?;
-            if geometry.is_none() {
+            if !has_geometry {
                 self.unknowns.clear();
             }
-            derived_only_annotations(&self.ir, &self.sketches, scan, &self.native, records)?
+            derived_only_annotations(
+                &self.ir,
+                &self.sketches,
+                scan,
+                &self.native,
+                brep_records.as_deref(),
+            )?
         };
         let mut admitted_entities = self.admitted_entities;
         decode_result(
@@ -4970,6 +4984,54 @@ fn populate_annotations(
     )
 }
 
+fn note_brep_annotations(
+    annotations: &mut AnnotationBuilder,
+    records: &[cadmpeg_asm::brep::annotations::AnnotationRecord],
+) -> Result<(), CodecError> {
+    for run in records.chunk_by(|left, right| left.stream == right.stream) {
+        let stream = annotation_stream(&run[0].stream)?;
+        for record in run {
+            annotations.note(
+                &record.id,
+                &stream,
+                record.offset,
+                Some(record.tag.as_str()),
+            );
+        }
+    }
+    for record in records {
+        for field in &record.derived_fields {
+            annotations.derived(&record.id, field)?;
+        }
+    }
+    Ok(())
+}
+
+fn populate_annotations_owned(
+    ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
+    scan: &ContainerScan,
+    native: &F3dNative,
+    brep: Option<Vec<cadmpeg_asm::brep::annotations::AnnotationRecord>>,
+    unknowns: &[UnknownRecord],
+    compact: NativeCompact,
+) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
+    let mut annotations = AnnotationBuilder::new();
+    let has_brep = brep.is_some();
+    if let Some(records) = brep {
+        note_brep_annotations(&mut annotations, &records)?;
+        drop(records);
+    }
+    finish_annotations(
+        annotations,
+        ir,
+        sketches,
+        scan,
+        native,
+        (has_brep, unknowns, compact),
+    )
+}
+
 fn populate_annotations_filtered(
     ir: &CadIr,
     sketches: &crate::design::sketches::Sketches,
@@ -4979,9 +5041,30 @@ fn populate_annotations_filtered(
     unknowns: &[UnknownRecord],
     compact: NativeCompact,
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
+    let mut annotations = AnnotationBuilder::new();
+    if let Some(records) = brep {
+        note_brep_annotations(&mut annotations, records)?;
+    }
+    finish_annotations(
+        annotations,
+        ir,
+        sketches,
+        scan,
+        native,
+        (brep.is_some(), unknowns, compact),
+    )
+}
+
+fn finish_annotations(
+    mut annotations: AnnotationBuilder,
+    ir: &CadIr,
+    sketches: &crate::design::sketches::Sketches,
+    scan: &ContainerScan,
+    native: &F3dNative,
+    (has_brep, unknowns, compact): (bool, &[UnknownRecord], NativeCompact),
+) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     use std::collections::HashMap;
 
-    let mut annotations = AnnotationBuilder::new();
     // The archive members a native record id can name as its stream.
     let streams = scan
         .entries
@@ -4992,40 +5075,6 @@ fn populate_annotations_filtered(
             (name.as_str().to_owned(), StreamHandle::new(name))
         })
         .collect::<HashMap<_, _>>();
-    if let Some(records) = brep {
-        let chunk = records
-            .len()
-            .div_ceil(cadmpeg_core::parallelism())
-            .max(4096);
-        let parts = crate::scoped::ordered(records.len().div_ceil(chunk), |index| {
-            let mut local = AnnotationBuilder::new();
-            let rows = &records[index * chunk..records.len().min((index + 1) * chunk)];
-            for run in rows.chunk_by(|left, right| left.stream == right.stream) {
-                let stream = annotation_stream(&run[0].stream)?;
-                for record in run {
-                    local.note(
-                        &record.id,
-                        &stream,
-                        record.offset,
-                        Some(record.tag.as_str()),
-                    );
-                }
-            }
-            Ok::<_, CodecError>(local.build().provenance)
-        });
-        let mut tables = cadmpeg_ir::Annotations::default();
-        let mut provenance = Vec::with_capacity(records.len());
-        for part in parts {
-            provenance.extend(part?);
-        }
-        tables.provenance = provenance.into_iter().collect();
-        annotations = AnnotationBuilder::resume(tables);
-        for record in records {
-            for field in &record.derived_fields {
-                annotations.derived(&record.id, field)?;
-            }
-        }
-    }
 
     let mut constraints_by_native = HashMap::new();
     for constraint in &sketches.constraints {
@@ -5324,7 +5373,7 @@ fn populate_annotations_filtered(
     }
 
     let mut annotations = appearance_annotations(ir, scan, annotations)?;
-    if brep.is_none() {
+    if !has_brep {
         if let Some(fallback) = container::select_fallback_brep(scan) {
             let stream = annotation_stream(&fallback.name)?;
             for unknown in unknowns {
@@ -6608,6 +6657,7 @@ fn build_geometry_ir(
     scan: &ContainerScan,
     primary_model_brep: &BrepFacts,
     brep: Brep,
+    compact: NativeCompact,
 ) -> Result<
     (
         CadIr,
@@ -6617,6 +6667,13 @@ fn build_geometry_ir(
     ),
     CodecError,
 > {
+    fn retain<T>(compact: NativeCompact, arena: &str, rows: Vec<T>) -> Vec<T> {
+        if compact.keep_arena(arena) {
+            rows
+        } else {
+            Vec::new()
+        }
+    }
     let mut ir = CadIr::empty();
     let (source_attributes, tolerances) =
         source_attributes_and_tolerances(scan, primary_model_brep)?;
@@ -6632,22 +6689,34 @@ fn build_geometry_ir(
     } = brep;
     let (records, remainder) = transfer_typed(ctx, &mut ir, asm)?;
     let native = F3dNative {
-        edge_continuities: records.edge_continuities,
-        edge_ownerships: records.edge_ownerships,
-        vertex_ownerships: records.vertex_ownerships,
-        face_sidedness: records.face_sidedness,
-        face_native_keys: records.face_native_keys,
-        tolerant_coedge_parameters: records.tolerant_coedge_parameters,
-        tolerant_edge_tails: records.tolerant_edge_tails,
-        tolerant_vertex_tails: records.tolerant_vertex_tails,
-        mesh_surface_sentinels: records.mesh_surface_sentinels,
-        transform_hints: records.transform_hints,
+        edge_continuities: retain(compact, "edge_continuities", records.edge_continuities),
+        edge_ownerships: retain(compact, "edge_ownerships", records.edge_ownerships),
+        vertex_ownerships: retain(compact, "vertex_ownerships", records.vertex_ownerships),
+        face_sidedness: retain(compact, "face_sidedness", records.face_sidedness),
+        face_native_keys: retain(compact, "face_native_keys", records.face_native_keys),
+        tolerant_coedge_parameters: retain(
+            compact,
+            "tolerant_coedge_parameters",
+            records.tolerant_coedge_parameters,
+        ),
+        tolerant_edge_tails: retain(compact, "tolerant_edge_tails", records.tolerant_edge_tails),
+        tolerant_vertex_tails: retain(
+            compact,
+            "tolerant_vertex_tails",
+            records.tolerant_vertex_tails,
+        ),
+        mesh_surface_sentinels: retain(
+            compact,
+            "mesh_surface_sentinels",
+            records.mesh_surface_sentinels,
+        ),
+        transform_hints: retain(compact, "transform_hints", records.transform_hints),
         body_native_keys: records.body_native_keys,
-        wire_topologies: records.wire_topologies,
-        sketch_curve_links,
+        wire_topologies: retain(compact, "wire_topologies", records.wire_topologies),
+        sketch_curve_links: retain(compact, "sketch_curve_links", sketch_curve_links),
         persistent_design_links,
         persistent_subentity_tags,
-        creation_timestamps,
+        creation_timestamps: retain(compact, "creation_timestamps", creation_timestamps),
         ..F3dNative::default()
     };
     Ok((ir, source_attributes, native, remainder))

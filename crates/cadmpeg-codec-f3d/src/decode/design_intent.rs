@@ -560,6 +560,8 @@ impl Histories {
     }
 }
 
+const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
+
 fn decode_histories(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -575,7 +577,6 @@ fn decode_histories(
     }
     const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
     const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
-    const HEAVY_BYTES: u64 = 8 << 20;
     const WAVE_LIMIT: usize = 32;
     // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
@@ -595,7 +596,16 @@ fn decode_histories(
     let mut committed = 0;
     let mut wave_start = 0;
     'waves: while wave_start < end {
-        let wave_end = (wave_start + WAVE_LIMIT).min(end);
+        let wave_end = if breps[wave_start].uncompressed_len >= HEAVY_HISTORY_BYTES {
+            wave_start + 1
+        } else {
+            let mut end_idx = wave_start + 1;
+            let max_end = (wave_start + WAVE_LIMIT).min(end);
+            while end_idx < max_end && breps[end_idx].uncompressed_len < HEAVY_HISTORY_BYTES {
+                end_idx += 1;
+            }
+            end_idx
+        };
         let wave_len = wave_end - wave_start;
         let mut order: Vec<usize> = (wave_start..wave_end).collect();
         order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
@@ -607,7 +617,7 @@ fn decode_histories(
             workers,
             max_inflight_weight: Some(NORMAL_INFLIGHT),
         }
-        .with_heavy_weight(HEAVY_BYTES);
+        .with_heavy_weight(HEAVY_HISTORY_BYTES);
         schedule.max_heavy_concurrent = 1;
         let runs = ctx.fork_each_with(
             schedule,
@@ -622,7 +632,7 @@ fn decode_histories(
                 let work = WorkBudget::drawing_from(&work_pool, budget.work);
                 let mut retained = budget.retained;
                 let mut run = Histories::default();
-                let item_workers = if brep.uncompressed_len >= HEAVY_BYTES {
+                let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
                     workers
                 } else if active < workers && remaining < workers {
                     (workers / active).clamp(1, 4)
