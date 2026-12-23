@@ -184,8 +184,8 @@ impl Between {
             match (proven, before) {
                 (Ok(operation), Some((_, at, derived))) => {
                     let mut derived = derived.clone();
-                    derived.push(FieldName::from_static(
-                        "definition.operation.value.kind.value.shape",
+                    derived.push(cadmpeg_ir::field_name!(
+                        "definition.operation.value.kind.value.shape"
                     ));
                     self.resolved.push(Resolved {
                         feature: feature.clone(),
