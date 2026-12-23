@@ -700,7 +700,8 @@ fn shown_regions(
         }
         position += 1;
     }
-    own_regions(regions, stored, sketch, resolution).map(Some)
+    let bounded: &[SketchProfileRegion] = if by_index { &[] } else { &given };
+    own_regions(regions, bounded, stored, sketch, resolution).map(Some)
 }
 
 /// The holes of `region` that are whole loops of the Sketch and selected
@@ -770,17 +771,31 @@ fn with_stored_holes(
 }
 
 /// `regions` without each one that is a hole of the region around it, or that
-/// this region covers and no stored exterior ring names.
+/// this region covers and no stored exterior ring names. `bounded` holds the
+/// first of `regions` as they are shown, when they state their own boundaries. A
+/// lost hole ring does not stand for a region that the `bounded` region around it
+/// leaves out, unless a stored part that closes covers that region and not the
+/// region around it.
 fn own_regions(
     regions: Vec<SketchProfileRegion>,
+    bounded: &[SketchProfileRegion],
     stored: &Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Vec<SketchProfileRegion>, CodecError> {
-    let mut rings = Vec::new();
-    for region in &regions {
-        rings.push(polygons(region, sketch, resolution)?.unwrap_or_default());
-    }
+    let measure = |regions: &[SketchProfileRegion]| {
+        regions
+            .iter()
+            .map(|region| Ok(polygons(region, sketch, resolution)?.unwrap_or_default()))
+            .collect::<Result<Vec<_>, CodecError>>()
+    };
+    let rings = measure(&regions)?;
+    let bounded = measure(bounded)?;
+    let closed = if bounded.is_empty() {
+        Vec::new()
+    } else {
+        measure(&stored.closed)?
+    };
     let size = |rings: &[Vec<Point2>]| {
         rings
             .first()
@@ -809,9 +824,19 @@ fn own_regions(
             return true;
         };
         match inner_of(&curves, &exterior, true, stored) {
-            Inner::Hole => false,
             Inner::HoleAndRegion | Inner::Region => true,
             Inner::Part => !in_rings(point, &rings[around]),
+            Inner::Hole => {
+                let beside = inner_point(&rings[around]);
+                let in_other_part = closed.iter().any(|part| {
+                    in_rings(point, part) && beside.is_none_or(|beside| !in_rings(beside, part))
+                });
+                bounded
+                    .get(around)
+                    .is_some_and(|rings| !in_rings(point, rings))
+                    && !curves.iter().any(|curve| stored.holes.contains(*curve))
+                    && !in_other_part
+            }
         }
     };
     let own = (0..regions.len()).map(is_own).collect::<Vec<_>>();

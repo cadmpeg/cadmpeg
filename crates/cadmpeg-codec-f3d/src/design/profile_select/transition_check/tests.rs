@@ -14,14 +14,16 @@ use std::collections::{HashMap, HashSet};
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
-/// The circles of the Sketch: centre and radius. Each is also one loop of the
-/// Sketch. The last one holds the first one.
-const CIRCLES: [((f64, f64), f64); 4] = [
+/// The circles of the Sketch: centre and radius. The first `LOOPS` are also one
+/// loop of the Sketch each. Circle 3 holds circle 4, which holds circle 0.
+const CIRCLES: [((f64, f64), f64); 5] = [
     ((0.0, 3.5), 1.0),
     ((20.0, 0.0), 2.0),
     ((30.0, 0.0), 2.0),
     ((0.0, 0.0), 5.0),
+    ((0.0, 3.5), 1.2),
 ];
+const LOOPS: usize = 4;
 
 fn circle(index: usize) -> SketchEntityId {
     SketchEntityId::mint(format!("f3d:model:sketch-entity#{index}")).unwrap()
@@ -88,7 +90,7 @@ fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
         origin: None,
-        profiles: (0..CIRCLES.len())
+        profiles: (0..LOOPS)
             .map(|index| {
                 vec![SketchEntityUse {
                     entity: circle(index),
@@ -223,6 +225,56 @@ fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
             };
             assert_eq!(profile, whole);
         }
+    }
+}
+
+/// The transition shows an unlisted region with its boundary, inside a region
+/// that leaves it out and that lost a hole ring. It is a region of the profile,
+/// unless a stored hole ring names it, the region around it covers it, or a
+/// stored part that closes covers it and not the region around it.
+#[test]
+fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
+    let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
+    let regions = |regions| PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap();
+    let ring = || region(3, &[0]);
+    for (shown, named, expected) in [
+        (vec![ring(), disc(0)], false, vec![ring(), disc(0)]),
+        (vec![ring(), disc(0)], true, vec![ring()]),
+        (vec![ring()], false, vec![ring()]),
+        (vec![disc(3), disc(0)], false, vec![disc(3)]),
+        (
+            vec![whole(3, &[0]), whole(0, &[])],
+            false,
+            vec![whole(3, &[0]), whole(0, &[])],
+        ),
+        (
+            vec![whole(3, &[]), whole(0, &[])],
+            false,
+            vec![whole(3, &[0])],
+        ),
+    ] {
+        let rings = Stored {
+            absent: true,
+            holes: named.then(|| circle(0)).into_iter().collect(),
+            hole_lost: vec![HashSet::from([circle(3)])],
+            ..stored(&[3], &[3], &[], false)
+        };
+        let Checked::Assumed(profile) = check(&regions(shown), rings) else {
+            panic!("an assumption: {expected:?}");
+        };
+        assert_eq!(profile, regions(expected));
+    }
+    for (hole, closed, expected) in [(4, 4, disc(4)), (0, 3, disc(0))] {
+        let shown = regions(vec![region(3, &[hole]), disc(0)]);
+        let rings = Stored {
+            absent: true,
+            hole_lost: vec![HashSet::from([circle(3)])],
+            ..stored(&[3], &[3, 4], &[closed], false)
+        };
+        let Checked::Assumed(profile) = check(&shown, rings) else {
+            panic!("an assumption: {expected:?}");
+        };
+        assert_eq!(profile, regions(vec![region(3, &[hole]), expected]));
     }
 }
 
