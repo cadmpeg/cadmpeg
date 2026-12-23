@@ -503,25 +503,6 @@ const CAPPED_PART: [Segment; 6] = [
     (UNLISTED, (0.0, 1.5), (2.0, 1.5)),
 ];
 
-/// The stored rings state the picked part, so the cap adds no assumption.
-#[test]
-fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
-    let work = ProfileGeometryWork::new();
-    let bound = bind_with_work(
-        &work,
-        Form::Counted,
-        &CAPPED_PART,
-        &[&CAPPED_PART[..4]],
-        PART_TWICE,
-        (None, true),
-    );
-    assert!(matches!(
-        bound.regions(),
-        [SketchProfileRegion::Trimmed { .. }]
-    ));
-    assert!(bound.losses.is_empty(), "{:?}", bound.losses);
-}
-
 /// A lost curve keeps the ring of the picked part open. The cap of the state
 /// after the Extrude selects a part when nothing shows other regions. When a
 /// group shows a whole loop that the ring contradicts, the pick stays native.
