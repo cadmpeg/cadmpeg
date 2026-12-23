@@ -22,6 +22,7 @@ mod regions;
 mod selection;
 pub(in crate::reader) mod sketch;
 mod snapshot;
+pub(super) mod solved;
 mod sweep;
 mod thin;
 pub(super) mod topology;
@@ -523,6 +524,7 @@ pub(super) fn read(
     }
     bundle.admit_microversions(ctx, &mid, report)?;
     bundle.admit_topology(ctx, report)?;
+    bundle.apply_solved_sketches(report);
     let manifest = bundle.json("manifest.json")?;
     let elements = rows(manifest, "elements").map_err(Error::Decode)?;
     let studio = studio_root(manifest, elements)?;
@@ -1111,7 +1113,11 @@ fn studio_in(
                                 | "ruledSurface"
                         )
                     ) {
-                        legacy = note.map(|note| design::Legacy { note, cause });
+                        legacy = note.map(|note| design::Legacy {
+                            note,
+                            reason,
+                            cause,
+                        });
                     }
                 }
             }

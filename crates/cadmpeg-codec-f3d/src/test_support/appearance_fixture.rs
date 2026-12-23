@@ -19,7 +19,7 @@ const BODY: u64 = 985;
 const NODE_GUID: &str = "ABCD0000-1111-8222-A333-444444444444";
 /// The visual token of the generated body-presentation record.
 pub(crate) const BODY_VISUAL: &str = "11111111-2222-3333-4444-555555555555";
-const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
+pub(crate) const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
 
 const APPEARANCE_RECORD: u64 = 1985;
 const MATERIAL_RECORD: u64 = 1986;
@@ -156,28 +156,82 @@ impl Design {
     }
 }
 
-/// One legacy face entry, which names `visual` and stores the default colour.
-fn face_entry(visual: &str) -> Vec<u8> {
-    let mut entry = Vec::new();
-    lp_utf16(&mut entry, FACE_GUID);
-    for component in [0.0_f32, 0.0, 0.0, 1.0] {
-        entry.extend_from_slice(&component.to_le_bytes());
+/// One face entry of a body-presentation record.
+#[derive(Clone, Copy)]
+pub(crate) struct FaceEntry {
+    pub(crate) face_guid: &'static str,
+    pub(crate) color: [f32; 3],
+    /// The inline type GUID of the reference to record `target`.
+    pub(crate) type_guid: Option<&'static str>,
+    pub(crate) target: u64,
+    pub(crate) form: u8,
+    pub(crate) visual: &'static str,
+    pub(crate) library: &'static str,
+    pub(crate) selector: &'static str,
+    /// The two values after the selector.
+    pub(crate) end: [f32; 2],
+}
+
+impl FaceEntry {
+    /// An entry without an inline type GUID, which names `visual` and stores
+    /// the default colour.
+    pub(crate) const fn new(visual: &'static str) -> Self {
+        Self {
+            face_guid: FACE_GUID,
+            color: [0.0; 3],
+            type_guid: None,
+            target: 1,
+            form: 0,
+            visual,
+            library: APPEARANCE_LIBRARY_ID,
+            selector: "Prism-093",
+            end: [0.0, 1.0],
+        }
     }
-    entry.extend_from_slice(&[1, 1]);
-    entry.extend_from_slice(&[0; 10]);
-    lp_utf16(&mut entry, visual);
-    lp_utf16(&mut entry, APPEARANCE_LIBRARY_ID);
-    entry.extend_from_slice(&0_u32.to_le_bytes());
-    lp_utf16(&mut entry, "Prism-093");
-    entry.extend_from_slice(&0.0_f32.to_le_bytes());
-    entry.extend_from_slice(&1.0_f32.to_le_bytes());
-    entry
+
+    pub(crate) fn bytes(&self) -> Vec<u8> {
+        let mut entry = Vec::new();
+        lp_utf16(&mut entry, self.face_guid);
+        for component in self.color.into_iter().chain([1.0]) {
+            entry.extend_from_slice(&component.to_le_bytes());
+        }
+        entry.push(1);
+        entry.extend_from_slice(&self.target.to_le_bytes());
+        if let Some(type_guid) = self.type_guid {
+            lp_ascii(&mut entry, type_guid);
+        }
+        entry.extend_from_slice(&[0, 0, self.form]);
+        lp_utf16(&mut entry, self.visual);
+        lp_utf16(&mut entry, self.library);
+        entry.extend_from_slice(&0_u32.to_le_bytes());
+        lp_utf16(&mut entry, self.selector);
+        for value in self.end {
+            entry.extend_from_slice(&value.to_le_bytes());
+        }
+        entry
+    }
 }
 
 /// An archive whose body-presentation record of type version `version` holds
-/// one face entry with `face_visual`. A material record with the browser-node GUID of the body
+/// `entry`. A material record with the browser-node GUID of the body
 /// precedes the body record, as in a design with one component.
-pub(crate) fn f3d_with_painted_face(smbh: &[u8], face_visual: &str, version: u32) -> Vec<u8> {
+pub(crate) fn f3d_with_painted_face(smbh: &[u8], entry: &FaceEntry, version: u32) -> Vec<u8> {
+    f3d_with_face_entries(smbh, std::slice::from_ref(entry), version)
+}
+
+/// As [`f3d_with_painted_face`], with several entries.
+pub(crate) fn f3d_with_face_entries(smbh: &[u8], faces: &[FaceEntry], version: u32) -> Vec<u8> {
+    f3d_with_face_entries_of_two_bodies(smbh, faces, &[], version)
+}
+
+/// As [`f3d_with_face_entries`], with a body-presentation record of another
+/// body that stores the entries `others`.
+pub(crate) fn f3d_with_face_entries_of_two_bodies(
+    smbh: &[u8],
+    faces: &[FaceEntry],
+    others: &[FaceEntry],
+    version: u32,
+) -> Vec<u8> {
     let mut design = Design::generated();
     design.set_body_version(version);
     let (_, start) = design.body_record();
@@ -189,8 +243,9 @@ pub(crate) fn f3d_with_painted_face(smbh: &[u8], face_visual: &str, version: u32
         .expect("the entity id of the body record")
         + start
         + entity_id.len();
-    let mut entries = 1_u32.to_le_bytes().to_vec();
-    entries.extend(face_entry(face_visual));
+    let count = u32::try_from(faces.len()).expect("entry count");
+    let mut entries = count.to_le_bytes().to_vec();
+    entries.extend(faces.iter().flat_map(FaceEntry::bytes));
     design.insert(header_end, &entries);
 
     let (ordinal, start) = design.body_record();
@@ -219,7 +274,26 @@ pub(crate) fn f3d_with_painted_face(smbh: &[u8], face_visual: &str, version: u32
             u64::try_from(start).expect("record offset"),
         ),
     );
-    design.archive(smbh, &[BODY_VISUAL, face_visual])
+    if !others.is_empty() {
+        let start = u64::try_from(design.bulk.len()).expect("record offset");
+        let of = RecordType {
+            version,
+            ..EARLIER_BODY_PRESENTATION
+        };
+        let mut record = design.register(of, APPEARANCE_RECORD, &[APPEARANCE_RECORD]);
+        let count = u32::try_from(others.len()).expect("entry count");
+        record.extend_from_slice(&count.to_le_bytes());
+        record.extend(others.iter().flat_map(FaceEntry::bytes));
+        design.bulk.extend(record);
+        design.records.push((APPEARANCE_RECORD, start));
+    }
+    let mut visuals = vec![BODY_VISUAL];
+    for face in faces.iter().chain(others) {
+        if !visuals.contains(&face.visual) {
+            visuals.push(face.visual);
+        }
+    }
+    design.archive(smbh, &visuals)
 }
 
 /// How the body-presentation record of an earlier type version states the

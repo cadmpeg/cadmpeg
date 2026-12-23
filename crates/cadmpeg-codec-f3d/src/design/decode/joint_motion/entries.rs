@@ -170,7 +170,7 @@ fn freedom_entry(view: &mut View<'_>, codes: &[u32]) -> Option<FreedomEntry> {
 }
 
 /// Move past the property block at the cursor.
-fn skip_properties(record: &[u8], view: &mut View<'_>) -> Option<()> {
+pub(in crate::design::decode) fn skip_properties(record: &[u8], view: &mut View<'_>) -> Option<()> {
     match view.u8()? {
         0 => return Some(()),
         1 => {}
@@ -192,13 +192,16 @@ fn skip_properties(record: &[u8], view: &mut View<'_>) -> Option<()> {
 }
 
 /// A reference that the cursor moved past.
-struct SkippedReference {
+pub(in crate::design::decode) struct SkippedReference {
     /// Its target, when that is a record of the same segment.
     local: Option<u64>,
 }
 
 /// Move past the reference at the cursor.
-fn skip_reference(record: &[u8], view: &mut View<'_>) -> Option<SkippedReference> {
+pub(in crate::design::decode) fn skip_reference(
+    record: &[u8],
+    view: &mut View<'_>,
+) -> Option<SkippedReference> {
     let at = view.position();
     let context = record.get(at..).is_some_and(|rest| {
         rest.first() == Some(&1)

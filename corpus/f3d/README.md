@@ -36,6 +36,18 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `as_built_rigid_joint.f3d` | Rigid as-built joint between `B:1` and `A:1` |
 | `rigid_group_pair.f3d` | Rigid group of `A:1` and `B:1` |
 
+### Component mirror after the removal of a nested component
+
+Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_removed_child.f3d`). Component `Outer` (`20 × 10 × 5 mm` box) holds `Inner` (`6 mm` cube) and `Inner2` (`4 mm` cube). `Inner` is added to the root as `Inner:2`, and `Inner:1` is removed from `Outer`. A component mirror of `Outer:1` across `x = 50 mm` follows.
+
+| Occurrence in Fusion | Volume (mm³) |
+| --- | ---: |
+| `Outer:1` | `1000` |
+| `Outer:1+Inner2:1` | `64` |
+| `Inner:2` | `216` |
+| `Outer(Mirror):1` | `1000` |
+| `Outer(Mirror):1+Inner2(Mirror):1` | `64` |
+
 ### Hidden part in linked design
 
 `hidden_part_in_linked_design.f3z` inserts a linked sub-assembly of three `20 mm` cube components (`a`, `b`, and `c`) into the root twice: once at the origin, where `b` is hidden from the root's browser inside that insertion, and once at `x = 100 mm` with nothing hidden. A linked single-part design is also inserted twice, at `y = −60 mm` and at `(50, −60) mm`, with the second insertion hidden whole. Fusion displays the first sub-assembly with `a` and `c` only, the second with `a`, `b`, and `c`, and the first single part.
@@ -167,6 +179,16 @@ Each Extrude is New Body, one-sided, `5 mm` along the sketch normal, with a `1 m
 
 ## Body and surface operations
 
+### Hole participant bodies
+
+Built through the Fusion API in Fusion `2706.1.17` for the participant bodies of a `Hole` (DR-4207). Boxes `P1` (`z = 0..10 mm`) and `P2` (`z = −10..0 mm`) both span `x = 0..20`, `y = 0..20 mm`; box `P3` spans `x = 40..60`, `y = 0..20`, `z = 0..10 mm`. A simple hole of diameter `4 mm` and depth `15 mm` with a flat bottom goes down from `(10, 10, 10) mm`. In `hole_participants_edited.f3d` the hole was made with `participantBodies` set to `P1` and `P2`. The timeline marker was then rolled to just before the hole, `participantBodies` was set to `P1`, `P2` and `P3`, and the marker was moved to the end. The API reads back these three participants.
+
+| Body | Volume (mm³) | Faces |
+| --- | ---: | ---: |
+| `P1` | `3874.3363` | 7 |
+| `P2` | `3937.1681` | 8 |
+| `P3` | `4000` | 6 |
+
 ### Removed bodies
 
 Built through the Fusion API in Fusion `2704.1.53` for body selections of a removed body (`mirror_remove.f3d`):
@@ -210,6 +232,14 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | | box, `x = 40, y = 30` | `2 mm` and `30°` | `2 mm` on `x = 40`, `1.1547 mm` on `y = 30` |
 | `chamfer_distance_angle_reversed.f3d` | box, `y = 0, z = 10` | `3 mm` and `30°`, reversed | `3 mm` on `y = 0`, `1.7321 mm` on `z = 10` |
 | `chamfer_distance_angle_oblique.f3d` | prism, `x = 30, z = 30`, faces at `45°` | `2 mm` and `30°`, reversed | `2 mm` on `x = 30`, `1.0353 mm` on the inclined face |
+
+### Fillet edges
+
+Built through the Fusion API in Fusion `2706.1.17` for the endpoint clauses of an edge recipe (`f3d.md` §3.1). The box is `40 × 30 × 10 mm` with one corner at the origin.
+
+| File | Edges of the `2 mm` set, by midpoint | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `fillet_three_edges_at_corner.f3d` | `(20, 0, 10)`, `(40, 15, 10)`, `(40, 0, 5)` | `11932.6666` | 10 |
 
 ### Coils
 
