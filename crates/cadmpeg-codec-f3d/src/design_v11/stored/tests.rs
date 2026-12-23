@@ -181,6 +181,17 @@ fn the_derived_bases_of_one_owner_contribute_the_result_body_of_each() {
     assert!(unresolved(&one(None)));
 }
 
+/// The derive record `OWNER` with the scope rows `scopes`.
+fn derive_record(
+    scopes: &[serde_json::Value],
+) -> crate::records::feature::derived_context::DesignDerivedContext {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("{STREAM}:design-derived-context#900"), "byte_offset": 900,
+        "record_index": OWNER, "ordinal": 1, "source_name": "Source v17", "scopes": scopes
+    }))
+    .unwrap()
+}
+
 /// A derived base feature whose owner is the derive record `context`, given
 /// by the source body of each scope that the record names.
 fn derived_from(context: Option<&[(u32, serde_json::Value)]>) -> Stated {
@@ -203,27 +214,27 @@ fn derived_from(context: Option<&[(u32, serde_json::Value)]>) -> Stated {
             .map(|(record, body)| {
                 let mut scope = cadmpeg_core::json!({ "scope_record_index": record });
                 if !body.is_null() {
-                    scope["source_body"] = body.clone();
+                    scope["sources"] = cadmpeg_core::json!([body.clone()]);
                 }
                 scope
             })
             .collect::<Vec<_>>();
-        document.records.design_derived_contexts = vec![json::from_value(cadmpeg_core::json!({
-            "id": format!("{STREAM}:design-derived-context#900"), "byte_offset": 900,
-            "record_index": OWNER, "ordinal": 1, "source_name": "Source v17", "scopes": scopes
-        }))
-        .unwrap()];
+        document.records.design_derived_contexts = vec![derive_record(&scopes)];
     }
     document.stated()
 }
 
 #[test]
 fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
-    let inside = cadmpeg_core::json!({ "record_index": 855, "in_source_document": true });
+    let inside =
+        cadmpeg_core::json!({ "kind": "body", "record_index": 855, "in_source_document": true });
     for (body_of, has_picks) in [(serde_json::Value::Null, false), (inside, true)] {
         let stated = derived_from(Some(&[(SCOPE, body_of)]));
-        assert!(stated.complete(), "{:#?}", stated.losses);
-        assert!(stated.noted(F3dLossCode::FeatureDerivedFrameAssumed));
+        assert!(stated.lost(if has_picks {
+            "does not state the frame of the derived bodies"
+        } else {
+            "does not state the source bodies and the frame of the derived bodies"
+        }));
         let FeatureOperation::Stored {
             bodies: Some(bodies),
             origin: StoredOrigin::Linked(link),
@@ -241,7 +252,8 @@ fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
 
 #[test]
 fn a_derived_base_without_a_readable_source_keeps_its_base_origin_and_loss() {
-    let outside = cadmpeg_core::json!({ "record_index": 855, "in_source_document": false });
+    let outside =
+        cadmpeg_core::json!({ "kind": "body", "record_index": 855, "in_source_document": false });
     let null = serde_json::Value::Null;
     for context in [
         None,
@@ -252,7 +264,6 @@ fn a_derived_base_without_a_readable_source_keeps_its_base_origin_and_loss() {
     ] {
         let stated = derived_from(context.as_deref());
         assert!(stated.lost("the source and the frame of the derived bodies"));
-        assert!(!stated.noted(F3dLossCode::FeatureDerivedFrameAssumed));
         assert_eq!(contributed(&stated), Some(&[body("a")][..]), "{context:?}");
     }
 }
@@ -472,10 +483,15 @@ fn a_derived_base_snapshot_still_reports_the_omitted_source() {
         result_repeat_offset: 0,
         snapshot: Some(DesignDerivedBaseSnapshot { body_slot: 1 }),
     });
-    let stated = bound(Document::new([scope]), &["a"], &[(7, "a")]).stated();
-    assert_eq!(contributed(&stated), Some(&[body("a")][..]));
-    assert!(stated.lost("the source of the derived bodies"));
-    assert!(!stated.lost("the frame"));
+    let record = derive_record(&[cadmpeg_core::json!({ "scope_record_index": SCOPE })]);
+    for contexts in [Vec::new(), vec![record]] {
+        let mut document = bound(Document::new([scope.clone()]), &["a"], &[(7, "a")]);
+        document.records.design_derived_contexts = contexts;
+        let stated = document.stated();
+        assert_eq!(contributed(&stated), Some(&[body("a")][..]));
+        assert!(stated.lost("the source of the derived bodies"));
+        assert!(!stated.lost("the frame"));
+    }
 }
 
 #[test]

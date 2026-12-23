@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{apply, link_features, link_timeline_item, source_selection, Followed};
+use super::{apply, link_features, link_timeline_item, Followed};
 use crate::design::decode::external_derive::DesignExternalDerive;
+use crate::design_v11::derived_context::source_selection;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::design::feature::{

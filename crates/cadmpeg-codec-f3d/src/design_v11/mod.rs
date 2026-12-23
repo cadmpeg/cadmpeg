@@ -39,7 +39,7 @@ mod coil;
 mod combine_tools;
 pub(crate) mod configurations;
 mod datum;
-mod derived_context;
+pub(crate) mod derived_context;
 mod draft;
 mod emboss;
 pub(crate) mod exactness;

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::design::feature::{
-    Feature, FeatureDefinition, FeatureOperation, OperationFamily, StoredOrigin,
+    Feature, FeatureDefinition, FeatureOperation, Link, OperationFamily, StoredOrigin,
 };
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
@@ -15,17 +15,22 @@ use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::CadIr;
 
 use super::super::timeline::Projected;
-use super::{define, definition_id, index, link, link_items};
+use super::{define, definition_id, index, link_items, origin};
 use crate::records::feature::derived_context::{
-    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSourceBody, Wire,
+    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource,
+    DesignDerivedSourceKind::{self, Body, Sketch},
+    Wire,
 };
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const ASSET: &str = "11111111-2222-4333-8444-555555555555";
 
-/// A derive record of `Source v17` whose scopes name `bodies`, each with
-/// whether it is in the source document.
-fn context(record_index: u32, bodies: &[Option<(u64, bool)>]) -> DesignDerivedContext {
+/// A source element: its kind, its record, and whether it is in the source
+/// document.
+type Element = (DesignDerivedSourceKind, u64, bool);
+
+/// A derive record of `Source v17` whose scopes name the elements `scopes`.
+fn context(record_index: u32, scopes: &[&[Option<Element>]]) -> DesignDerivedContext {
     DesignDerivedContext::try_from(Wire {
         id: format!("{STREAM}:design-derived-context#{record_index}"),
         byte_offset: u64::from(record_index),
@@ -35,19 +40,33 @@ fn context(record_index: u32, bodies: &[Option<(u64, bool)>]) -> DesignDerivedCo
         source_asset: Some(ASSET.to_owned()),
         source_version_urn: Some("urn:example:file?version=17".to_owned()),
         scopes: (record_index + 1..)
-            .zip(bodies)
-            .map(|(scope_record_index, body)| DesignDerivedContextScope {
+            .zip(scopes)
+            .map(|(scope_record_index, sources)| DesignDerivedContextScope {
                 scope_record_index,
-                source_body: body.map(|(record_index, in_source_document)| {
-                    DesignDerivedSourceBody {
-                        record_index,
-                        in_source_document,
-                    }
-                }),
+                sources: sources
+                    .iter()
+                    .map(|source| {
+                        source.map(
+                            |(kind, record_index, in_source_document)| DesignDerivedSource {
+                                kind,
+                                record_index,
+                                in_source_document,
+                            },
+                        )
+                    })
+                    .collect(),
             })
             .collect(),
     })
     .unwrap()
+}
+
+/// The link of `context`, and what it leaves unread.
+fn link(context: &DesignDerivedContext) -> Option<(Link, &'static str)> {
+    origin(context).map(|(origin, unread)| match origin {
+        StoredOrigin::Linked(link) => (*link, unread),
+        other => panic!("a link: {other:?}"),
+    })
 }
 
 fn feature(record: u32, operation: FeatureOperation) -> Feature {
@@ -80,8 +99,15 @@ fn native() -> FeatureOperation {
 
 #[test]
 fn source_bodies_in_the_source_document_are_the_picks_of_the_link() {
-    let context = context(40, &[Some((855, true)), Some((856, true))]);
-    let link = link(&context).expect("a link");
+    let context = context(
+        40,
+        &[
+            &[Some((Body, 855, true))],
+            &[Some((Body, 856, true)), Some((Body, 857, true))],
+        ],
+    );
+    let (link, unread) = link(&context).expect("a link");
+    assert_eq!(unread, "the frame of the derived bodies");
     assert!(link.document.is_none() && link.transform.is_none() && link.scale.is_none());
     assert_eq!(
         link.native_ref
@@ -106,14 +132,20 @@ fn source_bodies_in_the_source_document_are_the_picks_of_the_link() {
             }
         })
         .collect::<Vec<_>>();
-    assert_eq!(records, [vec![855], vec![856]]);
+    assert_eq!(records, [vec![855], vec![856], vec![857]]);
 }
 
 #[test]
 fn a_record_that_names_no_body_links_the_document() {
-    for bodies in [&[][..], &[None][..], &[None, None][..]] {
-        let context = context(40, bodies);
-        let link = link(&context).expect("a link");
+    let scopes: [&[&[Option<Element>]]; 5] =
+        [&[], &[&[]], &[&[None]], &[&[], &[None]], &[&[None; 2]]];
+    for scopes in scopes {
+        let context = context(40, scopes);
+        let (link, unread) = link(&context).expect("a link");
+        assert_eq!(
+            unread,
+            "the source bodies and the frame of the derived bodies"
+        );
         assert!(link.source.is_none());
         assert_eq!(
             link.document.expect("the document").definition,
@@ -123,14 +155,15 @@ fn a_record_that_names_no_body_links_the_document() {
 }
 
 #[test]
-fn a_body_of_another_document_gives_no_link() {
-    assert!(link(&context(40, &[Some((855, false))])).is_none());
-    assert!(link(&context(40, &[Some((855, true)), Some((856, false))])).is_none());
-}
-
-#[test]
-fn a_body_for_some_scopes_only_gives_no_link() {
-    assert!(link(&context(40, &[Some((855, true)), None])).is_none());
+fn a_source_that_is_not_a_body_of_the_source_document_gives_no_link() {
+    let inside = Some((Body, 855, true));
+    for other in [Some((Body, 856, false)), Some((Sketch, 856, true)), None] {
+        let scopes: [&[&[Option<Element>]]; 2] = [&[&[inside, other]], &[&[inside], &[other]]];
+        for scopes in scopes {
+            assert!(link(&context(40, scopes)).is_none(), "{other:?}");
+        }
+    }
+    assert!(link(&context(40, &[&[inside], &[]])).is_none());
 }
 
 fn linked(feature: &Feature) -> bool {
@@ -146,7 +179,7 @@ fn linked(feature: &Feature) -> bool {
 
 #[test]
 fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
-    let contexts = [context(40, &[]), context(50, &[None])];
+    let contexts = [context(40, &[]), context(50, &[&[None]])];
     let mut projected = Projected::default();
     for (record, operation) in [
         (40, native()),
@@ -192,7 +225,7 @@ fn each_linked_source_document_has_one_external_definition() {
             FeatureOperation::Stored {
                 bodies: None,
                 tessellations: Vec::new(),
-                origin: StoredOrigin::Linked(Box::new(link(context).unwrap())),
+                origin: origin(context).unwrap().0,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The link of a derived feature to the source document that its
-//! `DerivedContext` record names (f3d.md §1.5).
+//! The links of derived features to their source documents, and those that a
+//! `DerivedContext` record states (f3d.md §1.5).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -8,15 +8,19 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, Link, StoredOrigin};
-use cadmpeg_ir::design::selection::DefinitionRef;
-use cadmpeg_ir::ids::{IdentityKey, ProductDefinitionId};
+use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::selection::{
+    Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
+};
+use cadmpeg_ir::ids::{Identity, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::CadIr;
 
 use super::timeline::Projected;
 use crate::ids::native_stream;
-use crate::records::feature::derived_context::DesignDerivedContext;
+use crate::records::feature::derived_context::{DesignDerivedContext, DesignDerivedSourceKind};
 
 /// The derive records by stream and record index.
 pub(super) type Contexts<'a> = HashMap<(&'a str, u32), &'a DesignDerivedContext>;
@@ -57,46 +61,131 @@ fn definition(context: &DesignDerivedContext) -> ProductDefinition {
     definition
 }
 
-/// The link of the derive operation `context` to its source document: to the
-/// source bodies where the record names one in that document for each scope,
-/// and to the document alone where the record names no body. `None` where a
-/// body belongs to another document or only some scopes name one.
-pub(super) fn link(context: &DesignDerivedContext) -> Option<Link> {
-    let bodies = context
-        .scopes
-        .iter()
-        .filter_map(|scope| scope.source_body)
-        .collect::<Vec<_>>();
-    let definition = definition_id(context);
-    let source = if bodies.is_empty() {
-        None
-    } else if bodies.len() == context.scopes.len()
-        && bodies.iter().all(|body| body.in_source_document)
-    {
-        let records = bodies
-            .iter()
-            .map(|body| body.record_index)
-            .collect::<Vec<_>>();
-        Some(crate::f3z::derives::source_selection(
-            &records,
-            &[],
-            &definition,
-        )?)
-    } else {
-        return None;
+/// What a derive operation names of its source document.
+pub(crate) enum LinkSource {
+    Elements(SetSelection),
+    Document(ProductDefinitionId),
+}
+
+/// The origin of a derived feature: a link to `source` that states no map.
+pub(crate) fn derived_origin(source: LinkSource, native_ref: Option<Identity>) -> StoredOrigin {
+    let (source, document) = match source {
+        LinkSource::Elements(source) => (Some(source), None),
+        LinkSource::Document(definition) => (
+            None,
+            Some(DefinitionRef {
+                definition,
+                configuration: None,
+            }),
+        ),
     };
-    Some(Link {
-        document: source.is_none().then_some(DefinitionRef {
-            definition,
-            configuration: None,
-        }),
+    StoredOrigin::Linked(Box::new(Link {
         source,
+        document,
         transform: None,
         scale: None,
         associative: Some(true),
         state: None,
-        native_ref: native_record_id(context.id.clone()),
+        native_ref,
+    }))
+}
+
+/// The selection of the source elements of the document `definition`: one
+/// native pick for each body record index in `bodies`, named by its record
+/// index in that document, and one sketch pick for each sketch of `sketches`.
+/// A source element that the derive names twice is picked once. `None` when
+/// the derive names none.
+pub(crate) fn source_selection(
+    bodies: &[u64],
+    sketches: &[SketchId],
+    definition: &ProductDefinitionId,
+) -> Option<SetSelection> {
+    let context = || {
+        Some(PickContext::Definition(DefinitionRef {
+            definition: definition.clone(),
+            configuration: None,
+        }))
+    };
+    let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
+    let mut seen_bodies = Vec::new();
+    for target in bodies {
+        if seen_bodies.contains(target) {
+            continue;
+        }
+        seen_bodies.push(*target);
+        picks.push(Picked {
+            target: PickTarget::Native { within: None },
+            context: context(),
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("f3d"),
+                value: NativeNameValue::Integers(vec![i64::try_from(*target).ok()?]),
+            }),
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
+        });
+    }
+    let mut seen_sketches = Vec::new();
+    for sketch in sketches {
+        if seen_sketches.contains(&sketch) {
+            continue;
+        }
+        seen_sketches.push(sketch);
+        picks.push(Picked {
+            target: PickTarget::Sketch(sketch.clone()),
+            context: context(),
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
+        });
+    }
+    if picks.is_empty() {
+        return None;
+    }
+    Some(SetSelection {
+        at: Anchor::Current,
+        picks: Picks::Named(Members::new(picks).ok()?),
+        native: None,
     })
+}
+
+/// What the derive operation `context` names: the source bodies where the
+/// record names only bodies of the source document, with one or more for each
+/// scope, and the document alone where it names no source element. `None` for
+/// any other record.
+fn named(context: &DesignDerivedContext) -> Option<LinkSource> {
+    let definition = definition_id(context);
+    let mut sources = context.scopes.iter().flat_map(|scope| &scope.sources);
+    if sources.all(Option::is_none) {
+        return Some(LinkSource::Document(definition));
+    }
+    let mut bodies = Vec::new();
+    for scope in &context.scopes {
+        if scope.sources.is_empty() {
+            return None;
+        }
+        for source in &scope.sources {
+            let body = source.filter(|source| {
+                source.in_source_document && source.kind == DesignDerivedSourceKind::Body
+            })?;
+            bodies.push(body.record_index);
+        }
+    }
+    source_selection(&bodies, &[], &definition).map(LinkSource::Elements)
+}
+
+/// The origin of the derive operation `context`, and what it leaves unread.
+pub(super) fn origin(context: &DesignDerivedContext) -> Option<(StoredOrigin, &'static str)> {
+    let source = named(context)?;
+    let unread = match source {
+        LinkSource::Elements(_) => "the frame of the derived bodies",
+        LinkSource::Document(_) => "the source bodies and the frame of the derived bodies",
+    };
+    let native_ref = native_record_id(context.id.clone());
+    Some((derived_origin(source, native_ref), unread))
 }
 
 /// State the timeline item of each derive record without a scope as a link
@@ -112,21 +201,21 @@ pub(super) fn link_items(documents: &mut BTreeMap<String, Projected>, contexts: 
             else {
                 continue;
             };
-            let Some(link) = projected
+            let Some((origin, _)) = projected
                 .items
                 .get(&feature.id)
                 .and_then(|(stream, record)| {
                     contexts.get(&(stream.as_str(), u32::try_from(*record).ok()?))
                 })
                 .filter(|context| context.scopes.is_empty())
-                .and_then(|context| link(context))
+                .and_then(|context| origin(context))
             else {
                 continue;
             };
             feature.definition.operation = FeatureOperation::Stored {
                 bodies: None,
                 tessellations: Vec::new(),
-                origin: StoredOrigin::Linked(Box::new(link)),
+                origin,
                 native_options: native_options.clone(),
                 source_settings: source_settings.clone(),
             };
@@ -134,15 +223,12 @@ pub(super) fn link_items(documents: &mut BTreeMap<String, Projected>, contexts: 
     }
 }
 
-fn linked<'a>(feature: &'a Feature) -> Option<&'a str> {
+fn linked(feature: &Feature) -> Option<&str> {
     match &feature.definition.operation {
         FeatureOperation::Stored {
             origin: StoredOrigin::Linked(link),
             ..
-        } => link
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
+        } => link.native_ref.as_ref().map(Identity::as_str),
         _ => None,
     }
 }

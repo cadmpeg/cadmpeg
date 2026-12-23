@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{parse, Parsed, BODY_TYPE, HEADER_LEN, KIND, ROOT_TYPE};
+use super::{parse, Parsed, BODY_TYPE, HEADER_LEN, KIND, ROOT_TYPE, SKETCH_TYPE};
 use crate::records::feature::derived_context::{
-    DesignDerivedContextScope, DesignDerivedSourceBody, ZERO_GUID,
+    DesignDerivedContextScope, DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
 };
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 
@@ -18,9 +18,10 @@ enum Form {
     Urn,
 }
 
-/// The source body of a scope: its record, and whether its document is the
-/// source document.
+/// A source element of a scope: its record, and whether its document is the
+/// source document. A record of `SKETCH` or more is a sketch.
 type Body = (u64, bool);
+const SKETCH: u64 = 1000;
 
 /// A frame, and the offsets of its bytes that have one value.
 #[derive(Clone)]
@@ -70,7 +71,7 @@ impl Frame {
     }
 }
 
-fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, Option<Body>)]) -> Frame {
+fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>])]) -> Frame {
     let mut frame = Frame {
         bytes: Vec::new(),
         fixed: Vec::new(),
@@ -109,12 +110,15 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, Option<Body>)]
     frame.reference(479);
     frame.fixed(&[0; 8]);
     frame.bytes.extend_from_slice(&count(entries.len()));
-    for (scope, body) in entries {
+    for (scope, sources) in entries {
         frame.reference(*scope);
-        frame.fixed(&[1, 0, 0, 0]);
-        match body {
-            Some(body) => frame.element(form, *body, BODY_TYPE),
-            None => frame.bytes.push(0),
+        frame.fixed(&count(sources.len()));
+        for source in *sources {
+            match source {
+                Some(body) if body.0 < SKETCH => frame.element(form, *body, BODY_TYPE),
+                Some(sketch) => frame.element(form, *sketch, SKETCH_TYPE),
+                None => frame.bytes.push(0),
+            }
         }
         frame.reference(485);
     }
@@ -157,25 +161,30 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, Option<Body>)]
     frame
 }
 
-fn scope(scope_record_index: u32, body: Option<Body>) -> DesignDerivedContextScope {
+fn scope(scope_record_index: u32, sources: &[Option<Body>]) -> DesignDerivedContextScope {
+    let source = |(record_index, in_source_document)| DesignDerivedSource {
+        kind: if record_index < SKETCH {
+            DesignDerivedSourceKind::Body
+        } else {
+            DesignDerivedSourceKind::Sketch
+        },
+        record_index,
+        in_source_document,
+    };
     DesignDerivedContextScope {
         scope_record_index,
-        source_body: body.map(
-            |(record_index, in_source_document)| DesignDerivedSourceBody {
-                record_index,
-                in_source_document,
-            },
-        ),
+        sources: sources.iter().map(|named| named.map(source)).collect(),
     }
 }
 
 #[test]
 fn a_record_states_its_source_document_and_the_scopes_of_both_runs() {
     for (form, urn) in [(Form::Key, None), (Form::Urn, Some(URN.to_owned()))] {
-        let entries = [
-            (490, Some((855, true))),
-            (492, Some((856, false))),
-            (494, None),
+        let entries: [(u32, &[Option<Body>]); 4] = [
+            (490, &[Some((855, true))]),
+            (492, &[Some((856, false))]),
+            (494, &[None]),
+            (496, &[Some((857, true)), None, Some((SKETCH, true))]),
         ];
         let frame = frame(form, ASSET, &[486, 488], &entries);
         assert_eq!(
@@ -186,11 +195,12 @@ fn a_record_states_its_source_document_and_the_scopes_of_both_runs() {
                 source_asset: Some(ASSET.to_owned()),
                 source_version_urn: urn,
                 scopes: vec![
-                    scope(486, None),
-                    scope(488, None),
-                    scope(490, Some((855, true))),
-                    scope(492, Some((856, false))),
-                    scope(494, None),
+                    scope(486, &[]),
+                    scope(488, &[]),
+                    scope(490, entries[0].1),
+                    scope(492, entries[1].1),
+                    scope(494, entries[2].1),
+                    scope(496, entries[3].1),
                 ],
             })
         );
@@ -201,9 +211,9 @@ fn a_record_states_its_source_document_and_the_scopes_of_both_runs() {
 /// elements name.
 #[test]
 fn a_body_of_a_record_without_a_source_element_is_in_no_stated_document() {
-    let frame = frame(Form::Name, ASSET, &[], &[(490, Some((855, true)))]);
+    let frame = frame(Form::Name, ASSET, &[], &[(490, &[Some((855, true))])]);
     let parsed = parse(&frame.bytes, RECORD).expect("a record");
-    assert_eq!(parsed.scopes, [scope(490, Some((855, false)))]);
+    assert_eq!(parsed.scopes, [scope(490, &[Some((855, false))])]);
 }
 
 #[test]
@@ -246,7 +256,7 @@ fn a_changed_fixed_byte_leaves_the_record_unread() {
             form,
             ASSET,
             &[486],
-            &[(490, Some((855, true))), (494, None)],
+            &[(490, &[Some((855, true))]), (494, &[None])],
         );
         assert!(parse(&frame.bytes, RECORD).is_some());
         for at in &frame.fixed {
@@ -259,7 +269,7 @@ fn a_changed_fixed_byte_leaves_the_record_unread() {
 
 #[test]
 fn a_record_that_ends_early_or_late_stays_unread() {
-    let frame = frame(Form::Key, ASSET, &[486], &[(490, Some((855, true)))]);
+    let frame = frame(Form::Key, ASSET, &[486], &[(490, &[Some((855, true))])]);
     for end in HEADER_LEN..frame.bytes.len() {
         assert_eq!(parse(&frame.bytes[..end], RECORD), None, "end {end}");
     }
@@ -284,4 +294,33 @@ fn a_record_whose_reference_run_names_other_scopes_stays_unread() {
     let mut changed = frame.bytes;
     changed[run + 11 + 1] ^= 1;
     assert_eq!(parse(&changed, RECORD), None);
+}
+
+#[test]
+fn a_source_element_of_another_type_leaves_the_record_unread() {
+    for (guid, sources) in [(ROOT_TYPE, false), (BODY_TYPE, true)] {
+        let mut frame = frame(Form::Key, ASSET, &[], &[(490, &[Some((855, true))])]);
+        let at = frame
+            .bytes
+            .windows(guid.len())
+            .position(|window| window == guid.as_bytes())
+            .unwrap();
+        frame.bytes[at] = if frame.bytes[at] == b'0' { b'1' } else { b'0' };
+        assert_eq!(parse(&frame.bytes, RECORD), None, "source {sources}");
+    }
+}
+
+#[test]
+fn an_entry_without_a_source_count_leaves_the_record_unread() {
+    let frame = frame(Form::Key, ASSET, &[], &[(490, &[])]);
+    assert_eq!(parse(&frame.bytes, RECORD), None);
+}
+
+#[test]
+fn a_record_that_ends_with_a_reference_to_another_record_stays_unread() {
+    let mut frame = frame(Form::Key, ASSET, &[486], &[]);
+    let at = frame.bytes.len() - 11;
+    assert_eq!(frame.bytes[at..at + 4], RECORD.to_le_bytes());
+    frame.bytes[at] ^= 1;
+    assert_eq!(parse(&frame.bytes, RECORD), None);
 }

@@ -7,35 +7,36 @@ use crate::records::identity::NativeRecordId;
 
 cadmpeg_core::named_optional_field!(deserialize_source_asset, String, "source_asset");
 cadmpeg_core::named_optional_field!(deserialize_source_version_urn, String, "source_version_urn");
-cadmpeg_core::named_optional_field!(
-    deserialize_source_body,
-    DesignDerivedSourceBody,
-    "source_body"
-);
 
-/// The source body that a derive operation names for one of its scopes.
+/// The kind of a source element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignDerivedSourceKind {
+    Body,
+    Sketch,
+}
+
+/// A source element that a derive operation names for one of its scopes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DesignDerivedSourceBody {
-    /// The body record in its document.
+pub(crate) struct DesignDerivedSource {
+    pub(crate) kind: DesignDerivedSourceKind,
+    /// The record of the element in its document.
     pub(crate) record_index: u64,
-    /// Whether that document is the source document of the operation. A body
-    /// can belong to another document that the source document inserts.
+    /// Whether that document is the source document of the operation. An
+    /// element can belong to another document.
     pub(crate) in_source_document: bool,
 }
 
 /// One derived base scope of a derive operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignDerivedContextScope {
     pub(crate) scope_record_index: u32,
-    /// The source body, absent where the record names none.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_source_body"
-    )]
-    pub(crate) source_body: Option<DesignDerivedSourceBody>,
+    /// The source elements, `None` for each null reference. Empty where the
+    /// record has no source run for the scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sources: Vec<Option<DesignDerivedSource>>,
 }
 
 /// A `DerivedContext` record: one derive operation, its source document, and
@@ -107,8 +108,8 @@ impl TryFrom<Wire> for DesignDerivedContext {
             || wire
                 .scopes
                 .iter()
-                .filter_map(|scope| scope.source_body)
-                .any(|body| body.record_index == 0)
+                .flat_map(|scope| scope.sources.iter().flatten())
+                .any(|source| source.record_index == 0)
         {
             return Err("derived context has an invalid scope run".into());
         }

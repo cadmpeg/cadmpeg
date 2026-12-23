@@ -12,16 +12,16 @@ use crate::bytes::{lp_ascii_strict, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::records::entity_header::DESIGN_MODULE_FUSION;
 use crate::records::feature::derived_context::{
-    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSourceBody, Wire, ZERO_GUID,
+    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource, DesignDerivedSourceKind,
+    Wire, ZERO_GUID,
 };
 
 /// The registered type of a derive operation of this form.
 pub(crate) const CONTEXT_TYPE: &str = "428956BD-1956-4BAF-A4F8-D01D0C465FF1";
 const CONTEXT_VERSION: u32 = 2;
 const BODY_TYPE: &str = "D3937028-C20C-4E65-B010-94AD418A5C20";
+const SKETCH_TYPE: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 const ROOT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
-/// The record of the root component in each source document.
-const ROOT_RECORD: u64 = 3;
 const KIND: &str = "DerivedContext";
 const HEADER_LEN: usize = 11;
 const GUID_LEN: usize = 36;
@@ -29,15 +29,21 @@ const GUID_LEN: usize = 36;
 const REFERENCE_LEN: usize = 11;
 const TEXT_UNITS: std::ops::RangeInclusive<usize> = 1..=1024;
 
+/// The types of the source elements of a scope.
+const SOURCE_TYPES: [(&str, DesignDerivedSourceKind); 2] = [
+    (BODY_TYPE, DesignDerivedSourceKind::Body),
+    (SKETCH_TYPE, DesignDerivedSourceKind::Sketch),
+];
+
 /// How a record spells its source document.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Form {
     /// No source element: the asset GUID and the name.
     Name,
-    /// A source element whose document key is a number.
+    /// A source element with a source occurrence identity.
     Key,
-    /// A source element whose document key is the asset GUID, with the URN of
-    /// a cloud file.
+    /// A source element with the asset GUID of its document and the URN of a
+    /// cloud file.
     Urn,
 }
 
@@ -50,6 +56,7 @@ enum Document {
 
 struct Element {
     record: u64,
+    type_guid: String,
     document: Document,
     urn: Option<String>,
 }
@@ -101,11 +108,10 @@ impl Fields<'_> {
         self.text().filter(|text| guid_text(text))
     }
 
-    fn type_guid(&mut self, expected: &str) -> Option<()> {
+    fn type_guid(&mut self) -> Option<String> {
         let (text, end) = lp_ascii_strict(self.frame, self.at, GUID_LEN..=GUID_LEN)?;
-        text.eq_ignore_ascii_case(expected).then_some(())?;
         self.at = end;
-        Some(())
+        Some(text.to_owned())
     }
 
     /// The target of a local reference.
@@ -116,12 +122,9 @@ impl Fields<'_> {
         (target != 0).then_some(target)
     }
 
-    /// A local reference, or the zero byte in its place.
-    fn optional_reference(&mut self) -> Option<Option<u32>> {
-        if self.zeros(1).is_some() {
-            return Some(None);
-        }
-        self.reference().map(Some)
+    /// A zero byte, or the local reference in its place.
+    fn skip_optional_reference(&mut self) -> Option<()> {
+        self.zeros(1).or_else(|| self.reference().map(drop))
     }
 
     /// A count of items that each take `least` bytes or more.
@@ -130,7 +133,7 @@ impl Fields<'_> {
         bounded_len(count, least, self.frame.len().checked_sub(self.at)?)
     }
 
-    fn element(&mut self, form: Form, type_guid: &str) -> Option<Element> {
+    fn element(&mut self, form: Form) -> Option<Element> {
         self.literal(&[1])?;
         let record = self.long().filter(|record| *record != 0)?;
         self.literal(&[1])?;
@@ -141,7 +144,7 @@ impl Fields<'_> {
             Document::Key(self.long()?)
         };
         self.zeros(1)?;
-        self.type_guid(type_guid)?;
+        let type_guid = self.type_guid()?;
         let urn = if form == Form::Urn {
             self.guid()?;
             self.literal(&[1])?;
@@ -153,6 +156,7 @@ impl Fields<'_> {
         };
         Some(Element {
             record,
+            type_guid,
             document,
             urn,
         })
@@ -207,8 +211,8 @@ fn parse_form(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
     } else {
         Some(
             fields
-                .element(form, ROOT_TYPE)
-                .filter(|root| root.record == ROOT_RECORD)?,
+                .element(form)
+                .filter(|root| root.type_guid.eq_ignore_ascii_case(ROOT_TYPE))?,
         )
     };
     if let Some(Document::Asset(document)) = root.as_ref().map(|root| &root.document) {
@@ -216,7 +220,7 @@ fn parse_form(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
     }
     let source_name = fields.text()?;
     if form == Form::Name {
-        fields.optional_reference()?;
+        fields.skip_optional_reference()?;
     }
     fields.literal(&[0, 1])?;
     fields.zeros(4)?;
@@ -224,28 +228,36 @@ fn parse_form(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
     for _ in 0..fields.count(REFERENCE_LEN)? {
         scopes.push(DesignDerivedContextScope {
             scope_record_index: fields.reference()?,
-            source_body: None,
+            sources: Vec::new(),
         });
     }
     fields.reference()?;
     fields.zeros(8)?;
     for _ in 0..fields.count(2 * REFERENCE_LEN)? {
         let scope_record_index = fields.reference()?;
-        fields.literal(&1u32.to_le_bytes())?;
-        let body = if fields.zeros(1).is_some() {
-            None
-        } else {
-            Some(fields.element(form, BODY_TYPE)?)
-        };
+        let count = fields.count(1).filter(|count| *count != 0)?;
+        let mut sources = Vec::new();
+        for _ in 0..count {
+            if fields.zeros(1).is_some() {
+                sources.push(None);
+                continue;
+            }
+            let element = fields.element(form)?;
+            let (_, kind) = SOURCE_TYPES
+                .into_iter()
+                .find(|(guid, _)| element.type_guid.eq_ignore_ascii_case(guid))?;
+            sources.push(Some(DesignDerivedSource {
+                kind,
+                record_index: element.record,
+                in_source_document: root
+                    .as_ref()
+                    .is_some_and(|root| root.document == element.document),
+            }));
+        }
         fields.reference()?;
         scopes.push(DesignDerivedContextScope {
             scope_record_index,
-            source_body: body.map(|body| DesignDerivedSourceBody {
-                record_index: body.record,
-                in_source_document: root
-                    .as_ref()
-                    .is_some_and(|root| root.document == body.document),
-            }),
+            sources,
         });
     }
     fields.zeros(20)?;
@@ -277,8 +289,11 @@ fn parse_form(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
     fields.reference()?;
     fields.zeros(2)?;
     fields.reference()?;
-    let own = (!scopes.is_empty()).then_some(record_index);
-    (fields.optional_reference()? == own).then_some(())?;
+    if scopes.is_empty() {
+        fields.zeros(1)?;
+    } else {
+        (fields.reference()? == record_index).then_some(())?;
+    }
     fields.zeros(1)?;
     (fields.at == frame.len()).then_some(Parsed {
         ordinal,

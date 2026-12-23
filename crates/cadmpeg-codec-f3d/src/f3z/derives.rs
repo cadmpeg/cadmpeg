@@ -8,12 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, Link, StoredOrigin};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::selection::{
-    Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
-};
+use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
@@ -24,6 +21,7 @@ use super::F3zSession;
 use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
+use crate::design_v11::derived_context::{derived_origin, source_selection, LinkSource};
 use crate::loss::F3dLossCode;
 use crate::xref::message_name;
 
@@ -208,68 +206,6 @@ fn scope_ids(
     Ok(scopes)
 }
 
-/// The selection of the source elements of the document `definition`: one
-/// native pick for each body record index in `bodies`, named by its record
-/// index in that document, and one sketch pick for each sketch of `sketches`.
-/// A source element that the derive names twice is picked once. `None` when
-/// the derive names none.
-pub(crate) fn source_selection(
-    bodies: &[u64],
-    sketches: &[SketchId],
-    definition: &ProductDefinitionId,
-) -> Option<SetSelection> {
-    let context = || {
-        Some(PickContext::Definition(DefinitionRef {
-            definition: definition.clone(),
-            configuration: None,
-        }))
-    };
-    let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
-    let mut seen_bodies = Vec::new();
-    for target in bodies {
-        if seen_bodies.contains(target) {
-            continue;
-        }
-        seen_bodies.push(*target);
-        picks.push(Picked {
-            target: PickTarget::Native { within: None },
-            context: context(),
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("f3d"),
-                value: NativeNameValue::Integers(vec![i64::try_from(*target).ok()?]),
-            }),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        });
-    }
-    let mut seen_sketches = Vec::new();
-    for sketch in sketches {
-        if seen_sketches.contains(&sketch) {
-            continue;
-        }
-        seen_sketches.push(sketch);
-        picks.push(Picked {
-            target: PickTarget::Sketch(sketch.clone()),
-            context: context(),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        });
-    }
-    if picks.is_empty() {
-        return None;
-    }
-    Some(SetSelection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
-}
-
 /// The sketches that the merge read from the member scope `scope` and that
 /// the records `targets` of that member name.
 fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<SketchId> {
@@ -319,15 +255,10 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
         feature.definition.operation = FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
-            origin: StoredOrigin::Linked(Box::new(Link {
-                source: Some(source.clone()),
-                document: None,
-                transform: None,
-                scale: None,
-                associative: Some(true),
-                state: None,
-                native_ref: feature.native_ref.clone(),
-            })),
+            origin: derived_origin(
+                LinkSource::Elements(source.clone()),
+                feature.native_ref.clone(),
+            ),
             native_options: native_options.clone(),
             source_settings: source_settings.clone(),
         };
@@ -362,18 +293,11 @@ fn link_features(
         if !matches!(origin, StoredOrigin::Base {}) {
             continue;
         }
-        *origin = StoredOrigin::Linked(Box::new(Link {
-            source: source.cloned(),
-            document: source.is_none().then(|| DefinitionRef {
-                definition: definition.clone(),
-                configuration: None,
-            }),
-            transform: None,
-            scale: None,
-            associative: Some(true),
-            state: None,
-            native_ref: Some(native_ref.clone()),
-        }));
+        let named = source.cloned().map_or_else(
+            || LinkSource::Document(definition.clone()),
+            LinkSource::Elements,
+        );
+        *origin = derived_origin(named, Some(native_ref.clone()));
         linked.push(native_ref.as_str().to_owned());
     }
     linked

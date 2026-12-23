@@ -17,7 +17,11 @@ fn record() -> serde_json::Value {
             { "scope_record_index": 41 },
             {
                 "scope_record_index": 42,
-                "source_body": { "record_index": 855, "in_source_document": true }
+                "sources": [
+                    { "kind": "body", "record_index": 855, "in_source_document": true },
+                    { "kind": "sketch", "record_index": 860, "in_source_document": false },
+                    null
+                ]
             }
         ]
     })
@@ -45,7 +49,7 @@ fn a_derived_context_off_its_rules_is_refused() {
     let scope = |index: u32| cadmpeg_core::json!({ "scope_record_index": index });
     let no_body = cadmpeg_core::json!([{
         "scope_record_index": 41,
-        "source_body": { "record_index": 0, "in_source_document": true }
+        "sources": [{ "kind": "body", "record_index": 0, "in_source_document": true }]
     }]);
     for (key, value) in [
         (
