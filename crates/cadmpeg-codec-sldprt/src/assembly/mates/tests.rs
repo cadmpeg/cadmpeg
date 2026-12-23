@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::cstring;
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::ids::OccurrenceId;
 
@@ -10,13 +11,6 @@ const EPS_ANGLE: f64 = 1.0e-12;
 
 /// The class-map index of the first class of a synthetic list.
 const BASE: u16 = 0x00c8;
-
-fn framed(text: &str) -> Vec<u8> {
-    let units = text.encode_utf16().collect::<Vec<_>>();
-    let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(units.len()).expect("short")];
-    bytes.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    bytes
-}
 
 /// The class tag of a record: a declaration or a reference.
 #[derive(Clone, Copy)]
@@ -45,7 +39,7 @@ fn named(name: &str, id: u32, suppressed: u8, length: usize) -> Vec<u8> {
     if length > 32 {
         tail[32] = suppressed;
     }
-    let mut bytes = framed(name);
+    let mut bytes = cstring(name);
     bytes.extend(tail);
     bytes
 }
@@ -75,7 +69,7 @@ fn side_bytes(side: &Side) -> Vec<u8> {
     bytes.extend([0; 16]);
     for text in &side.texts {
         bytes.extend([0x42, 0x80]);
-        bytes.extend(framed(text));
+        bytes.extend(cstring(text));
     }
     bytes
 }
@@ -122,7 +116,7 @@ fn record(mate: &Mate) -> Vec<u8> {
     bytes.extend([0; 4]);
     for text in &mate.texts {
         bytes.extend([0x42, 0x80]);
-        bytes.extend(framed(text));
+        bytes.extend(cstring(text));
     }
     for side in &mate.sides {
         bytes.extend(side_bytes(side));
@@ -130,7 +124,7 @@ fn record(mate: &Mate) -> Vec<u8> {
     if let Some(value) = mate.value {
         bytes.extend([0x27, 0x80]);
         bytes.extend(named("D1", u32::MAX, 0, 16));
-        bytes.extend(framed(""));
+        bytes.extend(cstring(""));
         bytes.extend([0, 0]);
         bytes.extend(value.to_le_bytes());
     }
@@ -140,7 +134,7 @@ fn record(mate: &Mate) -> Vec<u8> {
 
 /// The end of a concentric record with the rotation lock word `lock`.
 fn concentric_tail(lock: u32) -> Vec<u8> {
-    let mut bytes = [framed(""), framed("")].concat();
+    let mut bytes = [cstring(""), cstring("")].concat();
     bytes.extend(lock.to_le_bytes());
     bytes.extend(u32::MAX.to_le_bytes());
     bytes
@@ -538,7 +532,7 @@ fn suppression_survives_an_unread_operand_head() {
     let marker = 6
         + class_tag(Class::New("moMateCoincident")).len()
         + 2
-        + framed("Coincident").len()
+        + cstring("Coincident").len()
         + 163
         + 2;
     bytes[marker] = 2;

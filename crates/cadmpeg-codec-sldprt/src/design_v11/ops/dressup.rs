@@ -27,19 +27,6 @@ use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
 use crate::resolved_features::projections::RadiusStation;
 
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
-}
-
 pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let stored = context.read.edges(reader.record);
@@ -63,7 +50,7 @@ pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     };
     FeatureOperation::Fillet(Box::new(Fillet {
         sets,
-        controls: controls(),
+        controls: BlendControls::default(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
@@ -368,7 +355,7 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
             reference,
             measure: None,
         }],
-        controls: controls(),
+        controls: BlendControls::default(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))

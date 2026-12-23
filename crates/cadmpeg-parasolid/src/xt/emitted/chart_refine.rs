@@ -31,6 +31,7 @@ use crate::xt::emitted::evaluate;
 use std::cell::RefCell;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::helix_nurbs::bezier_point;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -448,23 +449,6 @@ fn piece(start: Node, end: Node) -> Option<[Point3; 4]> {
     ])
 }
 
-fn bezier(control: &[Point3; 4], fraction: f64) -> Point3 {
-    let other = 1.0 - fraction;
-    let weights = [
-        other * other * other,
-        3.0 * other * other * fraction,
-        3.0 * other * fraction * fraction,
-        fraction * fraction * fraction,
-    ];
-    let mut point = Point3::new(0.0, 0.0, 0.0);
-    for (control, weight) in control.iter().zip(weights) {
-        point.x += control.x * weight;
-        point.y += control.y * weight;
-        point.z += control.z * weight;
-    }
-    point
-}
-
 /// The largest distance of a checked interior point of the piece between two
 /// nodes from the intersection. When `abort_above` is `Some(limit)`, returns
 /// early as soon as any checked point exceeds `limit`.
@@ -480,7 +464,7 @@ fn departure(
     let mut midpoint = None;
     let mut midpoint_seed = None;
     for fraction in CHECK_FRACTIONS {
-        let sample = bezier(&control, fraction);
+        let sample = bezier_point(&control, fraction);
         let error = match project(refiner, sample) {
             Some(exact) => {
                 if fraction == 0.5 {
@@ -703,10 +687,10 @@ fn split(
         Some((point, tangent)) => (point, tangent, midpoint_seed.unwrap_or(start_seed)),
         None => {
             *refiner.seeds.borrow_mut() = start_seed;
-            let (point, tangent) = match project(refiner, bezier(&control, 0.5)) {
+            let (point, tangent) = match project(refiner, bezier_point(&control, 0.5)) {
                 Some(exact) => exact,
                 None => {
-                    let middle = bezier(&control, 0.5);
+                    let middle = bezier_point(&control, 0.5);
                     (
                         middle,
                         arc_tangent(middle, start.point, Some(start.tangent))?,

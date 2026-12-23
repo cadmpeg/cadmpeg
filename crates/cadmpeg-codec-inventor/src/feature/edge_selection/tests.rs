@@ -6,8 +6,86 @@ use crate::feature::operation::{
     Operation,
 };
 use crate::feature::result::FeatureResult;
+use cadmpeg_asm::test_support::sab::record;
 
 mod native;
+
+/// The records of an edge on a straight carrier with its two vertices.
+pub(super) fn line_edge_records() -> Vec<Record> {
+    vec![
+        record(
+            1,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Double(1.0),
+                Token::Ref(3),
+                Token::Double(5.0),
+                Token::Ref(-1),
+                Token::Ref(6),
+                Token::False,
+            ],
+        ),
+        record(
+            2,
+            "vertex",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Long(0),
+                Token::Ref(4),
+            ],
+        ),
+        record(
+            3,
+            "vertex",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Long(1),
+                Token::Ref(5),
+            ],
+        ),
+        record(
+            4,
+            "point",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([3.0, 0.0, 0.0]),
+            ],
+        ),
+        record(
+            5,
+            "point",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([11.0, 0.0, 0.0]),
+            ],
+        ),
+        record(
+            6,
+            "straight",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([1.0, 0.0, 0.0]),
+                Token::Vector3([2.0, 0.0, 0.0]),
+            ],
+        ),
+    ]
+}
 
 fn attribute(index: usize, owner: i64, family: &str, suffix: &[i64]) -> Record {
     let mut tokens = vec![

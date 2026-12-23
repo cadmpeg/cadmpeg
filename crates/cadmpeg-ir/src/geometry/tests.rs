@@ -734,6 +734,27 @@ fn a_solved_cache_refuses_a_procedural_carrier_as_an_unknown_variant() {
     );
 }
 
+/// A support context over `[0, 1]` whose sides state neither a surface nor a
+/// pcurve.
+fn unsupported_context() -> crate::geometry::intersection_curves::IntcurveSupportContext {
+    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    IntcurveSupportContext::try_new(
+        [
+            IntcurveSupportSide {
+                surface: None,
+                pcurve: None,
+            },
+            IntcurveSupportSide {
+                surface: None,
+                pcurve: None,
+            },
+        ],
+        [0.0, 1.0],
+        [Vec::new(), Vec::new(), Vec::new()],
+    )
+    .expect("finite ordered support context")
+}
+
 mod compound_components;
 mod compound_loft;
 mod fit_tolerance;

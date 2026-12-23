@@ -664,7 +664,7 @@ pub(crate) fn canonical_attribute(
     }
 }
 
-fn unique_section<'a, 'input>(
+pub(crate) fn unique_section<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     tag: &str,
 ) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {

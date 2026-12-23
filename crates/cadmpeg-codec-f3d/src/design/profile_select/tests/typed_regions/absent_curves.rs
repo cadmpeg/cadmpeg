@@ -232,7 +232,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     let sketch_id = neutral_sketch_id(&placements[0]);
     let mut curves = (31..)
         .zip(case.segments)
-        .map(|(record, (id, ..))| curve(record, *id, secondary(*id)))
+        .map(|(record, (id, ..))| stream_sketch_curve(record, *id, secondary(*id)))
         .collect::<Vec<_>>();
     let mut entities = case
         .segments
@@ -247,7 +247,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         })
         .collect::<Vec<_>>();
     if case.twin {
-        curves.push(curve(60, LEFT, TWIN));
+        curves.push(stream_sketch_curve(60, LEFT, TWIN));
         entities.push(SketchEntity::new(
             neutral_sketch_curve_id(&sketch_id, LEFT, TWIN),
             sketch_id.clone(),
@@ -323,7 +323,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         .try_set_members(group.members()[..1].to_vec())
         .unwrap();
     group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
-    let mut selection = selection(10, 0, 0, true);
+    let mut selection = loop_selection(10, 0, &[0], true);
     let mut offset = 588;
     selection.groups[0].region = case
         .loops

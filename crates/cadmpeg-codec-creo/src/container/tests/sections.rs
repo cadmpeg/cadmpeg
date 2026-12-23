@@ -226,8 +226,7 @@ fn expanded_section_record_succeeds_under_service_policy() {
 #[test]
 fn native_model_name_succeeds_under_service_policy() {
     let data = b"#BasicData\nmodel_name\0widget\0";
-    let section = super::super::Section::scan("BasicData".to_string(), 0, data.len(), None, data)
-        .expect("bounded native name section");
+    let section = super::whole_section("BasicData", data);
     let name =
         super::super::native_model_name(std::slice::from_ref(&section)).expect("one native name");
     assert_eq!(name.0, "widget");

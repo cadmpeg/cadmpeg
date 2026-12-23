@@ -6,6 +6,7 @@ use crate::geometry::{pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry
 use crate::ids::{CurveId, UnknownId};
 use crate::math::{Point3, Vector3};
 use crate::report::check::Check;
+use crate::test_support::depth::{nurbs_pcurve_leaf, placed_pcurve};
 use crate::test_support::make_first_face_surface_unknown;
 use crate::unknown::NativeUnknownRecord;
 use crate::validate::validate_neutral;
@@ -208,49 +209,22 @@ fn periodic_nurbs_rejects_an_edge_wider_than_its_large_finite_period() {
         .any(|finding| finding.check == Check::ParameterDomain));
 }
 
-fn nurbs_pcurve_leaf() -> PcurveGeometry {
-    PcurveGeometry::Nurbs {
-        nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![
-                crate::math::Point2::new(0.0, 0.0),
-                crate::math::Point2::new(1.0, 1.0),
-            ],
-            None,
-            false,
-        )
-        .unwrap(),
-    }
-}
-
-fn placed_pcurve(placements: usize) -> Result<PcurveGeometry, &'static str> {
-    let mut geometry = nurbs_pcurve_leaf();
-    for _ in 0..placements {
-        geometry = PcurveGeometry::Transformed(crate::geometry::pcurve::PlacedPcurve::try_new(
-            Box::new(geometry),
-            crate::transform::Transform2::identity(),
-        )?);
-    }
-    Ok(geometry)
-}
-
 #[test]
 fn pcurve_bounded_domain_requirement_stops_at_the_admitted_nesting_depth() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(crate::geometry::MAX_GEOMETRY_NESTING + 1);
-    let (ctx, _) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let accepted = placed_pcurve(crate::geometry::MAX_GEOMETRY_NESTING).expect("admitted nesting");
-    assert!(super::pcurve_requires_bounded_domain(&ctx, &accepted).unwrap());
+    crate::test_support::depth::under_admitted_nesting(|ctx| {
+        let accepted = placed_pcurve(crate::geometry::MAX_GEOMETRY_NESTING, nurbs_pcurve_leaf())
+            .expect("admitted nesting");
+        assert!(super::pcurve_requires_bounded_domain(ctx, &accepted).unwrap());
 
-    // Constructor admission also rejects a carrier beyond the inline bound.
-    assert_eq!(
-        placed_pcurve(crate::geometry::MAX_GEOMETRY_NESTING + 1),
-        Err("PlacedPcurve.basis nests past the admitted inline basis depth")
-    );
+        // Constructor admission also rejects a carrier beyond the inline bound.
+        assert_eq!(
+            placed_pcurve(
+                crate::geometry::MAX_GEOMETRY_NESTING + 1,
+                nurbs_pcurve_leaf()
+            ),
+            Err("PlacedPcurve.basis nests past the admitted inline basis depth")
+        );
+    });
 }
 
 fn trimmed_over_the_nurbs_leaf() -> PcurveGeometry {
@@ -420,26 +394,11 @@ fn numerical_audit_parameter_domain_roundoff_is_relative_to_width() {
 
 #[test]
 fn pcurve_requires_bounded_domain_preserves_session_depth_refusals() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    use cadmpeg_core::CodecError;
-    let geometry = placed_pcurve(2).unwrap();
-    for (cap, held_frame) in [(0, false), (2, false), (2, true)] {
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_recursion_depth = cap;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let guard = held_frame.then(|| ctx.enter_nested_limit("caller frame").unwrap());
-        let limit = super::pcurve_requires_bounded_domain(&ctx, &geometry).unwrap_err();
-        assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-        assert_eq!(limit.limit, cap);
-        assert_eq!(limit.used, cap);
-        assert_eq!(limit.additional, 1);
-        assert_eq!(limit.operation, "pcurve bounded domain nesting");
-        drop(guard);
-        assert!(
-            matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(original)) if original == limit)
-        );
-    }
+    let geometry = placed_pcurve(2, nurbs_pcurve_leaf()).unwrap();
+    crate::test_support::depth::assert_session_depth_refusals(
+        "pcurve bounded domain nesting",
+        |ctx| super::pcurve_requires_bounded_domain(ctx, &geometry),
+    );
 }
 
 #[test]

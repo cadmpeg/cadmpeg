@@ -6,6 +6,7 @@
 //! when the domain normal points out of the solid, and inner loops
 //! clockwise. The two coedges of each edge run in opposite directions.
 
+use cadmpeg_test_support::polyhedron::cross;
 use std::f64::consts::TAU;
 
 use super::exact::{Patch, Stream, NONE};
@@ -345,14 +346,6 @@ fn scale(a: [f64; 3], factor: f64) -> [f64; 3] {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn unit(a: [f64; 3]) -> [f64; 3] {

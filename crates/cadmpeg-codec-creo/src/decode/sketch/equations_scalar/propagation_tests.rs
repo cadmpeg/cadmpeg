@@ -20,6 +20,9 @@ use crate::decode::sketch::equations_scalar::{
 };
 use crate::feature::definitions::ScalarLane;
 use crate::feature::definitions::VariableType;
+use crate::test_support::blank_definition;
+use crate::test_support::diameter_relation_table;
+use crate::test_support::subnormal_diameter_dimensions;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
@@ -70,13 +73,7 @@ fn definition(
     rows: Vec<crate::feature::definitions::FeatureVariableRow>,
 ) -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: None,
-        },
         body: body.to_vec(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
         variables: Some(crate::feature::definitions::FeatureVariableTable {
             rows_end: 0,
             declared_count: u32::try_from(rows.len()).expect("variable count"),
@@ -84,14 +81,29 @@ fn definition(
             rows,
             offset: 0,
         }),
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
+        ..blank_definition(40, None)
+    }
+}
+
+/// A table holding one resolved dimension of 5.0.
+fn five_dimension_table(
+    dimension_type: u32,
+    external_id: u32,
+) -> crate::feature::definitions::FeatureDimensionTable {
+    crate::feature::definitions::FeatureDimensionTable {
+        declared_count: 1,
+        entity_ref: None,
+        rows: vec![crate::feature::definitions::FeatureDimension {
+            dimension_type,
+            value: crate::feature::definitions::DimensionValue::Resolved(5.0),
+            value_body: Vec::new(),
+            direction_byte: 0,
+            auxiliary_value: None,
+            auxiliary_body: Vec::new(),
+            external_id,
+            references: None,
+            offset: 0,
+        }],
         offset: 0,
     }
 }
@@ -155,50 +167,16 @@ fn radial_constraint_overflowing_derived_distance_is_not_admitted() {
 
 #[test]
 fn diameter_dimension_seeds_the_stored_positive_radius() {
-    use crate::feature::definitions::{
-        DimensionValue, FeatureDimension, FeatureDimensionTable, FeatureRelation,
-        FeatureRelationTable,
-    };
     let mut definition = definition(&[], Vec::new());
-    definition.dimensions = Some(FeatureDimensionTable {
-        declared_count: 1,
-        entity_ref: None,
-        rows: vec![FeatureDimension {
-            dimension_type: 4,
-            value: DimensionValue::Resolved(f64::from_bits(1)),
-            value_body: Vec::new(),
-            direction_byte: 0,
-            auxiliary_value: None,
-            auxiliary_body: Vec::new(),
-            external_id: 1,
-            references: None,
-            offset: 0,
-        }],
-        offset: 0,
-    });
-    definition.relations = Some(FeatureRelationTable {
-        rows_end: None,
-        declared_count: 3,
-        entity_ref: None,
-        rows: vec![FeatureRelation {
-            relation_id: 1,
-            used: 0,
-            operands: Vec::new(),
-            operand_vectors: Some([
-                [Some(6), Some(0), Some(0), Some(0)],
-                [Some(0); 4],
-                [Some(15), Some(0), Some(0), Some(0)],
-            ]),
-            sign: 1,
-            dimension_id: 0,
-            relation_type: 14,
-            body: Vec::new(),
-            offset: 0,
-        }],
-        skamps: None,
-        triples: None,
-        offset: 0,
-    });
+    definition.dimensions = Some(subnormal_diameter_dimensions());
+    definition.relations = Some(diameter_relation_table(
+        14,
+        [
+            [Some(6), Some(0), Some(0), Some(0)],
+            [Some(0); 4],
+            [Some(15), Some(0), Some(0), Some(0)],
+        ],
+    ));
     assert_eq!(
         section_relation_radius_scalar_values(&definition),
         vec![((VariableType::Radius, 6), f64::from_bits(1))]
@@ -562,22 +540,7 @@ fn dimension_equations_accept_scalar_values_proved_by_equality() {
             row(0, 1, Some(5.0)),
         ],
     );
-    coordinate_definition.dimensions = Some(crate::feature::definitions::FeatureDimensionTable {
-        declared_count: 1,
-        entity_ref: None,
-        rows: vec![crate::feature::definitions::FeatureDimension {
-            dimension_type: 1,
-            value: crate::feature::definitions::DimensionValue::Resolved(5.0),
-            value_body: Vec::new(),
-            direction_byte: 0,
-            auxiliary_value: None,
-            auxiliary_body: Vec::new(),
-            external_id: 100,
-            references: None,
-            offset: 0,
-        }],
-        offset: 0,
-    });
+    coordinate_definition.dimensions = Some(five_dimension_table(1, 100));
     let constraints = {
         section_equation_unsigned_coordinate_distance_rows(&coordinate_definition, &BTreeSet::new())
     };
@@ -616,22 +579,7 @@ fn radius_dimensions_accept_radius_values_proved_by_equality() {
             row(0, 1, Some(5.0)),
         ],
     );
-    radius_definition.dimensions = Some(crate::feature::definitions::FeatureDimensionTable {
-        declared_count: 1,
-        entity_ref: None,
-        rows: vec![crate::feature::definitions::FeatureDimension {
-            dimension_type: 3,
-            value: crate::feature::definitions::DimensionValue::Resolved(5.0),
-            value_body: Vec::new(),
-            direction_byte: 0,
-            auxiliary_value: None,
-            auxiliary_body: Vec::new(),
-            external_id: 101,
-            references: None,
-            offset: 0,
-        }],
-        offset: 0,
-    });
+    radius_definition.dimensions = Some(five_dimension_table(3, 101));
     let dimensions = { section_equation_radius_dimensions(&radius_definition) };
     assert_eq!(dimensions.len(), 1);
     assert_eq!(dimensions[0].value.get(), 5.0);

@@ -2432,6 +2432,8 @@ pub(super) struct StringValue {
 #[cfg(test)]
 mod printable_value_wire_tests {
     use super::StringValue;
+    use crate::test_support::test_wire::with_member;
+    use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -2444,12 +2446,14 @@ mod printable_value_wire_tests {
         let record: super::ObjectRecord = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(record).unwrap(), wire);
         for field in ["object_id", "object_id_source_offset"] {
-            let mut invalid = wire.clone();
-            invalid[field] = serde_json::Value::Null;
-            assert!(json::from_value::<super::ObjectRecord>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert!(json::from_value::<super::ObjectRecord>(with_member(
+                &wire,
+                field,
+                serde_json::Value::Null
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains(field));
         }
         let mut invalid = wire;
         invalid["object_id"] = serde_json::Value::Null;
@@ -2460,15 +2464,9 @@ mod printable_value_wire_tests {
     #[test]
     fn retained_printable_value_preserves_spaces_and_rejects_invalid_text() {
         let json = r#"{"id":"value","record":"record","object_id":1,"ordinal":0,"value":"  A ~ ","source_entry":"entry","source_offset":10}"#;
-        let value: StringValue = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&value).unwrap(), json);
+        assert_canonical_wire::<StringValue>(json);
         for invalid in ["", "\n", "μ"] {
-            let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-            wire["value"] = invalid.into();
-            assert!(json::from_value::<StringValue>(wire)
-                .unwrap_err()
-                .to_string()
-                .contains("value"));
+            assert_rejects_edit::<StringValue>(json, "/value", invalid, "value");
         }
     }
 }
@@ -2777,19 +2775,7 @@ pub(super) fn material_texture_catalog_entries(
     else {
         return Ok(Vec::new());
     };
-    let Some((entry_offset, size)) = entry.file_span() else {
-        return Ok(Vec::new());
-    };
-    let Some(start) = usize::try_from(entry_offset).ok() else {
-        return Ok(Vec::new());
-    };
-    let Some(size) = usize::try_from(size).ok() else {
-        return Ok(Vec::new());
-    };
-    let Some(end) = start.checked_add(size) else {
-        return Ok(Vec::new());
-    };
-    let Some(payload) = container.data.get(start..end) else {
+    let Some((entry_offset, payload)) = entry.payload_in(&container.data) else {
         return Ok(Vec::new());
     };
     let Some(entries) = parse_material_texture_catalog(
@@ -3253,16 +3239,7 @@ pub(super) fn configurations(
     if matches.next().is_some() {
         return Ok(Vec::new());
     }
-    let Some((offset, size)) = entry.file_span() else {
-        return Ok(Vec::new());
-    };
-    let (Ok(start), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
-        return Ok(Vec::new());
-    };
-    let Some(end) = start.checked_add(size) else {
-        return Ok(Vec::new());
-    };
-    let Some(payload) = container.data.get(start..end) else {
+    let Some((offset, payload)) = entry.payload_in(&container.data) else {
         return Ok(Vec::new());
     };
     let Some(xml) = xml_stream_text(payload) else {
@@ -3379,16 +3356,7 @@ pub(super) fn part_attributes(
     if matches.next().is_some() {
         return Ok(Vec::new());
     }
-    let Some((offset, size)) = entry.file_span() else {
-        return Ok(Vec::new());
-    };
-    let (Ok(start), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
-        return Ok(Vec::new());
-    };
-    let Some(end) = start.checked_add(size) else {
-        return Ok(Vec::new());
-    };
-    let Some(payload) = container.data.get(start..end) else {
+    let Some((offset, payload)) = entry.payload_in(&container.data) else {
         return Ok(Vec::new());
     };
     Ok(parse_part_attributes(ctx, payload, entry_index, &entry.name, offset)?.unwrap_or_default())
@@ -4221,6 +4189,23 @@ pub(super) fn data_block_control_references(
     Ok(output)
 }
 
+/// Order one owner's handle references by source offset and return the runs of
+/// exactly two adjacent five-byte references.
+fn adjacent_handle_pairs<'h, 'r, R>(
+    handles: &'h mut [(&'r R, u32)],
+    source_offset: fn(&R) -> u64,
+) -> impl Iterator<Item = (&'h (&'r R, u32), &'h (&'r R, u32))> {
+    handles.sort_by_key(|(reference, _)| source_offset(reference));
+    handles
+        .chunk_by(move |left, right| {
+            source_offset(left.0).checked_add(5) == Some(source_offset(right.0))
+        })
+        .filter_map(|run| match run {
+            [first, second] => Some((first, second)),
+            _ => None,
+        })
+}
+
 /// Join maximal two-token adjacent persistent-handle runs atomically.
 pub(super) fn data_block_control_handle_pairs(
     ctx: &DecodeContext<'_>,
@@ -4238,42 +4223,27 @@ pub(super) fn data_block_control_handle_pairs(
     }
     let mut pairs = Vec::new();
     for (data_block, mut block_references) in by_block {
-        block_references.sort_by_key(|(left, _)| left.source_offset);
-        let mut at = 0;
-        while at < block_references.len() {
-            let start = at;
-            while at
-                .checked_add(1)
-                .and_then(|next| block_references.get(next))
-                .is_some_and(|next| {
-                    block_references[at].0.source_offset.checked_add(5)
-                        == Some(next.0.source_offset)
-                })
-            {
-                at += 1;
-            }
-            let run = &block_references[start..=at];
-            if let [(first, first_handle), (second, second_handle)] = run {
-                let id = format!(
-                    "nx:om-data-block-control:handle-pair#{}",
-                    first.source_offset
-                );
-                let data_block = data_block.to_owned();
-                let first_reference = first.id.clone();
-                let second_reference = second.id.clone();
-                ctx.charge_entities(1, "NX control handle pair")?;
+        for ((first, first_handle), (second, second_handle)) in
+            adjacent_handle_pairs(&mut block_references, |reference| reference.source_offset)
+        {
+            let id = format!(
+                "nx:om-data-block-control:handle-pair#{}",
+                first.source_offset
+            );
+            let data_block = data_block.to_owned();
+            let first_reference = first.id.clone();
+            let second_reference = second.id.clone();
+            ctx.charge_entities(1, "NX control handle pair")?;
 
-                pairs.push(DataBlockControlHandlePair {
-                    id,
-                    data_block,
-                    first_reference,
-                    second_reference,
-                    first_handle: *first_handle,
-                    second_handle: *second_handle,
-                    source_offset: first.source_offset,
-                });
-            }
-            at += 1;
+            pairs.push(DataBlockControlHandlePair {
+                id,
+                data_block,
+                first_reference,
+                second_reference,
+                first_handle: *first_handle,
+                second_handle: *second_handle,
+                source_offset: first.source_offset,
+            });
         }
     }
     Ok(pairs)
@@ -4718,29 +4688,19 @@ pub(super) fn object_record_handle_pairs(
     }
     let mut pairs = Vec::new();
     for (record, mut record_references) in by_record {
-        record_references.sort_by_key(|(left, _)| left.source_offset);
-        let mut at = 0;
-        while at < record_references.len() {
-            let start = at;
-            while record_references.get(at + 1).is_some_and(|next| {
-                record_references[at].0.source_offset.checked_add(5) == Some(next.0.source_offset)
-            }) {
-                at += 1;
-            }
-            let run = &record_references[start..=at];
-            if let [(first, first_handle), (second, second_handle)] = run {
-                pairs.push(ObjectRecordHandlePair {
-                    id: format!("nx:om-object-record:handle-pair#{}", first.source_offset),
-                    record: record.to_owned(),
-                    object_id: first.object_id,
-                    first_reference: first.id.clone(),
-                    second_reference: second.id.clone(),
-                    first_handle: *first_handle,
-                    second_handle: *second_handle,
-                    source_offset: first.source_offset,
-                });
-            }
-            at += 1;
+        for ((first, first_handle), (second, second_handle)) in
+            adjacent_handle_pairs(&mut record_references, |reference| reference.source_offset)
+        {
+            pairs.push(ObjectRecordHandlePair {
+                id: format!("nx:om-object-record:handle-pair#{}", first.source_offset),
+                record: record.to_owned(),
+                object_id: first.object_id,
+                first_reference: first.id.clone(),
+                second_reference: second.id.clone(),
+                first_handle: *first_handle,
+                second_handle: *second_handle,
+                source_offset: first.source_offset,
+            });
         }
     }
     pairs
@@ -4963,16 +4923,7 @@ pub(super) fn expressions(
     }
     let mut expressions = Vec::new();
     for (entry_index, entry) in container.entries.iter().enumerate() {
-        let Some((entry_offset, size)) = entry.file_span() else {
-            continue;
-        };
-        let (Ok(offset), Ok(size)) = (usize::try_from(entry_offset), usize::try_from(size)) else {
-            continue;
-        };
-        let Some(end) = offset.checked_add(size) else {
-            continue;
-        };
-        let Some(payload) = container.data.get(offset..end) else {
+        let Some((entry_offset, payload)) = entry.payload_in(&container.data) else {
             continue;
         };
         let markers = std::cell::OnceCell::new();
@@ -5323,11 +5274,9 @@ mod object_record_identity_tests {
     fn graph_identity_work_bound_reports_its_loss() {
         const WORK_BOUND: usize = 4096;
         let tail = vec![0xa0; WORK_BOUND];
-        let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
+        let container = crate::test_support::test_prt::ug_part_container(
             crate::test_support::test_om::indexed_om_section_with_expression_tail(&tail),
-        )]);
-        let container = crate::container::scan_bytes(file).expect("required invariant");
+        );
         let (_, bounded_sections) = super::object_records(&container, WORK_BOUND)
             .expect("a bounded identity graph is not a decode error");
 

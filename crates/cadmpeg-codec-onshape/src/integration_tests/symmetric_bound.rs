@@ -25,15 +25,9 @@ fn symmetric_bound_refuses_a_second_direction_by_name() {
         .contains("SYMMETRIC endBound with hasSecondDirection is not proved")));
 }
 
-#[test]
-fn symmetric_bound_assumes_total_depth_without_caps() {
-    let bytes = changed(|response| {
-        let feature = &mut response["features"][1];
-        *review::parameter(feature, "endBound") = json!({"btType":"BTMParameterEnum-145","parameterId":"endBound","enumName":"BoundingType","value":"SYMMETRIC"});
-        *review::parameter(feature, "depth") =
-            json!({"btType":"BTMParameterQuantity-147","parameterId":"depth","expression":"30 mm"});
-    });
-    let result = review::decode(&bytes);
+/// The extrude is symmetric in total depth, and one loss states the assumption.
+#[track_caller]
+fn assert_assumed_total_depth(result: cadmpeg_ir::codec::DecodeResult) {
     let operation = review::design_operation(result.ir(), "raised-plate");
     assert_eq!(operation["kind"], "extrude");
     assert_eq!(operation["value"]["span"]["kind"], "symmetric");
@@ -48,6 +42,18 @@ fn symmetric_bound_assumes_total_depth_without_caps() {
         1
     );
     review::validate(result);
+}
+
+#[test]
+fn symmetric_bound_assumes_total_depth_without_caps() {
+    let bytes = changed(|response| {
+        let feature = &mut response["features"][1];
+        *review::parameter(feature, "endBound") = json!({"btType":"BTMParameterEnum-145","parameterId":"endBound","enumName":"BoundingType","value":"SYMMETRIC"});
+        *review::parameter(feature, "depth") =
+            json!({"btType":"BTMParameterQuantity-147","parameterId":"depth","expression":"30 mm"});
+    });
+    let result = review::decode(&bytes);
+    assert_assumed_total_depth(result);
 }
 
 /// Turns the solid extrude of the sample into a SYMMETRIC surface extrude.
@@ -69,20 +75,7 @@ fn as_symmetric_surface(feature: &mut serde_json::Value) {
 fn a_symmetric_surface_extrude_states_the_assumed_depth_once() {
     let bytes = changed(|response| as_symmetric_surface(&mut response["features"][1]));
     let result = review::decode(&bytes);
-    let operation = review::design_operation(result.ir(), "raised-plate");
-    assert_eq!(operation["kind"], "extrude");
-    assert_eq!(operation["value"]["span"]["kind"], "symmetric");
-    assert_eq!(operation["value"]["span"]["measure"], "total");
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.message.contains("legacy SYMMETRIC depth is assumed"))
-            .count(),
-        1
-    );
-    review::validate(result);
+    assert_assumed_total_depth(result);
 }
 
 #[test]

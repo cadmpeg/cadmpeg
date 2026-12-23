@@ -5,9 +5,9 @@ use crate::nurbs::blend::decode_rolling_ball_curve;
 use crate::nurbs::blend::decode_rolling_ball_side;
 use crate::nurbs::blend::decode_rolling_ball_surface;
 use crate::nurbs::pcurve::tests::curve_block;
+use crate::nurbs::pcurve::tests::f64_at;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
-use crate::nurbs::pcurve::tests::push_int;
 use crate::nurbs::pcurve::tests::push_position;
 use crate::nurbs::pcurve::tests::push_string;
 use crate::nurbs::pcurve::tests::push_vector;
@@ -18,6 +18,7 @@ use crate::nurbs::proc_curve::rolling_ball_patch_layout;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::nurbs::proc_surface::EmbeddedLawExpression;
 use crate::nurbs::toks::{lex_test_span, test_table, Cur};
+use crate::test_support::carrier::put_int;
 use cadmpeg_ir::geometry::blends::RollingBallSupportCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -101,11 +102,11 @@ fn fixed_arity_law_operators_decode_at_both_integer_widths() {
             push_f64(&mut bytes, f64::from(scalar));
         }
         for value in [4, 5, 6] {
-            push_int(&mut bytes, 0x15, value, int_width);
+            put_int(&mut bytes, int_width, 0x15, value);
         }
         push_string(&mut bytes, "TERM");
         push_vector(&mut bytes, [7.0, 8.0, 9.0]);
-        push_int(&mut bytes, 0x04, 1, int_width);
+        put_int(&mut bytes, int_width, 0x04, 1);
 
         let toks = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
         let mut cur = crate::nurbs::toks::Cur::at(&toks, 0);
@@ -153,16 +154,16 @@ fn law_surface_layout_decodes_at_both_integer_widths() {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "law_spl_sur");
         push_string(&mut bytes, "primary-law");
-        push_int(&mut bytes, 0x04, 1, int_width);
+        put_int(&mut bytes, int_width, 0x04, 1);
         push_string(&mut bytes, "SET");
         push_f64(&mut bytes, -2.5);
-        push_int(&mut bytes, 0x04, 1, int_width);
+        put_int(&mut bytes, int_width, 0x04, 1);
         push_string(&mut bytes, "aux-law");
-        push_int(&mut bytes, 0x04, 1, int_width);
+        put_int(&mut bytes, int_width, 0x04, 1);
         push_string(&mut bytes, "TERM");
         push_vector(&mut bytes, [1.0, 2.0, 3.0]);
-        push_int(&mut bytes, 0x04, 1, int_width);
-        push_int(&mut bytes, 0x15, 0, int_width);
+        put_int(&mut bytes, int_width, 0x04, 1);
+        put_int(&mut bytes, int_width, 0x15, 0);
         bytes.extend_from_slice(&surface_block(int_width));
         push_f64(&mut bytes, 0.007);
         for values in [
@@ -173,11 +174,11 @@ fn law_surface_layout_decodes_at_both_integer_widths() {
             &[][..],
             &[][..],
         ] {
-            push_int(
+            put_int(
                 &mut bytes,
+                int_width,
                 0x04,
                 i64::try_from(values.len()).expect("test value fits"),
-                int_width,
             );
             for value in values {
                 push_f64(&mut bytes, *value);
@@ -221,11 +222,11 @@ fn legacy_law_surface_uses_implicit_full_tail_at_both_integer_widths() {
             push_f64(&mut bytes, value);
         }
         push_string(&mut bytes, "null_law");
-        push_int(&mut bytes, 0x04, 0, int_width);
+        put_int(&mut bytes, int_width, 0x04, 0);
         bytes.extend_from_slice(&surface_block(int_width));
         push_f64(&mut bytes, 0.007);
         for _ in 0..6 {
-            push_int(&mut bytes, 0x04, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 0);
         }
         bytes.push(0x10);
 
@@ -267,16 +268,16 @@ fn cacheless_law_surface_tails_decode_at_both_integer_widths() {
             let mut bytes = vec![0x0f];
             push_ident(&mut bytes, "law_spl_sur");
             push_string(&mut bytes, "null_law");
-            push_int(&mut bytes, 0x04, 0, int_width);
-            push_int(&mut bytes, 0x15, selector, int_width);
+            put_int(&mut bytes, int_width, 0x04, 0);
+            put_int(&mut bytes, int_width, 0x15, selector);
             match selector {
                 1 => {
                     for values in [&[0.0, 1.0][..], &[-1.0, 2.0][..]] {
-                        push_int(
+                        put_int(
                             &mut bytes,
+                            int_width,
                             0x04,
                             i64::try_from(values.len()).expect("test value fits"),
-                            int_width,
                         );
                         for value in values {
                             push_f64(&mut bytes, *value);
@@ -284,7 +285,7 @@ fn cacheless_law_surface_tails_decode_at_both_integer_widths() {
                     }
                     push_f64(&mut bytes, 0.008);
                     for value in [0, 2, 1, 3] {
-                        push_int(&mut bytes, 0x15, value, int_width);
+                        put_int(&mut bytes, int_width, 0x15, value);
                     }
                 }
                 2 => {
@@ -292,14 +293,14 @@ fn cacheless_law_surface_tails_decode_at_both_integer_widths() {
                         push_f64(&mut bytes, value);
                     }
                     for value in [1, 2, 0, 4] {
-                        push_int(&mut bytes, 0x15, value, int_width);
+                        put_int(&mut bytes, int_width, 0x15, value);
                     }
                 }
                 3 | 4 => {}
                 _ => panic!("unexpected branch"),
             }
             for _ in 0..6 {
-                push_int(&mut bytes, 0x04, 0, int_width);
+                put_int(&mut bytes, int_width, 0x04, 0);
             }
             bytes.push(0x10);
 
@@ -376,22 +377,20 @@ fn rolling_ball_layout_walks_both_integer_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "rb_blend_spl_sur");
-        push_int(&mut bytes, 0x04, 22507, int_width);
+        put_int(&mut bytes, int_width, 0x04, 22507);
         bytes.extend_from_slice(&rolling_ball_side(int_width, "left"));
         bytes.extend_from_slice(&rolling_ball_side(int_width, "right"));
         bytes.extend_from_slice(&curve_block(int_width));
         push_f64(&mut bytes, -0.3);
         push_f64(&mut bytes, -0.6);
-        push_int(&mut bytes, 0x15, -1, int_width);
+        put_int(&mut bytes, int_width, 0x15, -1);
         bytes.push(0x10);
 
         let layout = rolling_ball_patch_layout(&bytes, int_width)
             .transpose()
             .expect("read the rolling-ball patch layout")
             .unwrap_or_else(|| panic!("rolling-ball layout at width {int_width}"));
-        let values = layout
-            .radii
-            .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+        let values = layout.radii.map(|offset| f64_at(&bytes, offset));
         assert_eq!(values, [-0.3, -0.6]);
 
         let mut compact = vec![0x0f];
@@ -404,15 +403,13 @@ fn rolling_ball_layout_walks_both_integer_widths() {
         compact.extend_from_slice(&curve_block(int_width));
         push_f64(&mut compact, -1.5);
         push_f64(&mut compact, -2.5);
-        push_int(&mut compact, 0x15, -1, int_width);
+        put_int(&mut compact, int_width, 0x15, -1);
         compact.push(0x10);
         let layout = rolling_ball_patch_layout(&compact, int_width)
             .transpose()
             .expect("read the rolling-ball patch layout")
             .unwrap_or_else(|| panic!("compact rolling-ball layout at width {int_width}"));
-        let values = layout
-            .radii
-            .map(|offset| f64::from_le_bytes(compact[offset..offset + 8].try_into().unwrap()));
+        let values = layout.radii.map(|offset| f64_at(&compact, offset));
         assert_eq!(values, [-1.5, -2.5]);
     }
 }
@@ -477,7 +474,7 @@ fn rolling_ball_curves_decode_analytic_and_nested_intcurve_forms() {
         push_ident(&mut reference, "holder");
         reference.push(0x0f);
         push_ident(&mut reference, "ref");
-        push_int(&mut reference, 0x04, 0, int_width);
+        put_int(&mut reference, int_width, 0x04, 0);
         reference.push(0x10);
         reference.push(0x10);
         active.extend_from_slice(&reference);

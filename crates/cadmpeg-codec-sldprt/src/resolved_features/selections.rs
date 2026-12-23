@@ -10,7 +10,8 @@ use super::endpoints::{
 };
 use super::feature_sources::FeatureIndex;
 use super::markers::{
-    linked_profile_point, marker_coordinates, marker_is_geometry_locus, marker_native_code,
+    linked_profile_point, marker_coordinates, marker_head, marker_is_geometry_locus,
+    marker_native_code,
 };
 use super::operations::repeated_class_token;
 use super::scalars::{feature_object_name, operand_kind, FeatureObjectNames};
@@ -182,6 +183,21 @@ fn compact_body_state_token(lane: &FeatureInputLane) -> Option<u16> {
     View::u16_le_at(&lane.native_payload, offset + 8 + class.name.len())
 }
 
+/// The bytes from the object name of `selection` to the selection.
+fn body_selection_range(
+    lane: &FeatureInputLane,
+    selection: &FeatureInputBodySelection,
+) -> Option<(usize, usize)> {
+    let name = lane
+        .names
+        .iter()
+        .find(|name| name.id == selection.object_name_ref)?;
+    Some((
+        usize::try_from(name.offset).ok()?,
+        usize::try_from(selection.offset).ok()?,
+    ))
+}
+
 pub(crate) fn compact_body_state_ids_for_selection(
     lane: &FeatureInputLane,
     selection: &FeatureInputBodySelection,
@@ -189,14 +205,7 @@ pub(crate) fn compact_body_state_ids_for_selection(
     let Some(token) = compact_body_state_token(lane) else {
         return Vec::new();
     };
-    let mut start = None;
-    for name in &lane.names {
-        if name.id == selection.object_name_ref {
-            start = usize::try_from(name.offset).ok();
-            break;
-        }
-    }
-    let (Some(start), Ok(end)) = (start, usize::try_from(selection.offset)) else {
+    let Some((start, end)) = body_selection_range(lane, selection) else {
         return Vec::new();
     };
     compact_body_state_ids(&lane.native_payload, start, end, token)
@@ -207,16 +216,7 @@ pub(crate) fn compact_body_retention_mode_for_selection(
     selection: &FeatureInputBodySelection,
 ) -> Option<BodyRetention> {
     let token = compact_body_state_token(lane)?;
-    let mut start = None;
-    for name in &lane.names {
-        if name.id == selection.object_name_ref {
-            start = usize::try_from(name.offset).ok();
-            break;
-        }
-    }
-    let (Some(start), Ok(end)) = (start, usize::try_from(selection.offset)) else {
-        return None;
-    };
+    let (start, end) = body_selection_range(lane, selection)?;
     compact_body_retention_mode(&lane.native_payload, start, end, token)
 }
 
@@ -3981,9 +3981,7 @@ pub(super) fn coordinate_marker_local_links(
 }
 
 fn counted_legacy_profile_line_layout(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) == Some(LEGACY_SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(0)
         && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
         && marker_profile_curve_role(payload, offset) == Some(1)

@@ -212,25 +212,8 @@ fn decode_reports_frames_that_name_a_parameter_collection_and_match_no_grammar()
     let mut last = parameter_record(Some(52), "last", "AlongDistance", Some("mm"), "d3", 3.0);
     last[7] = 53;
     bulk.extend_from_slice(&last);
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[19],
-        )],
-        &[],
-    );
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&metadata).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let metadata = parameter_type_metadata();
+    let archive = crate::test_support::zip_fixture::design_stream_archive(stream, &bulk, &metadata);
     let decoded = with_scan(&archive, decode_parameters).unwrap();
     let names: Vec<_> = decoded
         .parameters

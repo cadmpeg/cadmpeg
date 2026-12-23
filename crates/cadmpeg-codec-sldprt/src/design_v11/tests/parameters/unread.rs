@@ -2,21 +2,67 @@
 //! Losses for dimensions whose value or kind is unread.
 
 use super::*;
+use crate::design_v11::parameters::{Decoded, Entries, Readings};
+use cadmpeg_ir::design::parameter::DesignParameter;
+
+/// Readings of a part whose lanes decode nothing.
+fn nothing_decoded() -> Decoded<'static> {
+    Decoded {
+        parameters: std::collections::HashMap::default(),
+        classes: std::collections::HashMap::default(),
+        stated: std::collections::HashMap::default(),
+        named: std::collections::HashMap::default(),
+        numbered: std::collections::HashSet::new(),
+    }
+}
+
+/// The histories of `native` whose first feature also states the empty values
+/// `D0` to `D18`.
+fn with_nineteen_values_added(
+    native: &crate::native::SldprtNative,
+) -> Vec<crate::records::FeatureHistory> {
+    let mut enriched = native.feature_histories.clone();
+    for i in 0..19 {
+        enriched[0].features[0].parameters.insert(
+            cadmpeg_core::text::NonBlankString::new(format!("D{i}")).unwrap(),
+            String::new(),
+        );
+    }
+    enriched
+}
+
+/// The parameters of `ir` and their losses, when the records of `native` are
+/// entered as `enriched` and read with `readings`.
+fn entry_parameters(
+    ir: &CadIr,
+    native: &crate::native::SldprtNative,
+    enriched: &[crate::records::FeatureHistory],
+    readings: &Readings<'_>,
+) -> (Vec<DesignParameter>, Vec<LossNote>) {
+    let timeline = crate::design_v11::tree::timeline(&native.feature_histories).unwrap();
+    let (parameters, notes, _) = Entries::new(&native.feature_histories, enriched, &timeline)
+        .unwrap()
+        .parameters(&ir.design.scopes[0].definition, readings);
+    (parameters, notes)
+}
+
+/// An unread-value loss among `notes` names `parameter` and states `reason`.
+#[track_caller]
+fn assert_named_unread(notes: &[LossNote], parameter: &DesignParameter, reason: &str) {
+    assert!(notes.iter().any(|note| note.code
+        == SldprtLossCode::DesignParameterValueUnread.kind()
+        && note.message.contains(reason)
+        && note.message.contains(parameter.id.as_str())));
+}
 
 #[test]
 fn an_added_ambiguous_cell_uses_its_proven_class_value() {
-    use crate::design_v11::parameters::{Decoded, Entries, Readings};
     use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
     let ir = part_with_history(
         br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
         &[],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut enriched = native.feature_histories.clone();
     enriched[0].features[0]
         .parameters
@@ -38,10 +84,7 @@ fn an_added_ambiguous_cell_uses_its_proven_class_value() {
         numbered: std::collections::HashSet::new(),
     };
     let mut readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
-    let timeline = crate::design_v11::tree::timeline(&native.feature_histories).unwrap();
-    let (parameters, notes, _) = Entries::new(&native.feature_histories, &enriched, &timeline)
-        .unwrap()
-        .parameters(&ir.design.scopes[0].definition, &readings);
+    let (parameters, notes) = entry_parameters(&ir, &native, &enriched, &readings);
     assert!(
         matches!(parameters[0].value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if value.get() == 0.0)
     );
@@ -49,76 +92,36 @@ fn an_added_ambiguous_cell_uses_its_proven_class_value() {
         .iter()
         .any(|note| note.code == SldprtLossCode::DesignParameterValueUnread.kind()));
     readings.decoded.stated.clear();
-    let (parameters, notes, _) = Entries::new(&native.feature_histories, &enriched, &timeline)
-        .unwrap()
-        .parameters(&ir.design.scopes[0].definition, &readings);
+    let (parameters, notes) = entry_parameters(&ir, &native, &enriched, &readings);
     assert!(parameters[0].value.is_none());
-    assert!(notes.iter().any(|note| note.code
-        == SldprtLossCode::DesignParameterValueUnread.kind()
-        && note.message.contains("no readable source value")
-        && note.message.contains(parameters[0].id.as_str())));
+    assert_named_unread(&notes, &parameters[0], "no readable source value");
 }
 
 #[test]
 fn every_unread_added_parameter_is_named_in_a_loss() {
-    use crate::design_v11::parameters::{Decoded, Entries, Readings};
     let ir = part_with_history(
         br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
         &[],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
-    let mut enriched = native.feature_histories.clone();
-    for i in 0..19 {
-        enriched[0].features[0].parameters.insert(
-            cadmpeg_core::text::NonBlankString::new(format!("D{i}")).unwrap(),
-            String::new(),
-        );
-    }
-    let decoded = Decoded {
-        parameters: std::collections::HashMap::default(),
-        classes: std::collections::HashMap::default(),
-        stated: std::collections::HashMap::default(),
-        named: std::collections::HashMap::default(),
-        numbered: std::collections::HashSet::new(),
-    };
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let enriched = with_nineteen_values_added(&native);
+    let decoded = nothing_decoded();
     let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
-    let timeline = crate::design_v11::tree::timeline(&native.feature_histories).unwrap();
-    let (parameters, notes, _) = Entries::new(&native.feature_histories, &enriched, &timeline)
-        .unwrap()
-        .parameters(&ir.design.scopes[0].definition, &readings);
+    let (parameters, notes) = entry_parameters(&ir, &native, &enriched, &readings);
     assert_eq!(parameters.len(), 19);
     for parameter in &parameters {
-        assert!(notes.iter().any(|note| note.code
-            == SldprtLossCode::DesignParameterValueUnread.kind()
-            && note.message.contains(parameter.id.as_str())));
+        assert_named_unread(&notes, parameter, "");
     }
 }
 
 #[test]
 fn every_raw_valued_untyped_parameter_is_named_in_a_loss() {
-    use crate::design_v11::parameters::{Decoded, Entries, Readings};
     let ir = part_with_history(
         br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
         &[],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
-    let mut enriched = native.feature_histories.clone();
-    for i in 0..19 {
-        enriched[0].features[0].parameters.insert(
-            cadmpeg_core::text::NonBlankString::new(format!("D{i}")).unwrap(),
-            String::new(),
-        );
-    }
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let enriched = with_nineteen_values_added(&native);
     let mut read = crate::history::parameters::project_parameters(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &enriched,
@@ -135,23 +138,16 @@ fn every_raw_valued_untyped_parameter_is_named_in_a_loss() {
         &crate::resolved_features::assembly::ConfigurationMaps::new(),
     );
     let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
-    let timeline = crate::design_v11::tree::timeline(&native.feature_histories).unwrap();
-    let (parameters, notes, _) = Entries::new(&native.feature_histories, &enriched, &timeline)
-        .unwrap()
-        .parameters(&ir.design.scopes[0].definition, &readings);
+    let (parameters, notes) = entry_parameters(&ir, &native, &enriched, &readings);
     assert_eq!(parameters.len(), 19);
     for parameter in &parameters {
         assert!(parameter.value.is_some());
-        assert!(notes.iter().any(|note| note.code
-            == SldprtLossCode::DesignParameterValueUnread.kind()
-            && note.message.contains("dimension kind is unread")
-            && note.message.contains(parameter.id.as_str())));
+        assert_named_unread(&notes, parameter, "dimension kind is unread");
     }
 }
 
 #[test]
 fn every_untyped_dimension_is_named_in_a_loss() {
-    use crate::design_v11::parameters::{Decoded, Entries, Readings};
     use std::fmt::Write;
     let mut dimensions = String::new();
     for i in 0..19 {
@@ -159,33 +155,13 @@ fn every_untyped_dimension_is_named_in_a_loss() {
     }
     let xml = format!("<Keywords><Feature Name=\"Odd\" Type=\"CustomOperation\" id=\"7\">{dimensions}</Feature></Keywords>");
     let ir = part_with_history(xml.as_bytes(), &[]);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
-    let decoded = Decoded {
-        parameters: std::collections::HashMap::default(),
-        classes: std::collections::HashMap::default(),
-        stated: std::collections::HashMap::default(),
-        named: std::collections::HashMap::default(),
-        numbered: std::collections::HashSet::new(),
-    };
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let decoded = nothing_decoded();
     let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
-    let timeline = crate::design_v11::tree::timeline(&native.feature_histories).unwrap();
-    let (parameters, notes, _) = Entries::new(
-        &native.feature_histories,
-        &native.feature_histories,
-        &timeline,
-    )
-    .unwrap()
-    .parameters(&ir.design.scopes[0].definition, &readings);
+    let (parameters, notes) = entry_parameters(&ir, &native, &native.feature_histories, &readings);
     assert_eq!(parameters.len(), 19);
     for parameter in &parameters {
-        assert!(notes.iter().any(|note| note.code
-            == SldprtLossCode::DesignParameterValueUnread.kind()
-            && note.message.contains(parameter.id.as_str())));
+        assert_named_unread(&notes, parameter, "");
     }
 }
 

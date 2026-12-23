@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dress-up selections resolved against Body member states.
 
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
+use crate::test_support::test_archive::{archive_entries, assert_valid_document, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
@@ -332,15 +332,13 @@ const STATELESS_MEMBER_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVe
 
 /// The Fillet of `STATELESS_MEMBER_DOCUMENT`, where each stored shape is `brep`.
 fn witnessed_edge(brep: &[u8]) -> cadmpeg_ir::design::selection::Witness {
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", STATELESS_MEMBER_DOCUMENT.as_bytes()),
         ("Pad.Shape.brp", brep),
         ("Fillet.Shape.brp", brep),
         ("Body.Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let feature = ir
@@ -442,15 +440,13 @@ fn body_pipe_spine_and_to_face_limit_resolve_in_entering_state() {
   <Property name="UseCustomVector" type="App::PropertyBool"><Bool value="true"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
         ("Pipe.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let pipe = ir
@@ -529,15 +525,13 @@ fn same_body_draft_neutral_datum_is_stated_and_resolved() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Draft.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
         ("Draft.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let draft_feature = ir
@@ -597,15 +591,13 @@ fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Fillet.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
         ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let sketch = ir
@@ -701,7 +693,7 @@ fn pattern_references_state_origin_datum_part_and_body_face() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="MirrorOrigin.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
         ("MirrorFace.Shape.brp", MINIMAL_SOLID_BREP),
@@ -709,10 +701,8 @@ fn pattern_references_state_origin_datum_part_and_body_face() {
         ("PolarOrigin.Shape.brp", MINIMAL_SOLID_BREP),
         ("MirrorOrigin.Shape.brp", MINIMAL_SOLID_BREP),
         ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
     let pattern_op = |name: &str| {
@@ -866,7 +856,7 @@ fn extrude_revolve_helix_and_face_profile_state_and_resolve_picks() {
         &mut solid_brep,
     )
     .unwrap();
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Pad.Shape.brp", &solid_brep),
         ("Pocket.Shape.brp", &solid_brep),
@@ -874,10 +864,8 @@ fn extrude_revolve_helix_and_face_profile_state_and_resolve_picks() {
         ("Helix.Shape.brp", &solid_brep),
         ("Binder.Shape.brp", &solid_brep),
         ("Body.Shape.brp", &solid_brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
 
@@ -1026,13 +1014,11 @@ fn part_extrusion_revolve_and_mirror_resolve_current_state_reference_picks() {
   <Property name="MirrorPlane" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Face1"/></LinkSub></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Base.Shape.brp", MINIMAL_SOLID_BREP),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = result.ir();
     assert_valid_document(ir);
 

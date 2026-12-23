@@ -156,7 +156,7 @@ fn inserted_saved_free_edges<V: SlotVersions>(
     })
 }
 
-fn attribute(record: &Record) -> bool {
+pub(crate) fn attribute(record: &Record) -> bool {
     record.name.ends_with("-attrib")
 }
 

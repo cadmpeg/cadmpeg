@@ -7,6 +7,10 @@ use crate::decode::sweep::extent::{
     generated_rectilinear_plane_extent, ExtrusionCarrierSpan,
 };
 use crate::decode::sweep::planes::{generated_cap_plane_extent, ordered_parallel_cap_extent};
+use crate::test_support::feature_entity_table;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::table_entry;
+use crate::test_support::{cylinder_geometry, model_surface, plane_geometry, surface_row};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -84,38 +88,23 @@ fn stored_end_cap_orients_a_unidirectional_carrier() {
 
 #[test]
 fn end_cap_role_accepts_an_owned_nonvisible_start_and_unlinked_side() {
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
-    use crate::surface::{BoundaryType, ExtrusionVariant, SurfaceKind, SurfaceRow};
+    use crate::feature::entity::FeatureEntityTable;
+    use crate::surface::{ExtrusionVariant, SurfaceKind};
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    let entry = |id, class, source| FeatureEntityTableEntry {
-        entity_id: id,
-        payload: entry_payload(class, source, None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(FeatureEntityTable::new(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(5)),
-            entry(34, 200, None),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(5)),
+            table_entry(34, 200, None),
         ],
         &std::collections::BTreeSet::from([32, 33, 34]),
         0,
     ));
-    let row = |id, kind| SurfaceRow {
-        id,
-        kind,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, kind| surface_row(id, kind, 7, 0);
     scan.surfaces
         .nonvisible_rows
         .push(row(31, SurfaceKind::Plane));
@@ -146,18 +135,10 @@ fn end_cap_role_accepts_an_owned_nonvisible_start_and_unlinked_side() {
     .expect("valid translated carrier");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, -1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid plane"),
-            )),
-            source_object: None,
-        },
+        model_surface(
+            32,
+            plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
+        ),
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#33".to_string()).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier)),
@@ -218,25 +199,14 @@ fn ordered_parallel_caps_define_blind_direction_and_depth() {
 
 #[test]
 fn generated_table_cap_classes_bind_the_ordered_cap_planes() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(11)),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(11)),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([31, 32, 33]);
     let row = |id| crate::surface::SurfaceRow {
@@ -248,17 +218,11 @@ fn generated_table_cap_classes_bind_the_ordered_cap_planes() {
         next_surface: 0,
         offset: usize::try_from(id).expect("fixture index fits usize"),
     };
-    let plane = |id, z| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(4.0, -2.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
+    let plane = |id, z| {
+        model_surface(
+            id,
+            plane_geometry([4.0, -2.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        )
     };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(table.clone());
@@ -308,43 +272,23 @@ fn generated_table_cap_classes_bind_the_ordered_cap_planes() {
 
 #[test]
 fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
-    use crate::surface::{
-        BoundaryType, PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind, SurfaceRow,
-    };
+    use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind};
 
-    let entry = |id, class, source| FeatureEntityTableEntry {
-        entity_id: id,
-        payload: entry_payload(class, source, None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(
-        FeatureEntityTable::new(
+        feature_entity_table(
             7,
             79,
             vec![
-                entry(31, 204, None),
-                entry(32, 203, None),
-                entry(33, 200, Some(4)),
-                entry(34, 200, None),
+                table_entry(31, 204, None),
+                table_entry(32, 203, None),
+                table_entry(33, 200, Some(4)),
+                table_entry(34, 200, None),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([34]),
     );
-    let row = |id, kind| SurfaceRow {
-        id,
-        kind,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, kind| surface_row(id, kind, 7, 0);
     scan.surfaces
         .nonvisible_rows
         .extend([row(31, SurfaceKind::Plane), row(32, SurfaceKind::Plane)]);
@@ -445,19 +389,17 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
     scan.surfaces.nonvisible_rows.pop();
     scan.planes.nonvisible_envelopes[1] = envelope(32, 7.0);
     let circular = scan.features.entity_tables[0].clone();
-    scan.features.entity_tables[0] = FeatureEntityTable::new(
+    scan.features.entity_tables[0] = feature_entity_table(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(35, 200, Some(5)),
-            entry(36, 200, Some(6)),
-            entry(37, 200, Some(7)),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(35, 200, Some(5)),
+            table_entry(36, 200, Some(6)),
+            table_entry(37, 200, Some(7)),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     );
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
@@ -468,17 +410,15 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
             [0.0, 0.0, 1.0]
         ))
     );
-    scan.features.entity_tables[0] = FeatureEntityTable::new(
+    scan.features.entity_tables[0] = feature_entity_table(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(38, 200, None),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(38, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     );
     scan.surfaces.rows.push(row(33, SurfaceKind::Plane));
     scan.planes.envelopes.push(PlaneEnvelopeRecord {
@@ -545,14 +485,13 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
     scan.surfaces.nonvisible_rows.pop();
     scan.surfaces.rows.push(row(32, SurfaceKind::Plane));
     scan.features.entity_tables[0].table_class_id = 29;
-    let frame = crate::surface::PositionalCylinderFrame::new(
+    let frame = positional_cylinder_frame(
         [0.0, 0.0, -6.0],
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
         1.0,
         Some(5.0),
-    )
-    .expect("valid cylinder frame");
+    );
     scan.surfaces
         .parameters
         .push(crate::surface::SurfaceParameterRecord {
@@ -573,31 +512,14 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
             body_offset: 0,
         });
     ir.geometry.surfaces.extend([
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 7.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid end plane"),
-            )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#34".to_string()).expect("identity"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, -6.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    1.0,
-                )
-                .expect("valid side cylinder"),
-            )),
-            source_object: None,
-        },
+        model_surface(
+            32,
+            plane_geometry([0.0, 0.0, 7.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
+            34,
+            cylinder_geometry([0.0, 0.0, -6.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0),
+        ),
     ]);
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
@@ -608,14 +530,13 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
             [0.0, 0.0, 1.0]
         ))
     );
-    let long_frame = crate::surface::PositionalCylinderFrame::new(
+    let long_frame = positional_cylinder_frame(
         [0.0, 0.0, -6.0],
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
         1.0,
         Some(14.0),
-    )
-    .expect("valid cylinder frame");
+    );
     scan.surfaces.parameters[0].carrier = crate::surface::SurfaceParameterCarrier::Resolved(
         crate::surface::InlineSurfaceCarrier::Cylinder {
             frame: long_frame,
@@ -694,13 +615,11 @@ fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
             sketch_plane_entity_id: Some(30),
             sketch_plane_flip: Some(crate::feature::definitions::BinaryFlag::Clear),
             reference_planes: crate::feature::definitions::ReferencePlanes::Named(vec![29]),
-            reference_plane_datum_geometry_id: None,
             orientation: crate::feature::definitions::FeatureSectionOrientation {
                 section_flip: Some(crate::feature::definitions::BinaryFlag::Set),
                 ..Default::default()
             },
-            dimension_ids: Vec::new(),
-            offset: 0,
+            ..crate::test_support::blank_section()
         };
 
         assert_eq!(

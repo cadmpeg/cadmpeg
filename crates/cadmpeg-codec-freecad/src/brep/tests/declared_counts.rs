@@ -202,7 +202,7 @@ fn parameter_curve_keeps_surplus_knots_for_the_transfer_to_refuse() {
         .map(|knot| knot.get())
         .collect::<Vec<_>>();
     assert_eq!(knots, [0.0, 0.0, 0.5, 1.0, 1.0]);
-    let refused = super::in_decode_context(|ctx| {
+    let refused = crate::test_support::with_default_context(|ctx| {
         crate::topology_transfer::pcurve_geometry(ctx, &TextCurve2d::Nurbs(curve)).is_err()
     });
     assert!(refused, "the transfer refuses the pcurve");

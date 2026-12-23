@@ -601,7 +601,7 @@ pub(super) fn name_result<'f>(
     };
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::attributes::AttributeTarget;
-    let identity = super::roster::swept::persistent_id(preceding)?;
+    let identity = super::base_feature::persistent_id(preceding)?;
     let reference = i64::try_from(identity)
         .map_err(|_| CodecError::malformed(format_args!("{family} identity")))?;
     native.persistent_design_links.push(PersistentDesignLink {

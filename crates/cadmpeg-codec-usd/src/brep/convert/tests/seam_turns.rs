@@ -6,26 +6,17 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use super::super::{
     closed_turn_axis, elliptic_arc, line, nurbs_only, periodic_span, surface_domain, LoopTrace,
 };
-use super::{line_pcurve, sphere_of_two, unit_cone};
+use super::{
+    about_z, assert_pcurves_within, edge, edge_use, line_pcurve, loop_of, open_face, ring,
+    sphere_of_two, unit_cone, unit_cylinder,
+};
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Frame, LoopRecord, NurbsCurveRecord,
     OrientedEdgeRecord, ShellRecord, SurfaceKind,
 };
 
-fn unit_cylinder() -> AnalyticSurface {
-    AnalyticSurface {
-        kind: SurfaceKind::Cylinder,
-        params: vec![1.0],
-        ..unit_cone()
-    }
-}
-
 fn standard_torus() -> AnalyticSurface {
-    AnalyticSurface {
-        kind: SurfaceKind::Torus,
-        params: vec![3.0, 1.0],
-        ..unit_cone()
-    }
+    about_z(SurfaceKind::Torus, vec![3.0, 1.0])
 }
 
 /// A loop whose pcurves start and end at `end` and cover `u_span`.
@@ -125,14 +116,39 @@ fn assert_u_closed_and_trimmed(converted: &Brep) {
         assert_eq!(surface.points[row], surface.points[tail + row]);
         assert_eq!(surface.weights[row], surface.weights[tail + row]);
     }
-    let fit = 1e-10;
-    for pcurve in &converted.nurbs_pcurves {
-        for point in &pcurve.points {
-            assert!(
-                point[0] >= u[0] - fit && point[0] <= u[1] + fit,
-                "{point:?} {u:?}"
-            );
-        }
+    assert_pcurves_within(converted, 0, u, 1e-10);
+}
+
+/// The pcurves round the box `u ∈ [0, 2π]`, `v ∈ [0, top]`, counterclockwise.
+fn box_pcurves(top: f64) -> Vec<NurbsCurveRecord<2>> {
+    vec![
+        line_pcurve([0.0, 0.0], [TAU, 0.0]),
+        line_pcurve([TAU, 0.0], [TAU, top]),
+        line_pcurve([TAU, top], [0.0, top]),
+        line_pcurve([0.0, top], [0.0, 0.0]),
+    ]
+}
+
+/// The side from `z = 0` to `z = 1` of a surface of revolution of radius 1
+/// at the bottom and `top` at the top, with one loop that uses its seam twice.
+fn seamed_side(surface: AnalyticSurface, top: f64) -> Brep {
+    let seam = line([1.0, 0.0, 0.0], [top, 0.0, 1.0], 0.0, 1.0);
+    Brep {
+        vertices: vec![[1.0, 0.0, 0.0], [top, 0.0, 1.0]],
+        edges: vec![
+            edge([0, 0], 0, [0.0, TAU]),
+            edge([0, 1], 1, [0.0, 1.0]),
+            edge([1, 1], 2, [0.0, TAU]),
+        ],
+        oriented_edges: vec![
+            edge_use(0, true, 0),
+            edge_use(1, true, 1),
+            edge_use(2, false, 2),
+            edge_use(1, false, 3),
+        ],
+        nurbs_curves: vec![ring(1.0, 0.0), seam, ring(top, 1.0)],
+        nurbs_pcurves: box_pcurves(1.0),
+        ..open_face(surface, vec![loop_of(vec![0, 1, 2, 3])])
     }
 }
 
@@ -140,93 +156,7 @@ fn assert_u_closed_and_trimmed(converted: &Brep) {
 /// converts with an exact `2π` `u` span and matching seam control-point columns.
 #[test]
 fn a_cylinder_side_with_a_seam_edge_converts_on_one_turn_with_matching_seam() {
-    let circle_at = |height: f64| {
-        elliptic_arc(
-            [0.0, 0.0, height],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            0.0,
-            TAU,
-        )
-        .0
-    };
-    let seam = line([1.0, 0.0, 0.0], [1.0, 0.0, 1.0], 0.0, 1.0);
-    let brep = Brep {
-        vertices: vec![[1.0, 0.0, 0.0], [1.0, 0.0, 1.0]],
-        edges: vec![
-            EdgeRecord {
-                vertices: [0, 0],
-                curve: Some((Catalog::Nurbs, 0)),
-                range: [0.0, TAU],
-                same_sense: true,
-                tolerance: None,
-            },
-            EdgeRecord {
-                vertices: [0, 1],
-                curve: Some((Catalog::Nurbs, 1)),
-                range: [0.0, 1.0],
-                same_sense: true,
-                tolerance: None,
-            },
-            EdgeRecord {
-                vertices: [1, 1],
-                curve: Some((Catalog::Nurbs, 2)),
-                range: [0.0, TAU],
-                same_sense: true,
-                tolerance: None,
-            },
-        ],
-        oriented_edges: vec![
-            OrientedEdgeRecord {
-                edge: 0,
-                orientation: true,
-                pcurve: Some((Catalog::Nurbs, 0)),
-            },
-            OrientedEdgeRecord {
-                edge: 1,
-                orientation: true,
-                pcurve: Some((Catalog::Nurbs, 1)),
-            },
-            OrientedEdgeRecord {
-                edge: 2,
-                orientation: false,
-                pcurve: Some((Catalog::Nurbs, 2)),
-            },
-            OrientedEdgeRecord {
-                edge: 1,
-                orientation: false,
-                pcurve: Some((Catalog::Nurbs, 3)),
-            },
-        ],
-        loops: vec![LoopRecord {
-            oriented_edges: vec![0, 1, 2, 3],
-            vertex: None,
-            poles: Vec::new(),
-        }],
-        faces: vec![FaceRecord {
-            loops: vec![0],
-            surface: (Catalog::Analytic, 0),
-            same_sense: true,
-            id: 0,
-        }],
-        shells: vec![ShellRecord {
-            faces: vec![0],
-            closed: false,
-        }],
-        analytic_surfaces: vec![unit_cylinder()],
-        nurbs_curves: vec![circle_at(0.0), seam, circle_at(1.0)],
-        nurbs_pcurves: vec![
-            line_pcurve([0.0, 0.0], [TAU, 0.0]),
-            line_pcurve([TAU, 0.0], [TAU, 1.0]),
-            line_pcurve([TAU, 1.0], [0.0, 1.0]),
-            line_pcurve([0.0, 1.0], [0.0, 0.0]),
-        ],
-        tolerance: 1e-7,
-        angle_scale: 1.0,
-        valid: true,
-        ..Brep::default()
-    };
-    let converted = nurbs_only(&brep).expect("convert");
+    let converted = nurbs_only(&seamed_side(unit_cylinder(), 1.0)).expect("convert");
     assert!(converted.trimmed);
     assert_u_closed_and_trimmed(&converted.brep);
 }
@@ -235,93 +165,7 @@ fn a_cylinder_side_with_a_seam_edge_converts_on_one_turn_with_matching_seam() {
 /// exact turn of `u` with matching seam control-point columns.
 #[test]
 fn a_cone_frustum_with_a_seam_edge_converts_on_one_turn_with_matching_seam() {
-    let circle_at = |radius: f64, height: f64| {
-        elliptic_arc(
-            [0.0, 0.0, height],
-            [radius, 0.0, 0.0],
-            [0.0, radius, 0.0],
-            0.0,
-            TAU,
-        )
-        .0
-    };
-    let seam = line([1.0, 0.0, 0.0], [2.0, 0.0, 1.0], 0.0, 1.0);
-    let brep = Brep {
-        vertices: vec![[1.0, 0.0, 0.0], [2.0, 0.0, 1.0]],
-        edges: vec![
-            EdgeRecord {
-                vertices: [0, 0],
-                curve: Some((Catalog::Nurbs, 0)),
-                range: [0.0, TAU],
-                same_sense: true,
-                tolerance: None,
-            },
-            EdgeRecord {
-                vertices: [0, 1],
-                curve: Some((Catalog::Nurbs, 1)),
-                range: [0.0, 1.0],
-                same_sense: true,
-                tolerance: None,
-            },
-            EdgeRecord {
-                vertices: [1, 1],
-                curve: Some((Catalog::Nurbs, 2)),
-                range: [0.0, TAU],
-                same_sense: true,
-                tolerance: None,
-            },
-        ],
-        oriented_edges: vec![
-            OrientedEdgeRecord {
-                edge: 0,
-                orientation: true,
-                pcurve: Some((Catalog::Nurbs, 0)),
-            },
-            OrientedEdgeRecord {
-                edge: 1,
-                orientation: true,
-                pcurve: Some((Catalog::Nurbs, 1)),
-            },
-            OrientedEdgeRecord {
-                edge: 2,
-                orientation: false,
-                pcurve: Some((Catalog::Nurbs, 2)),
-            },
-            OrientedEdgeRecord {
-                edge: 1,
-                orientation: false,
-                pcurve: Some((Catalog::Nurbs, 3)),
-            },
-        ],
-        loops: vec![LoopRecord {
-            oriented_edges: vec![0, 1, 2, 3],
-            vertex: None,
-            poles: Vec::new(),
-        }],
-        faces: vec![FaceRecord {
-            loops: vec![0],
-            surface: (Catalog::Analytic, 0),
-            same_sense: true,
-            id: 0,
-        }],
-        shells: vec![ShellRecord {
-            faces: vec![0],
-            closed: false,
-        }],
-        analytic_surfaces: vec![unit_cone()],
-        nurbs_curves: vec![circle_at(1.0, 0.0), seam, circle_at(2.0, 1.0)],
-        nurbs_pcurves: vec![
-            line_pcurve([0.0, 0.0], [TAU, 0.0]),
-            line_pcurve([TAU, 0.0], [TAU, 1.0]),
-            line_pcurve([TAU, 1.0], [0.0, 1.0]),
-            line_pcurve([0.0, 1.0], [0.0, 0.0]),
-        ],
-        tolerance: 1e-7,
-        angle_scale: 1.0,
-        valid: true,
-        ..Brep::default()
-    };
-    let converted = nurbs_only(&brep).expect("convert");
+    let converted = nurbs_only(&seamed_side(unit_cone(), 2.0)).expect("convert");
     assert!(converted.trimmed);
     assert_u_closed_and_trimmed(&converted.brep);
 }
@@ -332,14 +176,7 @@ fn a_cone_frustum_with_a_seam_edge_converts_on_one_turn_with_matching_seam() {
 #[test]
 fn a_full_torus_with_seams_converts_on_one_turn_in_u_and_v() {
     let (major, minor) = (3.0, 1.0);
-    let outer = elliptic_arc(
-        [0.0; 3],
-        [major + minor, 0.0, 0.0],
-        [0.0, major + minor, 0.0],
-        0.0,
-        TAU,
-    )
-    .0;
+    let outer = ring(major + minor, 0.0);
     let tube = elliptic_arc(
         [major, 0.0, 0.0],
         [minor, 0.0, 0.0],
@@ -350,71 +187,16 @@ fn a_full_torus_with_seams_converts_on_one_turn_in_u_and_v() {
     .0;
     let brep = Brep {
         vertices: vec![[major + minor, 0.0, 0.0]],
-        edges: vec![
-            EdgeRecord {
-                vertices: [0, 0],
-                curve: Some((Catalog::Nurbs, 0)),
-                range: [0.0, TAU],
-                same_sense: true,
-                tolerance: None,
-            },
-            EdgeRecord {
-                vertices: [0, 0],
-                curve: Some((Catalog::Nurbs, 1)),
-                range: [0.0, TAU],
-                same_sense: true,
-                tolerance: None,
-            },
-        ],
+        edges: vec![edge([0, 0], 0, [0.0, TAU]), edge([0, 0], 1, [0.0, TAU])],
         oriented_edges: vec![
-            OrientedEdgeRecord {
-                edge: 0,
-                orientation: true,
-                pcurve: Some((Catalog::Nurbs, 0)),
-            },
-            OrientedEdgeRecord {
-                edge: 1,
-                orientation: true,
-                pcurve: Some((Catalog::Nurbs, 1)),
-            },
-            OrientedEdgeRecord {
-                edge: 0,
-                orientation: false,
-                pcurve: Some((Catalog::Nurbs, 2)),
-            },
-            OrientedEdgeRecord {
-                edge: 1,
-                orientation: false,
-                pcurve: Some((Catalog::Nurbs, 3)),
-            },
+            edge_use(0, true, 0),
+            edge_use(1, true, 1),
+            edge_use(0, false, 2),
+            edge_use(1, false, 3),
         ],
-        loops: vec![LoopRecord {
-            oriented_edges: vec![0, 1, 2, 3],
-            vertex: None,
-            poles: Vec::new(),
-        }],
-        faces: vec![FaceRecord {
-            loops: vec![0],
-            surface: (Catalog::Analytic, 0),
-            same_sense: true,
-            id: 0,
-        }],
-        shells: vec![ShellRecord {
-            faces: vec![0],
-            closed: false,
-        }],
-        analytic_surfaces: vec![standard_torus()],
         nurbs_curves: vec![outer, tube],
-        nurbs_pcurves: vec![
-            line_pcurve([0.0, 0.0], [TAU, 0.0]),
-            line_pcurve([TAU, 0.0], [TAU, TAU]),
-            line_pcurve([TAU, TAU], [0.0, TAU]),
-            line_pcurve([0.0, TAU], [0.0, 0.0]),
-        ],
-        tolerance: 1e-7,
-        angle_scale: 1.0,
-        valid: true,
-        ..Brep::default()
+        nurbs_pcurves: box_pcurves(TAU),
+        ..open_face(standard_torus(), vec![loop_of(vec![0, 1, 2, 3])])
     };
     let converted = nurbs_only(&brep).expect("convert");
     assert!(converted.trimmed);

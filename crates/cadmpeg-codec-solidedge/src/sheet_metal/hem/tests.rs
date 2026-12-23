@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{Hem, HemForm, SheetMetalKind};
@@ -11,18 +9,12 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{kind_document, EdgeSpec, Operand, Slot};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(operand: &Operand<'_>, slots: &[(usize, Slot)]) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(kind_document("JMHemAssocFunction", operand, slots, &[])),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(kind_document("JMHemAssocFunction", operand, slots, &[]))
 }
 
 fn codes(result: &DecodeResult) -> Vec<String> {

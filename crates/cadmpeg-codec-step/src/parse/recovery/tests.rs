@@ -12,6 +12,8 @@ use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadab
 
 use crate::loss::StepLossCode;
 use crate::parse::{parse_inner, GiveUpCause, ParseDiagnosticKind, Value};
+use crate::test_support::exchange::decode_source;
+use crate::test_support::reports_loss;
 use crate::test_support::{with_policy_context, with_service_context};
 use crate::StepCodec;
 
@@ -53,9 +55,7 @@ fn bounded_defects_preserve_independent_instances_and_exact_bytes() {
             "ENDSEC;END-ISO",
             "#4=GEOMETRIC_SET('',(#1,#3));ENDSEC;END-ISO",
         );
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(&decoded_source), &DecodeOptions::default())
-            .expect("independent points decode");
+        let decoded = decode_source(&decoded_source);
         assert_eq!(decoded.ir().geometry.points.len(), 2);
         let losses = given_up_losses(decoded.report());
         let [loss] = losses.as_slice() else {
@@ -128,9 +128,7 @@ fn a_given_up_statement_names_the_records_that_need_it() {
     );
     let dependent = source.find("#3=").expect("first dependent");
     let transitive = source.find("#4=").expect("transitive dependent");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("the set keeps its readable entry");
+    let decoded = decode_source(&source);
     assert_eq!(decoded.ir().geometry.points.len(), 1);
     let losses = given_up_losses(decoded.report());
     assert_eq!(losses.len(), 2);
@@ -228,9 +226,7 @@ fn decode_with_point_three_given_up(data: &str) -> (String, cadmpeg_ir::DecodeRe
          #3=CARTESIAN_POINT('',(2.,%,0.));#4=CARTESIAN_POINT('',(3.,1.,0.));\
          #5=CARTESIAN_POINT('',(4.,0.,0.));{data}"
     ));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("a given-up point gives up only its dependents");
+    let decoded = decode_source(&source);
     let losses = given_up_losses(decoded.report());
     let [loss] = losses.as_slice() else {
         panic!("one record.unreadable loss");
@@ -270,11 +266,7 @@ fn a_b_spline_that_loses_a_pole_is_dropped_and_named() {
         );
         assert!(message.ends_with("; lost=[#11 entry #10]"), "{message}");
         assert!(decoded.ir().geometry.curves.is_empty(), "{curve}");
-        assert!(!decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("invalid geometry")));
+        assert!(!reports_loss(decoded.report(), "invalid geometry"));
     }
 }
 
@@ -298,9 +290,7 @@ fn a_closed_shell_that_loses_a_face_keeps_the_rest_and_the_loss_names_both() {
     };
     assert!(statement.dropped.is_empty());
     assert_eq!(statement.lost, [(30, 21), (31, 21)]);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("the shell keeps its readable faces");
+    let decoded = decode_source(&source);
     let losses = given_up_losses(decoded.report());
     let [loss] = losses.as_slice() else {
         panic!("one record.unreadable loss");
@@ -577,9 +567,7 @@ fn draft_envelope_uses_declared_recovery_grammar_and_retains_header() {
     assert!(diagnostics
         .iter()
         .any(|item| item.kind == ParseDiagnosticKind::DraftExchangeGrammar));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("draft point decoded");
+    let decoded = decode_source(source);
     assert_eq!(decoded.ir().geometry.points.len(), 1);
     assert!(decoded
         .report()
@@ -688,9 +676,7 @@ fn bounded_draft_header_defects_retain_source_and_independent_geometry() {
         assert_eq!(statement.kind, "header_record");
         assert_eq!(&source[statement.span.clone()], defective);
         assert_eq!(parsed.records().len(), 2);
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-            .expect("independent point");
+        let decoded = decode_source(&source);
         assert_eq!(decoded.ir().geometry.points.len(), 1);
         assert_eq!(given_up_losses(decoded.report()).len(), 1);
         let (ir, report, fidelity) = decoded.into_parts();
@@ -720,9 +706,7 @@ fn bounded_draft_header_defects_retain_source_and_independent_geometry() {
 fn bounded_draft_preamble_is_retained_with_an_explicit_loss() {
     let source =
         "EXTRA!*synthetic*!STEP;HEADER;IMP_LEVEL('1.0');ENDSEC;DATA;@1=ITEM();ENDSEC;ENDSTEP;";
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("bounded draft preamble");
+    let decoded = decode_source(source);
     assert!(decoded
         .report()
         .losses

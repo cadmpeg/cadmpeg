@@ -13,7 +13,7 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::NestedOverride;
+use cadmpeg_ir::products::{NestedOverride, ProductDefinition};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::transform::Transform;
@@ -892,6 +892,22 @@ fn install_bodies<'a>(
 ) {
     let assignments: Vec<_> = assignments.collect();
     let owners: BTreeMap<_, _> = assignments.iter().copied().collect();
+    install_listed(
+        ir,
+        |definition| &mut definition.bodies,
+        |body| owners.get(body).copied(),
+        assignments,
+    );
+}
+
+/// Lists each assigned id in the `list` of its owner and in no other list. An
+/// id whose owner is not a definition of `ir` keeps its places.
+fn install_listed<'a, I: Ord + Clone + 'a>(
+    ir: &mut CadIr,
+    list: fn(&mut ProductDefinition) -> &mut Vec<I>,
+    owner_of: impl Fn(&I) -> Option<&'a ProductDefinitionId>,
+    assignments: impl IntoIterator<Item = (&'a I, &'a ProductDefinitionId)>,
+) {
     let definitions = &mut ir.model.product_definitions;
     let positions: BTreeMap<_, _> = definitions
         .iter()
@@ -901,21 +917,21 @@ fn install_bodies<'a>(
         .collect();
     let mut listed = BTreeSet::new();
     for (at, definition) in definitions.iter_mut().enumerate() {
-        definition.bodies.retain(|body| {
-            let Some(&owner) = owners.get(body).and_then(|id| positions.get(*id)) else {
+        list(definition).retain(|id| {
+            let Some(&owner) = owner_of(id).and_then(|owner| positions.get(owner)) else {
                 return true;
             };
             if owner != at {
                 return false;
             }
-            listed.insert(body.clone());
+            listed.insert(id.clone());
             true
         });
     }
-    for (body, owner) in assignments {
+    for (id, owner) in assignments {
         if let Some(&at) = positions.get(owner) {
-            if listed.insert(body.clone()) {
-                definitions[at].bodies.push(body.clone());
+            if listed.insert(id.clone()) {
+                list(&mut definitions[at]).push(id.clone());
             }
         }
     }
@@ -953,33 +969,12 @@ fn install_members(ir: &mut CadIr, members: &BTreeMap<OccurrenceId, ProductDefin
     if members.is_empty() {
         return;
     }
-    let definitions = &mut ir.model.product_definitions;
-    let positions: BTreeMap<_, _> = definitions
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(at, d)| (d.id.clone(), at))
-        .collect();
-    let mut listed = BTreeSet::new();
-    for (at, definition) in definitions.iter_mut().enumerate() {
-        definition.occurrences.retain(|id| {
-            let Some(&owner) = members.get(id).and_then(|owner| positions.get(owner)) else {
-                return true;
-            };
-            if owner != at {
-                return false;
-            }
-            listed.insert(id.clone());
-            true
-        });
-    }
-    for (id, owner) in members {
-        if let Some(&at) = positions.get(owner) {
-            if !listed.contains(id) {
-                definitions[at].occurrences.push(id.clone());
-            }
-        }
-    }
+    install_listed(
+        ir,
+        |definition| &mut definition.occurrences,
+        |id| members.get(id),
+        members,
+    );
 }
 
 fn materialize_occurrences(
