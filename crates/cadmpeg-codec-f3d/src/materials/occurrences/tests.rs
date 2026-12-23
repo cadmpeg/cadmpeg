@@ -392,18 +392,23 @@ fn a_root_appearance_that_only_an_occurrence_takes_is_counted() {
     assert_eq!(step.occurrence, StepRef::Occurrence(placed.id));
 }
 
-/// The letter case of a visual token is not significant, so two appearances
-/// can have the token of a record.
-#[test]
-fn a_record_whose_token_two_appearances_have_is_counted() {
-    const LOWER: &str = "abcdef01-2222-3333-4444-555555555555";
-    const UPPER: &str = "ABCDEF01-2222-3333-4444-555555555555";
+const LOWER: &str = "abcdef01-2222-3333-4444-555555555555";
+const UPPER: &str = "ABCDEF01-2222-3333-4444-555555555555";
+
+/// The outcome for a design without occurrences whose root component has the
+/// appearances `tokens`, of which `lower` and `upper` give the red component
+/// of two assets, and the red component of the bound appearance.
+fn with_two_assets(tokens: &[&str], lower: f64, upper: f64) -> (Unstated, Vec<f64>) {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
-    ir.model.appearances = vec![appearance(LOWER, 1.0), appearance(UPPER, 0.5)];
+    ir.model.appearances = vec![appearance(LOWER, lower), appearance(UPPER, upper)];
     ir.model.appearance_bindings = Vec::new();
     ir.model.occurrences = Vec::new();
-    let mut appearances = root_appearance();
-    appearances.set[0].visual = Some(LOWER.to_owned().try_into().expect("visual token"));
+    let mut appearances = OccurrenceAppearances::default();
+    for token in tokens {
+        let mut one = root_appearance();
+        one.set[0].visual = Some((*token).to_owned().try_into().expect("visual token"));
+        appearances.extend(one);
+    }
     let unstated = bind(
         &mut ir,
         &BTreeMap::new(),
@@ -411,12 +416,59 @@ fn a_record_whose_token_two_appearances_have_is_counted() {
         &appearances,
         MAX_BOUND_INSTANCES,
     );
-    let expected = Unstated {
-        native: 1,
+    let shown = ir.model.appearance_bindings.iter().map(|binding| {
+        let mut appearances = ir.model.appearances.iter();
+        appearances
+            .find(|appearance| appearance.id == binding.appearance)
+            .and_then(|appearance| appearance.base_color)
+            .expect("a colour")
+            .r()
+    });
+    let shown = shown.collect();
+    (unstated, shown)
+}
+
+/// Two appearances can have the token of a record in another letter case. The
+/// one with the letter case of the record holds, and then the first one when
+/// both show the same.
+#[test]
+fn a_record_whose_token_two_appearances_have_takes_one_or_is_counted() {
+    const MIXED: &str = "Abcdef01-2222-3333-4444-555555555555";
+    let assumed = || Unstated {
+        root_bodies: 1,
+        tokens: 1,
         ..Unstated::default()
     };
-    assert_eq!(unstated, expected);
-    assert!(ir.model.appearance_bindings.is_empty());
+    let several = Unstated {
+        several: 1,
+        ..Unstated::default()
+    };
+    for (token, upper, expected) in [
+        (LOWER, 0.5, (assumed(), vec![1.0])),
+        (UPPER, 0.5, (assumed(), vec![0.5])),
+        (MIXED, 1.0, (assumed(), vec![1.0])),
+        (MIXED, 0.5, (several, Vec::new())),
+    ] {
+        assert_eq!(
+            with_two_assets(&[token], 1.0, upper),
+            expected,
+            "{token}, {upper}"
+        );
+    }
+}
+
+/// Two records of one component name two appearances when their tokens differ
+/// in letter case. The second is no repetition of the first.
+#[test]
+fn a_second_record_with_the_token_in_another_letter_case_is_counted() {
+    let (unstated, shown) = with_two_assets(&[LOWER, UPPER], 1.0, 0.5);
+    let expected = Unstated {
+        native: 1,
+        root_bodies: 1,
+        tokens: 1,
+        ..Unstated::default()
+    };
+    assert_eq!((unstated, shown), (expected, vec![1.0]));
 }
 
 /// The instances past the limit take no appearance, and the record is counted.

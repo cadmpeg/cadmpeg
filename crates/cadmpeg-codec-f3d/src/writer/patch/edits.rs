@@ -29,6 +29,7 @@ use super::{
     geometry::{unchanged_unique_knot_count, writable_nurbs_degree},
     records::native_stream,
 };
+use crate::materials::appearance_index::AppearanceIndex;
 use crate::native::F3dNative;
 use crate::writer::generate::native_geometry::native_support_pcurve;
 use crate::writer::generate::pcurve_supports::PcurveSupports;
@@ -850,6 +851,8 @@ pub(super) fn validate_material_assignment_appearances(
         .as_ref()
         .map(|native| &native.design_material_assignments[..])
         .unwrap_or_default();
+    let baseline_index = AppearanceIndex::new(&baseline.model.appearances);
+    let target_index = AppearanceIndex::new(&target.model.appearances);
     let mut appearance_edits = BTreeMap::new();
     for (id, before) in baseline_appearances {
         let after = target_appearances[id];
@@ -901,6 +904,11 @@ pub(super) fn validate_material_assignment_appearances(
             let guid = after.visual_guid.clone().ok_or_else(|| {
                 CodecError::NotImplemented(format!("F3D appearance {id} has no visual token"))
             })?;
+            if baseline_index.shares_token(&guid) {
+                return Err(CodecError::NotImplemented(format!(
+                    "F3D appearance {id} shares its visual token with another appearance"
+                )));
+            }
             appearance_edits.insert(guid, edit);
         }
         if after.physical_token == before.physical_token {
@@ -908,8 +916,9 @@ pub(super) fn validate_material_assignment_appearances(
         }
         let mut synchronized = false;
         for assignment in target_assignments {
-            let selected =
-                crate::materials::appearance_for_assignment(&target.model.appearances, assignment)?;
+            let selected = target_index
+                .assignment(&target.model.appearances, assignment)
+                .appearance();
             if selected.is_some_and(|appearance| appearance.id == after.id)
                 && after.physical_token.as_deref()
                     == assignment
@@ -934,8 +943,22 @@ pub(super) fn validate_material_assignment_appearances(
         else {
             continue;
         };
-        let selected =
-            crate::materials::appearance_for_assignment(&target.model.appearances, after)?;
+        let selected = target_index
+            .assignment(&target.model.appearances, after)
+            .appearance();
+        let baseline_selected = baseline_index
+            .assignment(&baseline.model.appearances, before)
+            .appearance();
+        if after.visual_guid == before.visual_guid
+            && after.visual_preset == before.visual_preset
+            && baseline_selected
+                .is_some_and(|before| selected.is_none_or(|appearance| appearance.id != before.id))
+        {
+            return Err(CodecError::NotImplemented(format!(
+                "F3D appearance edit changes the appearance that material assignment {} selects",
+                before.id
+            )));
+        }
         let before_token = before
             .physical_token
             .as_ref()

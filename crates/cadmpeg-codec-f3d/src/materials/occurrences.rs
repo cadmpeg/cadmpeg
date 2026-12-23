@@ -13,7 +13,7 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::AppearanceIndex;
+use super::appearance_index::{AppearanceIndex, Selection};
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::design::decode::components::is_root_instance;
 use crate::loss::F3dLossCode;
@@ -103,6 +103,10 @@ pub(crate) struct Unstated {
     pub(crate) root_hidden: usize,
     /// Records that name the physical-material library.
     pub(crate) materials: usize,
+    /// Bound records whose visual token several appearances have.
+    pub(crate) tokens: usize,
+    /// Records whose visual token several appearances that differ have.
+    pub(crate) several: usize,
 }
 
 impl Unstated {
@@ -148,6 +152,18 @@ impl Unstated {
             losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
                 "{} record(s) of a component or an occurrence name the appearance of a material; that they set no appearance is assumed (DR-4246).",
                 self.materials
+            )));
+        }
+        if self.tokens != 0 {
+            losses.push(F3dLossCode::VisualTokenAssumed.note(format!(
+                "{} appearance(s) set on a component or an occurrence have a visual token that several decoded appearances have, and are the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
+                self.tokens
+            )));
+        }
+        if self.several != 0 {
+            losses.push(F3dLossCode::OccurrenceAppearanceNative.note(format!(
+                "{} appearance(s) set on a component or an occurrence are not stated, because several decoded appearances that differ have the visual token (DR-4246A); the records remain in the source image.",
+                self.several
             )));
         }
         if self.native != 0 {
@@ -392,8 +408,11 @@ struct Named<'a> {
 
 impl<'a> Named<'a> {
     /// The first record of `set` for each path, and the later records that
-    /// repeat its appearance.
-    fn new(set: &'a [OccurrenceAppearance]) -> (Self, BTreeSet<usize>) {
+    /// repeat its appearance. `assets` are the appearances of `set`.
+    fn new(
+        set: &'a [OccurrenceAppearance],
+        assets: &[Option<AppearanceId>],
+    ) -> (Self, BTreeSet<usize>) {
         let mut named = Self::default();
         let mut repeats = BTreeSet::new();
         for (record, appearance) in set.iter().enumerate() {
@@ -409,7 +428,8 @@ impl<'a> Named<'a> {
                 .visual
                 .as_ref()
                 .zip(appearance.visual.as_ref())
-                .is_some_and(|(first, visual)| first.matches(visual));
+                .is_some_and(|(first, visual)| first.matches(visual))
+                && assets[first] == assets[record];
             if first != record && repeats_first {
                 repeats.insert(record);
             }
@@ -509,17 +529,29 @@ pub(crate) fn bind(
             ..Unstated::default()
         };
     }
-    let (named, repeats) = Named::new(&appearances.set);
     let index = AppearanceIndex::new(&ir.model.appearances);
-    let assets = appearances
+    let selected = appearances
         .set
         .iter()
         .map(|set| {
-            let visual = set.visual.as_ref()?;
-            let appearance = index.single_visual_token(&ir.model.appearances, visual)?;
-            Some(appearance.id.clone())
+            set.visual.as_ref().map_or(Selection::Absent, |visual| {
+                index.token(&ir.model.appearances, visual)
+            })
         })
+        .collect::<Vec<_>>();
+    let assets = selected
+        .iter()
+        .map(|selection| selection.appearance().map(|shown| shown.id.clone()))
         .collect::<Vec<Option<AppearanceId>>>();
+    let records_with = |wanted: fn(&Selection<'_>) -> bool| {
+        (0..selected.len())
+            .filter(|record| wanted(&selected[*record]))
+            .collect::<BTreeSet<_>>()
+    };
+    let one_of_several = records_with(|selection| matches!(selection, Selection::Assumed(_)));
+    let mut several = records_with(|selection| matches!(selection, Selection::Several));
+    let (named, repeats) = Named::new(&appearances.set, &assets);
+    several.retain(|record| !repeats.contains(record));
     let by_id = ir
         .model
         .occurrences
@@ -571,6 +603,7 @@ pub(crate) fn bind(
     let mut unclear = BTreeSet::new();
     let mut paths = BTreeSet::new();
     let mut versions = BTreeSet::new();
+    let mut tokens = BTreeSet::new();
     let mut root_bodies = BTreeSet::new();
     let mut root_hidden = BTreeSet::new();
     let mut bound = 0_usize;
@@ -663,6 +696,9 @@ pub(crate) fn bind(
             if appearances.set[nearest].version_assumed {
                 versions.insert(nearest);
             }
+            if one_of_several.contains(&nearest) {
+                tokens.insert(nearest);
+            }
             if path.is_empty() {
                 root_bodies.insert(body);
             }
@@ -674,7 +710,7 @@ pub(crate) fn bind(
         }
     }
     let unbound = (0..appearances.set.len())
-        .filter(|record| !repeats.contains(record))
+        .filter(|record| !repeats.contains(record) && !several.contains(record))
         .filter(|record| {
             assets[*record].is_none() || !populated.contains(record) || partial.contains(record)
         })
@@ -772,6 +808,8 @@ pub(crate) fn bind(
         root_bodies,
         root_hidden,
         materials: appearances.materials,
+        tokens: tokens.len(),
+        several: several.len(),
     }
 }
 

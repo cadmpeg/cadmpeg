@@ -18,7 +18,7 @@ pub(crate) enum ChoiceOrigin {
     OwnBody,
     /// Entries of other records, or some of several that differ in the record of
     /// the body of the face. Other entries also hold when the own one states no
-    /// colour and names no decoded appearance.
+    /// colour and its visual token selects no decoded appearance.
     Assumed,
 }
 

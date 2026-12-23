@@ -6969,6 +6969,7 @@ pub(crate) fn resolve_face_appearance_bindings(
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+    use materials::appearance_index::{AppearanceIndex, Selection};
     use materials::face_choice::{ChoiceOrigin, FaceChoice};
     use std::collections::{BTreeMap, HashMap};
 
@@ -7053,9 +7054,11 @@ pub(crate) fn resolve_face_appearance_bindings(
         .enumerate()
         .map(|(index, face)| (&face.id, (index, shells.get(&face.shell).copied())))
         .collect::<HashMap<_, _>>();
-    let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
+    let appearance_index = AppearanceIndex::new(&ir.model.appearances);
     let shown = |token: &crate::records::references::DesignVisualToken| {
-        appearance_index.single_visual_token(&ir.model.appearances, token)
+        appearance_index
+            .token(&ir.model.appearances, token)
+            .appearance()
     };
     let mut new_bindings = Vec::new();
     let mut colors = Vec::new();
@@ -7064,6 +7067,8 @@ pub(crate) fn resolve_face_appearance_bindings(
     let mut own_body = 0_usize;
     let mut assumed = 0_usize;
     let mut colorless = 0_usize;
+    let mut several = 0_usize;
+    let mut assumed_tokens = 0_usize;
     for (face_guid, entries) in entries_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
             continue;
@@ -7085,9 +7090,20 @@ pub(crate) fn resolve_face_appearance_bindings(
                 ChoiceOrigin::OwnBody => own_body += 1,
                 ChoiceOrigin::Assumed => assumed += 1,
             }
-            let Some(appearance) = shown(visual_guid) else {
-                unresolved += 1;
-                continue;
+            let appearance = match appearance_index.token(&ir.model.appearances, visual_guid) {
+                Selection::One(appearance) => appearance,
+                Selection::Assumed(appearance) => {
+                    assumed_tokens += 1;
+                    appearance
+                }
+                Selection::Several => {
+                    several += 1;
+                    continue;
+                }
+                Selection::Absent => {
+                    unresolved += 1;
+                    continue;
+                }
             };
             if let Some(existing) = bound_faces.get(*face) {
                 if *existing != &appearance.id {
@@ -7145,7 +7161,7 @@ pub(crate) fn resolve_face_appearance_bindings(
     }
     if assumed != 0 {
         losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
-            "{assumed} face(s) take the appearance of an entry, although the record of their own body is not known to store one, stores several that differ, or stores one that names no decoded appearance; that the entry applies to them is assumed (DR-4320)."
+            "{assumed} face(s) take the appearance of an entry, although the record of their own body is not known to store one, stores several that differ, or stores one whose visual token selects no decoded appearance; that the entry applies to them is assumed (DR-4320)."
         )));
     }
     if colorless != 0 {
@@ -7155,12 +7171,22 @@ pub(crate) fn resolve_face_appearance_bindings(
     }
     if unresolved != 0 {
         losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
-            "{unresolved} face(s) name a visual token that no decoded appearance has, or that several have; the assignment records remain in the source image."
+            "{unresolved} face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image."
         )));
     }
     if malformed != 0 {
         losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
             "{malformed} face material attribute(s) do not name one face GUID, or name another one than an earlier attribute of the face; they select no appearance."
+        )));
+    }
+    if several != 0 {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
+            "{several} face(s) name a visual token that several decoded appearances have, which differ (DR-4246A); the assignment records remain in the source image."
+        )));
+    }
+    if assumed_tokens != 0 {
+        losses.push(F3dLossCode::VisualTokenAssumed.note(format!(
+            "{assumed_tokens} face(s) name a visual token that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A)."
         )));
     }
     Ok(losses)
