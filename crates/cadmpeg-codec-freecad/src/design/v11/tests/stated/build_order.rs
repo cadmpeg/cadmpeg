@@ -188,7 +188,7 @@ fn an_offset_moves_an_end_plane_along_the_side_as_freecad_builds_it() {
         ("Shortened", "end", 17.0, "Offset", "parameter"),
         ("Downward", "end", -23.0, "Offset", "negated"),
         ("Pocket", "end", 7.0, "Offset", "negated"),
-        ("Origin", "end", -3.0, "Offset", "negated"),
+        ("ToOrigin", "end", -3.0, "Offset", "negated"),
         ("Second", "start", -23.0, "Offset2", "negated"),
     ] {
         let operation = operation(&ir, name);

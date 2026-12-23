@@ -78,7 +78,7 @@ case(1, "Against", "Pad", (20, 180), 3, (0, 23))
 case(2, "Shortened", "Pad", (20, 0), -3, (0, 17))
 case(3, "Downward", "Pad", (-20, 0), 3, (-23, 0), reverse=True)
 case(4, "Pocket", "Pocket", (10, 0), 3, (0, 7), start=30, block=30)
-case(5, "Origin", "Pad", None, 3, (-3, 15), start=15, reverse=True)
+case(5, "ToOrigin", "Pad", None, 3, (-3, 15), start=15, reverse=True)
 case(6, "Tilted", "Pad", (20, 45), 3, (0, 33))
 case(7, "Second", "Pad", (-20, 0), 3, (-23, 5), first=5)
 
