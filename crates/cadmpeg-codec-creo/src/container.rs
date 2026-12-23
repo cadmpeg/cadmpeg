@@ -3035,9 +3035,10 @@ pub(crate) fn scan_bytes<'a>(
         .and_then(cadmpeg_ir::scalar::PositiveReal::new);
     let principal_unit = match binary_principal_unit(&data) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
-        _ => legacy_ascii
+        BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => legacy_ascii
             .and_then(|framing| framing.persistence.principal_unit_system())
             .or_else(|| unit_heap_scale.map(unit_system_from_length_scale_mm)),
+        BinaryUnitSelection::Conflicting => None,
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table =
