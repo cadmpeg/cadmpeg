@@ -76,7 +76,8 @@ enum Form {
 }
 
 /// The stored loops of a selection, each with its region and whether it is a
-/// hole.
+/// hole. Every loop of the Sketch is counterclockwise, so a hole traverses its
+/// curves against their direction.
 type Stored<'a> = &'a [(u32, bool, &'a [Member])];
 
 struct Bound {
@@ -174,13 +175,14 @@ fn bind_with_work(
     let regions = stored
         .iter()
         .map(|(region, hole, members)| {
+            let direction = u32::from(*hole);
             let members = members
                 .iter()
                 .map(|(id, [piece, pieces])| {
                     json!({
                         "kind": 3, "kind_offset": 0, "curve_primary_id": id,
                         "curve_primary_id_offset": 4,
-                        "incidence_words": [0, secondary(*id), 0, 0, piece, pieces, 0, 0],
+                        "incidence_words": [0, secondary(*id), 0, direction, piece, pieces, 0, 0],
                         "incidence_words_offset": 8,
                     })
                 })
@@ -299,7 +301,7 @@ fn profile_group(
                                 primary_id: *id,
                                 primary_id_offset: offset,
                                 secondary_id: secondary(*id),
-                                entry_fields: [0, *piece, *pieces],
+                                entry_fields: [u32::from(*hole), *piece, *pieces],
                                 assumed_kind: None,
                             };
                             offset += 40;
@@ -382,18 +384,19 @@ fn selection_group() -> DesignExtrudeSelectionGroupWire {
     }
 }
 
+/// Two stored regions with the ring of one part. The union of Sketch faces
+/// reads one exterior ring, so the transition is compared with the rings.
+const PART_TWICE: Stored<'static> = &[(0, false, &LEFT_PART), (1, false, &LEFT_PART)];
+
 /// The unlisted line leaves the stored ring without a face of the Sketch. The
 /// ring states the picked part, and the whole loop is another area.
 #[test]
 fn a_closed_ring_replaces_the_whole_loop_of_the_transition() {
     let mut segments = RECTANGLE.to_vec();
     segments.extend([DIVIDED, ACROSS]);
-    let bound = bind(&segments, &LEFT_PART);
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
-        panic!("regions: {:?}", bound.losses);
-    };
-    let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions.as_slice() else {
-        panic!("one trimmed region");
+    let bound = bind_form(Form::Counted, &segments, &[&RECTANGLE], PART_TWICE, &[]);
+    let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = bound.regions() else {
+        panic!("one trimmed region: {:?}", bound.profile);
     };
     let divider = neutral_sketch_curve_id(&neutral_sketch_id(&placement()), DIVIDER, 0);
     assert!(outer_boundary.iter().any(|use_| use_.entity == divider));
@@ -436,13 +439,14 @@ fn a_ring_that_reaches_its_own_cap_keeps_the_regions_of_the_transition() {
         Form::Counted,
         &segments,
         &[&RECTANGLE],
-        &[(0, false, &LEFT_PART)],
+        PART_TWICE,
         &[],
     );
-    assert_eq!(
-        bound.regions(),
-        [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
-    );
+    let ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) = &bound.profile
+    else {
+        panic!("the loop of the transition: {:?}", bound.profile);
+    };
+    assert_eq!(profiles.as_slice(), [0]);
     assert!(bound.inferred);
     assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     assert!(work
