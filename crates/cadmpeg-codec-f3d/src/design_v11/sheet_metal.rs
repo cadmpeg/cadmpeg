@@ -436,6 +436,8 @@ struct EdgeFlange<'a> {
     /// The target group and the offset owner of a height up to an object.
     height_target: Option<(u32, u32)>,
     flipped: bool,
+    /// Whether the corners between the walls are mitered.
+    mitered: Option<bool>,
     frame: Frame<'a>,
 }
 
@@ -460,6 +462,7 @@ impl<'a> EdgeFlange<'a> {
                 settings: None,
                 height_target: None,
                 flipped: false,
+                mitered: None,
                 frame: Frame::Unread,
             },
             DesignEdgeFlangeScope::Legacy(stored) => Self::classed(stored, class),
@@ -491,6 +494,7 @@ impl<'a> EdgeFlange<'a> {
             settings: Some(stored.settings_record_index),
             height_target: None,
             flipped: false,
+            mitered: None,
             frame: Frame::Classed(stored),
         }
     }
@@ -518,6 +522,7 @@ impl<'a> EdgeFlange<'a> {
             height_target: value(&stored.height_target_group)
                 .zip(value(&stored.height_offset_owner)),
             flipped: stored.flipped.as_ref().is_some_and(|field| field.value),
+            mitered: stored.mitered.as_ref().map(|field| field.value),
             frame: Frame::References(&stored.edges),
         }
     }
@@ -592,6 +597,12 @@ impl<'a> EdgeFlange<'a> {
     ) -> Option<FlangeWidth> {
         let width = match &self.frame {
             Frame::Classed(stored) => classed_width(stored, native_options, source),
+            Frame::References(edges)
+                if !edges.is_empty()
+                    && edges.iter().all(DesignReferenceFlangeEdge::spans_full_edge) =>
+            {
+                Some(FlangeWidth::Full)
+            }
             Frame::References(edges) => {
                 bounded_width(edges, native_options, source);
                 None
@@ -809,6 +820,15 @@ pub(super) fn edge_flange(
             NativeOption::Bool(Dimension::Literal(true)),
         );
         source.unstated("the flipped side of the wall");
+    }
+    if let Some(mitered) = stored.mitered.filter(|_| stored.edges.len() > 1) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:mitered_corners"),
+            NativeOption::Bool(Dimension::Literal(mitered)),
+        );
+        if mitered {
+            source.unstated("the miter between adjacent walls");
+        }
     }
     let height = stored.height(source);
     let angle = stored.angle(source);

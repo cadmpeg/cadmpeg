@@ -206,7 +206,7 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
     bytes.push(0);
     reference(&mut bytes, Some(10), false);
     indexed_header(&mut bytes, *b"001", 20);
-    let types = HashMap::from([(20, (OFFSET_WRAPPER_GUID, 1))]);
+    let types = HashMap::from([(20, (EDGE_WRAPPER_GUID, 1))]);
     let edge = DesignReferenceFlangeEdge {
         wrapper: Some(Located {
             value: 20,
@@ -218,7 +218,7 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
         }),
         ..Default::default()
     };
-    let parsed = offset_wrapper(
+    let parsed = edge_wrapper(
         &bytes,
         &IndexedRecordOffsets::build(&bytes),
         &types,
@@ -231,7 +231,7 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
     assert!(parsed.first_owner.is_none());
     assert_eq!(parsed.second_owner.expect("second offset").value, 73);
     bytes[28..32].copy_from_slice(&2_u32.to_le_bytes());
-    assert!(offset_wrapper(
+    assert!(edge_wrapper(
         &bytes,
         &IndexedRecordOffsets::build(&bytes),
         &types,
@@ -239,6 +239,82 @@ fn reference_edge_wrapper_keeps_boundary_and_offset_owner_order() {
         &edge
     )
     .is_none());
+}
+
+/// The record of the full-edge wrapper 20 of the main group 70.
+fn full_edge_wrapper(padding: &[u8], bound: Option<u32>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"000", 20);
+    bytes.extend([0; 13]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    reference(&mut bytes, Some(70), false);
+    for index in [None, None, None, bound] {
+        reference(&mut bytes, index, false);
+    }
+    bytes.extend(padding);
+    reference(&mut bytes, Some(24), false);
+    bytes.push(0);
+    reference(&mut bytes, Some(10), false);
+    indexed_header(&mut bytes, *b"001", 20);
+    bytes
+}
+
+#[test]
+fn a_wrapper_of_the_main_group_alone_spans_the_full_edge() {
+    let read = |bytes: &[u8]| {
+        let types = HashMap::from([(20, (EDGE_WRAPPER_GUID, 1))]);
+        let located = |value, offset| Some(Located { value, offset });
+        let edge = DesignReferenceFlangeEdge {
+            wrapper: located(20, 29),
+            group: located(70, 150),
+            ..Default::default()
+        };
+        let records = IndexedRecordOffsets::build(bytes);
+        edge_wrapper(bytes, &records, &types, &scope(), &edge)
+    };
+    for padding in [&[0, 0][..], &[1, 0, 0]] {
+        let parsed = read(&full_edge_wrapper(padding, None)).expect("full-edge wrapper");
+        assert!(parsed.spans_full_edge());
+        let mut operation = DesignReferenceEdgeFlange {
+            edges: vec![parsed],
+            ..Default::default()
+        };
+        assert!(operation.valid_for_scope(&scope()));
+        operation.edges[0].first_owner = operation.edges[0].group;
+        assert!(!operation.edges[0].spans_full_edge());
+        assert!(!operation.valid_for_scope(&scope()));
+    }
+    for (padding, bound) in [
+        (&[0, 0][..], Some(73)),
+        (&[1, 0], None),
+        (&[2, 0, 0], None),
+        (&[0, 1], None),
+    ] {
+        assert!(read(&full_edge_wrapper(padding, bound)).is_none());
+    }
+    for (offset, value) in [(24, 5), (24, 2), (28, 1)] {
+        let mut bytes = full_edge_wrapper(&[1, 0, 0], None);
+        bytes[offset] = value;
+        assert!(read(&bytes).is_none(), "{offset} {value}");
+    }
+}
+
+#[test]
+fn a_version_seven_scope_states_its_miter_flag() {
+    let read = |prefix: &[u8]| {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"000", 10);
+        bytes.extend([0; 9]);
+        bytes.extend(prefix);
+        mitered(View::over_retained(&bytes)).map(|flag| (flag.value, flag.offset))
+    };
+    assert_eq!(read(&[0, 0]), Some((false, 21)));
+    assert_eq!(read(&[0, 1]), Some((true, 21)));
+    assert_eq!(read(&[1, 0, 0, 0, 0, 1]), Some((true, 25)));
+    for prefix in [&[0, 2][..], &[2, 1], &[1, 0, 0, 1, 0, 1], &[0]] {
+        assert_eq!(read(prefix), None, "{prefix:?}");
+    }
 }
 
 #[test]
