@@ -10,6 +10,7 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::container::ContainerScan;
@@ -27,6 +28,7 @@ pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
 /// Decodes an F3D or F3Z reader.
 pub(crate) fn decode_input<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     root: cadmpeg_core::decode::View<'a>,
 ) -> Result<Decoded, CodecError> {
     let design = cadmpeg_core::decode::DecodeArena::new();
@@ -45,13 +47,13 @@ pub(crate) fn decode_input<'a>(
         scan.kind,
         crate::container::F3dContainerKind::MultiDocument { .. }
     ) {
-        return decode(ctx, &scan);
+        return decode(ctx, token, &scan);
     }
-    let prepared = crate::decode::start_standalone(ctx, &scan, &mut buffers)?;
+    let prepared = crate::decode::start_standalone(ctx, token, &scan, &mut buffers)?;
     drop(scan);
     drop(buffers);
     drop(design);
-    let decoded = crate::decode::finish_standalone(ctx, root.window(), prepared)?;
+    let decoded = crate::decode::finish_standalone(ctx, token, root.window(), prepared)?;
     drop(scan_arena);
     Ok(decoded)
 }
@@ -59,15 +61,16 @@ pub(crate) fn decode_input<'a>(
 /// Decodes an already-scanned F3D or F3Z container.
 pub(crate) fn decode_scanned(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan<'_>,
 ) -> Result<Decoded, CodecError> {
     if matches!(
         scan.kind,
         crate::container::F3dContainerKind::MultiDocument { .. }
     ) {
-        return decode_full(ctx, scan);
+        return decode_full(ctx, token, scan);
     }
-    crate::decode::decode_scanned_single(ctx, scan)
+    crate::decode::decode_scanned_single(ctx, token, scan)
 }
 
 fn push_loss(losses: &mut Vec<LossNote>, code: F3dLossCode, args: std::fmt::Arguments<'_>) {
@@ -108,24 +111,27 @@ pub(crate) fn inspect<'a>(
 /// Decodes a scanned `.f3z` archive into one occurrence-scoped document.
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
-    decode_with_compact(ctx, scan, false)
+    decode_with_compact(ctx, token, scan, false)
 }
 
 pub(crate) fn decode_full<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     scan: &ContainerScan<'a>,
 ) -> Result<Decoded, CodecError> {
-    decode_with_compact(ctx, scan, true)
+    decode_with_compact(ctx, token, scan, true)
 }
 
 fn decode_with_compact<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     scan: &ContainerScan<'a>,
     full_native: bool,
 ) -> Result<Decoded, CodecError> {
-    let mut session = F3zSession::open_scanned(ctx, scan.fork())?;
+    let mut session = F3zSession::open_scanned(ctx, token, scan.fork())?;
     session.full_native = full_native;
     let mut members = if ctx.container_only() {
         std::collections::BTreeMap::new()
@@ -223,6 +229,7 @@ fn compose_with_workers(
             fidelity,
             merge::Stated::default(),
             FinalizeReads {
+                token: session.token,
                 followed: &derives::Followed::default(),
                 root: None,
                 workers,
@@ -253,6 +260,7 @@ fn compose_with_workers(
     ));
     crate::scene::bind(
         ctx,
+        session.token,
         &mut ir,
         &scene_sources,
         &stated.instance_scopes,
@@ -267,6 +275,7 @@ fn compose_with_workers(
         fidelity,
         stated,
         FinalizeReads {
+            token: session.token,
             followed: &followed,
             root: Some((session, &walk)),
             workers,
@@ -327,6 +336,7 @@ fn inline_given_up_parts(
 /// of the stored states of the root member.
 #[derive(Clone, Copy)]
 struct FinalizeReads<'a, 's> {
+    token: NativeToken,
     followed: &'a derives::Followed,
     root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
     workers: usize,
@@ -343,6 +353,7 @@ fn finalize_result(
     reads: FinalizeReads<'_, '_>,
 ) -> Result<Decoded, CodecError> {
     let FinalizeReads {
+        token,
         followed,
         root,
         workers,
@@ -355,19 +366,26 @@ fn finalize_result(
         linear_tolerances,
     } = stated;
     let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
-    let mut scopes = match ir.native.namespace("f3d") {
+    let mut scopes = match ir.native.own(token) {
         Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
         None => Vec::new(),
     };
-    let crate::tree::Owned { losses, folded } =
-        crate::tree::own_once(ctx, &mut ir, &mut joints, &mut scopes, &instance_scopes)?;
+    let crate::tree::Owned { losses, folded } = crate::tree::own_once(
+        ctx,
+        token,
+        &mut ir,
+        &mut joints,
+        &mut scopes,
+        &instance_scopes,
+    )?;
     body.losses.extend(losses);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
     body.losses
-        .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
+        .extend(crate::tree::state_root_definition(ctx, token, &mut ir)?);
     members.apply(
         ctx,
+        token,
         &mut ir,
         &mut joints,
         &mut source_fidelity,
@@ -404,11 +422,12 @@ fn finalize_result(
             |ir, losses| {
                 projected = crate::design_v11::project_with_states(
                     ctx,
+                    token,
                     ir,
                     depth,
-                    &joints,
                     &linear_tolerances,
                     crate::design_v11::Reads {
+                        scope_joints: &joints,
                         document: None,
                         walk,
                         retain_member_scopes: true,
@@ -416,6 +435,7 @@ fn finalize_result(
                         root_body_slots: root.map(|(_, walk)| &walk.body_slots),
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
+                        pre_compact: None,
                     },
                     losses,
                 )?;
@@ -458,6 +478,7 @@ fn finalize_result(
             job_index: usize,
             ok: bool,
             head_consumed: std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::BodyId>,
+            restated: crate::design_v11::Restated,
             losses: Vec<cadmpeg_ir::report::loss::LossNote>,
             marks: Vec<crate::design_v11::exactness::Mark>,
         }
@@ -470,7 +491,7 @@ fn finalize_result(
         }
         let mut records = ir
             .native
-            .namespace("f3d")
+            .own(token)
             .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
             .transpose()?
             .unwrap_or_default();
@@ -569,7 +590,7 @@ fn finalize_result(
                 }
             }
         }
-        let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+        let shared_ids = crate::design_v11::states::SharedDocumentIds::new(session.token);
         let tails_index = crate::design_v11::StateTailsIndex::new(&records);
         let run_job = |run_ctx: &DecodeContext<'_>,
                        ir_ref: &cadmpeg_ir::CadIr,
@@ -620,6 +641,7 @@ fn finalize_result(
                         job_index,
                         ok: true,
                         head_consumed: projection.head_consumed,
+                        restated: projection.restated,
                         losses: job_losses,
                         marks: projection.marks,
                     });
@@ -633,6 +655,7 @@ fn finalize_result(
                         job_index,
                         ok: false,
                         head_consumed: std::collections::BTreeMap::new(),
+                        restated: crate::design_v11::Restated::default(),
                         losses: job_losses,
                         marks: Vec::new(),
                     });
@@ -793,6 +816,9 @@ fn finalize_result(
                     &mut body.losses,
                 )?
             };
+            member
+                .restated
+                .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
             member.head_consumed.clear();
             cleared.extend(resolved);
         }
@@ -816,10 +842,17 @@ fn finalize_result(
     crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
-    derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
-    crate::decode::release_projection_inputs(ctx, &mut ir);
+    derives::apply(
+        ctx,
+        token,
+        &mut ir,
+        followed,
+        &mut body.losses,
+        &mut body.notes,
+    )?;
+    crate::decode::release_projection_inputs(ctx, token, &mut ir);
     if compact {
-        crate::decode::compact_source_backed_native(&mut ir, &mut source_fidelity);
+        crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);
     }
     ir.finalize();
     ir.source = Some(source);

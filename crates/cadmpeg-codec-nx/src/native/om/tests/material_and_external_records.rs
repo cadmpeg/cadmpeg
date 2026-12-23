@@ -57,7 +57,7 @@ fn decode_retains_strict_tiff_material_texture_assets() {
     let assets = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<crate::native::om::material_texture::MaterialTextureAsset>(
             "material_texture_assets",
@@ -106,7 +106,7 @@ fn decode_joins_qaf_material_names_to_texture_assets() {
     let namespace = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant");
     let assets = namespace
         .arena_as::<crate::native::om::material_texture::MaterialTextureAsset>(
@@ -142,7 +142,7 @@ fn decode_rejects_ambiguous_nx_arrangement_table_atomically() {
         ]);
         let mut cur = Cursor::new(file);
         let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).expect("required invariant");
-        assert!(result.ir().native.namespace("nx").is_none_or(|namespace| {
+        assert!(result.ir().native.namespace_any("nx").is_none_or(|namespace| {
             namespace
                 .arena_as::<super::super::Configuration>("configurations")
                 .expect("required invariant")
@@ -179,12 +179,16 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
         .expect("required invariant");
     assert_eq!(result.ir().design.arrangements.len(), 1);
     assert!(result.ir().design.scopes[0].active_arrangements.is_empty());
-    assert!(result.ir().native.namespace("nx").is_none_or(|namespace| {
-        namespace
-            .arena_as::<super::super::PartAttribute>("part_attributes")
-            .expect("required invariant")
-            .is_empty()
-    }));
+    assert!(result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .is_none_or(|namespace| {
+            namespace
+                .arena_as::<super::super::PartAttribute>("part_attributes")
+                .expect("required invariant")
+                .is_empty()
+        }));
 }
 
 #[test]
@@ -205,7 +209,7 @@ fn assembly_metadata_lists_external_child_paths() {
     let references = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX native namespace")
         .arena_as::<super::super::ExternalReference>("external_references")
         .expect("typed external references");
@@ -685,7 +689,11 @@ fn decode_selects_dominant_rmfastload_body() {
     let result = NxCodec
         .decode(&mut cur, &DecodeOptions::default())
         .expect("required invariant");
-    let namespace = result.ir().native.namespace("nx").expect("NX namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("NX namespace");
     let tables = namespace
         .arena_as::<super::super::RmFastLoadObjectIdTable>("rmfastload_object_id_tables")
         .expect("RMFastLoad tables");

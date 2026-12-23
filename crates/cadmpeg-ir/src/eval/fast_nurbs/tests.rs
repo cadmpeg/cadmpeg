@@ -671,15 +671,27 @@ fn random_curve(random: &mut Lcg, extent: f64, offset: f64) -> NurbsCurve {
 /// The fast point and tangent of `curve` at `t`, through `ORDER`.
 fn fast_curve<const ORDER: usize>(curve: &NurbsCurve, t: f64) -> Option<CurveLanes> {
     let poles = curve.pole_rows();
-    curve_lanes::<ORDER>(
-        usize::try_from(curve.degree()).unwrap(),
-        curve.knots(),
-        poles.count(),
-        |index| poles.point_at(index),
-        |index| poles.weight_at(index),
-        t,
-        true,
-    )
+    if matches!(poles, crate::geometry::nurbs::NurbsPoles3::Rational { .. }) {
+        curve_lanes::<ORDER, true>(
+            usize::try_from(curve.degree()).ok()?,
+            curve.knots(),
+            poles.count(),
+            |index| poles.point_at(index),
+            |index| poles.weight_at(index),
+            t,
+            true,
+        )
+    } else {
+        curve_lanes::<ORDER, false>(
+            usize::try_from(curve.degree()).ok()?,
+            curve.knots(),
+            poles.count(),
+            |index| poles.point_at(index),
+            |_| None,
+            t,
+            true,
+        )
+    }
 }
 
 /// The point and tangent of `curve` at `t` over the basis of the fast
@@ -1507,4 +1519,233 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
         let raw = v.get();
         assert_eq!([raw.x, raw.y, raw.z], [0.0, 0.0, 0.0]);
     }
+}
+
+#[test]
+fn bezier_span_fast_matches_exact_within_1e12() {
+    for degree in [2_usize, 3] {
+        for knots in [
+            [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
+            [vec![-2.5; degree + 1], vec![3.75; degree + 1]].concat(),
+            [vec![0.0; degree + 1], vec![0.4], vec![1.0; degree + 1]].concat(),
+        ] {
+            let count = knots.len() - degree - 1;
+            let (t0, t1) = (knots[0], *knots.last().unwrap());
+            for step in 0..=40 {
+                let u = f64::from(step) / 40.0;
+                let t = t0 + (t1 - t0) * u;
+                let mut exact = super::AxisBasis::<4>::EMPTY;
+                exact
+                    .fill::<2>(&knots, degree, count, t, None, true)
+                    .unwrap();
+                let mut fast = super::AxisBasis::<4>::EMPTY;
+                fast.fill_fast::<2, false>(&knots, degree, count, t, None, true)
+                    .unwrap();
+                assert_eq!(fast.span, exact.span);
+                assert_eq!(fast.value_work(), exact.value_work());
+                for level in 0..=2 {
+                    let scale = exact
+                        .level(level)
+                        .iter()
+                        .fold(1.0_f64, |acc, v| acc.max(v.abs()));
+                    for (&f, &e) in fast.level(level).iter().zip(exact.level(level)) {
+                        assert!(
+                            (f - e).abs() / scale <= EPS_FAST_RELATIVE,
+                            "deg={degree} knots={knots:?} t={t} level={level}: fast={f} exact={e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_curve_second_derivative_matches_exact_within_1e12() {
+    let mut random = Lcg(97);
+    let mut checked = 0;
+    for _ in 0..800 {
+        let curve = random_curve(&mut random, 2.0, 0.5);
+        let t = curve_parameter(&mut random, curve.knots());
+        let poles = curve.pole_rows();
+        let fast = if matches!(poles, crate::geometry::nurbs::NurbsPoles3::Rational { .. }) {
+            super::curve_second_derivative_fast::<true>(
+                usize::try_from(curve.degree()).unwrap(),
+                curve.knots(),
+                poles.count(),
+                |i| poles.point_at(i),
+                |i| poles.weight_at(i),
+                t,
+                true,
+            )
+        } else {
+            super::curve_second_derivative_fast::<false>(
+                usize::try_from(curve.degree()).unwrap(),
+                curve.knots(),
+                poles.count(),
+                |i| poles.point_at(i),
+                |_| None,
+                t,
+                true,
+            )
+        };
+        let Some((fast, _)) = fast else {
+            continue;
+        };
+        let geometry =
+            crate::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.clone()));
+        EXACT_ONLY.set(true);
+        let exact =
+            crate::eval::curve_second_derivative(EvaluationAdmission::Standard, &geometry, t)
+                .expect("exact curve second derivative");
+        EXACT_ONLY.set(false);
+        let fast = fast.map(FiniteReal::get);
+        let exact = [exact.x, exact.y, exact.z];
+        let diff = relative(&[fast], &[exact], 0);
+        assert!(
+            diff <= EPS_FAST_RELATIVE,
+            "curve second derivative rel diff {diff}: fast={fast:?} exact={exact:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 200, "checked={checked}");
+}
+
+#[test]
+fn curve_second_fast_polynomial_low_curvature_and_linear_matches_exact_within_1e12() {
+    let linear = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        NurbsPoles3::from_lanes(
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, -4.0, 5.0)],
+            None,
+        )
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+    let poles = linear.pole_rows();
+    let (d2, _) = super::curve_second_derivative_fast::<false>(
+        1,
+        linear.knots(),
+        poles.count(),
+        |i| poles.point_at(i),
+        |_| None,
+        0.37,
+        true,
+    )
+    .expect("linear polynomial second derivative");
+    assert_eq!(d2.map(FiniteReal::get), [0.0, 0.0, 0.0]);
+
+    let gentle = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        NurbsPoles3::from_lanes(
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(2.0, 0.1, 0.0),
+                Point3::new(3.0, 0.0, 0.1),
+            ],
+            None,
+        )
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+    let poles = gentle.pole_rows();
+    let (fast, _) = super::curve_second_derivative_fast::<false>(
+        3,
+        gentle.knots(),
+        poles.count(),
+        |i| poles.point_at(i),
+        |_| None,
+        0.42,
+        true,
+    )
+    .expect("gentle polynomial second derivative");
+    let geometry = crate::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(gentle));
+    EXACT_ONLY.set(true);
+    let exact =
+        crate::eval::curve_second_derivative(EvaluationAdmission::Standard, &geometry, 0.42)
+            .expect("exact gentle second derivative");
+    EXACT_ONLY.set(false);
+    let diff = relative(
+        &[fast.map(FiniteReal::get)],
+        &[[exact.x, exact.y, exact.z]],
+        0,
+    );
+    assert!(diff <= EPS_FAST_RELATIVE, "gentle rel diff {diff}");
+}
+
+#[test]
+fn pcurve_point_and_differential_fast_matches_exact_within_1e12_and_exact_work() {
+    use crate::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use crate::math::Point2;
+
+    let mut random = Lcg(131);
+    let mut checked = 0;
+    for rational in [false, true] {
+        for _ in 0..250 {
+            let degree = 1 + random.below(3);
+            let count = degree + 1 + random.below(4);
+            let knots = clamped_knots(&mut random, degree, count);
+            let points: Vec<Point2> = (0..count)
+                .map(|_| Point2::new(random.between(-10.0, 10.0), random.between(-10.0, 10.0)))
+                .collect();
+            let weights = rational.then(|| {
+                (0..count)
+                    .map(|_| random.between(0.5, 2.5))
+                    .collect::<Vec<_>>()
+            });
+            let nurbs = PcurveNurbs::from_lanes(
+                u32::try_from(degree).unwrap(),
+                knots.clone(),
+                points,
+                weights,
+                false,
+            )
+            .unwrap();
+            let t = curve_parameter(&mut random, &knots);
+            let geometry = PcurveGeometry::Nurbs {
+                nurbs: nurbs.clone(),
+            };
+            let Some((pt_fast, _)) = super::pcurve_point_fast(&nurbs, t, true) else {
+                continue;
+            };
+            let Some(diff_fast) = super::pcurve_differential_fast(&nurbs, t, true) else {
+                continue;
+            };
+            let (dp_fast, dt_fast, da_fast) =
+                (diff_fast.point, diff_fast.tangent.unwrap(), diff_fast.accel);
+            EXACT_ONLY.set(true);
+            let scratch = crate::eval::decode::Scratch::new(EvaluationAdmission::Standard);
+            let exact = crate::eval::pcurve_uv_differential(
+                &scratch,
+                &geometry,
+                FiniteReal::new(t).unwrap(),
+                crate::eval::PcurveOrder::Differential,
+            )
+            .expect("exact pcurve eval");
+            EXACT_ONLY.set(false);
+            let ep = exact.point.unwrap().get();
+            let et = exact.tangent.unwrap().get();
+            let pt_f = [pt_fast[0].get(), pt_fast[1].get(), 0.0];
+            let dp_f = [dp_fast[0].get(), dp_fast[1].get(), 0.0];
+            let dt_f = [dt_fast[0].get(), dt_fast[1].get(), 0.0];
+            let ep_a = [ep.u, ep.v, 0.0];
+            let et_a = [et.u, et.v, 0.0];
+            assert!(relative(&[pt_f], &[ep_a], 0) <= EPS_FAST_RELATIVE);
+            assert!(relative(&[dp_f], &[ep_a], 0) <= EPS_FAST_RELATIVE);
+            assert!(relative(&[dt_f], &[et_a], 0) <= EPS_FAST_RELATIVE);
+            if let (Some(af), Some(ea)) = (da_fast, exact.acceleration) {
+                let ea = ea.get();
+                let af_a = [af[0].get(), af[1].get(), 0.0];
+                let ea_a = [ea.u, ea.v, 0.0];
+                assert!(relative(&[af_a], &[ea_a], 0) <= EPS_FAST_RELATIVE);
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 300, "checked={checked}");
 }

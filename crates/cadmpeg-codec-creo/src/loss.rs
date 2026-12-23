@@ -178,6 +178,8 @@ pub(crate) enum CreoLossCode {
     CarrierVisibGeomPlanes,
     /// Model-space planes transferred from topology-bound constructions.
     CarrierTopologyBoundPlanes,
+    /// Model-space cylinders transferred from topology-bound constructions.
+    CarrierTopologyBoundCylinders,
     /// First-instance ND analytic or interpolation-spline carriers transferred.
     CarrierFirstInstancePrototypes,
     /// Sphere carriers transferred from complementary hemisphere envelopes.
@@ -244,6 +246,8 @@ pub(crate) enum CreoLossCode {
     FeatureRecognizedIncomplete,
     /// Chamfers whose setback is the one distance dimension that the model's dimension table states for the feature.
     FeatureChamferDistanceAssumed,
+    /// The stored axis sign of a compact simple hole is read as its drilling direction.
+    FeatureHoleDirectionAssumed,
     /// Shell wall direction follows linked planar surface offsets.
     FeatureShellDirectionInferred,
     /// A shell wall dimension, direction, or removed-face selection is unread.
@@ -426,6 +430,7 @@ impl CreoLossCode {
             Self::SectionSegmentGeometryUnresolved => "geometry.section-segment-unresolved",
             Self::CarrierVisibGeomPlanes => "carrier.visibgeom-planes",
             Self::CarrierTopologyBoundPlanes => "carrier.topology-bound-planes",
+            Self::CarrierTopologyBoundCylinders => "carrier.topology-bound-cylinders",
             Self::CarrierFirstInstancePrototypes => "carrier.first-instance-prototypes",
             Self::CarrierPairedEnvelopeSpheres => "carrier.paired-envelope-spheres",
             Self::CarrierSweepEnvelopeReplays => "carrier.sweep-envelope-replays",
@@ -460,6 +465,7 @@ impl CreoLossCode {
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
             Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
+            Self::FeatureHoleDirectionAssumed => "feature.hole-direction-assumed",
             Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
             Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
@@ -512,6 +518,7 @@ impl CreoLossCode {
             | Self::VisibGeomCurveAmbiguous
             | Self::CarrierVisibGeomPlanes
             | Self::CarrierTopologyBoundPlanes
+            | Self::CarrierTopologyBoundCylinders
             | Self::CarrierFirstInstancePrototypes
             | Self::CarrierPairedEnvelopeSpheres
             | Self::CarrierSweepEnvelopeReplays
@@ -617,6 +624,7 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
@@ -664,6 +672,7 @@ impl CreoLossCode {
             Self::ContainerCensus
             | Self::CarrierVisibGeomPlanes
             | Self::CarrierTopologyBoundPlanes
+            | Self::CarrierTopologyBoundCylinders
             | Self::CarrierFirstInstancePrototypes
             | Self::CarrierPairedEnvelopeSpheres
             | Self::CarrierSweepEnvelopeReplays
@@ -776,6 +785,7 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
@@ -954,6 +964,7 @@ mod tests {
                 "geometry.section-segment-unresolved",
                 "carrier.visibgeom-planes",
                 "carrier.topology-bound-planes",
+                "carrier.topology-bound-cylinders",
                 "carrier.first-instance-prototypes",
                 "carrier.paired-envelope-spheres",
                 "carrier.positional-tori",
@@ -988,6 +999,7 @@ mod tests {
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
                 "feature.chamfer-distance-assumed",
+                "feature.hole-direction-assumed",
                 "feature.shell-direction-inferred",
                 "feature.shell-definition-incomplete",
                 "feature.native-semantics",
@@ -1074,6 +1086,14 @@ mod tests {
             assert!(note.provenance.is_none());
         }
     }
+    #[test]
+    fn hole_direction_loss_has_a_stable_code() {
+        assert_eq!(
+            super::CreoLossCode::FeatureHoleDirectionAssumed.code(),
+            "feature.hole-direction-assumed"
+        );
+    }
+
     #[test]
     fn shell_losses_have_stable_codes() {
         assert_eq!(

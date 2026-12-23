@@ -144,44 +144,64 @@ impl Stats {
     }
 }
 
+/// Counts used to construct the B-rep loss report.
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct StatsWire {
+    /// Total count represented by `missing_face_surface_kinds`.
     missing_face_surfaces: usize,
+    /// Omitted face counts by null/dangling surface-reference condition.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeMap<String, usize>")
     )]
     missing_face_surface_kinds: std::collections::BTreeMap<String, usize>,
+    /// Total count represented by `unknown_surface_kinds`.
     unknown_surface_faces: usize,
+    /// Undecoded face-surface counts by owned native construction kind, or by
+    /// record head when the record owns no construction subtype.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeMap<String, usize>")
     )]
     unknown_surface_kinds: std::collections::BTreeMap<String, usize>,
+    /// Faces whose surface record explicitly delegates shape to mesh attributes.
     mesh_surface_faces: usize,
+    /// Spline surface records whose cached B-spline block was decoded into a
+    /// NURBS carrier.
     nurbs_surfaces: usize,
+    /// Procedural curve records whose cached 3D B-spline block was decoded into
+    /// a NURBS carrier.
     nurbs_curves: usize,
+    /// Total count represented by `procedural_curve_kinds`.
     procedural_curve_edges: usize,
+    /// Undecoded edge-curve counts by full native record name.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeMap<String, usize>")
     )]
     procedural_curve_kinds: std::collections::BTreeMap<String, usize>,
+    /// Total count represented by `undecoded_pcurve_kinds`.
     undecoded_pcurve_refs: usize,
+    /// Undecoded coedge-pcurve counts by full native record name.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeMap<String, usize>")
     )]
     undecoded_pcurve_kinds: std::collections::BTreeMap<String, usize>,
+    /// Procedural blends for which only one of two support families resolved.
     partial_procedural_supports: usize,
+    /// Helix curves whose record stores the zero vector as its axis and whose
+    /// axis is stated as the unit vector of the stored `major x minor`.
     helix_axes_assumed: usize,
+    /// Total count represented by `other_record_kinds`.
     other_records: usize,
+    /// Residual record or component counts by native kind.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     #[cfg_attr(
         feature = "schema",

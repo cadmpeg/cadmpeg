@@ -5,10 +5,11 @@ use super::{empty, id, optional_rows, rows, studio, text, Mapping, Model, Report
 use crate::archive::Bundle;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
     Representation, RepresentationContent, RepresentationRef, Storage,
@@ -60,13 +61,14 @@ pub(super) fn root_element<'v>(manifest: &'v Value, elements: &'v [Value]) -> Op
 
 pub(super) fn read<'a>(
     ctx: &DecodeContext<'a>,
-    root: View<'a>,
+    token: NativeToken,
     step_decoder: crate::StepDecoder,
     report: &mut Report,
     bundle: &Bundle<'a>,
     mid: &str,
     manifest: &Value,
 ) -> Result<Model, Error> {
+    let root = bundle.root;
     let mut model = Model::from_decoded(empty(ctx, root));
     let mut bodies = BTreeMap::new();
     let mut single_bodies = BTreeMap::new();
@@ -86,6 +88,7 @@ pub(super) fn read<'a>(
     let root_id = root_element(manifest, elements);
     let mut session = Session {
         ctx,
+        token,
         bundle,
         root,
         step_decoder,
@@ -261,7 +264,7 @@ pub(super) fn read<'a>(
             .iter()
             .map(|definition| definition.id.clone())
             .collect();
-        strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
+        strip_existing_components(token, &mut ir, &mut annotations, &existing_definitions);
         let studio_definition = ir
             .model
             .product_definitions
@@ -670,6 +673,7 @@ impl Rehome {
 }
 
 pub(super) fn strip_existing_components(
+    token: NativeToken,
     ir: &mut cadmpeg_ir::document::CadIr,
     annotations: &mut cadmpeg_ir::annotations::Annotations,
     existing: &BTreeSet<ProductDefinitionId>,
@@ -757,13 +761,8 @@ pub(super) fn strip_existing_components(
     let mut names = ir.design.names.entries().clone();
     names.retain(|entity, _| keep_id(entity.id()));
     ir.design.names = names.into();
-    if ir.native.namespace("onshape").is_some() {
-        for records in ir
-            .native
-            .namespace_mut(cadmpeg_ir::codec_id!("onshape"))
-            .arenas_mut()
-            .values_mut()
-        {
+    if ir.native.own(token).is_some() {
+        for records in ir.native.own_mut(token).arenas_mut().values_mut() {
             records.retain(|record| keep_id(record.id()));
         }
     }
@@ -889,8 +888,8 @@ pub(super) fn merge_design(
         ($($field:ident),* $(,)?) => {{
             let cadmpeg_ir::document::Design { $(mut $field,)* names } = source;
             $(target.$field.append(&mut $field);)*
-            let mut combined = target.names.entries().clone();
-            combined.extend(names.entries().iter().map(|(entity, name)| (entity.clone(), name.clone())));
+            let mut combined = std::mem::take(&mut target.names).into_entries();
+            combined.extend(names.into_entries());
             target.names = combined.into();
         }};
     }

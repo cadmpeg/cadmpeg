@@ -356,7 +356,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
     for (position, edge) in edges.iter().enumerate() {
         by_id.insert(edge.id, position);
     }
-    let mut predecessors = vec![SingleSide::Empty; edges.len()];
+    let mut predecessors: Vec<_> = edges.iter().map(|_| SingleSide::Empty).collect();
     for edge in edges {
         if let Some(position) = edge.next.and_then(|next| by_id.get(&next)) {
             predecessors[*position].push(edge.id);
@@ -364,7 +364,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
     }
     let mut parents = Vec::new();
     parents.extend(0..edges.len());
-    let mut sizes = vec![1usize; edges.len()];
+    let mut sizes: Vec<_> = edges.iter().map(|_| 1usize).collect();
     for &position in by_id.values() {
         let Some(previous) = predecessors[position].sole() else {
             continue;
@@ -387,7 +387,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
             sizes[left] += sizes[right];
         }
     }
-    let mut group_by_root = vec![None::<usize>; edges.len()];
+    let mut group_by_root: Vec<Option<usize>> = edges.iter().map(|_| None).collect();
     let mut groups: Vec<Vec<HalfEdgeId>> = Vec::new();
     for (&half_edge, &position) in &by_id {
         let root = vertex_component_root(&mut parents, position);
@@ -413,7 +413,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
             .ok_or_else(|| CodecError::malformed("invalid derived Creo vertex orbit"))?;
         vertices.push(vertex);
     }
-    let mut start_vertex = vec![None::<NonZeroU32>; edges.len()];
+    let mut start_vertex: Vec<Option<NonZeroU32>> = edges.iter().map(|_| None).collect();
     for &position in by_id.values() {
         let root = vertex_component_root(&mut parents, position);
         start_vertex[position] = group_by_root[root]
@@ -581,15 +581,15 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
             });
         }
     }
-    let mut consumed = vec![false; edges.len()];
-    let mut open = vec![false; edges.len()];
+    let mut consumed: Vec<_> = edges.iter().map(|_| false).collect();
+    let mut open: Vec<_> = edges.iter().map(|_| false).collect();
     // A walk that reaches a `cyclic` member, a `consumed` member, or a `tail`
     // member from outside that cycle ends in a cycle without its start, so it
     // forms no loop and marks nothing open.
-    let mut cyclic = vec![false; edges.len()];
-    let mut tail = vec![false; edges.len()];
+    let mut cyclic: Vec<_> = edges.iter().map(|_| false).collect();
+    let mut tail: Vec<_> = edges.iter().map(|_| false).collect();
     // The start of the walk that last visited each half-edge.
-    let mut visited_by = vec![usize::MAX; edges.len()];
+    let mut visited_by: Vec<_> = edges.iter().map(|_| usize::MAX).collect();
     let mut loops = Vec::new();
     for (start, edge) in edges.iter().enumerate() {
         if consumed[start] || open[start] || tail[start] {

@@ -332,7 +332,7 @@ impl DesignDependencies {
             if !anchors.insert(anchor) {
                 continue;
             }
-            let mut read = |id| {
+            let read = |id| {
                 let target = DependencyNode::Feature(id);
                 if target != *node {
                     visit(target, DependencyEdgeKind::StateRead);
@@ -343,13 +343,10 @@ impl DesignDependencies {
                     self.history.features_of(root).into_iter().for_each(read);
                 }
                 Some(Extent::Path(steps, inclusive)) => {
-                    for (member, path) in &self.history.paths {
-                        if let Member::Feature(id) = member {
-                            if History::holds(&steps, inclusive, path) {
-                                read(id.clone());
-                            }
-                        }
-                    }
+                    self.history
+                        .features_held(&steps, inclusive)
+                        .into_iter()
+                        .for_each(read);
                 }
                 None => {}
             }

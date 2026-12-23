@@ -102,7 +102,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
             let native_properties = decoded
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<crate::native::PropertyRecord>("properties")
                 .unwrap();
@@ -423,7 +423,7 @@ fn primitive_placement_cc0_recipe_frames_and_validator() {
             let attachments = decoded
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<crate::native::AttachmentRecord>("attachments")
                 .unwrap();
@@ -525,7 +525,7 @@ fn world_placement(
     decoded: &cadmpeg_ir::DecodeResult,
     name: &str,
 ) -> cadmpeg_ir::transform::Transform {
-    let native = decoded.ir().native.namespace("fcstd").unwrap();
+    let native = decoded.ir().native.namespace_any("fcstd").unwrap();
     let objects = native
         .arena_as::<crate::native::ObjectRecord>("objects")
         .unwrap();

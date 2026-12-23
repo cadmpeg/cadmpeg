@@ -1029,6 +1029,7 @@ fn decode_stream(
         &carriers.surfaces_by_xmt,
         state.ir.tolerances.linear,
         &budgets.adaptive_geometry_budget,
+        pass.host.hooks.replay_solves(),
     )?;
     let mut pending_offsets: Vec<(usize, OffsetSurface)> = pass
         .view
@@ -3380,11 +3381,13 @@ fn complete_model_lanes(
     } = budgets;
     IntersectionIncidenceIndex::default().complete_from_model(ir);
     // Each source's surfaces are evaluated under the tolerances of its own
-    // stream.
+    // stream. Consecutive sources that share tolerances share one model index.
+    let mut batches = Vec::<(cadmpeg_ir::units::Tolerances, Vec<_>)>::new();
     for (si, ordinal, source_stream) in completion_streams.iter() {
-        if let Some(tolerances) = stream_tolerances.get(si) {
-            ir.tolerances = *tolerances;
-        }
+        let inherited = batches
+            .last()
+            .map_or(ir.tolerances, |(tolerances, _)| *tolerances);
+        let tolerances = stream_tolerances.get(si).copied().unwrap_or(inherited);
         let source = IntersectionCompletionSource {
             scope: host
                 .profiles
@@ -3396,6 +3399,13 @@ fn complete_model_lanes(
             procedural_start: 0,
             profiles: host.profiles,
         };
+        match batches.last_mut() {
+            Some((shared, sources)) if *shared == tolerances => sources.push(source),
+            _ => batches.push((tolerances, vec![source])),
+        }
+    }
+    for (tolerances, sources) in batches {
+        ir.tolerances = tolerances;
         let max_workers = cadmpeg_core::parallelism();
         let permit = max_workers
             .checked_sub(1)
@@ -3406,7 +3416,7 @@ fn complete_model_lanes(
             .map_or(max_workers, |permit| 1 + permit.count());
         attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
             ir,
-            std::slice::from_ref(&source),
+            &sources,
             annotations,
             (model_endpoint_witnesses, completion_ledger),
             attachment_geometry_budget,
@@ -3860,7 +3870,8 @@ fn attach_intersection_supports(
     if pending.is_empty() {
         return;
     }
-    let mut positions: HashMap<String, usize> = HashMap::new();
+    let mut positions: HashMap<String, usize, cadmpeg_ir::index::FastBuildHasher> =
+        HashMap::default();
     for (position, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
         positions
             .entry(procedural.id.as_str().to_owned())
@@ -3917,14 +3928,14 @@ fn bound_chart_trims(
     if view.trimmed_curves.is_empty() {
         return Ok(bounded);
     }
-    let mut positions: HashMap<CurveId, usize> = ir
+    let mut positions: HashMap<CurveId, usize, cadmpeg_ir::index::FastBuildHasher> = ir
         .geometry
         .curves
         .iter()
         .enumerate()
         .map(|(index, curve)| (curve.id.clone(), index))
         .collect();
-    let constructions: HashMap<&ProceduralCurveId, usize> = ir
+    let constructions: HashMap<&ProceduralCurveId, usize, cadmpeg_ir::index::FastBuildHasher> = ir
         .geometry
         .procedural_curves
         .iter()

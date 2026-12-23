@@ -620,6 +620,28 @@ impl<T> SharedVec<T> {
     }
 }
 
+impl<T: Clone> SharedVec<T> {
+    /// Holds the rows alone, with capacity for `total` rows where the
+    /// allocation succeeds.
+    pub(crate) fn reserve_total(&mut self, total: usize) {
+        let held = self.0.data.len();
+        let missing = total.max(held) - held;
+        if let Some(inner) = std::sync::Arc::get_mut(&mut self.0) {
+            drop(inner.data.try_reserve(missing));
+            return;
+        }
+        let mut data = Vec::new();
+        if data.try_reserve_exact(self.0.data.len().max(total)).is_ok() {
+            data.extend_from_slice(&self.0.data);
+            let sorted = self.0.sorted.load(std::sync::atomic::Ordering::Relaxed);
+            self.0 = std::sync::Arc::new(SharedVecInner {
+                data,
+                sorted: std::sync::atomic::AtomicU8::new(sorted),
+            });
+        }
+    }
+}
+
 impl<T: PrimaryKey> SharedVec<T> {
     #[inline]
     pub(crate) fn is_sorted_by_primary_key(&self) -> bool {
@@ -1688,7 +1710,7 @@ mod tests {
                 name: "edge".into(),
                 entity_references: vec![7, -1],
             },
-            raw_bytes: (vec![0xab; 4096]).into(),
+            raw_bytes: ([0xab; 4096].to_vec()).into(),
         };
         let needed = json::to_vec(&record).unwrap().len();
         let arena = DecodeArena::new();

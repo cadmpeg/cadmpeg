@@ -542,6 +542,7 @@ struct Writer<'ir> {
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     /// The identity index of the model.
     index: cadmpeg_ir::index::ModelIndex<'ir>,
+    /// The edges that one coedge uses, counted at the first apex loop.
     /// The arena position of each region, shell, face, and edge.
     positions: BTreeMap<&'ir str, usize>,
     /// The mesh bodies of each definition that states product structure, in
@@ -704,27 +705,31 @@ impl<'ir> Writer<'ir> {
             .collect();
         // A definition is above parts when an occurrence it owns places a
         // part, or places a definition above parts.
-        let mut above_parts = BTreeSet::new();
-        loop {
-            let before = above_parts.len();
-            for definition in &ir.model.product_definitions {
-                if above_parts.contains(&definition.id) {
-                    continue;
-                }
-                let places_part = definition.occurrences.iter().any(|id| {
-                    occurrences.get(id).copied().is_some_and(|occurrence| {
-                        definitions
-                            .get(&occurrence.prototype)
-                            .is_some_and(|definition| is_part_definition(definition))
-                            || above_parts.contains(&occurrence.prototype)
-                    })
-                });
-                if places_part {
-                    above_parts.insert(definition.id.clone());
+        let mut placers: BTreeMap<&ProductDefinitionId, Vec<&ProductDefinitionId>> =
+            BTreeMap::new();
+        for definition in &ir.model.product_definitions {
+            for id in &definition.occurrences {
+                if let Some(occurrence) = occurrences.get(id) {
+                    placers
+                        .entry(&occurrence.prototype)
+                        .or_default()
+                        .push(&definition.id);
                 }
             }
-            if above_parts.len() == before {
-                break;
+        }
+        let mut above_parts = BTreeSet::new();
+        let mut placing: Vec<&ProductDefinitionId> = placers
+            .iter()
+            .filter(|(prototype, _)| {
+                definitions
+                    .get(*prototype)
+                    .is_some_and(|definition| is_part_definition(definition))
+            })
+            .flat_map(|(_, placers)| placers.iter().copied())
+            .collect();
+        while let Some(id) = placing.pop() {
+            if above_parts.insert(id.clone()) {
+                placing.extend(placers.get(id).into_iter().flatten().copied());
             }
         }
         Self {

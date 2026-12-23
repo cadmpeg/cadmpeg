@@ -36,6 +36,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, FaceId, PointId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
@@ -245,9 +246,9 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
     }
 };
 
-fn counts_for_ir(ir: &CadIr) -> BTreeMap<String, usize> {
+fn counts_for_ir(token: NativeToken, ir: &CadIr) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
-    if let Some(namespace) = ir.native.namespace("iges") {
+    if let Some(namespace) = ir.native.own(token) {
         if let Some(records) = namespace.arenas().get("entities") {
             for record in records {
                 if let Some(entity_type) =
@@ -328,11 +329,19 @@ enum DirectoryColor {
     Definition(usize),
 }
 
-fn body_presentation(ir: &CadIr, body: &cadmpeg_ir::topology::Body) -> Presentation {
+fn body_presentation(
+    token: NativeToken,
+    ir: &CadIr,
+    body: &cadmpeg_ir::topology::Body,
+) -> Presentation {
     let name = body.name.as_deref().filter(|name| writable_name(name));
     let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
-    let (color, color_definition) =
-        directory_color(ir, &AppearanceTarget::Body(body.id.clone()), body.color);
+    let (color, color_definition) = directory_color(
+        token,
+        ir,
+        &AppearanceTarget::Body(body.id.clone()),
+        body.color,
+    );
     Presentation {
         label: label.map(str::to_owned),
         name: name.map(str::to_owned),
@@ -346,9 +355,17 @@ fn body_presentation(ir: &CadIr, body: &cadmpeg_ir::topology::Body) -> Presentat
 
 /// The Directory colour and the name of a face, on the Type 510 that writes
 /// it, as [`body_presentation`] states them for a body.
-fn face_presentation(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Presentation {
-    let (color, color_definition) =
-        directory_color(ir, &AppearanceTarget::Face(face.id.clone()), face.color);
+fn face_presentation(
+    token: NativeToken,
+    ir: &CadIr,
+    face: &cadmpeg_ir::topology::Face,
+) -> Presentation {
+    let (color, color_definition) = directory_color(
+        token,
+        ir,
+        &AppearanceTarget::Face(face.id.clone()),
+        face.color,
+    );
     let name = face.name.as_deref().filter(|name| writable_name(name));
     let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
     Presentation {
@@ -367,14 +384,19 @@ fn face_presentation(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Presentat
 /// sheet body that a decode generates for it, so it states the face colour
 /// where the face has one.
 fn trimmed_face_presentation(
+    token: NativeToken,
     ir: &CadIr,
     body: &cadmpeg_ir::topology::Body,
     face: &cadmpeg_ir::topology::Face,
 ) -> Presentation {
-    let mut presentation = body_presentation(ir, body);
+    let mut presentation = body_presentation(token, ir, body);
     if face.color.is_some() {
-        let (color, color_definition) =
-            directory_color(ir, &AppearanceTarget::Face(face.id.clone()), face.color);
+        let (color, color_definition) = directory_color(
+            token,
+            ir,
+            &AppearanceTarget::Face(face.id.clone()),
+            face.color,
+        );
         presentation.color = color;
         presentation.color_definition = color_definition;
     }
@@ -386,6 +408,7 @@ fn trimmed_face_presentation(
 /// standard colour number, or a Type 314 for every other colour and for a
 /// colour that a binding of the whole of `target` names by a source Type 314.
 fn directory_color(
+    token: NativeToken,
     ir: &CadIr,
     target: &AppearanceTarget,
     color: Option<Color>,
@@ -404,7 +427,7 @@ fn directory_color(
         (1.0, 1.0, 1.0) => 8,
         _ => 0,
     };
-    let definition = bound_color_definition(ir, target, color);
+    let definition = bound_color_definition(token, ir, target, color);
     if number == 0 || definition.is_some() {
         (DirectoryColor::Custom(color), definition)
     } else {
@@ -417,6 +440,7 @@ fn directory_color(
 /// name is written when every byte is printable ASCII, and the written Type
 /// 314 then states the appearance.
 fn bound_color_definition(
+    token: NativeToken,
     ir: &CadIr,
     target: &AppearanceTarget,
     color: Color,
@@ -443,7 +467,7 @@ fn bound_color_definition(
         name: name.filter(|_| writable),
         restates: writable.then(|| appearance.id.as_str().to_owned()),
         source: writable
-            .then(|| source_color(ir, appearance.id.as_str(), color))
+            .then(|| source_color(token, ir, appearance.id.as_str(), color))
             .flatten(),
     })
 }
@@ -451,12 +475,17 @@ fn bound_color_definition(
 /// The percentages and the standard Directory colour number of the source
 /// Type 314 whose appearance is `appearance`, when its colour definition
 /// record states the red, green, and blue of `color`.
-fn source_color(ir: &CadIr, appearance: &str, color: Color) -> Option<SourceColor> {
+fn source_color(
+    token: NativeToken,
+    ir: &CadIr,
+    appearance: &str,
+    color: Color,
+) -> Option<SourceColor> {
     let sequence = dispositions::color_definition_sequence(appearance)?;
     let id = format!("iges:presentation:color#D{sequence}");
     let record = ir
         .native
-        .namespace("iges")?
+        .own(token)?
         .arenas()
         .get("colors")?
         .iter()
@@ -647,6 +676,7 @@ fn append_name_properties(
 
 fn synthesize(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, Unwritten> {
@@ -798,6 +828,7 @@ fn synthesize(
     let mut entities = if has_brep_topology(ir) {
         brep_entities(
             ctx,
+            token,
             validate_brep_topology(ctx, &index, &ignored, version, &mut losses)?,
             &ignored,
             &mut presentations,
@@ -806,6 +837,7 @@ fn synthesize(
     } else if has_trimmed_sheet_topology(ir) {
         topology_entities(
             ctx,
+            token,
             validate_trimmed_sheet_topology(ctx, &index, &ignored, version, &mut losses)?,
             &ignored,
             &seam_cuts,
@@ -829,7 +861,7 @@ fn synthesize(
                 ),
             )));
         }
-        let ownership = ownership::SourceOwnership::build(ir);
+        let ownership = ownership::SourceOwnership::build(token, ir);
         let mut entities = Vec::new();
         let mut consumed_points = std::collections::BTreeSet::new();
         let mut consumed_curves = BTreeSet::<String>::new();
@@ -892,6 +924,7 @@ fn synthesize(
 
         append_unowned_curves(
             ctx,
+            token,
             UnownedCurves {
                 ir,
                 version,
@@ -943,7 +976,7 @@ fn synthesize(
         &presentations,
         version,
         minimum_resolution,
-        &source_global::GlobalRestatement::of(ir, version),
+        &source_global::GlobalRestatement::of(token, ir, version),
         &mut losses,
     )?;
     Ok(Synthesis {
@@ -2228,6 +2261,7 @@ fn validate_brep_topology<'a>(
 
 fn brep_entities(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     topology: ValidatedTopology<'_>,
     ignored_carriers: &IgnoredCarrierGeometry,
     presentations: &mut BTreeMap<usize, Presentation>,
@@ -2235,7 +2269,7 @@ fn brep_entities(
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
-    let ownership = ownership::SourceOwnership::build(ir);
+    let ownership = ownership::SourceOwnership::build(token, ir);
     let version = topology.version;
     let mut topology_point_ids = std::collections::BTreeSet::new();
     for coedge in topology.coedges.values() {
@@ -2349,6 +2383,7 @@ fn brep_entities(
     )?;
     let ignored_curves = append_unowned_curves(
         ctx,
+        token,
         UnownedCurves {
             ir,
             version,
@@ -2774,7 +2809,7 @@ fn brep_entities(
                     restates: vec![face_id.as_str().to_owned()],
                     spline_claims: None,
                 });
-                presentations.insert(index, face_presentation(ir, face));
+                presentations.insert(index, face_presentation(token, ir, face));
                 face_indices.insert(face_id.as_str().to_owned(), index);
             }
 
@@ -2837,7 +2872,7 @@ fn brep_entities(
                         spline_claims: None,
                     });
                     if body.kind == BodyKind::Sheet {
-                        presentations.insert(index, body_presentation(ir, body));
+                        presentations.insert(index, body_presentation(token, ir, body));
                     }
                     shell_indices.insert(shell.id.as_str(), index);
                 }
@@ -2882,7 +2917,7 @@ fn brep_entities(
                     restates: vec![body.id.as_str().to_owned()],
                     spline_claims: None,
                 });
-                presentations.insert(index, body_presentation(ir, body));
+                presentations.insert(index, body_presentation(token, ir, body));
             }
             Ok(())
         })?;
@@ -3299,6 +3334,7 @@ fn same_float(left: f64, right: f64) -> bool {
 
 fn topology_entities(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     topology: ValidatedTopology<'_>,
     ignored_carriers: &IgnoredCarrierGeometry,
     seam_cuts: &rational_support::SeamCuts,
@@ -3307,7 +3343,7 @@ fn topology_entities(
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
-    let ownership = ownership::SourceOwnership::build(ir);
+    let ownership = ownership::SourceOwnership::build(token, ir);
     let version = topology.version;
     let topology_edge_ids = topology
         .coedges
@@ -3494,6 +3530,7 @@ fn topology_entities(
     )?;
     let ignored_curves = append_unowned_curves(
         ctx,
+        token,
         UnownedCurves {
             ir,
             version,
@@ -3643,7 +3680,7 @@ fn topology_entities(
                 restates: vec![face.id.as_str().to_owned()],
                 spline_claims: None,
             });
-            presentations.insert(index, trimmed_face_presentation(ir, body, face));
+            presentations.insert(index, trimmed_face_presentation(token, ir, body, face));
             Ok(())
         })?;
     }
@@ -7548,6 +7585,7 @@ struct UnownedCurves<'a, 'ir> {
 /// curve consumes is withheld with a loss.
 fn append_unowned_curves(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     request: UnownedCurves<'_, '_>,
     entities: &mut Vec<Entity>,
     consumed: &mut BTreeSet<String>,
@@ -7561,7 +7599,7 @@ fn append_unowned_curves(
     } = request;
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
     curves.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
-    let line_forms = source_line_forms(ir);
+    let line_forms = source_line_forms(token, ir);
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
@@ -7651,9 +7689,9 @@ fn source_sequence(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Opti
 }
 
 /// The form of each native Type 110 entity, by Directory sequence.
-fn source_line_forms(ir: &CadIr) -> BTreeMap<u32, i64> {
+fn source_line_forms(token: NativeToken, ir: &CadIr) -> BTreeMap<u32, i64> {
     ir.native
-        .namespace("iges")
+        .own(token)
         .and_then(|namespace| namespace.arenas().get("entities"))
         .into_iter()
         .flatten()

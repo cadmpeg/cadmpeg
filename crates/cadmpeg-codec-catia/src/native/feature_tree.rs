@@ -5,6 +5,7 @@
 use super::entity_record::CatiaEntityRecord;
 use super::paired_records::PairedRecords;
 use super::{CatiaCatalog, CatiaCatalogEntry, CatiaDesignClass, CatiaObjectGraph};
+use crate::object_graph::int_token;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
@@ -233,11 +234,12 @@ fn field_token(bytes: &[u8]) -> Option<(CatiaFieldToken, &[u8])> {
 /// The catalog entry a field token selects: zero-based ordinal `tag − 34`
 /// for a tag, one-based `ordinal` for a wide field.
 fn token_entry(catalog: &CatiaCatalog, token: CatiaFieldToken) -> Option<&CatiaCatalogEntry> {
-    let index = match token {
-        CatiaFieldToken::Tag(tag) => usize::from(tag.checked_sub(COMPACT_TAG_BASE)?),
-        CatiaFieldToken::Wide(ordinal) => usize::try_from(ordinal.checked_sub(1)?).ok()?,
-    };
-    catalog.entries.get(index)
+    match token {
+        CatiaFieldToken::Tag(tag) => catalog
+            .entries
+            .get(usize::from(tag.checked_sub(COMPACT_TAG_BASE)?)),
+        CatiaFieldToken::Wide(selector) => catalog.selected_entry(selector),
+    }
 }
 
 /// The field token at `at` of `payload` that selects a catalog entry, the
@@ -250,25 +252,6 @@ fn payload_field<'c>(
     let (token, rest) = field_token(payload.get(at..)?)?;
     let entry = token_entry(catalog, token)?;
     Some((token, entry, payload.len() - rest.len()))
-}
-
-/// Integer token of a compact payload: `80 <u32le>` is the value itself, and
-/// the compact `81..D0` and paged `D1..E4 <low>` atoms store the value plus one.
-/// The escaped form must leave the payload's final byte.
-fn int_token(payload: &[u8], at: usize) -> Option<(u32, usize)> {
-    match *payload.get(at)? {
-        0x80 => {
-            let end = at.checked_add(5)?;
-            (end < payload.len()).then_some(())?;
-            Some((View::u32_le_at(payload, at + 1)?, end))
-        }
-        byte @ 0x81..=0xd0 => Some((u32::from(byte - 0x81), at + 1)),
-        byte @ 0xd1..=0xe4 => {
-            let low = *payload.get(at + 1)?;
-            Some((u32::from(byte - 0xd1) * 256 + u32::from(low), at + 2))
-        }
-        _ => None,
-    }
 }
 
 struct ListItem {

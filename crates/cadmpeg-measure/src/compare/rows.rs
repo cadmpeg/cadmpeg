@@ -68,35 +68,38 @@ fn candidate_errors<T>(value: &Candidate<T>) -> Errors {
     }
 }
 
-/// The scalar components a value compares by.
+/// The scalar components a value compares by, with the suffix of each one's
+/// quantity name.
 trait Components {
-    fn components(&self) -> Vec<(&'static str, f64)>;
+    const SUFFIXES: &'static [&'static str];
+
+    fn component(&self, index: usize) -> f64;
 }
 
 impl Components for Scalar {
-    fn components(&self) -> Vec<(&'static str, f64)> {
-        vec![("", self.value.get())]
+    const SUFFIXES: &'static [&'static str] = &[""];
+
+    fn component(&self, _: usize) -> f64 {
+        self.value.get()
     }
 }
 
 impl Components for Point {
-    fn components(&self) -> Vec<(&'static str, f64)> {
+    const SUFFIXES: &'static [&'static str] = &[".x", ".y", ".z"];
+
+    fn component(&self, index: usize) -> f64 {
         let point = self.value.get();
-        vec![(".x", point.x), (".y", point.y), (".z", point.z)]
+        [point.x, point.y, point.z][index]
     }
 }
 
 impl Components for BoxValue {
-    fn components(&self) -> Vec<(&'static str, f64)> {
+    const SUFFIXES: &'static [&'static str] =
+        &[".min.x", ".min.y", ".min.z", ".max.x", ".max.y", ".max.z"];
+
+    fn component(&self, index: usize) -> f64 {
         let (low, high) = (self.min.get(), self.max.get());
-        vec![
-            (".min.x", low.x),
-            (".min.y", low.y),
-            (".min.z", low.z),
-            (".max.x", high.x),
-            (".max.y", high.y),
-            (".max.z", high.z),
-        ]
+        [low.x, low.y, low.z, high.x, high.y, high.z][index]
     }
 }
 
@@ -134,9 +137,100 @@ struct Quantum<'a> {
     dimension: i32,
 }
 
-fn not_compared(quantity: &str, unit: Option<Unit>, cause: CompareCause) -> Row {
-    Row {
-        quantity: quantity.to_owned(),
+/// An [`Operand`] that borrows its text.
+#[derive(Clone, Copy, PartialEq)]
+enum Fact<'a> {
+    Number(f64),
+    Flag(bool),
+    Count(usize),
+    Text(&'a str),
+    Texts(&'a [&'static str]),
+}
+
+impl From<Fact<'_>> for Operand {
+    fn from(fact: Fact<'_>) -> Self {
+        match fact {
+            Fact::Number(value) => Self::Number(value),
+            Fact::Flag(value) => Self::Flag(value),
+            Fact::Count(value) => Self::Count(value),
+            Fact::Text(text) => Self::Text(text.to_owned()),
+            Fact::Texts(texts) => {
+                Self::Texts(texts.iter().map(|text| (*text).to_owned()).collect())
+            }
+        }
+    }
+}
+
+/// A [`Row`] that borrows its text. Its quantity is `name`, then the
+/// candidate reading it compares, then the component's `suffix`.
+struct Line<'a> {
+    name: &'a str,
+    reading: Option<Reading>,
+    suffix: &'static str,
+    unit: Option<Unit>,
+    a: Option<Fact<'a>>,
+    b: Option<Fact<'a>>,
+    difference: Option<f64>,
+    tolerance: Option<f64>,
+    rule: Rule,
+    agrees: Option<bool>,
+    cause: Option<CompareCause>,
+}
+
+impl From<Line<'_>> for Row {
+    fn from(line: Line<'_>) -> Self {
+        let mut quantity = line.name.to_owned();
+        if let Some(reading) = line.reading {
+            quantity.push('.');
+            quantity.push_str(reading_name(reading));
+        }
+        quantity.push_str(line.suffix);
+        Self {
+            quantity,
+            unit: line.unit,
+            a: line.a.map(Operand::from),
+            b: line.b.map(Operand::from),
+            difference: line.difference,
+            tolerance: line.tolerance,
+            rule: line.rule,
+            agrees: line.agrees,
+            cause: line.cause,
+        }
+    }
+}
+
+/// What receives the rows of a comparison.
+trait Rows {
+    fn put(&mut self, line: Line<'_>);
+}
+
+impl Rows for Vec<Row> {
+    fn put(&mut self, line: Line<'_>) {
+        self.push(line.into());
+    }
+}
+
+/// What the rows of two bodies decide, without the rows.
+#[derive(Default)]
+struct Verdict {
+    /// A row compares a numeric quantity.
+    comparable: bool,
+    /// A row disagrees.
+    disagrees: bool,
+}
+
+impl Rows for Verdict {
+    fn put(&mut self, line: Line<'_>) {
+        self.comparable |= line.rule.numeric() && line.agrees.is_some();
+        self.disagrees |= line.agrees == Some(false);
+    }
+}
+
+fn not_compared(name: &str, unit: Option<Unit>, cause: CompareCause) -> Line<'_> {
+    Line {
+        name,
+        reading: None,
+        suffix: "",
         unit,
         a: None,
         b: None,
@@ -148,41 +242,43 @@ fn not_compared(quantity: &str, unit: Option<Unit>, cause: CompareCause) -> Row 
     }
 }
 
-fn exact(quantity: &str, a: Operand, b: Operand) -> Row {
-    let agrees = a == b;
-    Row {
-        quantity: quantity.to_owned(),
+fn exact<'a>(name: &'a str, a: Fact<'a>, b: Fact<'a>) -> Line<'a> {
+    Line {
+        name,
+        reading: None,
+        suffix: "",
         unit: None,
         a: Some(a),
         b: Some(b),
         difference: None,
         tolerance: None,
         rule: Rule::Exact,
-        agrees: Some(agrees),
+        agrees: Some(a == b),
         cause: None,
     }
 }
 
-/// The component rows of two values within their tolerances.
+/// The component rows of two values within their tolerances, both the main
+/// ones or both the candidates of `reading`.
 fn equal_rows<T: Components>(
     quantum: Quantum<'_>,
+    reading: Option<Reading>,
     values: [&T; 2],
     errors: [Errors; 2],
     context: &Context,
-    rows: &mut Vec<Row>,
+    rows: &mut impl Rows,
 ) {
-    for ((suffix, a), (_, b)) in values[0]
-        .components()
-        .into_iter()
-        .zip(values[1].components())
-    {
+    for (index, suffix) in T::SUFFIXES.iter().enumerate() {
+        let [a, b] = values.map(|value| value.component(index));
         let tolerance = context.tolerance(quantum.dimension, [a, b], errors);
         let difference = (a - b).abs();
-        rows.push(Row {
-            quantity: format!("{}{suffix}", quantum.name),
+        rows.put(Line {
+            name: quantum.name,
+            reading,
+            suffix,
             unit: Some(quantum.unit),
-            a: Some(Operand::Number(a)),
-            b: Some(Operand::Number(b)),
+            a: Some(Fact::Number(a)),
+            b: Some(Fact::Number(b)),
             difference: Some(difference),
             tolerance: Some(tolerance),
             rule: Rule::Equal,
@@ -199,12 +295,16 @@ const fn decided(category: Category) -> bool {
 }
 
 /// The row of a value measured on one side and unavailable on the other.
-fn one_sided<T>(quantum: Quantum<'_>, unavailable: &Unavailable<T>, measured_first: bool) -> Row {
+fn one_sided<'a, T>(
+    quantum: Quantum<'a>,
+    unavailable: &'a Unavailable<T>,
+    measured_first: bool,
+) -> Line<'a> {
     if !decided(unavailable.category()) {
         return not_compared(quantum.name, Some(quantum.unit), CompareCause::Unavailable);
     }
-    let measured = Operand::Text("measured".to_owned());
-    let code = Operand::Text(unavailable.reason().code().to_owned());
+    let measured = Fact::Text("measured");
+    let code = Fact::Text(unavailable.reason().code());
     if measured_first {
         exact(quantum.name, measured, code)
     } else {
@@ -217,24 +317,24 @@ fn quantity_rows<T: Components>(
     quantum: Quantum<'_>,
     pair: [Option<&Quantity<T>>; 2],
     context: &Context,
-    rows: &mut Vec<Row>,
+    rows: &mut impl Rows,
 ) {
     match pair {
         [None, None] => {}
-        [Some(_), None] | [None, Some(_)] => rows.push(exact(
+        [Some(_), None] | [None, Some(_)] => rows.put(exact(
             quantum.name,
-            Operand::Flag(pair[0].is_some()),
-            Operand::Flag(pair[1].is_some()),
+            Fact::Flag(pair[0].is_some()),
+            Fact::Flag(pair[1].is_some()),
         )),
         [Some(Quantity::Measured(a)), Some(Quantity::Measured(b))] => {
             let (first, second, errors) = same_reading(a, b);
-            equal_rows(quantum, [first, second], errors, context, rows);
+            equal_rows(quantum, None, [first, second], errors, context, rows);
         }
         [Some(Quantity::Measured(_)), Some(Quantity::Unavailable(b))] => {
-            rows.push(one_sided(quantum, b, true));
+            rows.put(one_sided(quantum, b, true));
         }
         [Some(Quantity::Unavailable(a)), Some(Quantity::Measured(_))] => {
-            rows.push(one_sided(quantum, a, false));
+            rows.put(one_sided(quantum, a, false));
         }
         [Some(Quantity::Unavailable(a)), Some(Quantity::Unavailable(b))] => {
             let mut found = false;
@@ -247,12 +347,9 @@ fn quantity_rows<T: Components>(
                     continue;
                 };
                 found = true;
-                let name = format!("{}.{}", quantum.name, reading_name(candidate.reading()));
                 equal_rows(
-                    Quantum {
-                        name: &name,
-                        ..quantum
-                    },
+                    quantum,
+                    Some(candidate.reading()),
                     [candidate.value(), other.value()],
                     [candidate_errors(candidate), candidate_errors(other)],
                     context,
@@ -263,13 +360,13 @@ fn quantity_rows<T: Components>(
                 return;
             }
             if decided(a.category()) && decided(b.category()) {
-                rows.push(exact(
+                rows.put(exact(
                     quantum.name,
-                    Operand::Text(a.reason().code().to_owned()),
-                    Operand::Text(b.reason().code().to_owned()),
+                    Fact::Text(a.reason().code()),
+                    Fact::Text(b.reason().code()),
                 ));
             } else {
-                rows.push(not_compared(
+                rows.put(not_compared(
                     quantum.name,
                     Some(quantum.unit),
                     CompareCause::Unavailable,
@@ -316,7 +413,7 @@ fn same_reading<'a, T>(a: &'a Measured<T>, b: &'a Measured<T>) -> (&'a T, &'a T,
 /// containment of each side's lower bound in the other side's box. When
 /// neither side has a lower bound, containment tests nothing and the row is
 /// not compared.
-fn bbox_rows(pair: [&Quantity<BoxValue>; 2], context: &Context, rows: &mut Vec<Row>) {
+fn bbox_rows(pair: [&Quantity<BoxValue>; 2], context: &Context, rows: &mut impl Rows) {
     let quantum = Quantum {
         name: "bbox",
         unit: Unit::Millimeter,
@@ -328,17 +425,16 @@ fn bbox_rows(pair: [&Quantity<BoxValue>; 2], context: &Context, rows: &mut Vec<R
     };
     let (a, b, errors) = same_reading(a, b);
     if a.kind == BoxKind::Tight && b.kind == BoxKind::Tight {
-        equal_rows(quantum, [a, b], errors, context, rows);
+        equal_rows(quantum, None, [a, b], errors, context, rows);
         return;
     }
-    let kinds = [a.kind, b.kind].map(|kind| box_kind_name(kind).to_owned());
-    let [kind_a, kind_b] = kinds;
+    let [kind_a, kind_b] = [a.kind, b.kind].map(|kind| Fact::Text(box_kind_name(kind)));
     let lower = [lower_bound(a), lower_bound(b)];
     if lower.iter().all(Option::is_none) {
         let mut row = not_compared("bbox", Some(Unit::Millimeter), CompareCause::NoLowerBound);
-        row.a = Some(Operand::Text(kind_a));
-        row.b = Some(Operand::Text(kind_b));
-        rows.push(row);
+        row.a = Some(kind_a);
+        row.b = Some(kind_b);
+        rows.put(row);
         return;
     }
     let mut violation: f64 = 0.0;
@@ -358,11 +454,13 @@ fn bbox_rows(pair: [&Quantity<BoxValue>; 2], context: &Context, rows: &mut Vec<R
         }
     }
     let tolerance = context.tolerance(1, [magnitude, 0.0], errors);
-    rows.push(Row {
-        quantity: "bbox".to_owned(),
+    rows.put(Line {
+        name: "bbox",
+        reading: None,
+        suffix: "",
         unit: Some(Unit::Millimeter),
-        a: Some(Operand::Text(kind_a)),
-        b: Some(Operand::Text(kind_b)),
+        a: Some(kind_a),
+        b: Some(kind_b),
         difference: Some(violation),
         tolerance: Some(tolerance),
         rule: Rule::Containment,
@@ -401,101 +499,103 @@ pub(super) fn measurable(body: &BodyMeasures) -> bool {
     has_numeric(body) || signature_only(body)
 }
 
-/// The compared rows of two bodies and whether the bodies are compatible.
-pub(super) struct BodyComparison {
-    pub(super) rows: Vec<Row>,
-    pub(super) compatible: bool,
-}
-
 fn closed(body: &BodyMeasures) -> bool {
     !body.shells().is_empty() && body.shells().iter().all(|shell| *shell.closed())
 }
 
 /// The signature rows of two bodies with no measured numeric quantity:
-/// kind, counts, vertex box and reason codes. The vertex box is the one row
-/// that depends on position; with no vertex on either side it is not
-/// compared.
+/// kind, counts, vertex box and reason codes.
 fn signature_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> Vec<Row> {
-    let row = |quantity: &str, left: Operand, right: Operand| {
-        let agrees = left == right;
-        Row {
-            quantity: quantity.to_owned(),
-            unit: None,
-            a: Some(left),
-            b: Some(right),
-            difference: None,
-            tolerance: None,
+    let row = |name: &'static str, a: Fact<'_>, b: Fact<'_>| {
+        Row::from(Line {
             rule: Rule::Signature,
-            agrees: Some(agrees),
-            cause: None,
-        }
-    };
-    let codes = |body: &BodyMeasures| {
-        Operand::Texts(
-            body.unavailable_codes()
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-        )
+            ..exact(name, a, b)
+        })
     };
     let mut rows = vec![
         row(
             "signature.kind",
-            Operand::Text(kind_name(*a.kind()).to_owned()),
-            Operand::Text(kind_name(*b.kind()).to_owned()),
+            Fact::Text(kind_name(*a.kind())),
+            Fact::Text(kind_name(*b.kind())),
         ),
         row(
             "signature.faces",
-            Operand::Count(*a.faces()),
-            Operand::Count(*b.faces()),
+            Fact::Count(*a.faces()),
+            Fact::Count(*b.faces()),
         ),
         row(
             "signature.edges",
-            Operand::Count(*a.edges()),
-            Operand::Count(*b.edges()),
+            Fact::Count(*a.edges()),
+            Fact::Count(*b.edges()),
         ),
         row(
             "signature.vertices",
-            Operand::Count(*a.vertices()),
-            Operand::Count(*b.vertices()),
+            Fact::Count(*a.vertices()),
+            Fact::Count(*b.vertices()),
         ),
     ];
+    vertex_box_rows(a, b, context, &mut rows);
+    rows.push(row(
+        "signature.reasons",
+        Fact::Texts(&a.unavailable_codes()),
+        Fact::Texts(&b.unavailable_codes()),
+    ));
+    rows
+}
+
+/// The rows of the vertex boxes of two signature bodies, the one row of a
+/// signature that depends on position. With no vertex on either side it is
+/// not compared.
+fn vertex_box_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context, rows: &mut impl Rows) {
     let vertex_box = Quantum {
         name: "signature.vertex_box",
         unit: Unit::Millimeter,
         dimension: 1,
     };
     match [a.vertex_box().as_ref(), b.vertex_box().as_ref()] {
-        [None, None] => rows.push(not_compared(
+        [None, None] => rows.put(not_compared(
             vertex_box.name,
             Some(vertex_box.unit),
             CompareCause::SignatureUnplaced,
         )),
-        pair => quantity_rows(vertex_box, pair, context, &mut rows),
+        pair => quantity_rows(vertex_box, pair, context, rows),
     }
-    rows.push(row("signature.reasons", codes(a), codes(b)));
-    rows
+}
+
+/// Whether two signature bodies of the same kind, counts and reason codes are
+/// compatible: whether no row of their signatures disagrees.
+pub(super) fn signatures_agree(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> bool {
+    let mut verdict = Verdict::default();
+    vertex_box_rows(a, b, context, &mut verdict);
+    !verdict.disagrees
+}
+
+/// Whether two bodies, of which one is no signature body, are compatible: a
+/// row compares a numeric quantity, and none disagrees.
+pub(super) fn quantities_agree(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> bool {
+    let mut verdict = Verdict::default();
+    numeric_rows(a, b, context, &mut verdict);
+    verdict.comparable && !verdict.disagrees
 }
 
 /// The compared rows of two bodies.
-pub(super) fn body_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> BodyComparison {
+pub(super) fn body_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> Vec<Row> {
     if signature_only(a) && signature_only(b) {
-        let rows = signature_rows(a, b, context);
-        let compatible = rows.iter().all(|row| row.agrees != Some(false));
-        return BodyComparison { rows, compatible };
+        return signature_rows(a, b, context);
     }
     let mut rows = Vec::new();
+    numeric_rows(a, b, context, &mut rows);
+    rows
+}
+
+/// The rows of two bodies of which one is no signature body.
+fn numeric_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context, rows: &mut impl Rows) {
     let area = Quantum {
         name: "area",
         unit: Unit::SquareMillimeter,
         dimension: 2,
     };
-    quantity_rows(
-        area,
-        [a.area().as_ref(), b.area().as_ref()],
-        context,
-        &mut rows,
-    );
+    quantity_rows(area, [a.area().as_ref(), b.area().as_ref()], context, rows);
     let volume = Quantum {
         name: "volume",
         unit: Unit::CubicMillimeter,
@@ -505,7 +605,7 @@ pub(super) fn body_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -
         volume,
         [a.volume().as_ref(), b.volume().as_ref()],
         context,
-        &mut rows,
+        rows,
     );
     for (name, pair) in [
         ("centroid", [a.centroid().as_ref(), b.centroid().as_ref()]),
@@ -519,7 +619,7 @@ pub(super) fn body_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -
             unit: Unit::Millimeter,
             dimension: 1,
         };
-        quantity_rows(quantum, pair, context, &mut rows);
+        quantity_rows(quantum, pair, context, rows);
     }
     let length = Quantum {
         name: "length",
@@ -530,26 +630,23 @@ pub(super) fn body_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -
         length,
         [a.length().as_ref(), b.length().as_ref()],
         context,
-        &mut rows,
+        rows,
     );
-    bbox_rows([a.bbox(), b.bbox()], context, &mut rows);
-    rows.push(exact(
+    bbox_rows([a.bbox(), b.bbox()], context, rows);
+    rows.put(exact(
         "closed",
-        Operand::Flag(closed(a)),
-        Operand::Flag(closed(b)),
+        Fact::Flag(closed(a)),
+        Fact::Flag(closed(b)),
     ));
     if let (Some(first), Some(second)) =
         (*a.orientation().consistent(), *b.orientation().consistent())
     {
-        rows.push(exact(
+        rows.put(exact(
             "orientation.consistent",
-            Operand::Flag(first),
-            Operand::Flag(second),
+            Fact::Flag(first),
+            Fact::Flag(second),
         ));
     }
-    let comparable = rows.iter().any(|row| row.numeric() && row.agrees.is_some());
-    let compatible = comparable && rows.iter().all(|row| row.agrees != Some(false));
-    BodyComparison { rows, compatible }
 }
 
 /// The document rows: body count, total area, closed volume, union box and
@@ -563,11 +660,12 @@ pub(super) fn document_rows(
     placement: Placements,
     instances: Option<Vec<Row>>,
 ) -> Vec<Row> {
-    let mut rows = vec![exact(
+    let mut rows: Vec<Row> = Vec::new();
+    rows.put(exact(
         "body_count",
-        Operand::Count(a.bodies().len()),
-        Operand::Count(b.bodies().len()),
-    )];
+        Fact::Count(a.bodies().len()),
+        Fact::Count(b.bodies().len()),
+    ));
     let (first, second) = (a.document(), b.document());
     if let (Some(left), Some(right)) = (first.area().as_ref(), second.area().as_ref()) {
         if left.measured().is_some() && right.measured().is_some() {
@@ -600,26 +698,26 @@ pub(super) fn document_rows(
         PlacementClass::Occurrences => "occurrences",
     };
     if placement.a == PlacementClass::Trivial && placement.b == PlacementClass::Trivial {
-        rows.push(exact(
+        rows.put(exact(
             "occurrences",
-            Operand::Text(class(placement.a).to_owned()),
-            Operand::Text(class(placement.b).to_owned()),
+            Fact::Text(class(placement.a)),
+            Fact::Text(class(placement.b)),
         ));
     } else if let Some(instances) = instances {
         let mut row = exact(
             "occurrences",
-            Operand::Text(class(placement.a).to_owned()),
-            Operand::Text(class(placement.b).to_owned()),
+            Fact::Text(class(placement.a)),
+            Fact::Text(class(placement.b)),
         );
         // The instance rows compare the placements; the classes inform.
         row.agrees = None;
-        rows.push(row);
+        rows.put(row);
         rows.extend(instances);
     } else {
         let mut row = not_compared("occurrences", None, CompareCause::OccurrencePlacement);
-        row.a = Some(Operand::Text(class(placement.a).to_owned()));
-        row.b = Some(Operand::Text(class(placement.b).to_owned()));
-        rows.push(row);
+        row.a = Some(Fact::Text(class(placement.a)));
+        row.b = Some(Fact::Text(class(placement.b)));
+        rows.put(row);
     }
     rows
 }

@@ -20,6 +20,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::schema::EntityKind;
 
 use super::{recover, write, Omissions};
@@ -111,11 +112,12 @@ const PATCH_ONLY: &str =
 /// Choose the retained graph, the design history, or neutral topology once.
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
     let ir = input.ir;
-    let namespace = ir.native.namespace("fcstd");
+    let namespace = ir.native.own(token);
     let geometry_only =
         ir.scope() == DecodeDepth::Geometry.scope() && !ir.geometry.bodies.is_empty();
     let retained = namespace.is_some_and(|ns| {
@@ -140,7 +142,7 @@ pub(crate) fn plan(
         }
         return super::synthesis::plan(input);
     }
-    let (resolution, written_row) = resolve(ctx, input.ir, resolved)?;
+    let (resolution, written_row) = resolve(ctx, token, input.ir, resolved)?;
     let baseline = admit_unedited(ctx, &input)?;
     let mut body = finish(ctx, &resolution, input.fidelity, baseline)?;
     body.written_row = written_row;
@@ -308,10 +310,11 @@ fn finish(
 /// document, and the row it is where the resolution names another.
 fn resolve<'a>(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &'a CadIr,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<(Resolution<'a>, Option<WrittenRow>), CodecError> {
-    let mut resolution = retained_baseline(ctx, ir, resolved.target_id())?
+    let mut resolution = retained_baseline(ctx, token, ir, resolved.target_id())?
         .ok_or_else(|| resolved.unavailable(BASELINE_UNAVAILABLE))?;
     let declared = FcstdDialect::from_schema_version(resolution.schema_version()).id();
     if declared == *resolved.target_id() {
@@ -339,10 +342,11 @@ fn resolve<'a>(
 /// reported. `target` is the dialect the resolution names.
 pub(super) fn retained_baseline<'a>(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &'a CadIr,
     target: &DialectId,
 ) -> Result<Option<Resolution<'a>>, CodecError> {
-    let Some(namespace) = ir.native.namespace("fcstd") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(None);
     };
     let mut omitted = Omissions::default();

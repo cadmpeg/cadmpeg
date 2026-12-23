@@ -63,7 +63,12 @@ impl CodecBackend for XtCodec {
         detect::inspect(ctx, root)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         decode::decode(ctx, root)
     }
 }
@@ -81,6 +86,7 @@ impl EncoderBackend for XtCodec {
     fn plan_resolved(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
         input: EncodeInput<'_>,
         _target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {

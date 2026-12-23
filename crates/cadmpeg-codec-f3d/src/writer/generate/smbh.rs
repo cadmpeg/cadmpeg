@@ -446,18 +446,16 @@ fn encode_wire_body_smbh(
     native_ident(&mut records, "asmheader")?;
     native_string(&mut records, "231.6.3.65535")?;
     records.push(0x11);
+    let mut next_transform = 0;
     for ((ordinal, body), owned) in geometry.bodies.iter().enumerate().zip(ownership.bodies()) {
         let region_ordinal = owned.first_region;
         let shell_ordinal = owned.first_shell;
-        let transform_ordinal = geometry.bodies[..ordinal]
-            .iter()
-            .filter(|candidate| candidate.transform.is_some())
-            .count();
+        let transform_ordinal = next_transform;
+        next_transform += usize::from(body.transform.is_some());
         native_ident(&mut records, "body")?;
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Body(body),
                 ordinal,
@@ -987,7 +985,6 @@ fn encode_face_topology_smbh(
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Body(body),
                 body_ordinal,
@@ -1156,7 +1153,6 @@ fn encode_face_topology_smbh(
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Face(face),
                 face_ordinal_global,
@@ -1453,7 +1449,6 @@ fn encode_face_topology_smbh(
         native_ref(
             &mut records,
             link_chain_attribute_ref(
-                target,
                 attributes,
                 &cadmpeg_ir::attributes::AttributeTarget::Coedge(coedge.id.clone()),
                 attribute_start,
@@ -1804,14 +1799,13 @@ fn encode_source_less_edges_vertices_points(
             },
         )?;
         let persistent =
-            edge_persistent_attribute_ref(target, attributes, edge, edge_ordinal, attribute_start)?;
+            edge_persistent_attribute_ref(attributes, edge, edge_ordinal, attribute_start)?;
         native_ref(
             records,
             if let Some(reference) = persistent {
                 reference
             } else {
                 link_chain_attribute_ref(
-                    target,
                     attributes,
                     &cadmpeg_ir::attributes::AttributeTarget::Edge(edge.id.clone()),
                     attribute_start,
@@ -1854,7 +1848,6 @@ fn encode_source_less_edges_vertices_points(
         native_ref(
             records,
             link_chain_attribute_ref(
-                target,
                 attributes,
                 &cadmpeg_ir::attributes::AttributeTarget::Vertex(vertex.id.clone()),
                 attribute_start,
@@ -2275,6 +2268,7 @@ mod tests {
         let mut output = Vec::new();
         write_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &target,
             MissingStateForm::GeometryTrue,
             &mut output,
@@ -2306,6 +2300,7 @@ mod tests {
         let mut valid_output = Vec::new();
         write_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &target,
             MissingStateForm::GeometryTrue,
             &mut valid_output,
@@ -2347,6 +2342,7 @@ mod tests {
             let mut output = Vec::new();
             let generated = write_new(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &target,
                 MissingStateForm::GeometryTrue,
                 &mut output,

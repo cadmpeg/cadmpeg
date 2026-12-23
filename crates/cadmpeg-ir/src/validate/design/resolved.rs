@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -163,6 +163,8 @@ struct ExtentSlots<'a> {
 
 /// What the bottom of a chain of bases reads: `'a` borrows the document and
 /// `'g` the reference graph of the walk.
+type SlotNames<'a> = HashMap<u32, Vec<(&'a EntityRef, &'a NameEntry)>>;
+
 struct Resolver<'a, 'g, 'c> {
     index: &'c DesignRecords<'a>,
     graph: &'g RefGraph<'g>,
@@ -175,6 +177,8 @@ struct Resolver<'a, 'g, 'c> {
     derived_child_offsets: Vec<u32>,
     /// Derived child slots (body -> regions, shell -> faces).
     derived_child_slots: Vec<u32>,
+    /// The entries of `ir.design.names` by the slot of the record they name.
+    names_by_slot: OnceLock<SlotNames<'g>>,
 }
 
 impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
@@ -224,7 +228,23 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
             geom_slot_by_id,
             derived_child_offsets,
             derived_child_slots,
+            names_by_slot: OnceLock::new(),
         }
+    }
+
+    fn names_by_slot(&self) -> &SlotNames<'g> {
+        self.names_by_slot.get_or_init(|| {
+            let mut by_slot = SlotNames::new();
+            for (entity, entry) in self.index.ir.design.names.entries() {
+                let (arena, id) = Arena::of_entity(entity);
+                if let Some(slot) = self.geom_slot(id) {
+                    if self.graph.located(slot).arena == arena {
+                        by_slot.entry(slot).or_default().push((entity, entry));
+                    }
+                }
+            }
+            by_slot
+        })
     }
 
     #[inline]
@@ -469,16 +489,9 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
                 names,
             };
         }
-        for (entity, entry) in self.index.ir.design.names.entries() {
-            let (arena, id) = Arena::of_entity(entity);
-            if let Some(slot) = self.geom_slot(id) {
-                let local = index_from_u32(slot - self.geom_first);
-                if (visited[local >> 6] & (1_u64 << (local & 63))) != 0
-                    && self.graph.located(slot).arena == arena
-                {
-                    names.insert(entity, entry);
-                }
-            }
+        let by_slot = self.names_by_slot();
+        for slot in &reached_slots {
+            names.extend(by_slot.get(slot).into_iter().flatten().copied());
         }
         ExtentSlots {
             slots: reached_slots,

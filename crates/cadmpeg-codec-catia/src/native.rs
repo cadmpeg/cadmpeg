@@ -8,7 +8,6 @@ use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 use crate::checked::extents_overlap;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -218,6 +217,7 @@ use crate::catalog;
 use crate::container;
 use crate::entity_table;
 use crate::families::b2::records::B2ParameterPointPayload;
+use crate::families::zero_entity::records::ZeroEntityRecord;
 use crate::legacy_entity;
 use crate::object_graph::{
     self, AliasGroupMembership, AliasLead, HeadToken, ListItem, ObjectPayload, PayloadField,
@@ -2222,6 +2222,14 @@ pub(crate) struct CatiaCatalog {
     pub(crate) entries: Vec<CatiaCatalogEntry>,
 }
 
+impl CatiaCatalog {
+    /// The entry a fixed-width `32 <u32le>` selector of a `7C05` or `7C0A` record names.
+    fn selected_entry(&self, selector: u32) -> Option<&CatiaCatalogEntry> {
+        self.entries
+            .get(usize::try_from(selector.checked_sub(1)?).ok()?)
+    }
+}
+
 // The stored header carries no entries until the entry arena is joined.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CatiaCatalogWire {
@@ -2289,7 +2297,7 @@ pub(crate) struct CatiaCatalogEntry {
 pub(crate) struct CatiaDefinitionSchemaSelection {
     /// Byte offset of the selector marker within the definition prefix.
     pub(crate) offset: u64,
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     pub(crate) ordinal: u32,
     /// Selected catalog entry when the ordinal is in range.
     #[serde(
@@ -2341,7 +2349,7 @@ fn payload_field_keys(
                 return None;
             };
             let selector = entity_table::DefinitionSchemaSelector {
-                value: value.checked_sub(1)?,
+                value: *value,
                 offset: *offset,
             };
             Some((selector, *target))
@@ -2354,7 +2362,7 @@ fn payload_field_keys(
 pub(crate) struct CatiaEntityValueSchemaSelection {
     /// Byte offset of the selector marker within the value payload.
     pub(crate) offset: u64,
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     pub(crate) ordinal: u32,
     /// Selected catalog entry.
     pub(crate) entry: String,
@@ -2399,7 +2407,7 @@ pub(crate) struct CatiaEntitySchemaValue {
     /// Byte offset of the selector within its definition or value payload.
     #[serde(default)]
     pub(crate) offset: u64,
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     #[serde(default)]
     pub(crate) ordinal: u32,
     /// Selected source-schema entry.
@@ -2603,7 +2611,7 @@ pub(crate) enum CatiaEntitySuffixPayload {
         /// Byte offset of the selector marker within the record suffix.
         #[serde(default)]
         selector_offset: u64,
-        /// Stored zero-based source-schema ordinal.
+        /// Stored one-based source-schema ordinal.
         selector: u32,
         /// Typed value following the selector.
         value: CatiaEntitySuffixSchemaValue,
@@ -2699,7 +2707,7 @@ pub(crate) struct CatiaEntitySuffixSchemaSelection {
     /// Byte offset of the selector marker within the record suffix.
     #[serde(default)]
     pub(crate) offset: u64,
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     pub(crate) ordinal: u32,
     /// Selected catalog entry.
     pub(crate) entry: String,
@@ -2732,7 +2740,7 @@ pub(crate) enum CatiaEntitySuffixSchemaValue {
         /// Byte offset of the selector marker within the record suffix.
         #[serde(default)]
         offset: u64,
-        /// Stored zero-based source-schema ordinal.
+        /// Stored one-based source-schema ordinal.
         ordinal: u32,
         /// Catalog class selected by `ordinal`.
         #[serde(flatten)]
@@ -3581,7 +3589,7 @@ impl TryFrom<CatiaReferenceSignatureCohortWire> for CatiaReferenceSignatureCohor
 /// Cohort-level schema incidence selected after the `_SpecList` marker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaReferenceSignatureSchemaSelection {
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     ordinal: u32,
     /// Selected catalog entry.
     entry: String,
@@ -5043,12 +5051,13 @@ fn design_parallel_reference_table(
             declared_count,
             items,
             offset: list_offset,
+            ..
         }, middle @ .., PayloadField::Terminator] = record.payload.fields.as_slice()
         else {
             return Ok(None);
         };
-        if *declared_count < 2
-            || usize::try_from(*declared_count).ok() != Some(items.len())
+        if items.len() < 2
+            || object_graph::complete_list_members(*declared_count, items).is_none()
             || !middle
                 .iter()
                 .all(|field| matches!(field, PayloadField::Atom { .. }))
@@ -5198,27 +5207,25 @@ fn payload_references(
                 declared_count,
                 items,
                 offset,
-            } if usize::try_from(*declared_count).ok() == Some(items.len()) => {
-                Some((items.as_slice(), *offset))
-            }
+                ..
+            } => object_graph::complete_list_members(*declared_count, items)
+                .map(|members| (members, *offset)),
             _ => None,
         };
         single
             .into_iter()
-            .chain(list.into_iter().flat_map(|(items, list_offset)| {
-                items
-                    .iter()
+            .chain(list.into_iter().flat_map(|(members, list_offset)| {
+                members
                     .enumerate()
-                    .filter_map(move |(item_ordinal, item)| match item {
-                        ListItem::Reference { value, offset } => Some((
-                            *value,
-                            *offset,
+                    .map(move |(item_ordinal, (value, offset))| {
+                        (
+                            value,
+                            offset,
                             CatiaObjectRecordReferenceSource::ListItem {
                                 list_payload_offset: u64_from_index(list_offset),
                                 item_ordinal: u64_from_index(item_ordinal),
                             },
-                        )),
-                        ListItem::Atom { .. } => None,
+                        )
                     })
             }))
     })
@@ -5279,9 +5286,7 @@ fn definition_schema_selections(
 ) -> Result<Vec<CatiaDefinitionSchemaSelection>, CodecError> {
     let mut selections = Vec::new();
     for selector in selectors {
-        let catalog_entry = usize::try_from(selector.value)
-            .ok()
-            .and_then(|ordinal| catalog?.entries.get(ordinal));
+        let catalog_entry = catalog.and_then(|catalog| catalog.selected_entry(selector.value));
         if let Some(entry) = catalog_entry {
             charge_class_text(ctx, &entry.id, &entry.value)?;
         }
@@ -5312,10 +5317,7 @@ fn entity_value_schema_selections(
             let value_block::ValueField::SchemaSelector { ordinal, .. } = field else {
                 return None;
             };
-            usize::try_from(*ordinal)
-                .ok()
-                .filter(|ordinal| *ordinal < catalog.entries.len())
-                .map(|_| index)
+            catalog.selected_entry(*ordinal).map(|_| index)
         })
         .collect::<Vec<_>>();
     let mut packets_by_start = packets
@@ -5329,10 +5331,7 @@ fn entity_value_schema_selections(
         let value_block::ValueField::SchemaSelector { ordinal, offset } = &fields[*index] else {
             continue;
         };
-        let Some(catalog_entry) = usize::try_from(*ordinal)
-            .ok()
-            .and_then(|ordinal| catalog.entries.get(ordinal))
-        else {
+        let Some(catalog_entry) = catalog.selected_entry(*ordinal) else {
             continue;
         };
         let value_end = selector_indices
@@ -5389,10 +5388,7 @@ fn entity_suffix_schema_selection(
     else {
         return Ok(None);
     };
-    let Some(entry) = usize::try_from(*selector)
-        .ok()
-        .and_then(|ordinal| catalog.and_then(|catalog| catalog.entries.get(ordinal)))
-    else {
+    let Some(entry) = catalog.and_then(|catalog| catalog.selected_entry(*selector)) else {
         return Ok(None);
     };
     let value = match value {
@@ -5410,9 +5406,7 @@ fn entity_suffix_schema_selection(
         CatiaEntitySuffixSchemaValue::SchemaSelector {
             offset, ordinal, ..
         } => {
-            let selected = usize::try_from(*ordinal)
-                .ok()
-                .and_then(|ordinal| catalog.and_then(|catalog| catalog.entries.get(ordinal)));
+            let selected = catalog.and_then(|catalog| catalog.selected_entry(*ordinal));
             if let Some(selected) = selected {
                 charge_class_text(ctx, &selected.id, &selected.value)?;
             }
@@ -9013,9 +9007,12 @@ fn zero_entity_support_runs(
     output
 }
 
-fn zero_entity_edge_strides(bytes: &[u8], range: Range<usize>) -> Vec<CatiaZeroEntityEdgeStride> {
+fn zero_entity_edge_strides(
+    bytes: &[u8],
+    framed: &[ZeroEntityRecord],
+) -> Vec<CatiaZeroEntityEdgeStride> {
     let records =
-        crate::families::zero_entity::records::zero_entity_edge_strides_in_range(bytes, range);
+        crate::families::zero_entity::records::zero_entity_edge_strides_from_records(bytes, framed);
     let mut output = Vec::new();
 
     for (index, record) in records.into_iter().enumerate() {
@@ -9031,12 +9028,12 @@ fn zero_entity_edge_strides(bytes: &[u8], range: Range<usize>) -> Vec<CatiaZeroE
 
 fn zero_entity_oriented_use_pairs(
     bytes: &[u8],
-    range: Range<usize>,
+    framed: &[ZeroEntityRecord],
 ) -> Vec<CatiaZeroEntityOrientedUsePair> {
     use crate::families::zero_entity::records::ZeroEntityUseSlot;
 
-    let pairs = crate::families::zero_entity::records::zero_entity_oriented_use_pairs_in_range(
-        bytes, range,
+    let pairs = crate::families::zero_entity::records::zero_entity_oriented_use_pairs_from_records(
+        bytes, framed,
     );
     let mut output = Vec::new();
 
@@ -9063,10 +9060,11 @@ fn zero_entity_oriented_use_pairs(
 
 fn zero_entity_ownership_roots(
     bytes: &[u8],
-    range: Range<usize>,
+    framed: &[ZeroEntityRecord],
 ) -> Result<Vec<CatiaZeroEntityOwnershipRoot>, CodecError> {
-    let roots =
-        crate::families::zero_entity::records::zero_entity_ownership_roots_in_range(bytes, range);
+    let roots = crate::families::zero_entity::records::zero_entity_ownership_roots_from_records(
+        bytes, framed,
+    );
     let mut output = Vec::new();
 
     for (index, root) in roots.into_iter().enumerate() {
@@ -9088,11 +9086,13 @@ fn zero_entity_ownership_roots(
 
 fn zero_entity_vertex_incidences(
     bytes: &[u8],
-    range: Range<usize>,
+    framed: &[ZeroEntityRecord],
     records: &[CatiaZeroEntityRecord],
 ) -> Vec<CatiaZeroEntityVertexIncidence> {
     let incidences =
-        crate::families::zero_entity::records::zero_entity_vertex_incidences_in_range(bytes, range);
+        crate::families::zero_entity::records::zero_entity_vertex_incidences_from_records(
+            bytes, framed,
+        );
     let mut output = Vec::new();
 
     for (index, record) in incidences.into_iter().enumerate() {
@@ -9110,9 +9110,9 @@ fn zero_entity_vertex_incidences(
     output
 }
 
-fn zero_entity_records(bytes: &[u8], range: Range<usize>) -> Vec<CatiaZeroEntityRecord> {
+fn zero_entity_records(framed: &[ZeroEntityRecord]) -> Vec<CatiaZeroEntityRecord> {
     let records =
-        crate::families::zero_entity::records::zero_entity_record_inventory_in_range(bytes, range);
+        crate::families::zero_entity::records::zero_entity_record_inventory_from_records(framed);
     let mut output = Vec::new();
 
     for record in records {
@@ -9131,7 +9131,10 @@ impl CatiaNative {
     /// Decode CATIA-native records using container-bounded consolidated
     /// record sources.
     #[cfg(test)]
-    pub(crate) fn decode_with_record_ranges(bytes: &[u8], ranges: &[Range<usize>]) -> Self {
+    pub(crate) fn decode_with_record_ranges(
+        bytes: &[u8],
+        ranges: &[std::ops::Range<usize>],
+    ) -> Self {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
             bytes,
@@ -9565,23 +9568,28 @@ impl CatiaNative {
                 0..bytes.len()
             }
         });
-        let zero_entity_records = zero_entity_records(bytes, zero_entity_range.clone());
-        let zero_entity_edge_strides = zero_entity_edge_strides(bytes, zero_entity_range.clone());
+        let framed_zero_entity_records =
+            crate::families::zero_entity::records::zero_entity_records_in_range(
+                bytes,
+                zero_entity_range,
+            );
+        let zero_entity_records = zero_entity_records(&framed_zero_entity_records);
+        let zero_entity_edge_strides = zero_entity_edge_strides(bytes, &framed_zero_entity_records);
         let zero_entity_oriented_use_pairs =
-            zero_entity_oriented_use_pairs(bytes, zero_entity_range.clone());
+            zero_entity_oriented_use_pairs(bytes, &framed_zero_entity_records);
         let zero_entity_ownership_roots =
-            zero_entity_ownership_roots(bytes, zero_entity_range.clone())?;
+            zero_entity_ownership_roots(bytes, &framed_zero_entity_records)?;
         let parsed_zero_entity_support_runs =
-            crate::families::zero_entity::records::zero_entity_support_runs_in_range(
+            crate::families::zero_entity::records::zero_entity_support_runs_from_records(
                 ctx,
                 bytes,
-                zero_entity_range.clone(),
+                &framed_zero_entity_records,
                 refusal,
             )?;
         let zero_entity_allocation_edges = zero_entity_allocation::derive(
             crate::families::zero_entity::allocation::parse(
                 bytes,
-                zero_entity_range.clone(),
+                &framed_zero_entity_records,
                 &parsed_zero_entity_support_runs,
             )?,
             &zero_entity_records,
@@ -9589,7 +9597,7 @@ impl CatiaNative {
         let zero_entity_support_runs =
             zero_entity_support_runs(parsed_zero_entity_support_runs, &zero_entity_records);
         let zero_entity_vertex_incidences =
-            zero_entity_vertex_incidences(bytes, zero_entity_range, &zero_entity_records);
+            zero_entity_vertex_incidences(bytes, &framed_zero_entity_records, &zero_entity_records);
         let consolidated_edge_nodes =
             consolidated_edge_nodes(bytes, consolidated_records, &consolidated_circles)?;
         let consolidated_edge_runs = consolidated_edge_runs(

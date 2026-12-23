@@ -73,7 +73,7 @@ fn native_catalog_emits_feature_history_state_counter_rows() {
     let emitted = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<OmOperationStateCounter>("om_operation_state_counters")
         .expect("state-counter arena");
@@ -108,7 +108,7 @@ fn native_catalog_emits_role_gated_audit_trail_rows() {
     let emitted = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<OmAuditTrailRow>("om_audit_trail_rows")
         .expect("audit-trail row arena");
@@ -206,7 +206,7 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
     let emitted = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<OmOperationStateJournalGroup>("om_operation_state_journal_groups")
         .expect("state-journal arena");
@@ -215,7 +215,7 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
     let uses = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<FeatureOperationStateJournalUse>("feature_operation_state_journal_uses")
         .expect("operation-state journal use arena");
@@ -278,7 +278,7 @@ fn native_catalog_emits_field_declared_roll_forward_groups() {
     let emitted = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<OmRollForwardStateGroup>("om_roll_forward_state_groups")
         .expect("roll-forward group arena");
@@ -322,7 +322,7 @@ fn native_catalog_emits_bounded_operation_state_messages() {
     let emitted = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<OmOperationStateMessage>("om_operation_state_messages")
         .expect("state-message arena");
@@ -385,7 +385,11 @@ fn native_catalog_emits_bounded_operation_state_statuses_and_slot_lanes() {
             &DecodeOptions::default(),
         )
         .expect("native decode");
-    let namespace = result.ir().native.namespace("nx").expect("NX namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("NX namespace");
     let emitted_statuses = namespace
         .arena_as::<OmOperationStateStatus>("om_operation_state_statuses")
         .expect("state-status arena");

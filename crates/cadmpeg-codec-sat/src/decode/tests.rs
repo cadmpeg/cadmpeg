@@ -378,7 +378,11 @@ fn ids_use_the_sat_format_scheme() {
 #[test]
 fn native_arenas_live_under_the_sat_namespace() {
     let result = decode_bytes(&text_sphere_stream(1.0));
-    let namespace = result.ir().native.namespace(FORMAT).expect("sat namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any(FORMAT)
+        .expect("sat namespace");
     assert!(namespace.arenas().contains_key("face_sidedness"));
     assert_eq!(namespace.arenas()["face_sidedness"].len(), 1);
 }
@@ -1133,6 +1137,7 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
         .insert("tcoedge-use-curve-invalid-interval".into(), 1);
     let result = super::build_result(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SatCodec),
         cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
         Some((
             graph,
@@ -1141,8 +1146,7 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
                 face_children: std::collections::BTreeMap::new(),
             },
         )),
-        BTreeMap::new(),
-        &header,
+        (&header, BTreeMap::new()),
         Some(stream.terminator),
         super::layers(&evidence),
     )
@@ -1178,6 +1182,7 @@ fn an_assumed_helix_axis_has_a_sat_loss_code() {
         graph.stats.helix_axes_assumed = assumed;
         let result = super::build_result(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::SatCodec),
             cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
             Some((
                 graph,
@@ -1186,8 +1191,7 @@ fn an_assumed_helix_axis_has_a_sat_loss_code() {
                     face_children: BTreeMap::new(),
                 },
             )),
-            BTreeMap::new(),
-            &header,
+            (&header, BTreeMap::new()),
             Some(stream.terminator),
             super::layers(&evidence),
         )

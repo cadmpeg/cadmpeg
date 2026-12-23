@@ -221,11 +221,31 @@ fn run(
     Vec<(FeatureId, BodyKind)>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
+    let wants = (0..count)
+        .map(|scope| want(scope, 0, state, 1))
+        .collect::<Vec<_>>();
+    let (kinds, losses) = run_wants(bytes, width, &wants, &WorkBudget::new(work));
+    let kinds = kinds
+        .into_iter()
+        .map(|(position, kind)| (wants[position].feature.clone(), kind))
+        .collect();
+    (kinds, losses)
+}
+
+fn want(scope: usize, source: usize, state: i64, slot: i64) -> Want {
+    Want {
+        scope,
+        feature: FeatureId::mint("f3d:model:feature#base").unwrap(),
+        source,
+        state,
+        slot,
+    }
+}
+
+fn decode_history(ctx: &DecodeContext<'_>, bytes: &[u8], width: RefWidth) -> AsmHistory {
     let mut allowance = u64::MAX;
     let mut history = super::super::decode(
-        &ctx,
+        ctx,
         bytes,
         "test",
         width,
@@ -235,23 +255,30 @@ fn run(
     .unwrap()
     .unwrap();
     history.retain_state_headers();
-    let feature = FeatureId::mint("f3d:model:feature#base").unwrap();
-    let wants = (0..count)
-        .map(|_| Want {
-            feature: &feature,
-            state,
-            slot: 1,
-        })
-        .collect::<Vec<_>>();
-    let mut kinds = Vec::new();
+    history
+}
+
+/// [`read_kinds`] for `wants` of two sources that both hold the history of
+/// `bytes`.
+fn run_wants(
+    bytes: &[u8],
+    width: RefWidth,
+    wants: &[Want],
+    work: &WorkBudget,
+) -> (
+    Vec<(usize, BodyKind)>,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
+    let history = decode_history(&ctx, bytes, width);
     let mut losses = Vec::new();
-    read_kinds(
+    let kinds = read_kinds(
         &ctx,
-        bytes,
-        &history,
-        &wants,
-        &mut kinds,
-        &WorkBudget::new(work),
+        &[&history, &history],
+        |_| Ok(cadmpeg_asm::asm_header::parse(bytes).map(|header| (header.metadata, bytes.len()))),
+        wants,
+        work,
         &mut losses,
     )
     .unwrap();
@@ -275,6 +302,124 @@ fn a_body_reads_at_an_earlier_state_and_at_the_last_one() {
             assert_eq!(kinds, [solid()], "state {state}");
         }
     }
+}
+
+#[test]
+fn wants_of_interleaved_histories_and_states_read_in_feature_order() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    // Slot 99 holds no body, state 99 does not exist, and the walk reaches
+    // state 13 before state 12.
+    let wants = [
+        (0, 12, 1),
+        (1, 12, 99),
+        (0, 13, 99),
+        (1, 99, 1),
+        (1, 13, 1),
+        (0, 12, 99),
+        (0, 13, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(scope, (source, state, slot))| Want {
+        feature: FeatureId::mint(format!("f3d:model:feature#{scope}")).unwrap(),
+        ..want(scope, source, state, slot)
+    })
+    .collect::<Vec<_>>();
+    let (kinds, losses) = run_wants(
+        &bytes,
+        RefWidth::Four,
+        &wants,
+        &WorkBudget::new(MAX_HISTORY_BODY_WORK),
+    );
+    assert_eq!(kinds, [0, 4, 6].map(|position| (position, BodyKind::Solid)));
+    let expected = [(1, 12), (2, 13), (5, 12)].map(|(scope, state)| {
+        F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
+            "f3d:model:feature#{scope} body slot 99 state {state} has an incomplete or invalid geometry closure"
+        ))
+    });
+    assert_eq!(losses, expected);
+}
+
+#[test]
+fn the_body_cap_skips_the_last_feature_of_interleaved_histories() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    let wants = (0..=MAX_HISTORY_BODIES)
+        .map(|scope| Want {
+            feature: FeatureId::mint(format!("f3d:model:feature#{scope}")).unwrap(),
+            ..want(scope, scope % 2, 12, 1)
+        })
+        .collect::<Vec<_>>();
+    let (kinds, losses) = run_wants(
+        &bytes,
+        RefWidth::Four,
+        &wants,
+        &WorkBudget::new(MAX_HISTORY_BODY_WORK),
+    );
+    let read = kinds
+        .iter()
+        .map(|(position, _)| *position)
+        .collect::<Vec<_>>();
+    assert_eq!(read, (0..MAX_HISTORY_BODIES).collect::<Vec<_>>());
+    assert_eq!(
+        losses,
+        [F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+            "f3d:model:feature#{MAX_HISTORY_BODIES} body slot 1 state 12 exceeds the history body cap"
+        ))]
+    );
+}
+
+#[test]
+fn the_work_cap_pays_for_features_in_order_and_for_an_archive_once() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    let read = |states: &[i64], limit: usize| {
+        let wants = states
+            .iter()
+            .enumerate()
+            .map(|(scope, &state)| want(scope, 0, state, 1))
+            .collect::<Vec<_>>();
+        let work = WorkBudget::new(limit);
+        let (kinds, losses) = run_wants(&bytes, RefWidth::Four, &wants, &work);
+        (kinds, losses, limit - work.remaining())
+    };
+    let cost = |states: &[i64]| read(states, MAX_HISTORY_BODY_WORK).2;
+    let again = cost(&[12, 12]) - cost(&[12]);
+    assert!(0 < again && again < cost(&[12]));
+    assert_eq!(cost(&[12, 12, 12]), cost(&[12, 12]) + again);
+    assert_eq!(cost(&[12, 13]), cost(&[13]) + again);
+    assert_eq!(cost(&[13, 12]), cost(&[12, 13]));
+    for states in [[12, 13], [13, 12]] {
+        let (kinds, losses, _) = read(&states, cost(&states) - 1);
+        assert_eq!(kinds, [(0, BodyKind::Solid)], "states {states:?}");
+        assert_eq!(
+            losses,
+            [F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                "f3d:model:feature#base body slot 1 state {} exceeds the history body cap",
+                states[1]
+            ))]
+        );
+    }
+}
+
+#[test]
+fn one_walk_holds_the_states_of_later_wants_until_their_last_read() {
+    let bytes = carrier_bytes(RefWidth::Four);
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+    let history = decode_history(&ctx, &bytes, RefWidth::Four);
+    let cached = history.cached_record_archive().unwrap();
+    let wants = [12, 13, 12].map(|state| want(0, 0, state, 1));
+    let mut tables = StateTables::new(&wants);
+    for (position, held) in [vec![12, 13], vec![12], vec![]].into_iter().enumerate() {
+        assert!(tables
+            .at(position, &wants[position], &history, cached)
+            .is_some());
+        tables.release(position, &wants[position]);
+        let mut states = tables.held.keys().map(|key| key.1).collect::<Vec<_>>();
+        states.sort_unstable();
+        assert_eq!(states, held, "after want {position}");
+    }
+    assert_eq!(tables.rows, 0);
 }
 
 #[test]
@@ -452,7 +597,7 @@ fn invalid_body_topology_reports_the_undecoded_body() {
         cadmpeg_asm::brep::transfer::transfer_into_ir(
             &ctx,
             &mut scratch,
-            cadmpeg_ir::codec_id!("f3d"),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             brep,
         )
         .unwrap();

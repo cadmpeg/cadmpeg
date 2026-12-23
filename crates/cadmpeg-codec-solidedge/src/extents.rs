@@ -99,14 +99,15 @@ enum Shape {
     /// An extruded protrusion (`cut` false) or cutout (`cut` true).
     Extrude { cut: bool },
     /// A revolved protrusion.
-    Revolve,
+    Revolve { cut: bool },
 }
 
 fn shape(function: &str) -> Option<Shape> {
     Some(match function {
         "JMProtrusionFunction" => Shape::Extrude { cut: false },
         "JMCutoutFunction" => Shape::Extrude { cut: true },
-        "JMRevolvedProtrusionFunction" => Shape::Revolve,
+        "JMRevolvedProtrusionFunction" => Shape::Revolve { cut: false },
+        "JMRevolvedCutoutFunction" => Shape::Revolve { cut: true },
         _ => return None,
     })
 }
@@ -1009,16 +1010,24 @@ pub(crate) fn project(
                 let (mut operation, profile_side_unread) =
                     extrude(cluster, types, &object, end, cut, &run)?;
                 match open_side::read(cluster, types, &object, end, &profiles, &run) {
-                    Ok(options) => {
+                    Ok((options, several)) => {
+                        if !options.is_empty() {
+                            losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
+                                format!(
+                                    "feature object {:#x}: the side of the open profile is assumed to follow the walk that the member with the lowest object key sets, with the profile normal towards the viewer",
+                                    object.id
+                                ),
+                            ));
+                        }
+                        if several {
+                            losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
+                                format!(
+                                    "feature object {:#x}: the profile has several open chains; its side is assumed to select the material of each chain",
+                                    object.id
+                                ),
+                            ));
+                        }
                         if let FeatureOperation::Extrude(extrude) = &mut operation {
-                            if !options.is_empty() {
-                                losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
-                                    format!(
-                                        "feature object {:#x}: the side of the open profile is assumed to follow the stored direction of its lines, with the profile normal towards the viewer",
-                                        object.id
-                                    ),
-                                ));
-                            }
                             extrude.native_options.extend(options);
                         }
                     }
@@ -1093,7 +1102,7 @@ pub(crate) fn project(
                 unread += usize::from(profile_side_unread);
                 Ok(operation)
             })(),
-            Shape::Revolve => {
+            Shape::Revolve { cut } => {
                 let sketch = end
                     .checked_add(crate::sketches::PROFILE_AFTER_NAME)
                     .and_then(|at| View::u32_le_at(object.bytes, at))
@@ -1108,7 +1117,12 @@ pub(crate) fn project(
                 else {
                     continue;
                 };
-                revolve(cluster, types, &object, end, &profile, losses)
+                revolve(cluster, types, &object, end, &profile, losses).map(|mut operation| {
+                    if let FeatureOperation::Revolve(ref mut definition) = operation {
+                        definition.output = output(cut);
+                    }
+                    operation
+                })
             }
         };
         match read {

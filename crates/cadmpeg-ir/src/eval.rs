@@ -30,7 +30,6 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::sweep_surfaces::SweepSurfaceLayout;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::math::solve::least_squares_step;
 use crate::math::sum::{scaled_ratio_products, ExactSignedSum};
 use crate::math::{product_quotient, scaled_sinh_cosh};
 use crate::math::{Point2, Point3, Vector3};
@@ -65,6 +64,7 @@ mod analytic_partials;
 mod basis;
 mod bezier;
 pub(crate) mod composition_bounds;
+mod contact_track;
 mod depth;
 mod fast_nurbs;
 mod model_surface_point;
@@ -81,6 +81,7 @@ pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
     spine_rolling_ball_domain, support_geometry, surface_intersection_point_near, SectionSupport,
+    SmoothChart,
 };
 mod sweep_law;
 #[cfg(test)]
@@ -88,10 +89,11 @@ mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
+use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use near_point::{
-    nurbs_surface_parameter_near_point_keeping, nurbs_surface_partials_keeping,
-    nurbs_surface_point_keeping, KeptLocal,
+    nurbs_surface_parameter_near_point_keeping, nurbs_surface_point_paid_only,
+    refine_nurbs_surface_parameters,
 };
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
@@ -771,113 +773,6 @@ fn split_rational_surface_patch(
     ])
 }
 
-/// `known` is a local evaluation that may be the one at the start.
-fn refine_nurbs_surface_parameters<'a>(
-    ctx: &DecodeContext<'_>,
-    surface: &'a NurbsSurface,
-    point: Point3,
-    start: FinitePoint2,
-    known: Option<KeptLocal<'a>>,
-    [u_domain, v_domain]: [ParameterInterval; 2],
-    budget: &WorkBudget,
-) -> Result<Option<(FinitePoint2, FinitePoint3)>, ResourceLimit> {
-    let distance = |position: Point3| position.distance(point);
-    let [start_u, start_v] = start.coordinates();
-    let mut parameters = FinitePoint2::from_coordinates(
-        u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(start_u)),
-        v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(start_v)),
-    );
-    let mut last_position: Option<FinitePoint3> = None;
-    let mut accepted_local = known;
-    for _ in 0..32 {
-        let mut current_local = None;
-        let Some(partials) = finite_or_refusal(
-            crate::eval::admission::EvaluationAdmission::Decode(ctx).within_work_slice(
-                budget,
-                |admission| {
-                    let (partials, local) = nurbs_surface_partials_keeping(
-                        admission,
-                        surface,
-                        parameters,
-                        accepted_local.take(),
-                        None,
-                    );
-                    current_local = local;
-                    partials
-                },
-            ),
-        )?
-        else {
-            return Ok(None);
-        };
-        let position = partials.point;
-        last_position = Some(position);
-        let residual = Vector3::new(
-            position.x - point.x,
-            position.y - point.y,
-            position.z - point.z,
-        );
-        let Some((step_u, step_v)) = least_squares_step(partials.du, partials.dv, residual) else {
-            break;
-        };
-        let current_distance = distance(position.get());
-        let [u, v] = parameters.coordinates();
-        let mut scale = FiniteReal::ONE;
-        let mut accepted = None;
-        for _ in 0..16 {
-            let candidate = FinitePoint2::from_coordinates(
-                u_domain.project_axis(
-                    surface.u_periodic(),
-                    ExtendedReal::stepped(u, scale, step_u),
-                ),
-                v_domain.project_axis(
-                    surface.v_periodic(),
-                    ExtendedReal::stepped(v, scale, step_v),
-                ),
-            );
-            let mut candidate_local = None;
-            let Some(candidate_position) = finite_or_refusal(
-                crate::eval::admission::EvaluationAdmission::Decode(ctx).within_work_slice(
-                    budget,
-                    |admission| {
-                        let (position, local) = nurbs_surface_point_keeping(
-                            admission,
-                            surface,
-                            candidate,
-                            current_local.as_ref(),
-                        )?;
-                        candidate_local = local;
-                        Ok(position)
-                    },
-                ),
-            )?
-            else {
-                return Ok(None);
-            };
-            if distance(candidate_position.get()) <= current_distance {
-                accepted = Some((candidate, candidate_position));
-                accepted_local = candidate_local;
-                break;
-            }
-            scale = scale.halved();
-        }
-        let Some((candidate, candidate_position)) = accepted else {
-            break;
-        };
-        let (moved_u, moved_v) = (candidate.u - parameters.u, candidate.v - parameters.v);
-        parameters = candidate;
-        last_position = Some(candidate_position);
-        if moved_u.abs()
-            <= EPS_EVAL_REFINE_NURBS_SURFACE_PARAMETERS_E12 * (1.0 + parameters.u.abs())
-            && moved_v.abs()
-                <= EPS_EVAL_REFINE_NURBS_SURFACE_PARAMETERS_E12 * (1.0 + parameters.v.abs())
-        {
-            break;
-        }
-    }
-    Ok(last_position.map(|position| (parameters, position)))
-}
-
 fn nurbs_surface_evaluation_cost(surface: &NurbsSurface) -> Option<usize> {
     let (u_support, v_support) = nurbs_surface_support_sizes(surface)?;
     let control_work = u_support.checked_mul(v_support)?;
@@ -1235,7 +1130,7 @@ fn solve_nurbs_surface_parameter(
                 budget,
                 |admission| {
                     let (position, local) =
-                        nurbs_surface_point_keeping(admission, surface, parameters, None)?;
+                        nurbs_surface_point_paid_only(admission, surface, parameters, None, None)?;
                     seed_local = local;
                     Ok(position)
                 },
@@ -1371,7 +1266,13 @@ pub fn nurbs_surface_parameter_and_point_near_point<'ctx, 'arena: 'ctx>(
     else {
         return Ok(None);
     };
-    match nurbs_surface_point_keeping(admission, surface, parameters, local.as_ref()) {
+    match nurbs_surface_point_paid_only(
+        admission,
+        surface,
+        parameters,
+        local.map(|l| l.paid),
+        local.and_then(|l| l.spans),
+    ) {
         Ok((position, _)) => Ok(Some((parameters, position))),
         Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
         Err(_) => Ok(None),
@@ -1426,7 +1327,8 @@ pub fn nurbs_surface_parameter_fit_near_point<'ctx, 'arena: 'ctx>(
             seed.v.clamp(v_start, v_end),
         ))
         .ok_or(EvaluationFailure::NoValue)?;
-        let (image, local) = nurbs_surface_point_keeping(admission, surface, parameters, None)?;
+        let (image, local) =
+            nurbs_surface_point_paid_only(admission, surface, parameters, None, None)?;
         if Point3::distance(image.get(), point) <= tolerance {
             return Ok(parameters);
         }
@@ -1436,7 +1338,13 @@ pub fn nurbs_surface_parameter_fit_near_point<'ctx, 'arena: 'ctx>(
         nurbs_surface_parameter_near_point_keeping(admission, surface, point, seed, start)
             .map_err(EvaluationFailure::ResourceLimit)?
             .ok_or(EvaluationFailure::NoValue)?;
-    let (image, _) = nurbs_surface_point_keeping(admission, surface, parameters, local.as_ref())?;
+    let (image, _) = nurbs_surface_point_paid_only(
+        admission,
+        surface,
+        parameters,
+        local.map(|l| l.paid),
+        local.and_then(|l| l.spans),
+    )?;
     if Point3::distance(image.get(), point) <= tolerance {
         Ok(parameters)
     } else {
@@ -1643,7 +1551,8 @@ fn nurbs_curve_point_unsettled(
     t: FiniteReal,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     let t = t.get();
-    if let Some(point) = fast_curve_point(scratch, degree, knots, count, &pole, &weight, t) {
+    if let Some(point) = fast_curve_point::<true>(scratch, degree, knots, count, &pole, &weight, t)
+    {
         return Ok(point);
     }
     let no_value = EvaluationFailure::NoValue;
@@ -1668,7 +1577,7 @@ fn nurbs_curve_point_unsettled(
 /// The point, and the tangent through `ORDER`, of a possibly-rational
 /// B-spline as [`fast_nurbs`] forms them, with nothing paid; `None` leaves
 /// the evaluation to the exact path.
-fn fast_curve_lanes<const ORDER: usize>(
+fn fast_curve_lanes<const ORDER: usize, const RATIONAL: bool>(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
     knots: &[f64],
@@ -1680,7 +1589,7 @@ fn fast_curve_lanes<const ORDER: usize>(
     if !fast_nurbs::enabled() {
         return None;
     }
-    fast_nurbs::curve_lanes::<ORDER>(
+    fast_nurbs::curve_lanes::<ORDER, RATIONAL>(
         usize::try_from(degree).ok()?,
         knots,
         count,
@@ -1693,7 +1602,7 @@ fn fast_curve_lanes<const ORDER: usize>(
 
 /// [`nurbs_curve_point_unsettled`] as [`fast_nurbs`] forms it, with the
 /// exact path's charges paid at once; `None` charges nothing.
-fn fast_curve_point(
+fn fast_curve_point<const RATIONAL: bool>(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
     knots: &[f64],
@@ -1702,7 +1611,7 @@ fn fast_curve_point(
     weight: impl Fn(usize) -> Option<f64>,
     t: f64,
 ) -> Option<FinitePoint3> {
-    let lanes = fast_curve_lanes::<0>(scratch, degree, knots, count, pole, weight, t)?;
+    let lanes = fast_curve_lanes::<0, RATIONAL>(scratch, degree, knots, count, pole, weight, t)?;
     pay_at_once(scratch, lanes.point_work)?;
     Some(finite_point(lanes.point))
 }
@@ -1716,18 +1625,20 @@ struct FastCurvePointAndTangent {
 }
 
 impl FastCurvePointAndTangent {
-    fn new(
+    fn new_for_poles(
         scratch: &decode::Scratch<'_, '_>,
         degree: u32,
         knots: &[f64],
-        count: usize,
-        pole: impl Fn(usize) -> Option<FinitePoint3>,
-        weight: impl Fn(usize) -> Option<f64>,
+        poles: CurvePoles<'_>,
         t: f64,
     ) -> Self {
-        Self {
-            lanes: fast_curve_lanes::<1>(scratch, degree, knots, count, pole, weight, t),
-        }
+        let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
+        let lanes = if poles.is_rational() {
+            fast_curve_lanes::<1, true>(scratch, degree, knots, poles.len(), p, w, t)
+        } else {
+            fast_curve_lanes::<1, false>(scratch, degree, knots, poles.len(), p, w, t)
+        };
+        Self { lanes }
     }
 
     fn point(&self, scratch: &decode::Scratch<'_, '_>) -> Option<FinitePoint3> {
@@ -2009,13 +1920,14 @@ fn nurbs_curve_parameter_near_point_newton(
         for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
             let pole = |index: usize| poles.get(index).copied();
             let weight = |index: usize| weights.and_then(|weights| weights.get(index).copied());
-            let fast = FastCurvePointAndTangent::new(
+            let fast = FastCurvePointAndTangent::new_for_poles(
                 &scratch,
                 curve.degree(),
                 curve.knots(),
-                poles.len(),
-                pole,
-                weight,
+                CurvePoles::Slice {
+                    points: poles,
+                    weights,
+                },
                 parameter.get(),
             );
             let position = match fast.point(&scratch) {
@@ -3573,7 +3485,9 @@ fn curve_derivative_unsettled(
     t: f64,
     order: CurveDerivative,
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
-    let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
+    let _depth = scratch
+        .enter_leaf(!matches!(geometry, SolvedCurveGeometry::Transformed(_)))
+        .ok_or(EvaluationFailure::NoValue)?;
     let parameter = FiniteReal::new(t).ok_or(EvaluationFailure::NoValue)?;
     let t = parameter.get();
     let second = order == CurveDerivative::Second;
@@ -3758,6 +3672,15 @@ impl CurvePoles<'_> {
         }
     }
 
+    fn is_rational(self) -> bool {
+        match self {
+            Self::Slice { weights, .. } => weights.is_some(),
+            Self::Rows(rows) => {
+                matches!(rows, crate::geometry::nurbs::NurbsPoles3::Rational { .. })
+            }
+        }
+    }
+
     fn weight_at(self, index: usize) -> Option<f64> {
         match self {
             Self::Slice { weights, .. } => weights.and_then(|weights| weights.get(index).copied()),
@@ -3798,17 +3721,40 @@ fn nurbs_curve_poles_derivative_unsettled(
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
     let t = t.get();
     if order == CurveDerivative::First {
-        let fast = FastCurvePointAndTangent::new(
-            scratch,
-            degree,
-            knots,
-            poles.len(),
-            |index| poles.point_at(index),
-            |index| poles.weight_at(index),
-            t,
-        );
+        let fast = FastCurvePointAndTangent::new_for_poles(scratch, degree, knots, poles, t);
         if let Some(tangent) = fast.tangent(scratch) {
             return Ok(tangent);
+        }
+    } else if order == CurveDerivative::Second && fast_nurbs::enabled() {
+        if let Ok(deg) = usize::try_from(degree) {
+            let ch = scratch.admission.counted_work().is_some();
+            let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
+            let result = if poles.is_rational() {
+                fast_nurbs::curve_second_derivative_fast::<true>(
+                    deg,
+                    knots,
+                    poles.len(),
+                    p,
+                    w,
+                    t,
+                    ch,
+                )
+            } else {
+                fast_nurbs::curve_second_derivative_fast::<false>(
+                    deg,
+                    knots,
+                    poles.len(),
+                    p,
+                    w,
+                    t,
+                    ch,
+                )
+            };
+            if let Some((second, work)) = result {
+                if pay_at_once(scratch, work).is_some() {
+                    return Ok(finite_vector(second));
+                }
+            }
         }
     }
     let no_value = EvaluationFailure::NoValue;
@@ -5835,7 +5781,9 @@ fn curve_point_evaluation(
         SolvedCurveGeometry::Transformed(_) => scratch.admission.independent_cost(Some(1))?,
         _ => {}
     }
-    let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
+    let _depth = scratch
+        .enter_leaf(!matches!(geometry, SolvedCurveGeometry::Transformed(_)))
+        .ok_or(EvaluationFailure::NoValue)?;
     let parameter = || FiniteReal::new(t).ok_or(EvaluationFailure::NoValue);
     match geometry {
         SolvedCurveGeometry::Line(line_curve) => {
@@ -5935,6 +5883,16 @@ fn curve_point_evaluation(
         SolvedCurveGeometry::Nurbs(nurbs) => {
             let parameter =
                 map_nurbs_curve_parameter(nurbs, parameter()?).ok_or(EvaluationFailure::NoValue)?;
+            if fast_nurbs::enabled() {
+                let charged = scratch.admission.counted_work().is_some();
+                if let Some((point, work)) =
+                    fast_nurbs::curve_point_fast(nurbs, parameter.get(), charged)
+                {
+                    if pay_at_once(scratch, work).is_some() {
+                        return Ok(finite_point(point));
+                    }
+                }
+            }
             let poles = nurbs.pole_rows();
             nurbs_curve_point_evaluation(
                 scratch,
@@ -5981,7 +5939,9 @@ fn surface_point_evaluation(
         SolvedSurfaceGeometry::Transformed(_) => scratch.admission.independent_cost(Some(1))?,
         _ => {}
     }
-    let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
+    let _depth = scratch
+        .enter_leaf(!matches!(geometry, SolvedSurfaceGeometry::Transformed(_)))
+        .ok_or(EvaluationFailure::NoValue)?;
     match geometry {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             nurbs_surface_point_only(scratch, nurbs, u, v).map(|[point_x, point_y, point_z]| {
@@ -7214,111 +7174,6 @@ fn unit_cross_direction(
     first.cross(second).unit().ok_or(EvaluationFailure::NoValue)
 }
 
-/// The contact track of a blend side at a parameter: the support's point
-/// with its first partials, the side pcurve's tangent, and the derivative of
-/// the support's unit normal along the track, each derivative with its own
-/// outcome.
-#[derive(Clone, Copy)]
-struct ContactTrack {
-    support: SurfaceFirstOrder,
-    uv_tangent: Result<FinitePoint2, EvaluationFailure<()>>,
-    normal_derivative: Result<Vector3, EvaluationFailure<()>>,
-}
-
-impl ContactTrack {
-    /// The support point.
-    fn point(&self) -> Point3 {
-        self.support.point.get()
-    }
-
-    /// The support's unit normal: a degenerate normal has no direction.
-    fn normal(&self) -> Result<Vector3, EvaluationFailure<()>> {
-        let [du, dv] = self.support.first?;
-        let cross = du.get().cross(dv.get());
-        if cross.is_finite() {
-            unit_direction(cross)
-        } else {
-            unit_cross_direction(du, dv)
-        }
-    }
-
-    /// The track tangent: the pcurve tangent carried by the support's first
-    /// partials.
-    fn tangent(&self) -> Result<Vector3, EvaluationFailure<()>> {
-        let uv_tangent = self.uv_tangent?;
-        let [du, dv] = self.support.first?;
-        Ok(vector_sum(&[
-            (uv_tangent.u, du.get()),
-            (uv_tangent.v, dv.get()),
-        ]))
-    }
-}
-
-/// The contact track of a blend side at `parameter`, or why its support
-/// point has none. A side without a support or pcurve, and a pcurve without
-/// a point there, have no value. The track's derivatives state their own
-/// outcomes.
-fn variable_blend_contact_track(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    side: &crate::geometry::blends::RollingBallSide<
-        crate::ids::SurfaceId,
-        crate::ids::CurveId,
-        PcurveGeometry,
-        FiniteReal,
-        FinitePoint3,
-    >,
-    parameter: f64,
-) -> Result<ContactTrack, EvaluationFailure<()>> {
-    let no_value = EvaluationFailure::NoValue;
-    let surface = &side.surface.as_ref().ok_or(no_value)?.surface;
-    let pcurve = side.pcurve.as_ref().ok_or(no_value)?;
-    // A non-finite offset-pcurve point is evaluated on its support as a
-    // finite one is.
-    let uv = match crate::eval::decode::pcurve_uv(admission, pcurve, parameter) {
-        Ok(uv) => uv.get(),
-        Err(EvaluationFailure::NonFinite(uv)) => uv,
-        Err(EvaluationFailure::NoValue) => return Err(no_value),
-        Err(EvaluationFailure::WorkExhausted) => return Err(EvaluationFailure::WorkExhausted),
-        Err(EvaluationFailure::ResourceLimit(limit)) => {
-            return Err(EvaluationFailure::ResourceLimit(limit))
-        }
-    };
-    let support = model_surface_first_order_by_id(admission, index, surface, uv.u, uv.v)
-        .map_err(|failure| failure.map(|_| ()))?;
-    let uv_tangent =
-        pcurve_tangent(admission, pcurve, parameter).map_err(|failure| failure.map(|_| ()));
-    if let Some(refusal) = refusal_of(&uv_tangent) {
-        return Err(refusal.into());
-    }
-    let normal_derivative = uv_tangent.and_then(|uv_tangent| {
-        let support = model_surface_second_partials_by_id(admission, index, surface, uv.u, uv.v)
-            .map_err(|failure| failure.map(|_| ()))?;
-        let [du, dv, duu, duv, dvv] = FiniteVector3::raw_array([
-            support.du,
-            support.dv,
-            support.duu,
-            support.duv,
-            support.dvv,
-        ]);
-        let du_along = vector_sum(&[(uv_tangent.u, duu), (uv_tangent.v, duv)]);
-        let dv_along = vector_sum(&[(uv_tangent.u, duv), (uv_tangent.v, dvv)]);
-        let normal = admit_derivative(du.cross(dv))?;
-        let normal_derivative = admit_derivative(du_along.cross(dv) + du.cross(dv_along));
-        let (_, derivative) = unit_vector_with_derivative(normal, normal_derivative)
-            .ok_or(EvaluationFailure::NoValue)?;
-        derivative
-    });
-    if let Some(refusal) = refusal_of(&normal_derivative) {
-        return Err(refusal.into());
-    }
-    Ok(ContactTrack {
-        support,
-        uv_tangent,
-        normal_derivative,
-    })
-}
-
 fn cacheless_variable_blend_domain_contains(
     payload: &crate::geometry::surface_payloads::VariableBlendSurfacePayload,
     u: FiniteReal,
@@ -7427,6 +7282,7 @@ fn cacheless_ruled_variable_blend_tracks(
     payload: &crate::geometry::surface_payloads::VariableBlendSurfacePayload,
     u: f64,
     v: f64,
+    order: TrackOrder,
 ) -> Result<[ContactTrack; 2], EvaluationFailure<()>> {
     let construction = payload.construction();
     let no_value = EvaluationFailure::NoValue;
@@ -7446,8 +7302,8 @@ fn cacheless_ruled_variable_blend_tracks(
         }
     }
     Ok([
-        variable_blend_contact_track(admission, index, &construction.sides[0], v)?,
-        variable_blend_contact_track(admission, index, &construction.sides[1], v)?,
+        variable_blend_contact_track(admission, index, &construction.sides[0], v, order)?,
+        variable_blend_contact_track(admission, index, &construction.sides[1], v, order)?,
     ])
 }
 
@@ -7460,7 +7316,8 @@ fn cacheless_ruled_variable_blend_point(
     u: f64,
     v: f64,
 ) -> Result<Point3, EvaluationFailure<()>> {
-    let [first, second] = cacheless_ruled_variable_blend_tracks(admission, index, payload, u, v)?;
+    let [first, second] =
+        cacheless_ruled_variable_blend_tracks(admission, index, payload, u, v, TrackOrder::Point)?;
     Ok(offset(
         first.point(),
         &[(u, point_displacement(second.point(), first.point()))],
@@ -7476,8 +7333,9 @@ fn cacheless_ruled_variable_blend_first_order(
     u: f64,
     v: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
-    let [first, second] = cacheless_ruled_variable_blend_tracks(admission, index, payload, u, v)
-        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
+    let [first, second] =
+        cacheless_ruled_variable_blend_tracks(admission, index, payload, u, v, TrackOrder::Tangent)
+            .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
     let chord = point_displacement(second.point(), first.point());
     let point = admit_point(offset(first.point(), &[(u, chord)]))?;
     let tangents = first
@@ -7655,6 +7513,7 @@ fn circular_variable_blend_tracks(
     payload: &crate::geometry::surface_payloads::VariableBlendSurfacePayload,
     u: f64,
     v: f64,
+    order: TrackOrder,
 ) -> Result<[ContactTrack; 2], EvaluationFailure<()>> {
     let construction = payload.construction();
     let (finite_u, finite_v) = blend_parameters(u, v)?;
@@ -7662,8 +7521,8 @@ fn circular_variable_blend_tracks(
         return Err(EvaluationFailure::NoValue);
     }
     Ok([
-        variable_blend_contact_track(admission, index, &construction.sides[0], v)?,
-        variable_blend_contact_track(admission, index, &construction.sides[1], v)?,
+        variable_blend_contact_track(admission, index, &construction.sides[0], v, order)?,
+        variable_blend_contact_track(admission, index, &construction.sides[1], v, order)?,
     ])
 }
 
@@ -7674,7 +7533,8 @@ fn cacheless_circular_variable_blend_point(
     u: f64,
     v: f64,
 ) -> Result<Point3, EvaluationFailure<()>> {
-    let tracks = circular_variable_blend_tracks(admission, index, payload, u, v)?;
+    let tracks =
+        circular_variable_blend_tracks(admission, index, payload, u, v, TrackOrder::Point)?;
     if u == 0.0 {
         return Ok(tracks[0].point());
     }
@@ -7872,8 +7732,10 @@ fn cacheless_constant_rolling_ball_section(
             return Err(no_value);
         }
     }
-    let first = variable_blend_contact_track(admission, index, &native.sides[0], v)?;
-    let second = variable_blend_contact_track(admission, index, &native.sides[1], v)?;
+    let first =
+        variable_blend_contact_track(admission, index, &native.sides[0], v, TrackOrder::Tangent)?;
+    let second =
+        variable_blend_contact_track(admission, index, &native.sides[1], v, TrackOrder::Tangent)?;
     let (center, center_tangent) =
         match model_curve_differential_by_id(admission, index, &native.slice, v) {
             Ok(differential) => (
@@ -7935,8 +7797,15 @@ fn cacheless_circular_variable_blend_first_order(
     v: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let tracks =
-        circular_variable_blend_tracks(admission, index, payload, u, v).map_err(unreached)?;
+    let tracks = circular_variable_blend_tracks(
+        admission,
+        index,
+        payload,
+        u,
+        v,
+        TrackOrder::NormalDerivative,
+    )
+    .map_err(unreached)?;
     let section = cacheless_circular_variable_blend_section(
         admission,
         index,
@@ -9328,7 +9197,10 @@ fn pcurve_uv_unsettled(
     parameter: FiniteReal,
     point_only: bool,
 ) -> Option<PcurveEvaluation> {
-    let _depth = scratch.enter()?;
+    let _depth = scratch.enter_leaf(!matches!(
+        geometry,
+        PcurveGeometry::Transformed(_) | PcurveGeometry::Trimmed(_) | PcurveGeometry::Offset(_)
+    ))?;
     let t = parameter.get();
     let pair = match geometry {
         PcurveGeometry::Line(line_pcurve) => {
@@ -9786,6 +9658,37 @@ fn pcurve_uv_unsettled(
                 nurbs.periodic(),
                 parameter,
             )?;
+            if fast_nurbs::enabled() {
+                let charged = scratch.admission.counted_work().is_some();
+                if point_only {
+                    if let Some(([u, v], work)) =
+                        fast_nurbs::pcurve_point_fast(nurbs, parameter.get(), charged)
+                    {
+                        if pay_at_once(scratch, work).is_some() {
+                            return Some(PcurveEvaluation::from(PcurveDifferential {
+                                point: FinitePoint2::from_coordinates(u, v),
+                                tangent: Err(EvaluationFailure::NoValue),
+                                acceleration: None,
+                            }));
+                        }
+                    }
+                } else if let Some(fast) =
+                    fast_nurbs::pcurve_differential_fast(nurbs, parameter.get(), charged)
+                {
+                    if let (Some([du, dv]), Some(())) =
+                        (fast.tangent, pay_at_once(scratch, fast.work))
+                    {
+                        let [u, v] = fast.point;
+                        return Some(PcurveEvaluation::from(PcurveDifferential {
+                            point: FinitePoint2::from_coordinates(u, v),
+                            tangent: Ok(FinitePoint2::from_coordinates(du, dv)),
+                            acceleration: fast
+                                .accel
+                                .map(|[au, av]| FinitePoint2::from_coordinates(au, av)),
+                        }));
+                    }
+                }
+            }
             let weights = match poles {
                 crate::geometry::pcurve::PcurveNurbsPoles::Polynomial { .. } => None,
                 crate::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
