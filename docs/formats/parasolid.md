@@ -1496,8 +1496,11 @@ is the envelope of the ball along the spine: at each spine station, the
 circular arc of the ball radius about the centre, between the two contact
 points. The contact points are the points of the two supports closest to the
 centre. The natural normal points away from the ball centre, and the FACE
-sense is stated against that normal. A spine that is a chart (§6.3) of the
-centre locus approximates the locus. The exact centre at a chart point is the
+sense is stated against that normal. A B-spline support can collapse to a point
+along one parameter. At an end of the other parameter its normal there is the
+limit of its normal along that parameter, not the cross product of the
+partials at the point. Between the ends it has no normal there. A spine that
+is a chart (§6.3) of the centre locus approximates the locus. The exact centre at a chart point is the
 point of the chart's normal plane at the ball radius from both supports.
 Where the two contacts are one point, the section is that point. A chart can
 end at such a point, where the supports touch. Within the rounding of the

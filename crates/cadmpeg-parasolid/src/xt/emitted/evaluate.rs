@@ -139,6 +139,93 @@ pub fn nurbs_surface_partials(
     )?)
 }
 
+/// Largest motion a first partial makes over its whole parameter domain, in
+/// millimetres, where that parameter has collapsed: the surface is one point
+/// along it, and the partial is rounding noise.
+const COLLAPSED_PARTIAL_MM: f64 = 1.0e-9;
+/// Share of a parameter domain that the normal at a collapsed point is read
+/// inward from it.
+const COLLAPSED_STEP_FRACTION: f64 = 1.0e-6;
+
+/// The unit normal of `nurbs` at `uv`, where its first partials are `du` and
+/// `dv`, or `None` where the surface has none.
+///
+/// Where one parameter has collapsed, `du × dv` has the direction of rounding
+/// noise. At an end of the other parameter's domain the normal is then the
+/// surface's own normal a short way inward along that parameter, its limit at
+/// the collapsed point. Between the ends, and where that parameter is
+/// periodic, the two sides of the point can have different limits, so the
+/// surface has no normal there.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn nurbs_surface_normal(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    uv: (f64, f64),
+    du: cadmpeg_ir::math::Vector3,
+    dv: cadmpeg_ir::math::Vector3,
+) -> Result<Option<cadmpeg_ir::math::Vector3>, CodecError> {
+    let unit = |normal: cadmpeg_ir::math::Vector3| {
+        let length = normal.norm();
+        (length > 0.0 && length.is_finite()).then(|| {
+            cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length)
+        })
+    };
+    let domain = |degree: u32, knots: &[f64], count: usize| {
+        let degree = usize::try_from(degree).ok()?;
+        Some((*knots.get(degree)?, *knots.get(count)?))
+    };
+    let (Some((u_start, u_end)), Some((v_start, v_end))) = (
+        domain(
+            nurbs.u_degree(),
+            nurbs.u_knots().as_slice(),
+            nurbs.u_count(),
+        ),
+        domain(
+            nurbs.v_degree(),
+            nurbs.v_knots().as_slice(),
+            nurbs.v_count(),
+        ),
+    ) else {
+        return Ok(None);
+    };
+    let (u_span, v_span) = (u_end - u_start, v_end - v_start);
+    let collapsed = |partial: cadmpeg_ir::math::Vector3, span: f64| {
+        partial.norm() * span <= COLLAPSED_PARTIAL_MM
+    };
+    let inward = |periodic: bool, value: f64, start: f64, end: f64| {
+        let step = (end - start) * COLLAPSED_STEP_FRACTION;
+        if periodic {
+            None
+        } else if value - start <= step {
+            Some(value + step)
+        } else if end - value <= step {
+            Some(value - step)
+        } else {
+            None
+        }
+    };
+    let inner = match (collapsed(du, u_span), collapsed(dv, v_span)) {
+        (false, false) => return Ok(unit(du.cross(dv))),
+        (true, false) => inward(nurbs.v_periodic(), uv.1, v_start, v_end).map(|v| (uv.0, v)),
+        (false, true) => inward(nurbs.u_periodic(), uv.0, u_start, u_end).map(|u| (u, uv.1)),
+        (true, true) => None,
+    };
+    let Some((u, v)) = inner else {
+        return Ok(None);
+    };
+    let Some(partials) = nurbs_surface_partials(ctx, nurbs, u, v)? else {
+        return Ok(None);
+    };
+    let (du, dv) = (partials.du.get(), partials.dv.get());
+    if collapsed(du, u_span) || collapsed(dv, v_span) {
+        return Ok(None);
+    }
+    Ok(unit(du.cross(dv)))
+}
+
 // resource-cap: MAX_LOCAL_FOOT_STEPS = 4
 const MAX_LOCAL_FOOT_STEPS: usize = 16;
 const LOCAL_FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-13;
@@ -378,20 +465,10 @@ pub(super) fn local_nurbs_surface_foot(
         let move_norm = (move_x * move_x + move_y * move_y + move_z * move_z).sqrt();
         let next = project_uv(uv.0 + step_u, uv.1 + step_v);
         if move_norm <= LOCAL_FOOT_STEP_TOLERANCE_MM || (next.0 == uv.0 && next.1 == uv.1) {
-            let normal = du.cross(dv);
-            let length = normal.norm();
-            if !(length > 0.0 && length.is_finite()) {
-                return Ok(None);
-            }
-            return Ok(Some((
-                p,
-                cadmpeg_ir::math::Vector3::new(
-                    normal.x / length,
-                    normal.y / length,
-                    normal.z / length,
-                ),
-                cadmpeg_ir::math::Point2::new(uv.0, uv.1),
-            )));
+            let uv_point = cadmpeg_ir::math::Point2::new(uv.0, uv.1);
+            return Ok(
+                nurbs_surface_normal(ctx, nurbs, uv, du, dv)?.map(|normal| (p, normal, uv_point))
+            );
         }
         prev_move_norm = move_norm;
         prev_uv = Some(uv);
@@ -452,19 +529,14 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
         let Some(partials) = nurbs_surface_partials(ctx, nurbs, uv.u, uv.v)? else {
             return Ok(None);
         };
-        let normal = partials.du.get().cross(partials.dv.get());
-        let length = normal.norm();
-        Ok((length > 0.0 && length.is_finite()).then(|| {
-            (
-                partials.point.get(),
-                cadmpeg_ir::math::Vector3::new(
-                    normal.x / length,
-                    normal.y / length,
-                    normal.z / length,
-                ),
-                uv,
-            )
-        }))
+        let normal = nurbs_surface_normal(
+            ctx,
+            nurbs,
+            (uv.u, uv.v),
+            partials.du.get(),
+            partials.dv.get(),
+        )?;
+        Ok(normal.map(|normal| (partials.point.get(), normal, uv)))
     };
     if let Some(seed) = seed {
         if let Some(found) =
