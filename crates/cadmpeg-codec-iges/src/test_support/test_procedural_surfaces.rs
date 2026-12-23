@@ -7,22 +7,20 @@ use crate::test_support::test_owned::{
 
 pub(crate) fn cacheless_line_tabulated_surface_file() -> Vec<u8> {
     owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "DIRECTRX".into(),
-            status: "00010000",
-            parameters:
-                "110,-108.9812949,6.814348186,-2.592356749,-108.9812949,11.76210922,-6.969522429;"
-                    .into(),
-        },
-        OwnedTestEntity {
-            entity_type: 122,
-            form: 0,
-            label: "TABULATE".into(),
-            status: "00000000",
-            parameters: "122,1,-108.9812949,6.814348186,-0.592356749;".into(),
-        },
+        OwnedTestEntity::new(
+            110,
+            0,
+            "DIRECTRX",
+            "00010000",
+            "110,-108.9812949,6.814348186,-2.592356749,-108.9812949,11.76210922,-6.969522429;",
+        ),
+        OwnedTestEntity::new(
+            122,
+            0,
+            "TABULATE",
+            "00000000",
+            "122,1,-108.9812949,6.814348186,-0.592356749;",
+        ),
     ])
 }
 
@@ -45,19 +43,13 @@ pub(crate) fn trimmed_procedural_line_surface_of_revolution_file_with_global(
     );
     owned_test_file_with_global(
         &[
-            OwnedTestEntity {
-                entity_type: 110,
-                form: 0,
-                label: "AXIS".into(),
-                status: "00010000",
-                parameters: "110,0,0,0,0,0,1;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 110,
-                form: 0,
-                label: "PROFILE".into(),
-                status: "00010000",
-                parameters: format!(
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "PROFILE",
+                "00010000",
+                format!(
                     "110,{},{},{},{},{},{};",
                     profile_start[0],
                     profile_start[1],
@@ -66,20 +58,20 @@ pub(crate) fn trimmed_procedural_line_surface_of_revolution_file_with_global(
                     profile_end[1],
                     profile_end[2]
                 ),
-            },
-            OwnedTestEntity {
-                entity_type: 120,
-                form: 0,
-                label: "REVOLVE".into(),
-                status: "00000000",
-                parameters: format!("120,1,3,0,{};", std::f64::consts::TAU),
-            },
-            OwnedTestEntity {
-                entity_type: 100,
-                form: 0,
-                label: "MODEL".into(),
-                status: "00010000",
-                parameters: format!(
+            ),
+            OwnedTestEntity::new(
+                120,
+                0,
+                "REVOLVE",
+                "00000000",
+                format!("120,1,3,0,{};", std::f64::consts::TAU),
+            ),
+            OwnedTestEntity::new(
+                100,
+                0,
+                "MODEL",
+                "00010000",
+                format!(
                     "100,{},{},{},{},{},{},{};",
                     profile_mid[2],
                     0.0,
@@ -89,28 +81,10 @@ pub(crate) fn trimmed_procedural_line_surface_of_revolution_file_with_global(
                     profile_mid[0],
                     profile_mid[1]
                 ),
-            },
-            OwnedTestEntity {
-                entity_type: 126,
-                form: 1,
-                label: "PCURVE".into(),
-                status: "00010500",
-                parameters: pcurve,
-            },
-            OwnedTestEntity {
-                entity_type: 142,
-                form: 0,
-                label: "ON_SURF".into(),
-                status: "00010000",
-                parameters: "142,0,5,9,7,3;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 144,
-                form: 0,
-                label: "TRIMMED".into(),
-                status: "00000000",
-                parameters: "144,5,1,0,11;".into(),
-            },
+            ),
+            OwnedTestEntity::new(126, 1, "PCURVE", "00010500", pcurve),
+            OwnedTestEntity::new(142, 0, "ON_SURF", "00010000", "142,0,5,9,7,3;"),
+            OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,5,1,0,11;"),
         ],
         global,
     )
@@ -118,30 +92,20 @@ pub(crate) fn trimmed_procedural_line_surface_of_revolution_file_with_global(
 
 pub(crate) fn interval_certified_linear_bezier_ruled_surface_file() -> Vec<u8> {
     owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "BEZIER1".into(),
-            status: "00000000",
-            parameters:
-                "126,3,3,0,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,0,0,1.000002,0,0,2.000004,0,0,3,0,0,0,1;"
-                    .into(),
-        },
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "BEZIER2".into(),
-            status: "00000000",
-            parameters:
-                "126,3,3,0,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,1,0,1.000002,1,0,2.000004,1,0,3,1,0,0,1;"
-                    .into(),
-        },
-        OwnedTestEntity {
-            entity_type: 118,
-            form: 0,
-            label: "BZRULED".into(),
-            status: "00000000",
-            parameters: "118,1,3,0,0;".into(),
-        },
+        OwnedTestEntity::new(
+            126,
+            0,
+            "BEZIER1",
+            "00000000",
+            "126,3,3,0,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,0,0,1.000002,0,0,2.000004,0,0,3,0,0,0,1;",
+        ),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "BEZIER2",
+            "00000000",
+            "126,3,3,0,0,1,0,0,0,0,0,1,1,1,1,1,1,1,1,0,1,0,1.000002,1,0,2.000004,1,0,3,1,0,0,1;",
+        ),
+        OwnedTestEntity::new(118, 0, "BZRULED", "00000000", "118,1,3,0,0;"),
     ])
 }

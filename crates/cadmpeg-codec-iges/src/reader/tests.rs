@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
@@ -138,12 +139,7 @@ fn the_source_image_is_untyped_model_content_while_it_holds_an_undecoded_copious
 
 #[test]
 fn decode_reports_a_transformation_chain_over_its_projection_limit() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(transform_chain_overflow_file(65)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(transform_chain_overflow_file(65));
 
     assert!(
         decoded.report().losses.iter().any(|loss| loss

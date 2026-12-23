@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeArena;
@@ -1245,12 +1246,7 @@ fn decode_rejects_a_trimmed_surface_pointer_to_a_non_type_142_entity() {
 
 #[test]
 fn decode_accepts_independent_boundary_entities() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(independent_boundary_entities_file(false)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(independent_boundary_entities_file(false));
     assert!(
         result.report().losses.is_empty(),
         "{:#?}",

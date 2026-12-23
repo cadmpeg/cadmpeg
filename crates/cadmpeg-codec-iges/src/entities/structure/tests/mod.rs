@@ -1029,12 +1029,7 @@ fn decode_rejects_unknown_type406_form24_functional_level_identifier() {
 
 #[test]
 fn decode_accepts_equal_drilled_hole_layer_range() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(equal_drilled_hole_layer_range_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(equal_drilled_hole_layer_range_file());
     assert!(
         result.report().losses.is_empty(),
         "{:#?}",

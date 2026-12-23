@@ -121,6 +121,7 @@ pub(crate) fn strict_options() -> cadmpeg_ir::codec::DecodeOptions {
 }
 
 /// Decodes a synthesized stream with default options.
+#[track_caller]
 pub(crate) fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec as _;
 
@@ -201,6 +202,25 @@ pub(crate) fn code_count(
         .count()
 }
 
+/// The coedges of `loop_` in traversal order.
+#[track_caller]
+pub(crate) fn coedges_of<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    loop_: &cadmpeg_ir::topology::Loop,
+) -> Vec<&'a cadmpeg_ir::topology::Coedge> {
+    loop_
+        .coedges()
+        .iter()
+        .map(|id| {
+            ir.geometry
+                .coedges
+                .iter()
+                .find(|coedge| coedge.id == *id)
+                .expect("the loop coedge")
+        })
+        .collect()
+}
+
 /// A Directory Entry whose fields are zero apart from the two named here.
 pub(crate) fn directory_target(
     sequence: u32,
@@ -273,6 +293,19 @@ pub(crate) fn with_policy_context<T>(
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, policy)
         .expect("test input is within policy limits");
     use_context(&ctx)
+}
+
+/// Runs `use_context` in one session under the desktop resource limits.
+pub(crate) fn with_desktop_context<T>(
+    use_context: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
+) -> T {
+    with_policy_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy {
+            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
+        },
+        use_context,
+    )
 }
 
 /// Decodes the exact bytes of a native wire payload for byte assertions.

@@ -1260,27 +1260,21 @@ fn attribute_list_type_meaning_uses_versioned_ranges() {
 fn network_null_connect_point_file(global: &[u8]) -> Vec<u8> {
     owned_test_file_with_global(
         &[
-            OwnedTestEntity {
-                entity_type: 132,
-                form: 0,
-                label: "DEFPIN".into(),
-                status: "00000400",
-                parameters: "132,0,0,0,0,1,1,2HP1,0,3HPIN,0,1,1,0,3;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 320,
-                form: 0,
-                label: "NETWORK".into(),
-                status: "00000200",
-                parameters: "320,0,3HNET,0,1,2HR1,0,1,1;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 420,
-                form: 0,
-                label: "NETINST".into(),
-                status: "00000000",
-                parameters: "420,3,10,20,30,1,,,1,2HU1,0,1,0;".into(),
-            },
+            OwnedTestEntity::new(
+                132,
+                0,
+                "DEFPIN",
+                "00000400",
+                "132,0,0,0,0,1,1,2HP1,0,3HPIN,0,1,1,0,3;",
+            ),
+            OwnedTestEntity::new(320, 0, "NETWORK", "00000200", "320,0,3HNET,0,1,2HR1,0,1,1;"),
+            OwnedTestEntity::new(
+                420,
+                0,
+                "NETINST",
+                "00000000",
+                "420,3,10,20,30,1,,,1,2HU1,0,1,0;",
+            ),
         ],
         global,
     )

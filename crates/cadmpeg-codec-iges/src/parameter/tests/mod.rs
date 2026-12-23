@@ -110,7 +110,7 @@ fn parameter_owner_field_uses_blank_column_65_and_right_aligned_seven_digits() {
     }
 }
 
-fn integer_parameter_record(sequence: u32, values: &[i64]) -> ParameterRecord {
+pub(super) fn integer_parameter_record(sequence: u32, values: &[i64]) -> ParameterRecord {
     ParameterRecord {
         directory_sequence: sequence,
         line_range: 1..2,
@@ -302,6 +302,38 @@ fn property_table_entries(form: i64) -> [DirectoryEntry; 2] {
         directory_target_with_form(1, 406, form),
         directory_target(3, 212),
     ]
+}
+
+/// A General Note at `association` and a Type 406 property at `property`, the
+/// targets of the pointer groups, with the `source` entry that states them.
+fn boundary_entries(
+    association: u32,
+    property: u32,
+    source: DirectoryEntry,
+) -> [DirectoryEntry; 3] {
+    [
+        directory_target(association, 212),
+        directory_target(property, 406),
+        source,
+    ]
+}
+
+/// Asserts that `wrong` has its sole boundary at `token_start`, and that no
+/// `truncated` integer record of the same entry has a boundary.
+#[track_caller]
+fn assert_boundary_without_recovery(
+    wrong: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+    truncated: &[&[i64]],
+) {
+    assert_sole_boundary(wrong, directory, token_start);
+    for values in truncated {
+        assert_no_groups(
+            &integer_parameter_record(wrong.directory_sequence, values),
+            directory,
+        );
+    }
 }
 
 /// The token starts of the generic pointer group candidates of `record`.

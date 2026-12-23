@@ -4,6 +4,7 @@
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
+use crate::test_support::decode;
 use crate::test_support::plan_at;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::IgesCodec;
@@ -14,6 +15,7 @@ use cadmpeg_ir::codec::write::{EncodeError, Encoder};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::export::FidelityResolution;
 use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_ir::topology::Point;
@@ -28,6 +30,13 @@ fn point_file_at_version_flag(flag: u8) -> Vec<u8> {
          15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,{flag},0,0H,0H;"
     );
     point_file_with_global(global.as_bytes())
+}
+
+/// The dialect `report` names as its target.
+fn target_of(report: &ExportReport) -> Option<String> {
+    wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(report, "identity/target")
+        .as_ref()
+        .map(ToString::to_string)
 }
 
 fn inherit(
@@ -47,11 +56,7 @@ fn inherit(
 #[test]
 fn inherit_replays_a_non_default_version_verbatim() {
     let source = point_file_at_version_flag(9);
-    let decoded = EditableDecodeResult::from(
-        IgesCodec
-            .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-            .expect("point fixture decodes"),
-    );
+    let decoded = EditableDecodeResult::from(decode(source.clone()));
     let plan =
         inherit(decoded.ir(), Some(decoded.source_fidelity())).expect("inherited target plans");
 
@@ -60,12 +65,7 @@ fn inherit_replays_a_non_default_version_verbatim() {
         WritePath::VerbatimReplay { .. }
     ));
     assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref()
-        .map(ToString::to_string),
+        target_of(plan.report()),
         Some("iges:5.1-fixed-ascii".to_owned())
     );
     assert!(matches!(
@@ -84,12 +84,7 @@ fn inherit_replays_a_non_default_version_verbatim() {
 /// the semantic writer — at the source's own version, not the catalog default.
 #[test]
 fn inherit_synthesizes_the_source_version_when_the_image_is_gone() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_at_version_flag(9)),
-            &DecodeOptions::default(),
-        )
-        .expect("point fixture decodes");
+    let decoded = decode(point_file_at_version_flag(9));
     let plan = inherit(decoded.ir(), None).expect("inherited target plans");
 
     assert!(matches!(
@@ -97,12 +92,7 @@ fn inherit_synthesizes_the_source_version_when_the_image_is_gone() {
         WritePath::Synthesized { .. }
     ));
     assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref()
-        .map(ToString::to_string),
+        target_of(plan.report()),
         Some("iges:5.1-fixed-ascii".to_owned())
     );
     assert_eq!(
@@ -119,12 +109,7 @@ fn inherit_synthesizes_the_source_version_when_the_image_is_gone() {
 /// both dialects, and the output decodes back as the default.
 #[test]
 fn inherit_writes_a_source_dialect_the_writer_cannot_synthesize_as_the_default() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_at_version_flag(1)),
-            &DecodeOptions::default(),
-        )
-        .expect("point fixture decodes");
+    let decoded = decode(point_file_at_version_flag(1));
     assert_eq!(
         decoded
             .ir()
@@ -143,12 +128,7 @@ fn inherit_writes_a_source_dialect_the_writer_cannot_synthesize_as_the_default()
         WritePath::Synthesized { .. }
     ));
     assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref()
-        .map(ToString::to_string),
+        target_of(plan.report()),
         Some("iges:5.3-fixed-ascii".to_owned())
     );
     let displacement = plan
@@ -187,12 +167,7 @@ fn inherit_writes_a_source_dialect_the_writer_cannot_synthesize_as_the_default()
 /// charges the displacement of the source's dialect.
 #[test]
 fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_at_version_flag(1)),
-            &DecodeOptions::default(),
-        )
-        .expect("point fixture decodes");
+    let decoded = decode(point_file_at_version_flag(1));
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).expect("explicit target plans");
 
     assert!(matches!(
@@ -200,12 +175,7 @@ fn an_explicit_target_writes_a_source_the_catalog_cannot_inherit() {
         WritePath::Synthesized { .. }
     ));
     assert_eq!(
-        wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target"
-        )
-        .as_ref()
-        .map(ToString::to_string),
+        target_of(plan.report()),
         Some("iges:5.3-fixed-ascii".to_owned())
     );
     assert_eq!(

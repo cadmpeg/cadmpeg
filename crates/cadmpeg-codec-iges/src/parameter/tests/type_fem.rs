@@ -7,27 +7,11 @@ use crate::directory::DirectoryEntry;
 use std::collections::BTreeMap;
 
 use super::assert_sole_boundary;
-use super::{directory_target_with_form, integer_parameter_record};
+use super::{directory_target_with_form, integer_parameter_record, token_parameter_record};
 
 use crate::parameter::{
-    analyze_trailing_pointer_groups_for_global_table, entity_primary_end, ParameterRecord, Token,
-    TokenValue,
+    analyze_trailing_pointer_groups_for_global_table, entity_primary_end, TokenValue,
 };
-
-fn token_record(sequence: u32, values: &[TokenValue]) -> ParameterRecord {
-    ParameterRecord {
-        directory_sequence: sequence,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
-            .iter()
-            .cloned()
-            .map(|value| Token { value, span: 0..0 })
-            .collect(),
-        parameter_end: values.len(),
-        comment: Vec::new(),
-    }
-}
 
 #[test]
 fn fixed_and_counted_fem_boundaries_stop_before_pointer_groups() {
@@ -235,8 +219,9 @@ fn malformed_fem_counted_spans_do_not_enable_generic_recovery() {
     for (sequence, entity_type, form, values) in cases {
         let target = directory_target_with_form(sequence, entity_type, form);
         let directory = by_sequence([&association, &target]);
-        let record = token_record(sequence, &values);
-        assert_eq!(entity_primary_end(&record, &directory), Some(values.len()));
+        let end = values.len();
+        let record = token_parameter_record(sequence, values);
+        assert_eq!(entity_primary_end(&record, &directory), Some(end));
         assert!(analyze_trailing_pointer_groups_for_global_table(
             &record,
             &directory,

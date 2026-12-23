@@ -5,7 +5,6 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
@@ -24,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::covered_uses::cube_with_pcurves;
 use crate::test_support::decoded_with;
 use crate::writer::placement::separated_bodies;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 /// The kinds of record that a second body on shared geometry renames.
 const TOPOLOGY_KINDS: [&str; 8] = [
@@ -41,16 +40,7 @@ const PLACED: f64 = 1.0e-9;
 /// `ir` written, with the losses of the write and the document that reads
 /// back with no loss.
 fn written(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
+    let (losses, bytes) = super::written(ir, IgesVersion::V5_3);
     (losses, decoded_with(&bytes, &[]))
 }
 
@@ -160,16 +150,7 @@ fn shared_cubes(
 }
 
 fn cube_corners() -> Vec<[f64; 3]> {
-    unit_cube()
-        .expect("the example cube builds")
-        .geometry
-        .points
-        .iter()
-        .map(|point| {
-            let position = point.position().get();
-            [position.x, position.y, position.z]
-        })
-        .collect()
+    super::positions(&unit_cube().expect("the example cube builds"))
 }
 
 /// The faces of the body `body` of `read`.
@@ -268,11 +249,11 @@ fn stretched(point: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Writes two cubes that share the records of each kind outside `kinds`, the
-/// second stretched, and reads back each body at its own corners.
-fn placed_once_for_each_body(kinds: &[&str]) {
-    let ir = shared_cubes(
-        unit_cube().expect("the example cube builds"),
+/// Two copies of `cube` that share the records of each kind outside `kinds`,
+/// the second under the transform whose point map is [`stretched`].
+fn stretched_copies(cube: CadIr, kinds: &[&str]) -> CadIr {
+    shared_cubes(
+        cube,
         None,
         Transform::affine([
             [2.0, 0.0, 0.0, 1.0],
@@ -280,7 +261,13 @@ fn placed_once_for_each_body(kinds: &[&str]) {
             [0.0, 0.0, 3.0, -1.0],
         ]),
         kinds,
-    );
+    )
+}
+
+/// Writes two cubes that share the records of each kind outside `kinds`, the
+/// second stretched, and reads back each body at its own corners.
+fn placed_once_for_each_body(kinds: &[&str]) {
+    let ir = stretched_copies(unit_cube().expect("the example cube builds"), kinds);
     let (losses, read) = written(&ir);
     for code in ["iges/writer.body-omitted", "iges/writer.face-omitted"] {
         assert!(charged(&losses, code).is_empty(), "{losses:#?}");
@@ -429,16 +416,7 @@ fn body_pcurve_ends(read: &CadIr) -> Vec<Vec<[f64; 3]>> {
 
 #[test]
 fn a_parameter_curve_that_bodies_under_different_transforms_share_is_placed_once_for_each_body() {
-    let ir = shared_cubes(
-        cube_with_pcurves(false),
-        None,
-        Transform::affine([
-            [2.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 3.0, -1.0],
-        ]),
-        &TOPOLOGY_KINDS,
-    );
+    let ir = stretched_copies(cube_with_pcurves(false), &TOPOLOGY_KINDS);
     let (losses, read) = written(&ir);
     for code in [
         "iges/writer.body-omitted",
@@ -466,16 +444,7 @@ fn a_parameter_curve_that_bodies_under_different_transforms_share_is_placed_once
 
 #[test]
 fn the_ring_of_a_copied_edge_holds_only_the_coedges_of_its_body() {
-    let ir = shared_cubes(
-        unit_cube().expect("the example cube builds"),
-        None,
-        Transform::affine([
-            [2.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 3.0, -1.0],
-        ]),
-        &FACE_KINDS,
-    );
+    let ir = stretched_copies(unit_cube().expect("the example cube builds"), &FACE_KINDS);
     let Ok(separated) = separated_bodies(&ir) else {
         panic!("the bodies separate");
     };
@@ -574,16 +543,7 @@ fn assert_pcurves_name_their_face_supports(geometry: &Topology) {
 
 #[test]
 fn a_copied_parameter_curve_names_the_copy_of_its_support() {
-    let ir = shared_cubes(
-        cube_with_supported_pcurves(),
-        None,
-        Transform::affine([
-            [2.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 3.0, -1.0],
-        ]),
-        &TOPOLOGY_KINDS,
-    );
+    let ir = stretched_copies(cube_with_supported_pcurves(), &TOPOLOGY_KINDS);
     let Ok(separated) = separated_bodies(&ir) else {
         panic!("the bodies separate");
     };
@@ -732,16 +692,7 @@ fn cube_with_a_fin() -> CadIr {
 
 #[test]
 fn the_ring_of_a_copied_edge_keeps_the_source_order_of_the_coedges_of_its_body() {
-    let mut ir = shared_cubes(
-        cube_with_a_fin(),
-        None,
-        Transform::affine([
-            [2.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 3.0, -1.0],
-        ]),
-        &FACE_KINDS,
-    );
+    let mut ir = stretched_copies(cube_with_a_fin(), &FACE_KINDS);
     // Each source ring runs in descending identity order.
     let mut rings = BTreeMap::<EdgeId, Vec<CoedgeId>>::new();
     for coedge in &ir.geometry.coedges {

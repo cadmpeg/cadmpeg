@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Every physically dependent entity the writer emits has a parent.
 
+use crate::test_support::decode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -155,11 +156,7 @@ fn pointers(entity: &WrittenEntity) -> Vec<u32> {
 }
 
 fn decoded(bytes: Vec<u8>) -> CadIr {
-    IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the fixture")
-        .ir()
-        .clone()
+    decode(bytes).ir().clone()
 }
 
 /// The number of physically dependent entities in the written file `bytes`

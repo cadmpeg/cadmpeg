@@ -1,12 +1,14 @@
+use super::super::assert_lossless_and_valid;
+use super::super::write_at;
+use crate::test_support::decode;
+use crate::test_support::plan_at;
 use crate::test_support::test_owned::explicit_void_solid_file;
 use crate::test_support::test_solids_and_structure::explicit_non_manifold_open_shell_file;
 use crate::test_support::test_surface_fixtures::trimmed_plane_file;
 use crate::IgesCodec;
 use crate::IgesVersion;
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::EncodeInput;
-use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::Curve;
@@ -16,38 +18,87 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::Codec;
 use std::io::Cursor;
 
-fn emitted_label(ir: &CadIr, entity_type: i64) -> String {
-    let record = ir
-        .native
+/// The document of the explicit solid with a void shell.
+#[track_caller]
+fn void_solid() -> CadIr {
+    decode(explicit_void_solid_file().0).ir().clone()
+}
+
+/// The IGES 5.3 synthesis of `ir`.
+#[track_caller]
+fn synthesized(ir: &CadIr) -> crate::writer::Synthesis {
+    crate::writer::tests::synthesis_and_dispositions(ir, IgesVersion::V5_3)
+        .expect("synthesis")
+        .0
+}
+
+/// The decode of the synthesis of `ir` at `version`.
+#[track_caller]
+fn reread(ir: &CadIr, version: IgesVersion) -> DecodeResult {
+    decode(
+        crate::writer::tests::synthesize(ir, version)
+            .expect("synthesis")
+            .bytes,
+    )
+}
+
+#[track_caller]
+fn sheet_body(ir: &CadIr) -> &Body {
+    ir.geometry
+        .bodies
+        .iter()
+        .find(|body| body.kind == BodyKind::Sheet)
+        .expect("sheet body")
+}
+
+#[track_caller]
+fn sheet_body_mut(ir: &mut CadIr) -> &mut Body {
+    ir.geometry
+        .bodies
+        .iter_mut()
+        .find(|body| body.kind == BodyKind::Sheet)
+        .expect("sheet body")
+}
+
+/// The Directory labels of the records of `entity_type` in `ir`.
+fn entity_labels(ir: &CadIr, entity_type: i64) -> Vec<String> {
+    ir.native
         .namespace_any("iges")
         .expect("IGES native")
         .arenas()["entities"]
         .iter()
-        .find(|record| {
+        .filter(|record| {
             record.field("entity_type").and_then(|value| value.as_i64()) == Some(entity_type)
         })
-        .expect("owning entity");
-    let bytes = crate::test_support::native_bytes(&record.field("label").expect("Directory label"));
-    String::from_utf8(bytes)
-        .expect("ASCII label")
-        .trim()
-        .to_owned()
+        .map(|record| {
+            let bytes =
+                crate::test_support::native_bytes(&record.field("label").expect("Directory label"));
+            String::from_utf8(bytes)
+                .expect("ASCII label")
+                .trim()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[track_caller]
+fn emitted_label(ir: &CadIr, entity_type: i64) -> String {
+    entity_labels(ir, entity_type)
+        .into_iter()
+        .next()
+        .expect("owning entity")
 }
 
 #[test]
 fn encode_regenerates_decoded_brep_void_shell_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(explicit_void_solid_file().0);
     let source_region = &decoded.ir().geometry.regions[0];
     assert_eq!(source_region.stated_shells().count(), 2);
     assert!(decoded
@@ -66,19 +117,9 @@ fn encode_regenerates_decoded_brep_void_shell_without_source_bytes() {
             .geometry
             .stated_shell_faces(&shell.id)
             .all(|face| face.sense == Sense::Reversed)));
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     let body = round_trip
         .ir()
         .geometry
@@ -106,39 +147,23 @@ fn encode_regenerates_decoded_brep_void_shell_without_source_bytes() {
         .geometry
         .stated_shell_faces(&void_shell.id)
         .all(|face| face.sense == Sense::Reversed));
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn synthesized_solid_preserves_long_name_color_and_visibility() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     let body = ir.geometry.bodies.first_mut().expect("body");
     body.name = Some("Hidden Red Body".into());
     body.color = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
     body.visible = Some(false);
 
-    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
-        .expect("synthesis");
+    let generated = synthesized(&ir);
     assert!(!generated.losses.iter().any(|loss| {
         loss.code == crate::loss::IgesLossCode::WriterBodyNameNotRepresented.kind()
     }));
     assert_eq!(generated.counts.get("406_name_property"), Some(&1));
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = decode(generated.bytes);
     let body = round_trip
         .ir()
         .geometry
@@ -153,22 +178,13 @@ fn synthesized_solid_preserves_long_name_color_and_visibility() {
 
 #[test]
 fn synthesized_solid_writes_short_body_name_to_directory() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.bodies[0].name = Some("RED_BODY".into());
-    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
-        .expect("synthesis");
+    let generated = synthesized(&ir);
     assert!(!generated.losses.iter().any(|loss| {
         loss.code == crate::loss::IgesLossCode::WriterBodyNameNotRepresented.kind()
     }));
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = decode(generated.bytes);
     assert_eq!(emitted_label(round_trip.ir(), 186), "RED_BODY");
     assert_eq!(
         round_trip.ir().geometry.bodies[0].name.as_deref(),
@@ -178,31 +194,20 @@ fn synthesized_solid_writes_short_body_name_to_directory() {
 
 #[test]
 fn synthesized_solid_round_trips_long_body_name() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.bodies[0].name = Some("A LONGER BODY NAME".into());
-    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
-        .expect("synthesis");
+    let generated = synthesized(&ir);
     assert!(!generated.losses.iter().any(|loss| {
         loss.code == crate::loss::IgesLossCode::WriterBodyNameNotRepresented.kind()
     }));
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = decode(generated.bytes);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].name.as_deref(),
         Some("A LONGER BODY NAME")
     );
     let rewritten = crate::writer::tests::synthesize(round_trip.ir(), IgesVersion::V5_3)
         .expect("decoded name writes again");
-    let redecoded = IgesCodec
-        .decode(&mut Cursor::new(rewritten.bytes), &DecodeOptions::default())
-        .expect("rewritten IGES decodes");
+    let redecoded = decode(rewritten.bytes);
     assert_eq!(
         redecoded.ir().geometry.bodies[0].name.as_deref(),
         Some("A LONGER BODY NAME")
@@ -211,26 +216,14 @@ fn synthesized_solid_round_trips_long_body_name() {
 
 #[test]
 fn decoded_body_name_edit_writes_updated_property() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.bodies[0].name = Some("FIRST NAME".into());
     let first = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("first synthesis");
-    let mut decoded = IgesCodec
-        .decode(&mut Cursor::new(first.bytes), &DecodeOptions::default())
-        .expect("first IGES decodes")
-        .ir()
-        .clone();
+    let mut decoded = decode(first.bytes).ir().clone();
     decoded.geometry.bodies[0].name = Some("SECOND NAME".into());
     let updated =
         crate::writer::tests::synthesize(&decoded, IgesVersion::V5_3).expect("updated synthesis");
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(updated.bytes), &DecodeOptions::default())
-        .expect("updated IGES decodes");
+    let round_trip = decode(updated.bytes);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].name.as_deref(),
         Some("SECOND NAME")
@@ -239,18 +232,9 @@ fn decoded_body_name_edit_writes_updated_property() {
 
 #[test]
 fn synthesized_solid_round_trips_iges_string_sensitive_name() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.bodies[0].name = Some(" A,B;7H@R0@ ".into());
-    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = reread(&ir, IgesVersion::V5_3);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].name.as_deref(),
         Some(" A,B;7H@R0@ ")
@@ -259,19 +243,10 @@ fn synthesized_solid_round_trips_iges_string_sensitive_name() {
 
 #[test]
 fn synthesized_solid_round_trips_name_across_parameter_cards() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     let name = "NAME WITH PUNCTUATION,;H".repeat(12);
     ir.geometry.bodies[0].name = Some(name.clone());
-    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = reread(&ir, IgesVersion::V5_3);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].name.as_deref(),
         Some(name.as_str())
@@ -280,16 +255,9 @@ fn synthesized_solid_round_trips_name_across_parameter_cards() {
 
 #[test]
 fn synthesized_solid_reports_unencodable_body_name() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.bodies[0].name = Some("Café".into());
-    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
-        .expect("synthesis");
+    let generated = synthesized(&ir);
     assert!(generated.losses.iter().any(|loss| {
         loss.code == crate::loss::IgesLossCode::WriterBodyNameNotRepresented.kind()
             && loss.message.contains("Type 406 Form 15")
@@ -302,12 +270,7 @@ fn synthesized_solid_reports_unencodable_body_name() {
 /// colour that differs.
 #[test]
 fn a_trimmed_face_colour_replaces_a_different_body_colour_with_a_charge() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("source trimmed plane");
+    let decoded = decode(trimmed_plane_file());
     let blue = cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0);
     for (body_color, charged) in [
         (cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0), true),
@@ -316,9 +279,7 @@ fn a_trimmed_face_colour_replaces_a_different_body_colour_with_a_charge() {
         let mut ir = decoded.ir().clone();
         ir.geometry.bodies[0].color = body_color;
         ir.geometry.faces[0].color = blue;
-        let (generated, _) =
-            crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
-                .expect("synthesis");
+        let generated = synthesized(&ir);
         assert_eq!(generated.counts.get("144_trimmed_surface"), Some(&1));
         assert_eq!(
             generated.losses.iter().any(|loss| {
@@ -328,9 +289,7 @@ fn a_trimmed_face_colour_replaces_a_different_body_colour_with_a_charge() {
             }),
             charged
         );
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-            .expect("generated IGES decodes");
+        let round_trip = decode(generated.bytes);
         assert_eq!(round_trip.ir().geometry.faces[0].color, blue);
         assert_eq!(round_trip.ir().geometry.bodies[0].color, blue);
     }
@@ -338,16 +297,9 @@ fn a_trimmed_face_colour_replaces_a_different_body_colour_with_a_charge() {
 
 #[test]
 fn synthesized_solid_writes_custom_rgb_and_reports_opacity() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.bodies[0].color = cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 0.5);
-    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
-        .expect("synthesis");
+    let generated = synthesized(&ir);
     assert!(!generated.losses.iter().any(|loss| {
         loss.code == crate::loss::IgesLossCode::WriterBodyColorNotRepresented.kind()
     }));
@@ -356,9 +308,7 @@ fn synthesized_solid_writes_custom_rgb_and_reports_opacity() {
             && loss.message.contains(ir.geometry.bodies[0].id.as_str())
     }));
     assert_eq!(generated.counts.get("314_color_definition"), Some(&1));
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = decode(generated.bytes);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].color,
         cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
@@ -374,33 +324,15 @@ fn synthesized_solid_writes_custom_rgb_and_reports_opacity() {
 
 #[test]
 fn synthesized_trimmed_sheet_writes_custom_rgb_in_legacy_versions() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("source sheet");
+    let decoded = decode(trimmed_plane_file());
     let mut ir = decoded.ir().clone();
-    let body = ir
-        .geometry
-        .bodies
-        .iter_mut()
-        .find(|body| body.kind == BodyKind::Sheet)
-        .expect("sheet body");
+    let body = sheet_body_mut(&mut ir);
     body.color = cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0);
     for version in [IgesVersion::V4_0, IgesVersion::V5_0] {
         let generated = crate::writer::tests::synthesize(&ir, version).expect("synthesis");
         assert_eq!(generated.counts.get("314_color_definition"), Some(&1));
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-            .expect("generated IGES decodes");
-        let body = round_trip
-            .ir()
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| body.kind == BodyKind::Sheet)
-            .expect("round-trip sheet");
+        let round_trip = decode(generated.bytes);
+        let body = sheet_body(round_trip.ir());
         assert_eq!(
             body.color,
             cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
@@ -410,131 +342,52 @@ fn synthesized_trimmed_sheet_writes_custom_rgb_in_legacy_versions() {
 
 #[test]
 fn synthesized_trimmed_sheet_round_trips_name_in_legacy_versions() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("source sheet");
+    let decoded = decode(trimmed_plane_file());
     let mut ir = decoded.ir().clone();
-    let body = ir
-        .geometry
-        .bodies
-        .iter_mut()
-        .find(|body| body.kind == BodyKind::Sheet)
-        .expect("sheet body");
+    let body = sheet_body_mut(&mut ir);
     body.name = Some("LEGACY SHEET NAME".into());
     for version in [IgesVersion::V4_0, IgesVersion::V5_0] {
-        let generated = crate::writer::tests::synthesize(&ir, version).expect("synthesis");
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-            .expect("generated IGES decodes");
-        let body = round_trip
-            .ir()
-            .geometry
-            .bodies
-            .iter()
-            .find(|body| body.kind == BodyKind::Sheet)
-            .expect("round-trip sheet");
+        let round_trip = reread(&ir, version);
+        let body = sheet_body(round_trip.ir());
         assert_eq!(body.name.as_deref(), Some("LEGACY SHEET NAME"));
     }
 }
 
 #[test]
 fn synthesized_trimmed_sheet_presents_owning_body() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("source sheet");
+    let decoded = decode(trimmed_plane_file());
     let mut ir = decoded.ir().clone();
-    let body = ir
-        .geometry
-        .bodies
-        .iter_mut()
-        .find(|body| body.kind == BodyKind::Sheet)
-        .expect("sheet body");
+    let body = sheet_body_mut(&mut ir);
     body.name = Some("SHEET_A".into());
     body.color = cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0);
     body.visible = Some(false);
-    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = reread(&ir, IgesVersion::V5_3);
     assert_eq!(emitted_label(round_trip.ir(), 144), "SHEET_A");
-    let body = round_trip
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| body.kind == BodyKind::Sheet)
-        .expect("round-trip sheet");
-    assert_eq!(
-        body.color,
-        ir.geometry
-            .bodies
-            .iter()
-            .find(|body| body.kind == BodyKind::Sheet)
-            .expect("source sheet")
-            .color
-    );
+    let body = sheet_body(round_trip.ir());
+    assert_eq!(body.color, sheet_body(&ir).color);
     assert_eq!(body.visible, Some(false));
     assert_eq!(body.name.as_deref(), Some("SHEET_A"));
 }
 
 #[test]
 fn synthesized_brep_sheet_presents_owning_shell() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_non_manifold_open_shell_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("source shell");
+    let decoded = decode(explicit_non_manifold_open_shell_file());
     let mut ir = decoded.ir().clone();
-    let body = ir
-        .geometry
-        .bodies
-        .iter_mut()
-        .find(|body| body.kind == BodyKind::Sheet)
-        .expect("sheet body");
+    let body = sheet_body_mut(&mut ir);
     body.name = Some("SHELL_A".into());
     body.color = cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0);
     body.visible = Some(false);
-    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = reread(&ir, IgesVersion::V5_3);
     assert_eq!(emitted_label(round_trip.ir(), 514), "SHELL_A");
-    let body = round_trip
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| body.kind == BodyKind::Sheet)
-        .expect("round-trip sheet");
+    let body = sheet_body(round_trip.ir());
     assert_eq!(body.name.as_deref(), Some("SHELL_A"));
-    assert_eq!(
-        body.color,
-        ir.geometry
-            .bodies
-            .iter()
-            .find(|body| body.kind == BodyKind::Sheet)
-            .expect("source sheet")
-            .color
-    );
+    assert_eq!(body.color, sheet_body(&ir).color);
     assert_eq!(body.visible, Some(false));
 }
 
 #[test]
 fn encode_type_186_uses_ordered_region_shell_roles() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     let region = &mut ir.geometry.regions[0];
     let source_outer = region.stated_shells().cloned().collect::<Vec<_>>()[0].clone();
     let source_void = region.stated_shells().cloned().collect::<Vec<_>>()[1].clone();
@@ -625,13 +478,8 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             source_object: None,
         });
-        let plan = IgesCodec
-            .plan(
-                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                    IgesVersion::V5_3.descriptor().id.as_str(),
-                )),
-            )
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let plan =
+            plan_at(IgesVersion::V5_3, &ir, None).unwrap_or_else(|error| panic!("{name}: {error}"));
         let mut written = Vec::new();
         plan.write_to(&mut written)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -698,13 +546,8 @@ fn assert_type_128_properties(
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
         source_object: None,
     });
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let plan =
+        plan_at(IgesVersion::V5_3, &ir, None).unwrap_or_else(|error| panic!("{name}: {error}"));
     let assumed = plan
         .report()
         .losses
@@ -1186,13 +1029,8 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             source_object: None,
         });
-        let plan = IgesCodec
-            .plan(
-                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                    IgesVersion::V5_3.descriptor().id.as_str(),
-                )),
-            )
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let plan =
+            plan_at(IgesVersion::V5_3, &ir, None).unwrap_or_else(|error| panic!("{name}: {error}"));
         let mut written = Vec::new();
         plan.write_to(&mut written)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -1260,38 +1098,22 @@ fn face_names(ir: &CadIr) -> Vec<String> {
 
 #[test]
 fn synthesized_solid_round_trips_a_face_name() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.faces[0].name = Some("BORE FACE".into());
-    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
-        .expect("synthesis");
+    let generated = synthesized(&ir);
     assert!(!generated.losses.iter().any(|loss| {
         loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind()
     }));
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = decode(generated.bytes);
     assert_eq!(face_names(round_trip.ir()), ["BORE FACE"]);
 }
 
 #[test]
 fn a_face_name_that_no_name_property_encodes_is_charged() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.faces[0].name = Some("TAB\tFACE".into());
     let face = ir.geometry.faces[0].id.as_str().to_owned();
-    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
-        .expect("synthesis");
+    let generated = synthesized(&ir);
     let charged = generated
         .losses
         .iter()
@@ -1304,48 +1126,18 @@ fn a_face_name_that_no_name_property_encodes_is_charged() {
             "IGES face name \"TAB\\tFACE\" cannot be encoded as a Type 406 Form 15 name: {face}"
         )]
     );
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = decode(generated.bytes);
     assert!(face_names(round_trip.ir()).is_empty());
-}
-
-/// The trimmed Directory labels of the Type 510 entities of `ir`.
-fn face_labels(ir: &CadIr) -> Vec<String> {
-    ir.native
-        .namespace_any("iges")
-        .expect("IGES native")
-        .arenas()["entities"]
-        .iter()
-        .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(510))
-        .map(|record| {
-            let bytes =
-                crate::test_support::native_bytes(&record.field("label").expect("Directory label"));
-            String::from_utf8(bytes)
-                .expect("ASCII label")
-                .trim()
-                .to_owned()
-        })
-        .collect()
 }
 
 /// The distinct Type 510 labels, sorted, and the face names that a write of
 /// the void solid whose first face is named `name` reads back with. An
 /// unnamed face takes the label `FACE`.
 fn written_face(name: &str) -> (Vec<String>, Vec<String>) {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_void_solid_file().0),
-            &DecodeOptions::default(),
-        )
-        .expect("source solid");
-    let mut ir = decoded.ir().clone();
+    let mut ir = void_solid();
     ir.geometry.faces[0].name = Some(name.into());
-    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
-    let mut labels = face_labels(round_trip.ir());
+    let round_trip = reread(&ir, IgesVersion::V5_3);
+    let mut labels = entity_labels(round_trip.ir(), 510);
     labels.sort();
     labels.dedup();
     (labels, face_names(round_trip.ir()))

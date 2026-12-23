@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The semantic writer omits the part stub of a quarantined record and names it.
 
+use crate::test_support::decode;
+use crate::test_support::plan_at;
 use crate::IgesVersion;
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::export::WritePath;
 
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
 
 /// A file whose second Directory Entry pair carries a non-integer Parameter Data pointer.
 fn quarantined_directory_file() -> Vec<u8> {
@@ -41,24 +38,13 @@ fn quarantined_directory_file() -> Vec<u8> {
 
 #[test]
 fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(quarantined_directory_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(quarantined_directory_file());
     crate::test_support::given_up_part_bytes(&decoded, ("directory-entry", 3));
     let stub = decoded.ir().native.namespace_any("iges").unwrap().arenas()["unknowns"][0]
         .id()
         .to_owned();
 
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .unwrap();
+    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
     assert!(matches!(
         plan.report().write_path(),
         WritePath::Synthesized { .. }
@@ -83,9 +69,7 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
         .any(|loss| loss.message.contains(&stub)));
     assert!(!written.is_empty());
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.points.len(), 1);
     assert!(!round_trip
         .ir()

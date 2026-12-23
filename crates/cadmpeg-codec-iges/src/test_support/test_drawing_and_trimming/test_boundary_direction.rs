@@ -13,62 +13,14 @@ pub(crate) fn trimmed_plane_with_outer_and_inner(
     trimmed_parameters: &str,
 ) -> Vec<u8> {
     owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 108,
-            form: 0,
-            label: "PLANE".into(),
-            status: "00010000",
-            parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "OUTMODEL".into(),
-            status: "00010000",
-            parameters: outer.into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "OUTPCURV".into(),
-            status: "00010500",
-            parameters: outer_pcurve.into(),
-        },
-        OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: "OUTBOUND".into(),
-            status: "00010000",
-            parameters: "142,0,1,5,3,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "INMODEL".into(),
-            status: "00010000",
-            parameters: inner.into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "INPCURVE".into(),
-            status: "00010500",
-            parameters: inner.into(),
-        },
-        OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: "INBOUND".into(),
-            status: "00010000",
-            parameters: "142,0,1,11,9,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "ANNULUS".into(),
-            status: "00000000",
-            parameters: trimmed_parameters.into(),
-        },
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(106, 63, "OUTMODEL", "00010000", outer),
+        OwnedTestEntity::new(106, 63, "OUTPCURV", "00010500", outer_pcurve),
+        OwnedTestEntity::new(142, 0, "OUTBOUND", "00010000", "142,0,1,5,3,3;"),
+        OwnedTestEntity::new(106, 63, "INMODEL", "00010000", inner),
+        OwnedTestEntity::new(106, 63, "INPCURVE", "00010500", inner),
+        OwnedTestEntity::new(142, 0, "INBOUND", "00010000", "142,0,1,11,9,3;"),
+        OwnedTestEntity::new(144, 0, "ANNULUS", "00000000", trimmed_parameters),
     ])
 }
 
@@ -79,43 +31,23 @@ pub(crate) fn trimmed_plane_with_outer_and_inner(
 pub(crate) fn trimmed_nurbs_patch_file(boundary: &str, with_pcurve: bool) -> Vec<u8> {
     let (pcurve, preference) = if with_pcurve { (5, 3) } else { (0, 1) };
     owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 128,
-            form: 0,
-            label: "SURFACE".into(),
-            status: "00010000",
-            parameters:
-                "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;"
-                    .into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "MODEL".into(),
-            status: "00010000",
-            parameters: boundary.into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "PCURVE".into(),
-            status: "00010500",
-            parameters: boundary.into(),
-        },
-        OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: "ONSURF".into(),
-            status: "00010000",
-            parameters: format!("142,0,1,{pcurve},3,{preference};"),
-        },
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "TRIMMED".into(),
-            status: "00000000",
-            parameters: "144,1,1,0,7;".into(),
-        },
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURFACE",
+            "00010000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
+        ),
+        OwnedTestEntity::new(106, 63, "MODEL", "00010000", boundary),
+        OwnedTestEntity::new(106, 63, "PCURVE", "00010500", boundary),
+        OwnedTestEntity::new(
+            142,
+            0,
+            "ONSURF",
+            "00010000",
+            format!("142,0,1,{pcurve},3,{preference};"),
+        ),
+        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,7;"),
     ])
 }
 
@@ -139,60 +71,35 @@ fn ring_band_entities(bounded: bool, upper_pcurve: bool) -> Vec<OwnedTestEntity>
     let (lower_type, lower) = boundary(3, 5);
     let (upper_type, upper) = boundary(9, if upper_pcurve { 11 } else { 0 });
     vec![
-        OwnedTestEntity {
-            entity_type: 128,
-            form: 0,
-            label: "RING".into(),
-            status: "00010000",
-            parameters: concat!(
+        OwnedTestEntity::new(
+            128,
+            0,
+            "RING",
+            "00010000",
+            concat!(
                 "128,3,1,1,1,1,0,1,0,0,0,0,1,2,3,3,0,0,1,1,1,1,1,1,1,1,1,1,",
                 "1,0,0,-0.5,1,0,-0.5,-1,0,1,0,0,1,0,1,-0.5,1,1,-0.5,-1,1,1,0,1,",
                 "0,3,0,1;"
-            )
-            .into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 12,
-            label: "LOWMODEL".into(),
-            status: "00010000",
-            parameters: "106,2,4,1,0,0,-0.5,1,0,-0.5,-1,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "LOWPCURV".into(),
-            status: "00010500",
-            parameters: "110,0,0,0,3,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: lower_type,
-            form: 0,
-            label: "LOWBOUND".into(),
-            status: "00010000",
-            parameters: lower,
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 12,
-            label: "UPMODEL".into(),
-            status: "00010000",
-            parameters: "106,2,4,1,0,1,-0.5,-1,1,-0.5,1,1,1,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "UPPCURV".into(),
-            status: "00010500",
-            parameters: "110,3,1,0,0,1,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: upper_type,
-            form: 0,
-            label: "UPBOUND".into(),
-            status: "00010000",
-            parameters: upper,
-        },
+            ),
+        ),
+        OwnedTestEntity::new(
+            106,
+            12,
+            "LOWMODEL",
+            "00010000",
+            "106,2,4,1,0,0,-0.5,1,0,-0.5,-1,0,1,0,0;",
+        ),
+        OwnedTestEntity::new(110, 0, "LOWPCURV", "00010500", "110,0,0,0,3,0,0;"),
+        OwnedTestEntity::new(lower_type, 0, "LOWBOUND", "00010000", lower),
+        OwnedTestEntity::new(
+            106,
+            12,
+            "UPMODEL",
+            "00010000",
+            "106,2,4,1,0,1,-0.5,-1,1,-0.5,1,1,1,0,1;",
+        ),
+        OwnedTestEntity::new(110, 0, "UPPCURV", "00010500", "110,3,1,0,0,1,0;"),
+        OwnedTestEntity::new(upper_type, 0, "UPBOUND", "00010000", upper),
     ]
 }
 
@@ -201,13 +108,13 @@ fn ring_band_entities(bounded: bool, upper_pcurve: bool) -> Vec<OwnedTestEntity>
 /// Type 144 face.
 pub(crate) fn ring_band_file(face: &str, bounded: bool, upper_pcurve: bool) -> Vec<u8> {
     let mut entities = ring_band_entities(bounded, upper_pcurve);
-    entities.push(OwnedTestEntity {
-        entity_type: if bounded { 143 } else { 144 },
-        form: 0,
-        label: "BAND".into(),
-        status: "00000000",
-        parameters: face.into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        if bounded { 143 } else { 144 },
+        0,
+        "BAND",
+        "00000000",
+        face,
+    ));
     owned_test_file(&entities)
 }
 
@@ -225,27 +132,9 @@ pub(crate) fn ring_band_with_bare_hole_file(closed: bool) -> Vec<u8> {
     };
     let mut entities = ring_band_entities(false, true);
     entities.extend([
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 12,
-            label: "HOLEMODL".into(),
-            status: "00010000",
-            parameters: hole,
-        },
-        OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: "HOLEBND".into(),
-            status: "00010000",
-            parameters: "142,0,1,0,15,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "BAND".into(),
-            status: "00000000",
-            parameters: "144,1,1,2,7,13,17;".into(),
-        },
+        OwnedTestEntity::new(106, 12, "HOLEMODL", "00010000", hole),
+        OwnedTestEntity::new(142, 0, "HOLEBND", "00010000", "142,0,1,0,15,1;"),
+        OwnedTestEntity::new(144, 0, "BAND", "00000000", "144,1,1,2,7,13,17;"),
     ]);
     owned_test_file(&entities)
 }

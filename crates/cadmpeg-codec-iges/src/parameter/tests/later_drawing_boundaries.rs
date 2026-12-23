@@ -1,6 +1,7 @@
 use super::assert_no_groups;
 use super::assert_sole_boundary;
 use super::assert_sole_groups;
+use super::boundary_entries;
 use super::by_sequence;
 use super::directory_target_with_form;
 use super::integer_parameter_record;
@@ -571,10 +572,8 @@ fn type212_forms_follow_string_count() {
     ];
 
     for form in [0, 1, 2, 3, 4, 5, 6, 7, 8, 100, 101, 102, 105] {
-        let association = directory_target(3, 212);
-        let property = directory_target(5, 406);
-        let source = directory_target_with_form(7, 212, form);
-        let directory = by_sequence([&association, &property, &source]);
+        let entries = boundary_entries(3, 5, directory_target_with_form(7, 212, form));
+        let directory = by_sequence(&entries);
         for (values, expected_start) in &cases {
             let record = token_parameter_record(7, values.clone());
             assert_sole_groups(&record, &directory, *expected_start, &[3], &[5]);

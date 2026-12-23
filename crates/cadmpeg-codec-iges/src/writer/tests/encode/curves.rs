@@ -1,43 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::super::write_at;
+use crate::test_support::decode;
 use crate::test_support::test_curves_and_surfaces::conic_arc_file;
-use crate::IgesCodec;
 use crate::IgesVersion;
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::EncodeInput;
-use cadmpeg_ir::codec::write::Encoder;
-use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::Codec;
-use std::io::Cursor;
 
 #[test]
 fn encode_emits_the_typed_ellipse_form_for_v5_0() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(conic_arc_file(0, b"104,0.25,0,1,0,0,-1,0,2,0,0,1;")),
-            &DecodeOptions::default(),
-        )
-        .expect("the ellipse fixture decodes");
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_0.descriptor().id.as_str(),
-            )),
-        )
-        .expect("V5.0 admits a typed ellipse");
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).expect("V5.0 ellipse writes");
+    let decoded = decode(conic_arc_file(0, b"104,0.25,0,1,0,0,-1,0,2,0,0,1;"));
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_0);
     assert!(!report.losses.iter().any(|loss| {
         loss.code.taxonomy() == cadmpeg_ir::report::loss::LossTaxonomy::GeometryNotTransferred
     }));
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .expect("the V5.0 ellipse output decodes");
+    let round_trip = decode(written);
     let conic = round_trip
         .ir()
         .native
