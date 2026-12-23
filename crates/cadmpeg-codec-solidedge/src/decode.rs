@@ -492,11 +492,14 @@ impl Partitions {
                 |_| Ok(Ok::<_, CodecError>(())),
             )??;
             let (design, construction) = brep::body_roles(&records, displays);
-            if !primary && design > 0 {
-                partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
-                    "a construction partition holds a body without the construction role; each \
-                     of its bodies is a construction body, not design geometry",
-                ));
+            if !primary {
+                brep::construction_partition_losses(
+                    &records,
+                    stream,
+                    displays,
+                    &bodies,
+                    &mut partition_losses,
+                );
             }
             Ok::<_, CodecError>(Admitted {
                 keys: brep::body_keys(&records, stream),
