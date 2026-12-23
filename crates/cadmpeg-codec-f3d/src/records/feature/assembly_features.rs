@@ -1231,6 +1231,25 @@ impl DesignComponentOccurrence {
             )))
     }
 
+    /// Whether the occurrence is grounded to its parent: the first byte of the
+    /// two-byte ordinal prefix. `None` in a frame with another prefix.
+    pub(crate) fn grounded_to_parent(&self) -> Option<bool> {
+        let prefix = match &self.frame {
+            DesignComponentOccurrenceFrame::Attributed(frame)
+                if frame.ordinal_prefix_bytes == 2 =>
+            {
+                frame.ordinal_prefix
+            }
+            DesignComponentOccurrenceFrame::LeadingFlag(frame) => frame.ordinal_prefix,
+            _ => return None,
+        };
+        match prefix.to_le_bytes()[0] {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
     /// Whether the stored frame has the one-byte ordinal prefix value `1`,
     /// read with the placement rules of value `0`.
     pub(crate) fn has_one_byte_ordinal_prefix_one(&self) -> bool {

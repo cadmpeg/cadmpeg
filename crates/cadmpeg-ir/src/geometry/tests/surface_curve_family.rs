@@ -2,7 +2,7 @@
 //! Each surface-curve family carries its own tail flags type, so the
 //! parametric-only `second_flag` has no wire form on the other three.
 
-use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use super::unsupported_context;
 use crate::geometry::revision_forms::RevisionCacheForm;
 use crate::geometry::surface_curves::{
     CacheFirstCurveParameterization, ParametricSurfaceCurveFlags, SurfaceCurveCacheFirst,
@@ -10,25 +10,7 @@ use crate::geometry::surface_curves::{
 };
 use cadmpeg_core::serde_erase::json;
 
-fn support_context() -> IntcurveSupportContext {
-    IntcurveSupportContext::try_new(
-        [
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-        ],
-        [0.0, 1.0],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .expect("finite ordered support context")
-}
-
-fn tail() -> SurfaceCurveTail {
+pub(super) fn tail() -> SurfaceCurveTail {
     SurfaceCurveTail::try_new(
         7,
         crate::scalar::PositiveI64::new(23_100).expect("positive revision"),
@@ -45,7 +27,7 @@ fn tail() -> SurfaceCurveTail {
 #[test]
 fn a_blend_surface_curve_tail_refuses_the_parametric_second_flag() {
     let blend = SurfaceCurveFamily::Blend {
-        context: support_context(),
+        context: unsupported_context(),
         tail: Some(SurfaceCurveCacheFirst {
             form: tail(),
             flags: true,
@@ -81,7 +63,7 @@ fn a_blend_surface_curve_tail_refuses_the_parametric_second_flag() {
     }
 
     let parametric = SurfaceCurveFamily::Parametric {
-        context: support_context(),
+        context: unsupported_context(),
         tail: Some(SurfaceCurveCacheFirst {
             form: tail(),
             flags: ParametricSurfaceCurveFlags {

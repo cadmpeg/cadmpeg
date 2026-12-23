@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the values of a sheet-metal rule record.
 
+use super::scopes::shared_frames::zeros;
 use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::layout::sheet_metal_bend_allowance as allowance_layout;
 use crate::layout::sheet_metal_rule_prefix as rule_layout;
@@ -195,13 +196,6 @@ fn settings_references(view: &mut View<'_>, types: &HashMap<u64, (&str, u32)>) -
         settings_reference(view, types)?;
     }
     Some(())
-}
-
-fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
 }
 
 fn positive(value: Located<f64>) -> Option<Located<PositiveReal>> {

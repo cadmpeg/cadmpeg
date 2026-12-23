@@ -4,9 +4,9 @@
 
 use std::f64::consts::TAU;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_step;
+use crate::StepSchema;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -28,14 +28,7 @@ use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 const LOCAL: &str = "test:model:curve#coedge-local";
 
 fn written(ir: &CadIr) -> Vec<LossNote> {
-    write_step(
-        ir,
-        &mut Vec::new(),
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap()
-    .losses
+    written_step(ir, StepSchema::Ap214).1.losses
 }
 
 fn push_line(ir: &mut CadIr, id: &str) -> CurveId {

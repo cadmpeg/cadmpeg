@@ -32,7 +32,7 @@ fn one_row_index() -> Container<'static> {
 fn refused_at(adjust: impl FnOnce(&mut DecodePolicy)) -> (ResourceDimension, String) {
     let container = one_row_index();
 
-    crate::test_support::with_decode_context_over(&[], adjust, |ctx| {
+    cadmpeg_core::decode::test_support::with_decode_context_over(&[], adjust, |ctx| {
         let error = super::display_jt_indices(ctx, &container).unwrap_err();
         let CodecError::ResourceLimit(limit) = error else {
             panic!("expected resource refusal");

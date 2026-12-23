@@ -24,83 +24,21 @@ fn entity_reference_borrowed_wire_preserves_json_bytes() {
 
 #[test]
 fn entity_reference_retained_limit_refuses_json_record() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        id: &'static str,
-        #[serde(flatten)]
-        reference: &'a crate::native::CatiaEntityReference,
-    }
     let reference = crate::native::CatiaEntityReference::Resolved {
         entity_id: 8,
         entity: "catia:test:entity#8".to_owned(),
         class_name: Some("Example".to_owned()),
     };
 
-    let record = Record {
+    let record = crate::test_support::IdentifiedRecord {
         id: "catia:test:entity-reference#0",
-        reference: &reference,
+        value: &reference,
     };
     let arena_name = "entity_references";
     let json_len = json::to_vec(&record).expect("reference JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(&record))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
     crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(&record))
-            .expect("store the native arena");
-    });
-}
-
-fn signature_cohort() -> crate::native::CatiaReferenceSignatureCohort {
-    crate::native::CatiaReferenceSignatureCohort {
-        references: crate::entity_table::ConsecutiveReferences::new(3).expect("two references"),
-        id: "catia:test:cohort#0".to_owned(),
-        parent: "catia:test:graph#0".to_owned(),
-        ordinal: 0,
-        first_entity: crate::native::CatiaEntityReference::Resolved {
-            entity_id: 3,
-            entity: "catia:test:entity#3".to_owned(),
-            class_name: None,
-        },
-        second_entity: crate::native::CatiaEntityReference::Unresolved { entity_id: 4 },
-        schema_selection: None,
-        members: vec!["catia:test:member#0".to_owned()],
-    }
-}
-
-#[test]
-fn signature_cohort_borrowed_wire_preserves_json_bytes() {
-    let cohort = signature_cohort();
-    let owned: crate::native::CatiaReferenceSignatureCohortWire = cohort.clone().into();
-    assert_eq!(
-        json::to_vec(&cohort).expect("borrowed cohort JSON"),
-        json::to_vec(&owned).expect("owned cohort JSON")
-    );
-}
-
-#[test]
-fn signature_cohort_retained_limit_refuses_json_record() {
-    let cohort = signature_cohort();
-    let arena_name = "reference_signature_cohorts";
-    let json_len = json::to_vec(&cohort).expect("cohort JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(&cohort))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
-    crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(&cohort))
-            .expect("store the native arena");
+        crate::test_support::store_record(ctx, arena_name, &record);
     });
 }
 
@@ -127,32 +65,17 @@ fn object_record_reference_borrowed_wire_preserves_json_bytes() {
 
 #[test]
 fn object_record_reference_retained_limit_refuses_json_record() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        id: &'static str,
-        #[serde(flatten)]
-        reference: &'a crate::native::CatiaObjectRecordReference,
-    }
     let reference = object_record_reference();
 
-    let record = Record {
+    let record = crate::test_support::IdentifiedRecord {
         id: "catia:test:record-reference#0",
-        reference: &reference,
+        value: &reference,
     };
     let arena_name = "object_record_references";
     let json_len = json::to_vec(&record).expect("record reference JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(&record))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
     crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(&record))
-            .expect("store the native arena");
+        crate::test_support::store_record(ctx, arena_name, &record);
     });
 }
 
@@ -189,7 +112,7 @@ fn e5_edge_wire_views_keep_null_unresolved_and_allocation_fields() {
         [cadmpeg_core::json!({
             "id":"catia:e5:edge-use#0", "byte_offset":0, "byte_len":20,
             "record_id":7, "object_references":[0,10,16,14,15],
-            "allocation_terminal":{"raw_byte":34,"value":8,"encoding":"selector2"}
+            "tail":{"sense":-1,"bytes":"22"}
         })]
     );
 }

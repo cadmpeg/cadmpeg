@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use super::unsupported_context;
 use crate::geometry::laws::{LawFormula, LawSurfaceConstruction, LawSurfaceTail};
 use crate::geometry::legacy_cache::{CacheContractError, FitTolerance, LegacyCache};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition};
 use crate::geometry::revision_forms::{RevisionCacheForm, RevisionSurfaceForm};
-use crate::geometry::surface_curves::{
-    CacheFirstCurveParameterization, SurfaceCurveCacheFirst, SurfaceCurveFamily, SurfaceCurveTail,
-};
+use crate::geometry::surface_curves::{SurfaceCurveCacheFirst, SurfaceCurveFamily};
 use crate::geometry::{ProceduralCurve, ProceduralSurface};
 use crate::ids::{ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_core::serde_erase::json;
@@ -155,33 +153,9 @@ fn replica_definition() -> ProceduralCurveDefinition {
 fn parameterized_curve_definition() -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Blend {
-            context: IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
-                [0.0, 1.0],
-                [Vec::new(), Vec::new(), Vec::new()],
-            )
-            .expect("finite ordered support context"),
+            context: unsupported_context(),
             tail: Some(SurfaceCurveCacheFirst {
-                form: SurfaceCurveTail::try_new(
-                    7,
-                    crate::scalar::PositiveI64::new(23_100).expect("positive revision"),
-                    RevisionCacheForm::Parameterization(CacheFirstCurveParameterization {
-                        interval: [Some(0.0), Some(1.0)],
-                        closed_form: 0,
-                    }),
-                    [[None; 4]; 2],
-                    [Some(-1.0), Some(2.0)],
-                )
-                .expect("finite surface curve tail"),
+                form: super::surface_curve_family::tail(),
                 flags: true,
             }),
         },
@@ -485,21 +459,7 @@ fn scaling_an_existing_revision_tolerance_keeps_its_cache_form() {
 fn scalar_surface_curve() -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric {
-            context: IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
-                [0.0, 1.0],
-                [Vec::new(), Vec::new(), Vec::new()],
-            )
-            .expect("finite ordered support context"),
+            context: unsupported_context(),
             tail: None,
         },
         fit_tolerance: None,

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
+use crate::container::unique_section;
 use crate::native::{
     DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire, ObjectRecord, PropertyFamily,
     PropertyRecord, ValueRecord,
@@ -209,8 +210,8 @@ pub(crate) fn parse_document(
     // corrupt schema-4 document does. `crate::dialect` charges the
     // dialect-unverified loss for the undeclared case.
     let (declarations_tag, data_tag, record_tag) = schema.tags();
-    let objects_node = unique_section(root, declarations_tag)?;
-    let data_node = unique_section(root, data_tag)?;
+    let objects_node = required_section(root, declarations_tag)?;
+    let data_node = required_section(root, data_tag)?;
 
     let actual_count = objects_node
         .children()
@@ -1094,21 +1095,12 @@ pub(crate) fn is_xlink_type(type_name: &str) -> bool {
     )
 }
 
-fn unique_section<'a, 'input>(
+fn required_section<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     tag: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
-    let first = sections
-        .next()
-        .ok_or_else(|| CodecError::malformed(format_args!("Document.xml has no {tag} section")))?;
-    if sections.next().is_some() {
-        Err(CodecError::malformed(format_args!(
-            "Document.xml has duplicate {tag} sections"
-        )))
-    } else {
-        Ok(first)
-    }
+    unique_section(root, tag)?
+        .ok_or_else(|| CodecError::malformed(format_args!("Document.xml has no {tag} section")))
 }
 
 fn extension_id(owner: &str, name: &str, order: usize) -> String {

@@ -3,8 +3,8 @@
 
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::sketch::region_tail;
-use crate::test_support::carchive::{inline_declaration, put_u32, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::{inline_declaration, put_u32};
 
 /// The assumption a tail charges when it reads at the position the second
 /// region list's pointer would take (§2.3).
@@ -64,12 +64,10 @@ fn region_pointer() -> Vec<u8> {
 /// Reads the tail of `bytes` and returns the outcome, the position the read
 /// stops at and the assumptions it charged.
 fn read_tail(bytes: &[u8]) -> (Result<(), Stop>, usize, Vec<String>) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, bytes);
-    let outcome = region_tail(&mut reader).map(|_| ());
-    (outcome, reader.p, reader.layout_assumptions)
+    read_with(bytes, None, |reader| {
+        let outcome = region_tail(reader).map(|_| ());
+        (outcome, reader.p, reader.layout_assumptions.clone())
+    })
 }
 
 #[test]
@@ -141,12 +139,10 @@ fn a_sketch_tail_body_above_the_expansion_allowance_is_not_read_again() {
 /// The end that a sketch tail at the start of `bytes` takes as one that a relation's dimension
 /// holds, with `owner` open.
 fn relation_sketch_end(bytes: &[u8], owner: &str) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, bytes);
-    reader.open.push((owner.into(), 0));
-    super::super::relation_sketch_end(&reader)
+    read_with(bytes, None, |reader| {
+        reader.open.push((owner.into(), 0));
+        super::super::relation_sketch_end(reader)
+    })
 }
 
 /// `zeros` zero bytes, then a relation dimension's words with first word `first`: eight zero

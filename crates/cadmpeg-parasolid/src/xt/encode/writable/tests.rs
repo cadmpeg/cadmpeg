@@ -16,9 +16,11 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::writable_model;
+use crate::test_support::derived::{derived_model, linear_sweep};
 use crate::test_support::intersection::{
     blend_on_laned_offset_spine, blend_on_offset_spine, OFFSET_SPINE_RADIUS,
 };
+use crate::test_support::polyline::cube_with_unbounded_polyline_edge;
 
 /// Tolerance of a coordinate a placement computes in binary64.
 const PLACED_COORDINATE_TOLERANCE: f64 = 1.0e-12;
@@ -601,45 +603,20 @@ fn cube_with_unreferenced(
     )
         -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
 ) -> (CadIr, cadmpeg_ir::ids::SurfaceId) {
-    use cadmpeg_ir::geometry::{ProceduralSurface, Surface};
-    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
-
-    let mut ir = cube();
-    let construction = ProceduralSurfaceId::mint("test:model:derived#0").expect("identity grammar");
-    let surface = SurfaceId::mint("test:model:derived-surf#0").expect("identity grammar");
-    let definition = definition(&ir);
-    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-        construction.clone(),
-        definition,
-        None,
-    ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        source_object: None,
-    });
+    let ir = derived_model(cube(), definition);
+    let surface = ir
+        .geometry
+        .surfaces
+        .last()
+        .expect("the derived surface")
+        .id
+        .clone();
     (ir, surface)
-}
-
-fn unit_sweep(
-    ir: &CadIr,
-    direction: Vector3,
-) -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition {
-    cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::LinearSweep(
-        cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
-            ir.geometry.curves[0].id.clone(),
-            direction,
-        )
-        .expect("a sweep direction"),
-    )
 }
 
 #[test]
 fn an_unreferenced_unit_sweep_of_a_written_curve_stays() {
-    let (ir, surface) = cube_with_unreferenced(|ir| unit_sweep(ir, Vector3::new(0.0, 0.6, 0.8)));
+    let (ir, surface) = cube_with_unreferenced(|ir| linear_sweep(ir, [0.0, 0.6, 0.8]));
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(writable.omitted.is_empty());
     assert!(writable
@@ -654,7 +631,7 @@ fn an_unreferenced_unit_sweep_of_a_written_curve_stays() {
 fn an_unreferenced_sweep_vector_of_another_length_is_omitted_and_named() {
     use super::CarrierFamily;
 
-    let (ir, surface) = cube_with_unreferenced(|ir| unit_sweep(ir, Vector3::new(0.0, 0.0, 2.0)));
+    let (ir, surface) = cube_with_unreferenced(|ir| linear_sweep(ir, [0.0, 0.0, 2.0]));
     let writable = writable_model(&ir).expect("the model is writable");
     let [omitted] = &writable.omitted[..] else {
         panic!("one omitted carrier: {:?}", writable.omitted);
@@ -1058,70 +1035,6 @@ fn a_shell_that_face_omission_disconnects_splits_into_connected_shells() {
             .sum::<usize>(),
         2
     );
-}
-
-/// The cube whose first edge lies on a degree-1 B-curve with no interval.
-/// The curve runs from the edge start moved back along the edge by
-/// `overhang` edge lengths to the edge end moved on by the same amount.
-fn cube_with_unbounded_polyline_edge(overhang: f64) -> CadIr {
-    use cadmpeg_ir::topology::EdgeCarrier;
-
-    let mut ir = cube();
-    let edge = &ir.geometry.edges[0];
-    let curve = edge.curve().expect("a curved edge").clone();
-    let position = |vertex: &cadmpeg_ir::ids::VertexId| {
-        let point = &ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|row| row.id == *vertex)
-            .expect("the edge vertex")
-            .point;
-        ir.geometry
-            .points
-            .iter()
-            .find(|row| row.id == *point)
-            .expect("the vertex point")
-            .position()
-            .get()
-    };
-    let (start, end) = (
-        position(edge.start().unwrap()),
-        position(edge.end().unwrap()),
-    );
-    let step = [end.x - start.x, end.y - start.y, end.z - start.z].map(|axis| overhang * axis);
-    let pole = |base: Point3, sign: f64| {
-        FinitePoint3::new(Point3::new(
-            base.x + sign * step[0],
-            base.y + sign * step[1],
-            base.z + sign * step[2],
-        ))
-        .expect("a pole")
-    };
-    let finite = |values: &[f64]| {
-        values
-            .iter()
-            .map(|value| FiniteReal::new(*value).expect("a finite knot"))
-            .collect::<Vec<_>>()
-    };
-    let nurbs = NurbsCurve::from_finite_lanes(
-        1,
-        finite(&[0.0, 0.0, 1.0, 1.0]),
-        vec![pole(start, -1.0), pole(end, 1.0)],
-        None,
-        false,
-    )
-    .expect("a line segment");
-    let row = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("the edge curve");
-    row.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    row.parameter_range = None;
-    ir.geometry.edges[0].carrier = EdgeCarrier::Curve(curve);
-    ir
 }
 
 #[test]

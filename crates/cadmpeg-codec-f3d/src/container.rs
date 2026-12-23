@@ -10,6 +10,7 @@
 //! expose unique or legacy carrier sets for metadata reporting; model decode
 //! uses the typed Design body-map catalog.
 
+use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -254,20 +255,6 @@ pub(crate) enum CachedHistoryHeader {
 const HISTORY_PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
 const DELTA_STATE_MARKER_LEN: usize = b"\x11\x0d\x0bdelta_state".len();
 
-fn take_history_int(
-    bytes: &[u8],
-    position: &mut usize,
-    tag: u8,
-    width: cadmpeg_asm::kernel_header::RefWidth,
-) -> Option<i64> {
-    if bytes.get(*position) != Some(&tag) {
-        return None;
-    }
-    let value = crate::bytes::int_at(bytes, *position + 1, width)?;
-    *position += 1 + width.bytes();
-    Some(value)
-}
-
 fn scan_history_header_index_from(
     bytes: &[u8],
     width: cadmpeg_asm::kernel_header::RefWidth,
@@ -309,10 +296,10 @@ fn scan_history_header_index_from(
     }
     let preamble = preamble_offset.and_then(|offset| {
         let mut pos = offset + HISTORY_PREAMBLE.len();
-        let size = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let duplicate = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let zero = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let entry_count = take_history_int(bytes, &mut pos, 0x04, width)?;
+        let size = take_tagged_int(bytes, &mut pos, 0x04, width)?;
+        let duplicate = take_tagged_int(bytes, &mut pos, 0x04, width)?;
+        let zero = take_tagged_int(bytes, &mut pos, 0x04, width)?;
+        let entry_count = take_tagged_int(bytes, &mut pos, 0x04, width)?;
         (size == duplicate && zero == 0).then_some((size, entry_count))
     });
     Some(CachedHistoryHeaderIndex {
@@ -374,6 +361,28 @@ impl F3dContainerKind {
             Self::Document { matched, .. } | Self::MultiDocument { matched } => matched,
         }
     }
+}
+
+/// The value that `cache` holds for the entry `name`, from `build` on the
+/// first read.
+fn cached_entry<T>(
+    cache: &std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<T>>>,
+    name: &str,
+    build: impl FnOnce() -> Result<T, CodecError>,
+) -> Result<std::sync::Arc<T>, CodecError> {
+    if let Some(cached) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(name)
+    {
+        return Ok(std::sync::Arc::clone(cached));
+    }
+    let built = std::sync::Arc::new(build()?);
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(name.to_owned(), std::sync::Arc::clone(&built));
+    Ok(built)
 }
 
 /// The full result of reading a Fusion ZIP: the entry list plus decoded BREP
@@ -713,23 +722,8 @@ impl<'a> ContainerScan<'a> {
         name: &str,
         f: impl FnOnce(&[u8]) -> Result<R, CodecError>,
     ) -> Result<R, CodecError> {
-        if let Some(view) = self.entry_view(name) {
-            return f(view.window());
-        }
-        if let Some(checkpoint) = self.deferred_breps.get(name) {
-            let arena = DecodeArena::new();
-            let local = checkpoint.resume(&arena);
-            local.take_trace();
-            let archive = self
-                .archive
-                .as_ref()
-                .ok_or_else(|| CodecError::malformed("F3D archive snapshot is absent"))?;
-            let view = archive.open(&local, name)?;
-            return f(view.window());
-        }
-        Err(CodecError::malformed(format_args!(
-            "entry {name} not found"
-        )))
+        self.try_with_entry_bytes(name, f)?
+            .ok_or_else(|| CodecError::malformed(format_args!("entry {name} not found")))
     }
 
     /// Like [`Self::with_entry_bytes`], returning `Ok(None)` when `name` is not
@@ -813,24 +807,9 @@ impl<'a> ContainerScan<'a> {
         &self,
         name: &str,
     ) -> Result<std::sync::Arc<crate::metastream::MetaStream>, CodecError> {
-        if let Some(cached) = self
-            .metastream_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-        {
-            return Ok(std::sync::Arc::clone(cached));
-        }
-        let parsed = crate::metastream::parse(self.entry_bytes(name)?, name)?;
-        let mut cache = self
-            .metastream_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        let key = name.to_owned();
-        let parsed = std::sync::Arc::new(parsed);
-        cache.insert(key, std::sync::Arc::clone(&parsed));
-        Ok(parsed)
+        cached_entry(&self.metastream_cache, name, || {
+            crate::metastream::parse(self.entry_bytes(name)?, name)
+        })
     }
 
     /// The indexed-record offsets of one `BulkStream` entry, computed at most once per scan.
@@ -838,23 +817,11 @@ impl<'a> ContainerScan<'a> {
         &self,
         name: &str,
     ) -> Result<std::sync::Arc<crate::metastream::IndexedRecordOffsets>, CodecError> {
-        if let Some(cached) = self
-            .record_offsets_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-        {
-            return Ok(std::sync::Arc::clone(cached));
-        }
-        let built = std::sync::Arc::new(crate::metastream::IndexedRecordOffsets::build(
-            self.entry_bytes(name)?,
-        ));
-        let mut cache = self
-            .record_offsets_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.insert(name.to_owned(), std::sync::Arc::clone(&built));
-        Ok(built)
+        cached_entry(&self.record_offsets_cache, name, || {
+            Ok(crate::metastream::IndexedRecordOffsets::build(
+                self.entry_bytes(name)?,
+            ))
+        })
     }
 
     /// Memoizes one optional computed value per key and value type for the scan's duration.

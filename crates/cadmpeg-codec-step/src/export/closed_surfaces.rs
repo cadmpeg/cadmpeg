@@ -141,20 +141,12 @@ pub(super) fn emit_closed_bound(
                 .iter()
                 .map(|&point| {
                     let point = geometry::point(e, point);
-                    let vertex = e.emit_entity("VERTEX_POINT", |out| {
-                        out.push_str("'',");
-                        push_ref(out, point);
-                    });
+                    let vertex = e.vertex_point(point);
                     let lp = e.emit_entity("VERTEX_LOOP", |out| {
                         out.push_str("'',");
                         push_ref(out, vertex);
                     });
-                    e.emit_entity("FACE_BOUND", |out| {
-                        out.push_str("'',");
-                        push_ref(out, lp);
-                        out.push(',');
-                        out.push_str(flag);
-                    })
+                    e.face_bound("FACE_BOUND", lp, flag)
                 })
                 .collect(),
         ),
@@ -171,10 +163,7 @@ fn emit_closed_seams(
     flag: &str,
 ) -> Option<Ref> {
     let point = geometry::point(e, seams.point);
-    let vertex = e.emit_entity("VERTEX_POINT", |out| {
-        out.push_str("'',");
-        push_ref(out, point);
-    });
+    let vertex = e.vertex_point(point);
     let [[u0, u1], [v0, v1]] = seams.domain;
     let traces = [
         [
@@ -194,18 +183,7 @@ fn emit_closed_seams(
         for (origin, direction) in traces {
             let trace = LinePcurve::try_new(origin, direction).ok()?;
             let trace = geometry::pcurve(e, &PcurveGeometry::Line(trace))?;
-            let representation = e.emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
-                out.push_str("'',(");
-                push_ref(out, trace);
-                out.push_str("),");
-                push_ref(out, context);
-            });
-            pcurves.push(e.emit_entity("PCURVE", |out| {
-                out.push_str("'',");
-                push_ref(out, surface);
-                out.push(',');
-                push_ref(out, representation);
-            }));
+            pcurves.push(e.pcurve(surface, trace, context));
         }
         let seam = e.emit_entity("SEAM_CURVE", |out| {
             out.push_str("'',");
@@ -214,15 +192,7 @@ fn emit_closed_seams(
             push_refs(out, &pcurves);
             out.push_str(",.CURVE_3D.");
         });
-        let edge = e.emit_entity("EDGE_CURVE", |out| {
-            out.push_str("'',");
-            push_ref(out, vertex);
-            out.push(',');
-            push_ref(out, vertex);
-            out.push(',');
-            push_ref(out, seam);
-            out.push_str(",.T.");
-        });
+        let edge = e.edge_curve(vertex, vertex, seam);
         edges.push((edge, pcurves));
     }
     let order = if seams.forward {
@@ -246,22 +216,8 @@ fn emit_closed_seams(
             })
         })
         .collect::<Vec<_>>();
-    let lp = e.emit_entity("EDGE_LOOP", |out| {
-        out.push_str("'',");
-        push_refs(out, &uses);
-    });
-    Some(e.emit_entity("FACE_OUTER_BOUND", |out| {
-        out.push_str("'',");
-        push_ref(out, lp);
-        out.push(',');
-        out.push_str(flag);
-    }))
-}
-
-fn domain(knots: &[f64], degree: u32, count: usize) -> Option<[f64; 2]> {
-    let start = *knots.get(usize::try_from(degree).ok()?)?;
-    let end = *knots.get(count)?;
-    (start < end).then_some([start, end])
+    let lp = e.edge_loop(&uses);
+    Some(e.face_bound("FACE_OUTER_BOUND", lp, flag))
 }
 
 fn same_curve(a: &NurbsCurve, b: &NurbsCurve) -> bool {
@@ -287,8 +243,8 @@ fn nurbs_bound(
     tolerance: f64,
 ) -> Result<Option<ClosedBound>, ResourceLimit> {
     let (Some([u0, u1]), Some([v0, v1])) = (
-        domain(n.u_knots(), n.u_degree(), n.u_count()),
-        domain(n.v_knots(), n.v_degree(), n.v_count()),
+        geometry::knot_domain(n.u_degree(), n.u_knots(), n.u_count()),
+        geometry::knot_domain(n.v_degree(), n.v_knots(), n.v_count()),
     ) else {
         return Ok(None);
     };

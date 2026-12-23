@@ -18,18 +18,6 @@ impl UnionFind {
         }
     }
 
-    /// Returns the number of nodes.
-    pub(crate) fn len(&self) -> usize {
-        self.parents.len()
-    }
-
-    /// Appends a new singleton node and returns its index.
-    pub(crate) fn push(&mut self) -> usize {
-        let index = self.parents.len();
-        self.parents.push(index);
-        index
-    }
-
     /// Returns the representative of `node`, compressing its path.
     pub(crate) fn find(&mut self, mut node: usize) -> Result<usize, CodecError> {
         let root = self.root(node)?;
@@ -80,14 +68,14 @@ mod tests {
     #[test]
     fn long_chain_compression_preserves_left_root_selection() {
         const LAST: usize = 100_000;
-        let mut union = UnionFind::new(LAST + 1);
+        let mut union = UnionFind::new(LAST + 2);
         for node in 0..LAST {
             union.union(node + 1, node).expect("forest traversal");
         }
         assert_eq!(union.root(0).expect("forest traversal"), LAST);
         assert_eq!(union.find(0).expect("forest traversal"), LAST);
-        assert!(union.parents.iter().all(|parent| *parent == LAST));
-        let separate = union.push();
+        assert!(union.parents[..=LAST].iter().all(|parent| *parent == LAST));
+        let separate = LAST + 1;
         assert_eq!(union.find(separate).expect("forest traversal"), separate);
         assert_ne!(union.find(0).expect("forest traversal"), separate);
         union.union(separate, 0).expect("forest traversal");

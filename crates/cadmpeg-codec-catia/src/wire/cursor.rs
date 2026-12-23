@@ -36,13 +36,9 @@ impl<'a> Cursor<'a> {
         self.view.position()
     }
 
-    /// Reads the reference token at the cursor, advancing past it.
-    ///
-    /// `extended` selects the token dialect. The restricted dialect (used by most
-    /// `e5` records) recognises the lead bytes `0x38`, `0x18`, `0x10`, `0x08` and any
-    /// `0x80..=0xff`. The extended dialect (used by `b5`) additionally
-    /// recognises `0x30`, `0x28`, and `0x20`. See `wire::tokens::object_ref`.
-    pub(super) fn object_ref(&mut self, extended: bool) -> Option<u32> {
+    /// Reads the reference token at the cursor, advancing past it. See
+    /// `wire::tokens::object_ref`.
+    pub(super) fn object_ref(&mut self) -> Option<u32> {
         let mut view = self.view;
         let lead = view.u8()?;
         let value = match lead {
@@ -52,13 +48,13 @@ impl<'a> Cursor<'a> {
                 let b2 = view.u8()?;
                 View::u24_le_at(&[b0, b1, b2], 0)?
             }
-            0x30 if extended => u32::from(view.u16_le()?) << 8,
-            0x28 if extended => {
+            0x30 => u32::from(view.u16_le()?) << 8,
+            0x28 => {
                 let low = view.u8()?;
                 let high = view.u8()?;
                 u32::from(low) | (u32::from(high) << 16)
             }
-            0x20 if extended => u32::from(view.u8()?) << 16,
+            0x20 => u32::from(view.u8()?) << 16,
             0x18 => u32::from(view.u16_le()?),
             0x10 => u32::from(view.u8()?) << 8,
             0x08 => u32::from(view.u8()?),
@@ -73,7 +69,7 @@ impl<'a> Cursor<'a> {
     ///
     /// A lead byte with `lead % 4 == 1` encodes `(lead - 1) / 4` in one byte.
     /// A nonzero lead with `lead % 4 == 0` encodes a `lead / 4`-byte
-    /// little-endian value (width at most four). See `wire::tokens::compact_uint`.
+    /// little-endian value (width at most four).
     pub(super) fn compact_uint(&mut self) -> Option<u32> {
         let mut view = self.view;
         let lead = view.u8()?;
@@ -147,30 +143,13 @@ mod tests {
     use super::Cursor;
 
     #[test]
-    fn object_ref_extended_reads_all_dialect_leads() {
+    fn an_object_reference_advances_past_its_token() {
         let mut position = 0;
         let mut cursor =
             Cursor::new_at(&[0x28, 0x34, 0x02], position).expect("a position inside the payload");
-        assert_eq!(cursor.object_ref(true), Some(0x02_0034));
+        assert_eq!(cursor.object_ref(), Some(0x02_0034));
         position = cursor.position();
         assert_eq!(position, 3);
-    }
-
-    #[test]
-    fn object_ref_restricted_rejects_extended_only_leads() {
-        // 0x30 is an extended-only lead; the restricted dialect rejects it.
-        assert_eq!(
-            Cursor::new_at(&[0x30, 0x07, 0x00], 0)
-                .expect("a position inside the payload")
-                .object_ref(false),
-            None
-        );
-        assert_eq!(
-            Cursor::new_at(&[0x8b], 0)
-                .expect("a position inside the payload")
-                .object_ref(false),
-            Some(11)
-        );
     }
 
     #[test]

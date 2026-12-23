@@ -89,15 +89,15 @@ fn layout(payload: &[u8]) -> Option<(u32, u32, [FiniteReal; 5], usize, usize)> {
         return None;
     }
     let mut position = 1;
-    let reference = object_ref(payload, &mut position, true)?;
-    let co_curve = object_ref(payload, &mut position, true)?;
+    let reference = object_ref(payload, &mut position)?;
+    let co_curve = object_ref(payload, &mut position)?;
     if payload.get(position..position.checked_add(2)?) != Some(&[0x81, 0x15]) {
         return None;
     }
     position += 2;
     let leading = crate::wire::bytes::read_f64_array::<5>(payload, position)?;
     position += 40;
-    let count = usize::try_from(object_ref(payload, &mut position, true)?).ok()?;
+    let count = usize::try_from(object_ref(payload, &mut position)?).ok()?;
     if count < 2 {
         return None;
     }

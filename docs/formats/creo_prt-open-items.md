@@ -2127,9 +2127,8 @@ after it do not transfer.
 ### AS-02. Other frame-slot tokens
 
 **Question.** What do the tokens that `creo_prt.md` §9.1 does not list store
-in a frame slot? These include lattice form 3, the `03` constant form,
-constant selectors other than `04`, `0f`, and `10`, and the tokens `a4`, `e9`,
-`eb`, and `ef`.
+in a frame slot? These include the `03` constant form, constant selectors
+other than `04`, `0c`, `0f`, and `10`, and the tokens `e9` and `ef`.
 
 **Known.** `creo_prt.md` §9.1 lists the defined frame-slot tokens.
 

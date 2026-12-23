@@ -54,8 +54,15 @@ pub fn compound_fixture() -> Vec<u8> {
     file
 }
 
-/// Write one 128-byte directory entry.
-fn directory_entry(
+/// Writes the directory entry `index` of the zeroed `directory`: a black node
+/// with no sibling.
+///
+/// # Panics
+///
+/// Panics if `directory` does not hold the entry or `name` does not fit its
+/// name field.
+#[track_caller]
+pub fn directory_entry(
     directory: &mut [u8],
     index: usize,
     name: &str,
@@ -66,11 +73,14 @@ fn directory_entry(
 ) {
     let entry = &mut directory[index * 128..(index + 1) * 128];
     let units = name.encode_utf16().collect::<Vec<_>>();
+    assert!(
+        units.len() < 32,
+        "a directory entry name field holds 31 UTF-16 units and a terminator"
+    );
     for (offset, unit) in units.iter().enumerate() {
         put_u16(entry, offset * 2, *unit);
     }
-    let name_bytes = u16::try_from((units.len() + 1) * 2)
-        .expect("a directory entry name field holds 32 UTF-16 units");
+    let name_bytes = u16::try_from((units.len() + 1) * 2).expect("at most 64 bytes");
     put_u16(entry, 64, name_bytes);
     entry[66] = object_type;
     entry[67] = 1;

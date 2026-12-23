@@ -2,13 +2,14 @@
 //! The operand rules on the fixture cube: piece picks, mate connectors,
 //! federation seeds, and break-corner edges.
 
+use crate::test_support::unsolved_construction;
+use crate::validate::design::fixture::occurrence_path;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
 use super::super::super::fixture::{self, id};
 use super::{body, bottom, current, edge, face, positive, ruled, sheet, turn_body, with};
-use crate::design::construction::{Construction, ConstructionKind};
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::assembly::{AssemblyContext, ContextEffect};
 use crate::design::ops::body::{
@@ -26,17 +27,6 @@ use crate::design::selection::{
 use crate::document::CadIr;
 use crate::ids::BodyId;
 
-fn empty<K: ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
 /// A face of the cube other than its bottom.
 fn side(ir: &CadIr) -> usize {
     (bottom(ir) + 1) % ir.geometry.faces.len()
@@ -48,7 +38,7 @@ fn a_split_piece_pick_lies_in_the_split_targets() {
         FeatureOperation::Split(Box::new(Split {
             mode: SplitMode::ByTools {
                 targets: Some(current(vec![face(ir, bottom(ir))])),
-                tools: SplitTool::Plane(Box::new(empty())),
+                tools: SplitTool::Plane(Box::new(unsolved_construction())),
                 method: None,
                 kept: Some(Kept::Pieces {
                     keep: Some(Box::new(current(vec![face(ir, piece)]))),
@@ -65,15 +55,6 @@ fn a_split_piece_pick_lies_in_the_split_targets() {
     assert!(ruled(&ir, rule).is_empty());
     with(&mut ir, |ir| split(ir, side(ir)));
     assert_eq!(ruled(&ir, rule).len(), 1);
-}
-
-/// The path through the occurrences `keys`.
-fn steps(keys: &[&str]) -> OccurrencePath {
-    let steps = keys.iter().map(|key| PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", key)),
-        configuration: None,
-    });
-    OccurrencePath(steps.collect())
 }
 
 /// A pick of the component that `context` reads.
@@ -102,7 +83,7 @@ fn under<O: MemberOrder>(
     path: &[&str],
     context: fn(OccurrencePath) -> PickContext,
 ) -> Selection<O> {
-    named(vec![component(Some(context(steps(path))))])
+    named(vec![component(Some(context(occurrence_path(path))))])
 }
 
 /// A piece pick of a split without targets that lies under no participant
@@ -113,7 +94,7 @@ fn a_piece_pick_under_no_participant_is_reported_once() {
         FeatureOperation::Split(Box::new(Split {
             mode: SplitMode::ByTools {
                 targets: None,
-                tools: SplitTool::Plane(Box::new(empty())),
+                tools: SplitTool::Plane(Box::new(unsolved_construction())),
                 method: None,
                 kept: Some(Kept::Pieces {
                     keep: None,
@@ -161,7 +142,7 @@ fn an_in_context_piece_pick_is_read_through_its_own_place_in_the_assembly() {
         FeatureOperation::Split(Box::new(Split {
             mode: SplitMode::ByTools {
                 targets: None,
-                tools: SplitTool::Plane(Box::new(empty())),
+                tools: SplitTool::Plane(Box::new(unsolved_construction())),
                 method: None,
                 kept: Some(Kept::Pieces {
                     keep: Some(Box::new(under(piece, in_context))),
@@ -197,7 +178,7 @@ fn a_piece_pick_is_judged_by_its_occurrences_against_every_participant() {
         FeatureOperation::Split(Box::new(Split {
             mode: SplitMode::ByTools {
                 targets: None,
-                tools: SplitTool::Plane(Box::new(empty())),
+                tools: SplitTool::Plane(Box::new(unsolved_construction())),
                 method: None,
                 kept: Some(Kept::Pieces {
                     keep: Some(Box::new(piece)),
@@ -209,7 +190,9 @@ fn a_piece_pick_is_judged_by_its_occurrences_against_every_participant() {
         }))
     };
     let participants = |extra: Vec<Picked>| {
-        let mut picks = vec![component(Some(PickContext::Occurrence(steps(&["a"]))))];
+        let mut picks = vec![component(Some(PickContext::Occurrence(occurrence_path(
+            &["a"],
+        ))))];
         picks.extend(extra);
         Some(AssemblyContext {
             participants: BTreeMap::from([(Some(ContextEffect::Definitions), named(picks))]),
@@ -218,7 +201,7 @@ fn a_piece_pick_is_judged_by_its_occurrences_against_every_participant() {
     let rule = "design.piece-pick-targets-entity-no-participant";
     let mut ir = fixture::document();
     ir.design.features[0].definition.assembly = participants(Vec::new());
-    let mut variant = steps(&["a", "c"]);
+    let mut variant = occurrence_path(&["a", "c"]);
     let large = NonBlankString::new("large").unwrap();
     variant.0[0].configuration = Some(ConfigurationRef::Named(large));
     let variant = component(Some(PickContext::Occurrence(variant)));

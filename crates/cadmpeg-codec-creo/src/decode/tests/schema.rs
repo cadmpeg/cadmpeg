@@ -11,9 +11,6 @@ use crate::test_support::build_prt;
 use crate::test_support::push_generated_plane_row;
 use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
@@ -24,15 +21,11 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::units::FinitePoint3;
 
-use crate::CreoCodec;
-
 #[test]
 fn decode_types_class_911_as_unresolved_hole() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x24, 4, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x8f, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 911, &[]);
     let data = build_prt(
         "c",
         &[
@@ -42,9 +35,7 @@ fn decode_types_class_911_as_unresolved_hole() {
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
     {
         let FeatureOperation::Hole(hole) = &feature.definition.operation else {
@@ -144,9 +135,7 @@ fn decode_types_class_911_as_unresolved_hole() {
 fn decode_types_class_914_as_unresolved_chamfer() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x92, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 914, &[]);
     let data = build_prt(
         "c",
         &[
@@ -156,9 +145,7 @@ fn decode_types_class_914_as_unresolved_chamfer() {
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
     let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
         panic!("a chamfer: {:#?}", feature.definition.operation);
@@ -207,9 +194,7 @@ fn decode_types_class_914_as_unresolved_chamfer() {
 
 #[test]
 fn decode_uses_stored_family_when_row_schema_is_not_registered() {
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x84, 0x50, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 1104, &[]);
     let data = build_prt(
         "c",
         &[
@@ -218,9 +203,7 @@ fn decode_uses_stored_family_when_row_schema_is_not_registered() {
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
 
     design::assert_unread_round(feature);
@@ -232,9 +215,7 @@ fn decode_uses_stored_family_when_row_schema_is_not_registered() {
 fn decode_uses_reference_name_family_when_operation_name_is_generic() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0xae, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 942, &[]);
     let reference_name = b"\xf7\x71\x09\x01\x04Extrude 7\0\x09\x09".to_vec();
     let data = build_prt(
         "c",
@@ -246,9 +227,7 @@ fn decode_uses_reference_name_family_when_operation_name_is_generic() {
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
 
     assert_eq!(feature.name.as_deref(), Some("Surface id 4"));
@@ -270,10 +249,7 @@ fn decode_types_default_part_coordinate_system() {
         "c",
         &[("AllFeatur", allfeatur), ("MdlRefInfo", reference_name)],
     );
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 7);
 
     assert_eq!(feature.name.as_deref(), Some("PRT_CSYS_DEF"));
@@ -317,14 +293,9 @@ fn decode_types_default_part_coordinate_system() {
 fn decode_types_class_946_as_unresolved_surface_merge() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0xb2, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 946, &[]);
     let data = build_prt("c", &[("VisibGeom", geometry), ("AllFeatur", allfeatur)]);
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
     assert_eq!(design::native_kind(feature), "creo:merge");
     assert_eq!(feature.name, None);
@@ -379,14 +350,9 @@ fn decode_types_class_946_as_unresolved_surface_merge() {
 fn decode_types_row_only_class_927_as_unresolved_draft() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x9f, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 927, &[]);
     let data = build_prt("c", &[("VisibGeom", geometry), ("AllFeatur", allfeatur)]);
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
     assert_eq!(feature.name, None);
     design::assert_unread_draft(feature);
@@ -440,10 +406,7 @@ fn decode_types_row_only_class_927_as_unresolved_draft() {
 fn decode_types_named_draft_with_unresolved_operands() {
     for name in ["Draft", "Schräge"] {
         let stored_name = format!("{name} id 40\0");
-        let data = build_prt("c", &[("MdlStatus", stored_name.into_bytes())]);
-        let result = CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode");
+        let result = crate::test_support::decode_section("MdlStatus", stored_name.into_bytes());
         let feature = design::feature(result.ir(), 40);
 
         design::assert_unread_draft(feature);
@@ -452,16 +415,10 @@ fn decode_types_named_draft_with_unresolved_operands() {
 
 #[test]
 fn decode_types_named_mirror_with_unresolved_operands() {
-    let data = build_prt(
-        "c",
-        &[(
-            "MdlStatus",
-            b"\xe2\x27\x26\x08\x04\x0boMirror id 4\0".to_vec(),
-        )],
+    let result = crate::test_support::decode_section(
+        "MdlStatus",
+        b"\xe2\x27\x26\x08\x04\x0boMirror id 4\0".to_vec(),
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
     let feature = design::feature(result.ir(), 4);
 
     assert!(matches!(
@@ -504,16 +461,10 @@ fn decode_types_named_mirror_with_unresolved_operands() {
 
 #[test]
 fn decode_types_timestamped_round_with_unresolved_operands() {
-    let data = build_prt(
-        "c",
-        &[(
-            "MdlStatus",
-            b"\xe2\x27\x26\x08\x04\x0bzRound id 4\0".to_vec(),
-        )],
+    let result = crate::test_support::decode_section(
+        "MdlStatus",
+        b"\xe2\x27\x26\x08\x04\x0bzRound id 4\0".to_vec(),
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
     let feature = design::feature(result.ir(), 4);
 
     design::assert_unread_round(feature);
@@ -524,14 +475,16 @@ fn decode_types_timestamped_round_with_unresolved_operands() {
 fn decode_recovers_schema_feature_that_owns_materialized_surfaces() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xe3, 9,
-        0xeb, 0x04, 0, 0x10, 1, 0, 0xe5, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(
+        4,
+        [0xeb, 0x04],
+        917,
+        &[
+            0xe3, 9, 0xeb, 0x04, 0, 0x10, 1, 0, 0xe5, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
+        ],
+    );
     let data = build_prt("c", &[("VisibGeom", geometry), ("AllFeatur", allfeatur)]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
 
     assert_eq!(result.ir().design.features.len(), 1);
     let feature = &result.ir().design.features[0];
@@ -545,14 +498,9 @@ fn decode_recovers_schema_feature_that_owns_materialized_surfaces() {
 fn decode_keeps_row_only_class_916_native_without_a_recipe() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x94, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 916, &[]);
     let data = build_prt("c", &[("VisibGeom", geometry), ("AllFeatur", allfeatur)]);
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
 
     assert_eq!(feature.name, None);
@@ -568,10 +516,7 @@ fn decode_keeps_row_only_class_916_native_without_a_recipe() {
 
 #[test]
 fn decode_types_named_base_protrusion_as_new_body() {
-    let data = build_prt("c", &[("MdlStatus", b"Protrusion id 4\0".to_vec())]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlStatus", b"Protrusion id 4\0".to_vec());
     let feature = design::feature(result.ir(), 4);
 
     assert_eq!(design::native_kind(feature), "creo:Protrusion");
@@ -579,16 +524,10 @@ fn decode_types_named_base_protrusion_as_new_body() {
 
 #[test]
 fn decode_types_named_sweeps_without_recipe_or_operands() {
-    let data = build_prt(
-        "c",
-        &[(
-            "MdlStatus",
-            b"Extrude id 4\0Revolve id 5\0Cut id 6\0".to_vec(),
-        )],
+    let result = crate::test_support::decode_section(
+        "MdlStatus",
+        b"Extrude id 4\0Revolve id 5\0Cut id 6\0".to_vec(),
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
 
     {
         let extrude = design::extrude(design::feature(result.ir(), 4));
@@ -667,13 +606,9 @@ fn decode_types_schema_datum_from_its_unique_plane_carrier() {
         [0.0, 1.0, 0.0],
         [0.0, 0.0, 1.0],
     );
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x9b, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 923, &[]);
     let data = build_prt("c", &[("VisibGeom", geometry), ("AllFeatur", allfeatur)]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
 
     assert_eq!(result.ir().design.features.len(), 1);
     let plane = design::datum_plane(&result.ir().design.features[0]).expect("plane");
@@ -691,9 +626,7 @@ fn decode_types_schema_datum_from_its_unique_plane_carrier() {
 fn decode_types_class_913_without_an_edge_array() {
     let mut geometry = visibgeom_payload(1, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 913, &[]);
     let data = build_prt(
         "c",
         &[
@@ -702,9 +635,7 @@ fn decode_types_class_913_without_an_edge_array() {
             ("MdlStatus", b"Round id 4\0".to_vec()),
         ],
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
 
     design::assert_unread_round(&result.ir().design.features[0]);
     assert_eq!(
@@ -774,10 +705,7 @@ fn decode_types_class_913_without_an_edge_array() {
 
 #[test]
 fn decode_types_named_german_round_without_a_schema_row() {
-    let data = build_prt("c", &[("MdlStatus", b"Rundung id 4\0".to_vec())]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlStatus", b"Rundung id 4\0".to_vec());
 
     assert_eq!(
         result.ir().design.features[0].name.as_deref(),
@@ -796,10 +724,8 @@ fn decode_types_named_german_round_without_a_schema_row() {
 
 #[test]
 fn decode_types_named_annotation_feature_as_a_tree_node() {
-    let data = build_prt("c", &[("MdlStatus", b"Annotation Feature id 4\0".to_vec())]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result =
+        crate::test_support::decode_section("MdlStatus", b"Annotation Feature id 4\0".to_vec());
 
     assert_eq!(
         design::native_kind(&result.ir().design.features[0]),
@@ -809,16 +735,10 @@ fn decode_types_named_annotation_feature_as_a_tree_node() {
 
 #[test]
 fn decode_types_localized_cross_section_nodes() {
-    let data = build_prt(
-        "c",
-        &[(
-            "MdlStatus",
-            b"Cross Section id 4\0Querschnitt id 5\0".to_vec(),
-        )],
+    let result = crate::test_support::decode_section(
+        "MdlStatus",
+        b"Cross Section id 4\0Querschnitt id 5\0".to_vec(),
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
 
     assert_eq!(result.ir().design.features.len(), 2);
     for feature in &result.ir().design.features {
@@ -828,16 +748,10 @@ fn decode_types_localized_cross_section_nodes() {
 
 #[test]
 fn decode_types_body_and_surface_tree_nodes() {
-    let data = build_prt(
-        "c",
-        &[(
-            "MdlStatus",
-            b"Body id 4\0K\xc3\xb6rper ID 5\0Surface id 6\0".to_vec(),
-        )],
+    let result = crate::test_support::decode_section(
+        "MdlStatus",
+        b"Body id 4\0K\xc3\xb6rper ID 5\0Surface id 6\0".to_vec(),
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
 
     assert_eq!(result.ir().design.features.len(), 3);
     assert_eq!(
@@ -869,9 +783,7 @@ fn decode_types_round_with_labeled_edge_selection() {
             ("MdlStatus", b"Round id 4\0".to_vec()),
         ],
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = design::feature(result.ir(), 4);
 
     let (_, native, size) = design::round(feature);
@@ -913,9 +825,7 @@ fn revolution_decode(choices: &[u8], angle: Option<&[u8]>) -> cadmpeg_ir::codec:
         sections.push(("BasFullData", dimensions));
     }
     let data = build_prt("c", &sections);
-    CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode")
+    crate::test_support::decode_prt(&data)
 }
 
 fn revolve_extent(result: &cadmpeg_ir::codec::DecodeResult) -> Option<&Span<Angle>> {
@@ -1004,9 +914,7 @@ fn decode_types_schema_less_datum_plane_names() {
             ],
         );
 
-        let result = CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode");
+        let result = crate::test_support::decode_prt(&data);
         let feature = design::feature(result.ir(), 4);
         assert_eq!(
             feature.name.as_deref(),

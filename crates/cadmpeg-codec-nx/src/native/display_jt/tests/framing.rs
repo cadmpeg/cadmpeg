@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DisplayJT` expansion and element-framing tests.
 
+use crate::test_support::test_bytes::zlib_compress;
 use cadmpeg_core::serde_erase::json;
-use std::io::Write;
-
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
 
 use cadmpeg_ir::hash::digest::Sha256Digest;
 
@@ -14,11 +11,9 @@ fn display_jt_inflate_propagates_expansion_limit() {
     use cadmpeg_core::decode::ResourceDimension;
 
     let expanded = [7_u8; 64];
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&expanded).unwrap();
-    let compressed = encoder.finish().unwrap();
+    let compressed = zlib_compress(&expanded);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &compressed,
         |_| {},
         |ctx| {
@@ -38,7 +33,7 @@ fn display_jt_inflate_propagates_expansion_limit() {
                 expanded
             );
 
-            crate::test_support::with_decode_context_over(
+            cadmpeg_core::decode::test_support::with_decode_context_over(
                 &compressed,
                 |policy| {
                     policy.limits.max_decompressed_bytes_per_expand =
@@ -81,9 +76,7 @@ fn compressed_jt_fixture() -> (Vec<u8>, super::super::DisplayJtSegment) {
     expanded[..4].copy_from_slice(&24_u32.to_le_bytes());
     expanded.splice(25..25, [9, 8, 7]);
     expanded.extend_from_slice(&[6, 5]);
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&expanded).unwrap();
-    let compressed = encoder.finish().unwrap();
+    let compressed = zlib_compress(&expanded);
     let mut data = vec![0; 33];
     data.extend_from_slice(&compressed);
     let compression: super::super::DisplayJtCompression = json::from_value(cadmpeg_core::json!({
@@ -128,7 +121,7 @@ fn jt_compressed_sequence_decodes_one_element_and_sequence() {
         indexed_section_layouts: std::sync::OnceLock::new(),
         om_section_cache: std::sync::OnceLock::new(),
     };
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &data,
         |_| {},
         |ctx| {
