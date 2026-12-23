@@ -191,6 +191,8 @@ pub(crate) enum InventorLossCode {
     FeatureFaceJoinIdenticalOwners,
     /// A selected face join reads a matching attribute whose qualifier is not one.
     FeatureFaceMatchQualifierAssumed,
+    /// A Shell selects a face through a selector whose stored state is 2.
+    FeatureShellFaceStateAssumed,
     /// Extrusion construction operands remain native.
     FeatureExtrusionOperandsNative,
     /// An extrusion keeps its boundary-patch profile selection when a selected ring does not join a projected curve.
@@ -217,6 +219,8 @@ pub(crate) enum InventorLossCode {
     FeatureRectangularPatternComputationAssumed,
     /// Circular patterns retain construction operands outside the fixed-angle feature form.
     FeatureCircularPatternOperandsNative,
+    /// Unqualified tail words are read as redundant instance counts.
+    FeatureCircularPatternCountCopyAssumed,
     /// A circular pattern states that its angle is the step between its instances.
     FeatureCircularPatternAngleStepAssumed,
     /// The mode enumeration of a circular pattern has no construction meaning.
@@ -258,6 +262,10 @@ pub(crate) enum InventorLossCode {
     FeatureCornerSeamNative,
     FeatureCornerSeamControlsAssumed,
     FeatureCornerSeamGapMeasureAssumed,
+    /// A corner with several attachment edges reads as unchanged because no generated name has its source.
+    FeatureCornerUnchangedEdgesAssumed,
+    /// A corner reads as unchanged from a control, relief, and secondary form whose effect is not proven.
+    FeatureCornerTreatmentAssumed,
     FeatureSheetMetalCornerEffectNative,
     /// Sheet-metal corner rounds retain unresolved fillet operands.
     FeatureSheetMetalCornerRoundOperandsNative,
@@ -350,6 +358,10 @@ pub(crate) enum InventorLossCode {
     FeatureBodySelectionNative,
     /// A history work plane's stored in-plane axes are not orthonormal.
     FeatureWorkPlaneFrameNative,
+    /// The flat-pattern model has no decoded fixed-face operand.
+    FeatureFlatPatternFixedFaceUnstated,
+    /// A flat-pattern definition reads as a flat-pattern operation.
+    FeatureFlatPatternDefinitionAssumed,
     /// A history work axis stores a zero span and states no direction.
     FeatureWorkAxisSpanNative,
     /// A history work point stores an origin outside the finite model space.
@@ -741,6 +753,9 @@ impl InventorLossCode {
             Self::FeatureCircularPatternAngleStepAssumed => {
                 "feature.circular-pattern-angle-step-assumed"
             }
+            Self::FeatureCircularPatternCountCopyAssumed => {
+                "feature.circular-pattern-count-copy-assumed"
+            }
             Self::FeatureCircularPatternModeUnread => "feature.circular-pattern-mode-unread",
             Self::FeatureCircularPatternOmissionsAssumed => {
                 "feature.circular-pattern-omissions-assumed"
@@ -782,6 +797,7 @@ impl InventorLossCode {
             Self::FeatureFaceJoinUnsharedFamily => "feature.face-join-unshared-family",
             Self::FeatureFaceJoinIdenticalOwners => "feature.face-join-identical-owners",
             Self::FeatureFaceMatchQualifierAssumed => "feature.face-match-qualifier-assumed",
+            Self::FeatureShellFaceStateAssumed => "feature.shell-face-state-assumed",
             Self::FeatureThreadDefinitionPartial => "feature.thread-definition-partial",
             Self::FeatureHoleThreadPartial => "feature.hole-thread-partial",
             Self::FeatureThreadDefinitionLayoutNative => "feature.thread-definition-layout-native",
@@ -802,6 +818,8 @@ impl InventorLossCode {
             Self::FeatureSheetMetalBendControlsNative => "feature.sheet-metal-bend-controls-native",
             Self::FeatureCornerSeamNative => "feature.corner-seam-native",
             Self::FeatureCornerSeamGapMeasureAssumed => "feature.corner-seam-gap-measure-assumed",
+            Self::FeatureCornerUnchangedEdgesAssumed => "feature.corner-unchanged-edges-assumed",
+            Self::FeatureCornerTreatmentAssumed => "feature.corner-treatment-assumed",
             Self::FeatureCornerSeamControlsAssumed => "feature.corner-seam-controls-assumed",
             Self::FeatureSheetMetalCornerEffectNative => "feature.sheet-metal-corner-effect-native",
             Self::FeatureSheetMetalCornerRoundOperandsNative => {
@@ -874,6 +892,8 @@ impl InventorLossCode {
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
+            Self::FeatureFlatPatternFixedFaceUnstated => "feature.flat-pattern-fixed-face-unstated",
+            Self::FeatureFlatPatternDefinitionAssumed => "feature.flat-pattern-definition-assumed",
             Self::FeatureWorkPlaneFrameNative => "feature.work-plane-frame-native",
             Self::FeatureWorkAxisSpanNative => "feature.work-axis-span-native",
             Self::FeatureWorkPointOriginNative => "feature.work-point-origin-native",
@@ -1075,6 +1095,7 @@ impl InventorLossCode {
             | Self::FeatureFaceJoinUnsharedFamily
             | Self::FeatureFaceJoinIdenticalOwners
             | Self::FeatureFaceMatchQualifierAssumed
+            | Self::FeatureShellFaceStateAssumed
             | Self::FeatureExtrusionOperandsNative
             | Self::FeatureExtrusionProfileNative
             | Self::FeatureSheetMetalReliefStyleAssumed
@@ -1087,6 +1108,7 @@ impl InventorLossCode {
             | Self::FeatureExtrusionPlaneSideAssumed
             | Self::FeatureRectangularPatternOperandsNative
             | Self::FeatureRectangularPatternComputationAssumed
+            | Self::FeatureCircularPatternCountCopyAssumed
             | Self::FeatureCircularPatternOperandsNative
             | Self::FeatureCircularPatternAngleStepAssumed
             | Self::FeatureCircularPatternModeUnread
@@ -1111,6 +1133,8 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureCornerSeamNative
             | Self::FeatureCornerSeamGapMeasureAssumed
+            | Self::FeatureCornerUnchangedEdgesAssumed
+            | Self::FeatureCornerTreatmentAssumed
             | Self::FeatureCornerSeamControlsAssumed
             | Self::FeatureSheetMetalCornerEffectNative
             | Self::FeatureSheetMetalCornerRoundOperandsNative
@@ -1153,6 +1177,8 @@ impl InventorLossCode {
             | Self::FeatureSplitTrimSideNative
             | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
+            | Self::FeatureFlatPatternFixedFaceUnstated
+            | Self::FeatureFlatPatternDefinitionAssumed
             | Self::FeatureWorkPlaneFrameNative
             | Self::FeatureWorkAxisSpanNative
             | Self::FeatureWorkPointOriginNative
@@ -1387,6 +1413,7 @@ mod tests {
                 "feature.face-join-unshared-family",
                 "feature.face-join-identical-owners",
                 "feature.face-match-qualifier-assumed",
+                "feature.shell-face-state-assumed",
                 "feature.extrusion-operands-native",
                 "feature.extrusion-profile-native",
                 "feature.sheet-metal-cut-layout-assumed",
@@ -1400,6 +1427,7 @@ mod tests {
                 "feature.rectangular-pattern-operands-native",
                 "feature.rectangular-pattern-computation-assumed",
                 "feature.circular-pattern-operands-native",
+                "feature.circular-pattern-count-copy-assumed",
                 "feature.circular-pattern-angle-step-assumed",
                 "feature.circular-pattern-mode-unread",
                 "feature.circular-pattern-omissions-assumed",
@@ -1421,6 +1449,8 @@ mod tests {
                 "feature.corner-seam-native",
                 "feature.corner-seam-controls-assumed",
                 "feature.corner-seam-gap-measure-assumed",
+                "feature.corner-unchanged-edges-assumed",
+                "feature.corner-treatment-assumed",
                 "feature.sheet-metal-corner-effect-native",
                 "feature.sheet-metal-corner-round-operands-native",
                 "feature.sheet-metal-corner-controls-retained",
@@ -1467,6 +1497,8 @@ mod tests {
                 "feature.split-face-controls-assumed",
                 "feature.body-selection-native",
                 "feature.work-plane-frame-native",
+                "feature.flat-pattern-fixed-face-unstated",
+                "feature.flat-pattern-definition-assumed",
                 "feature.work-axis-span-native",
                 "feature.work-point-origin-native",
                 "feature.work-frame-axes-native",

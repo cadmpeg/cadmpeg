@@ -196,6 +196,20 @@ pub(crate) mod profile_extended {
     pub(crate) const PLANE: usize = 308;
 }
 
+/// Byte offsets for the `pattern_profile` record.
+///
+/// Spec §5.4. Record length 20 B.
+///
+/// ```text
+/// The fixed part of a pattern profile with inline members. The repeated count, the curve entries and the frame follow the members.
+/// ```
+pub(crate) mod pattern_profile {
+    /// Offset of `member_count` (`u32`, little-endian). Spec §5.4.
+    pub(crate) const MEMBER_COUNT: usize = 12;
+    /// Offset of `first_member` (`u32`, little-endian). Spec §5.4.
+    pub(crate) const FIRST_MEMBER: usize = 16;
+}
+
 /// Byte offsets for the `profile_2d` record.
 ///
 /// Spec §5.1. Record length 16 B.
@@ -2127,4 +2141,36 @@ pub(crate) mod part_owner_rollback {
     pub(crate) const FLAGS: usize = 64;
     /// Offset of `last_feature` (`u32`, little-endian). Spec §4.3.
     pub(crate) const LAST_FEATURE: usize = 68;
+}
+
+/// Byte offsets for the `dimension_legacy_325` record.
+///
+/// Spec §7.1. Record length 150 B.
+pub(crate) mod dimension_legacy_325 {
+    /// Offset of `marker` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const MARKER: usize = 92;
+    /// Stated value of `marker` (`u32`). Spec §7.1.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `target` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET: usize = 96;
+    /// Offset of `target_repeat` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET_REPEAT: usize = 138;
+    /// Offset of `value` (`f64`, little-endian). Spec §7.1.
+    pub(crate) const VALUE: usize = 142;
+}
+
+/// Byte offsets for the `dimension_legacy_289` record.
+///
+/// Spec §7.1. Record length 138 B.
+pub(crate) mod dimension_legacy_289 {
+    /// Offset of `marker` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const MARKER: usize = 88;
+    /// Stated value of `marker` (`u32`). Spec §7.1.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `target` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET: usize = 92;
+    /// Offset of `target_repeat` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET_REPEAT: usize = 126;
+    /// Offset of `value` (`f64`, little-endian). Spec §7.1.
+    pub(crate) const VALUE: usize = 130;
 }

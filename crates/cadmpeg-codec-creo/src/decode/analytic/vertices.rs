@@ -13,7 +13,9 @@ use cadmpeg_ir::units::FinitePoint3;
 use crate::container::ContainerScan;
 use crate::decode::quadratic::{real_roots, Coefficient};
 
-use super::super::surfaces::intersection_resolve::curve_contains_points;
+use super::super::surfaces::intersection_resolve::{
+    curve_contains_points, curve_contains_stored_sample,
+};
 
 use super::edges::{nonperiodic_nurbs_endpoint_points, planar_conic_equation, PlanarConicEquation};
 use super::equations::{
@@ -29,6 +31,8 @@ use super::planes::{solve_carriers_with_diagnostics, CarrierSolveDiagnostics};
 use crate::vecmath::dot;
 
 const EPS_AGREE: f64 = 1.0e-9;
+const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
+const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 
@@ -78,6 +82,10 @@ pub(in crate::decode) fn finite_model_point(point: [f64; 3]) -> Option<FinitePoi
 /// Whether two points agree within a tolerance relative to their largest
 /// coordinate. Both points are finite, so the tolerance is finite.
 pub(in crate::decode) fn model_points_agree(first: FinitePoint3, second: FinitePoint3) -> bool {
+    model_points_agree_within(first, second, EPS_AGREE)
+}
+
+fn model_points_agree_within(first: FinitePoint3, second: FinitePoint3, tolerance: f64) -> bool {
     let [first, second] = [first, second].map(|point| <[f64; 3]>::from(point.get()));
     let scale = first
         .into_iter()
@@ -87,7 +95,7 @@ pub(in crate::decode) fn model_points_agree(first: FinitePoint3, second: FiniteP
     first
         .into_iter()
         .zip(second)
-        .all(|(first, second)| (first - second).abs() <= EPS_AGREE * scale)
+        .all(|(first, second)| (first - second).abs() <= tolerance * scale)
 }
 
 fn pcurve_candidate_agrees_with_fixed_points(
@@ -444,7 +452,7 @@ fn incident_analytic_vertex_domain(
     candidates.retain(|point| {
         curves
             .iter()
-            .all(|curve| curve_contains_points(curve, [*point, *point]))
+            .all(|curve| curve_contains_stored_sample(curve, [*point, *point], EPS_STORED_SAMPLE))
     });
     let mut unique = Vec::new();
     for point in candidates {
@@ -679,7 +687,9 @@ pub(in crate::decode) fn solve_topological_vertices(
         if let Some(existing) = fixed_points.get(&vertex).copied() {
             if !finite_model_point(existing)
                 .zip(finite_model_point(point))
-                .is_some_and(|(existing, point)| model_points_agree(existing, point))
+                .is_some_and(|(existing, point)| {
+                    model_points_agree_within(existing, point, EPS_CURVE_SAMPLE)
+                })
             {
                 diagnostics.pcurve_fixed_endpoint_conflicts += 1;
             }
@@ -1237,5 +1247,38 @@ mod tests {
             [1.0, 2.0, 3.0],
             [1.1, 2.0, 3.0],
         ]));
+    }
+
+    #[test]
+    fn curve_containment_scales_sample_tolerance_by_coordinate_scale() {
+        let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(20.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("valid line"),
+        ));
+        let off_line = [[20.0, 5.0e-6, 0.0]; 2];
+        assert!(!super::curve_contains_stored_sample(
+            &line, off_line, 1.0e-7
+        ));
+        assert!(super::curve_contains_stored_sample(&line, off_line, 1.0e-5));
+
+        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(20.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .expect("valid circle"),
+        ));
+        let off_plane = [[21.0, 0.0, 5.0e-5]; 2];
+        assert!(!super::curve_contains_stored_sample(
+            &circle, off_plane, 1.0e-7
+        ));
+        assert!(super::curve_contains_stored_sample(
+            &circle, off_plane, 1.0e-5
+        ));
     }
 }

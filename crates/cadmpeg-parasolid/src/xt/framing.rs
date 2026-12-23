@@ -152,7 +152,7 @@ pub(crate) fn scanned_record_end(
 /// The offset of the first schema declaration `layout` reads in `stream`.
 #[must_use]
 pub(crate) fn first_schema_declaration(layout: &dyn FixedLayout, stream: &[u8]) -> Option<usize> {
-    (0..stream.len()).find(|&at| layout.schema_declaration_end(stream, at).is_some())
+    layout.find_schema_declaration(stream, 0).map(|(at, _)| at)
 }
 
 /// Whether the tag of a known record starts at `at`.

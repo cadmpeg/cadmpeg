@@ -1121,6 +1121,42 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     assert!(unread.noted(F3dLossCode::HoleTerminationUnresolved));
 }
 
+#[test]
+fn a_hole_to_a_construction_plane_ends_at_the_plane_that_its_selection_names() {
+    use crate::design_v11::body::tests::{entity, work_plane};
+    let build = |identity: u64, plane_entity: Option<u32>| {
+        let extent = DesignHoleExtent {
+            saved_non_distance_depth: Some(located(FiniteReal::new(1.0).unwrap())),
+            ..extent()
+        };
+        let mut plane = work_plane(40);
+        plane.work_plane_frame_mut().unwrap().work_plane_entity = plane_entity;
+        Document::new([hole_scope(extent), plane])
+            .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X5)])
+            .entities([entity(101, identity, None)])
+            .parameter("HoleDiameter", LENGTH, number(4.0))
+            .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
+            .stated()
+    };
+    let to_plane = build(39, Some(39));
+    assert!(!to_plane.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    let unreferenced = build(39, None);
+    assert!(unreferenced.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    assert_eq!(hole(&unreferenced).extent, hole(&to_plane).extent);
+    let Some(Limit::ToPlane(plane)) = &hole(&to_plane).extent else {
+        panic!("expected a plane: {:?}", hole(&to_plane).extent)
+    };
+    assert_eq!(names(reference(&plane.inputs[0])), [101]);
+    assert_eq!(
+        plane.resolved.as_ref().unwrap().origin.get(),
+        cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)
+    );
+    assert!(matches!(
+        hole(&build(50, Some(39))).extent,
+        Some(Limit::ToGeometry { .. })
+    ));
+}
+
 fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
     let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
         "form": "standard_extended", "class": "6H", "designation_offset": 100,
@@ -1388,6 +1424,44 @@ fn a_through_all_hole_that_keeps_its_hole_depth_is_not_bounded_by_it() {
     let both = build(Some(1.0));
     assert_eq!(hole(&both).extent, Some(Limit::Unread));
     assert!(extent_lost(&both));
+}
+
+/// A hole that keeps its depth in a `HoleDepth`, with one face operand that is
+/// no start face and the role-0x5 member 101, which is a whole body or not.
+#[test]
+fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
+    let build = |control: u8, saved: bool, whole_body: bool| {
+        let mut document = document(DesignHoleExtent {
+            extent_control: Some(control),
+            saved_non_distance_depth: saved.then(|| located(FiniteReal::new(1.0).unwrap())),
+            ..extent()
+        })
+        .groups([group(8, 100, &[101], DesignOperandRole::ROLE_0X5)]);
+        if whole_body {
+            document
+                .records
+                .design_body_recipe_operands
+                .push(body_recipe(101, 8, &[7]));
+        }
+        document.stated()
+    };
+    let through = build(1, false, true);
+    assert_eq!(hole(&through).extent, Some(Limit::ThroughAll));
+    assert!(through.noted(F3dLossCode::HoleThroughAllAssumed));
+    assert!(!extent_lost(&through), "{:?}", through.losses);
+
+    for (saved, whole_body) in [(false, false), (true, true)] {
+        let unproven = build(1, saved, whole_body);
+        assert_eq!(hole(&unproven).extent, Some(Limit::Unread));
+        assert!(extent_lost(&unproven));
+        assert!(!unproven.noted(F3dLossCode::HoleThroughAllAssumed));
+    }
+
+    for whole_body in [false, true] {
+        let distance = build(0, false, whole_body);
+        assert!(matches!(hole(&distance).extent, Some(Limit::Amount(_))));
+        assert!(!distance.noted(F3dLossCode::HoleThroughAllAssumed));
+    }
 }
 
 /// A control-1 hole whose face operands can name an extent face states no

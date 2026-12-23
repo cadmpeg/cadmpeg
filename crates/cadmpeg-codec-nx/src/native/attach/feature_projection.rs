@@ -1194,19 +1194,18 @@ pub(super) fn simple_hole_operations(
             .cmp(&operation_positions.get(second.operation_label.as_str()))
             .then_with(|| first.operation_label.cmp(&second.operation_label))
     });
+    let template_operations = ordered_templates
+        .iter()
+        .map(|template| template.operation_label.as_str())
+        .collect::<BTreeSet<_>>();
     let mut selected_group = None;
     for group in groups {
-        let same_operations = group.members.iter().all(|member| {
-            ordered_templates
-                .iter()
-                .any(|template| template.operation_label == member.operation_label)
-        }) && ordered_templates.iter().all(|template| {
-            group
-                .members
-                .iter()
-                .any(|member| member.operation_label == template.operation_label)
-        });
-        if same_operations && selected_group.replace(group).is_some() {
+        let group_operations = group
+            .members
+            .iter()
+            .map(|member| member.operation_label.as_str())
+            .collect::<BTreeSet<_>>();
+        if group_operations == template_operations && selected_group.replace(group).is_some() {
             return None;
         }
     }

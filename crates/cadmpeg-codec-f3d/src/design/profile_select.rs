@@ -1533,6 +1533,16 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(scope, curve_resolution, &resolution)? {
+                *profile = ProfileRef::Planar(selected);
+            }
+        }
         let needs_cap = match (&*profile, planar_source) {
             (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
                 regions.iter().any(|region| match region {
@@ -1558,7 +1568,12 @@ fn bind_one_extrude_profile_selection_indexed(
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
             }
-            (ProfileRef::Planar(PlanarProfileRef::Native(_)), _) => true,
+            (
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
+                ),
+                _,
+            ) => true,
             _ => false,
         };
         if needs_cap {
@@ -1631,16 +1646,6 @@ fn bind_one_extrude_profile_selection_indexed(
                         "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name; its stored rings do not state the whole loops with their pieces (DR-4294)."
                     )),
                 );
-            }
-        }
-        if matches!(
-            &*profile,
-            ProfileRef::Planar(
-                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-            )
-        ) {
-            if let Some(selected) = own_ring_profile(scope, curve_resolution, &resolution)? {
-                *profile = ProfileRef::Planar(selected);
             }
         }
         if let Some(absent) = absent_curves.filter(|_| {
