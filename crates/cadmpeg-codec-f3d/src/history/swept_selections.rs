@@ -20,7 +20,7 @@ use crate::design::decode::operands::sketch_profiles::{
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{body_recipe_faces, group_faces};
-use crate::design::profile_select::resolved_sketch_profile_regions;
+use crate::design::profile_select::ellipse_rings::stated_regions;
 use crate::design::revolutions::Revolution;
 use crate::history::extrude_target::Targets;
 use crate::ids::native_stream;
@@ -450,13 +450,13 @@ impl OperandSources<'_> {
             return None;
         }
         let sketch = self.sketches.iter().find(|sketch| sketch.id == id)?;
-        let loops = resolved_sketch_profile_regions(
+        let loops = stated_regions(
             stream,
             operand,
             sketch,
             self.curves,
             self.entities,
-            false,
+            self.linear_tolerance,
         )?;
         Some(DesignProfileRegions {
             record_index: operand.record_index,
@@ -765,26 +765,22 @@ fn whole_circle_boundary_indexed(
     let Some(first) = boundary.first() else {
         return unchanged();
     };
-    let is_closed_curve = match entities_by_id {
+    let is_circle = match entities_by_id {
         Some(by_id) => by_id.get(&first.entity).is_some_and(|entity| {
             matches!(
                 entity.geometry,
-                SketchGeometry::Curve(
-                    PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. }
-                )
+                SketchGeometry::Curve(PlanarCurve::Circle { .. })
             )
         }),
         None => entities.iter().any(|entity| {
             entity.id() == &first.entity
                 && matches!(
                     entity.geometry,
-                    SketchGeometry::Curve(
-                        PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. }
-                    )
+                    SketchGeometry::Curve(PlanarCurve::Circle { .. })
                 )
         }),
     };
-    if !is_closed_curve
+    if !is_circle
         || boundary
             .iter()
             .any(|usage| usage.entity != first.entity || usage.reversed != first.reversed)

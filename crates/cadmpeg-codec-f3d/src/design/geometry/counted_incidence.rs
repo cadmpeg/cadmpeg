@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check counted member pieces against the partition of a member ring.
 
-use super::ellipse::EllipseArc;
 use super::nurbs_intersections::{
     nurbs_analytic_intersections, nurbs_nurbs_intersections, point_on_nurbs_segment,
     split_parameters_for_nodes, NurbsSpans,
@@ -36,16 +35,12 @@ pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
 enum RingCurveEntry {
     Analytic(ProfileBoundarySegment),
-    /// The spans of a NURBS or of an ellipse.
     Nurbs(NurbsSpans),
 }
 
 fn ring_curve_entry(entity: &SketchEntity) -> Option<RingCurveEntry> {
     if let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry {
         return NurbsSpans::build(curve).map(RingCurveEntry::Nurbs);
-    }
-    if let Some(ellipse) = EllipseArc::of(&entity.geometry) {
-        return ellipse.spans().map(RingCurveEntry::Nurbs);
     }
     full_segment(entity).map(RingCurveEntry::Analytic)
 }
@@ -371,7 +366,7 @@ fn same_curve_param(
     }
     if matches!(
         entity.geometry,
-        SketchGeometry::Curve(PlanarCurve::Nurbs(_) | PlanarCurve::Ellipse { .. })
+        SketchGeometry::Curve(PlanarCurve::Nurbs(_))
     ) {
         let (Some(lp), Some(rp)) = (
             sketch_geometry_point(&entity.geometry, left, ctx)?,
@@ -692,8 +687,7 @@ struct CurvePieces {
     periodic: bool,
 }
 
-/// The pieces into which the points `cuts` divide `entity`. `None` for a
-/// divided whole ellipse, whose first piece is not known.
+/// The pieces into which the points `cuts` divide `entity`.
 fn curve_pieces(
     entity: &SketchEntity,
     cuts: &[Point2],
@@ -740,15 +734,6 @@ fn curve_pieces(
             parameter_tolerance,
             periodic: true,
         }));
-    }
-    if cuts.is_empty() {
-        if let Some(ellipse) = EllipseArc::of(&entity.geometry).filter(EllipseArc::is_closed) {
-            return Ok(Some(CurvePieces {
-                pieces: vec![[0.0, TAU]],
-                parameter_tolerance: tolerance / ellipse.largest_radius().max(tolerance),
-                periodic: true,
-            }));
-        }
     }
     let Some(range) = sketch_geometry_parameter_range(&entity.geometry) else {
         return Ok(None);

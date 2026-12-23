@@ -1069,9 +1069,9 @@ fn boundary_rings(
                     .profile_work
                     .find_entity(resolution.entities, &use_.entity)?;
                 let range = match &entity.geometry {
-                    SketchGeometry::Curve(
-                        PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. },
-                    ) => [0.0, std::f64::consts::TAU],
+                    SketchGeometry::Curve(PlanarCurve::Circle { .. }) => {
+                        [0.0, std::f64::consts::TAU]
+                    }
                     geometry => sketch_geometry_parameter_range(geometry)?,
                 };
                 Some(SketchProfileBoundaryUse {

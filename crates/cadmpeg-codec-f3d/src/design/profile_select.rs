@@ -153,6 +153,7 @@ impl<'a> ExtrudeFastIndex<'a> {
 pub(crate) mod absent_curves;
 mod cap_regions;
 mod compact_members;
+pub(crate) mod ellipse_rings;
 pub(crate) mod face_profile_sets;
 mod group_union;
 mod own_rings;
@@ -1117,6 +1118,16 @@ fn bind_one_extrude_profile_selection_indexed(
                             false,
                             fast,
                         )
+                        .or_else(|| {
+                            ellipse_rings::whole_curve_regions(
+                                stream,
+                                profile_operand,
+                                sketch,
+                                curve_resolution.curve_identities,
+                                curve_resolution.sketch_entities,
+                                scoped_resolution.linear_tolerance,
+                            )
+                        })
                     });
                 let mut unresolved_region_operand = None;
                 if explicit_profiles.is_none() {
@@ -7196,13 +7207,13 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 .find(|source| source.id == sketch);
             if profile.planar_region_selection().is_some() {
                 let selected = if let Some(source) = source {
-                    match resolved_sketch_profile_regions(
+                    match ellipse_rings::stated_regions(
                         stream,
                         &profile,
                         source,
                         resolution.curve_identities,
                         resolution.sketch_entities,
-                        false,
+                        resolution.linear_tolerance,
                     )
                     .and_then(|regions| PlanarProfileRef::sketch_regions(sketch, regions).ok())
                     {
@@ -7974,13 +7985,13 @@ fn planar_selection_regions(
     resolution: &SketchProfileResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
-    let flagged = resolved_sketch_profile_regions(
+    let flagged = ellipse_rings::stated_regions(
         stream,
         profile,
         sketch,
         resolution.curve_identities,
         resolution.sketch_entities,
-        false,
+        resolution.linear_tolerance,
     )
     .and_then(|regions| {
         crate::design::profiles::PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()
