@@ -5,10 +5,13 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
+use crate::test_support::solidcraft_cli;
+use crate::test_support::with_expr;
 use cadmpeg_ir::codec::write::{Consumption, EncodeInput};
 use cadmpeg_ir::design::feature::StoredOrigin;
 use cadmpeg_ir::design::options::{NativeOption, Targets};
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_test_support::solidcraft::feature;
 use std::io::{Cursor, Read};
 
 fn exporter() -> crate::StepExporter {
@@ -130,27 +133,6 @@ fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
     }
 }
 
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
-}
-
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == name)
-        .unwrap()
-}
-
 fn extents(report: &Value) -> [f64; 3] {
     let body = &report["bodies"][0];
     let min = &body["bbox"]["min"];
@@ -167,36 +149,6 @@ fn volumes(report: &Value) -> Vec<f64> {
         .collect();
     values.sort_by(f64::total_cmp);
     values
-}
-
-fn eval_bytes(name: &str, bytes: &[u8]) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
-    let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
-    let report =
-        std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
-    std::fs::write(&path, bytes).unwrap();
-    let output = std::process::Command::new(cli)
-        .args([
-            "eval",
-            &path.to_string_lossy(),
-            "--json-out",
-            &report.to_string_lossy(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name} eval failed {}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let parsed: Value =
-        cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
-    for item in parsed["timeline"].as_array().expect("timeline") {
-        assert!(item["error"].is_null(), "{item}");
-        assert_eq!(item["rolled_back"], false, "{item}");
-    }
-    Some(parsed)
 }
 
 fn strip_cache(bytes: &[u8]) -> Vec<u8> {
@@ -234,7 +186,7 @@ fn cache_names(bytes: &[u8]) -> Vec<String> {
 }
 
 fn reopen_without_cache(name: &str, bytes: &[u8]) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
+    let cli = solidcraft_cli()?;
     let pid = std::process::id();
     let input = std::env::temp_dir().join(format!("solidcraft-{name}-in-{pid}.sc"));
     let saved = std::env::temp_dir().join(format!("solidcraft-{name}-saved-{pid}.sc"));
@@ -688,7 +640,7 @@ fn face_offset_plate() -> Value {
     selection.picks = Picks::Named(Members::new(picks).unwrap());
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![input],
             Some(plane_value(
                 [1.0, 2.0, 14.0],
@@ -797,7 +749,7 @@ fn a_coincident_face_datum_stays_refused() {
     design::push_extrusion(&mut ir, "Extrude1", "Sketch1", Boolean::NewBody, 10.0);
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![plane_input(
                 Relation::Coincident,
                 PickTarget::Entity(TopoName::Generated {
@@ -929,7 +881,7 @@ fn face_offset_datum_in_non_root_component_is_refused() {
     selection.picks = Picks::Named(Members::new(picks).unwrap());
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![input],
             Some(plane_value(
                 [1.0, 2.0, 14.0],

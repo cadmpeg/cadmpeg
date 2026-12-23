@@ -4,6 +4,7 @@
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the identity rules and does not stop the others.
 
+use crate::validate::by_id;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -80,14 +81,6 @@ impl<'a> OwnerKey<'a> {
             | Self::Program(id) => id,
         }
     }
-}
-
-fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a str, &'a T> {
-    let mut index = BTreeMap::new();
-    for record in records {
-        index.entry(id(record)).or_insert(record);
-    }
-    index
 }
 
 /// Every operation a list of setup steps names, folders included, in order,

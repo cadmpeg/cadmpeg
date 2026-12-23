@@ -2,6 +2,7 @@
 
 use super::super::{bind_parameter_scalars, synthesize_display_relation_parameters};
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::FeatureId;
 use std::collections::{BTreeMap, HashMap};
 
@@ -247,25 +248,6 @@ fn display_relation_synthesis_preserves_reference_parameter() {
     );
 }
 
-fn empty_lane() -> FeatureInputLane {
-    FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    }
-}
-
 /// A path of four local ids, as an edge vector of `fillet` whose terminal
 /// feature is `extrude`.
 fn blend_edge_vector(
@@ -298,7 +280,7 @@ fn blend_edge_vector(
 
 /// A fillet over an extrusion, and the lane holding `vectors`.
 fn blend_edge_fixture(vectors: Vec<crate::records::FeatureInputEdgeSelection>) -> FeatureInputLane {
-    let mut lane = empty_lane();
+    let mut lane = bare_lane("lane");
     lane.edge_selections = vectors;
     lane
 }

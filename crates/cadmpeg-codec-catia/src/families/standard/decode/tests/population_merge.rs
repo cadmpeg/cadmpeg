@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Give-up charges a later standard population carries into the merged report.
+//! Losses a later standard population carries into the merged report.
 
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{dropped_with, needs, record_undecoded_kind, Cause, GivenUpRecord};
 
-use crate::families::standard::decode::merge_population_give_ups;
+use crate::families::standard::decode::merge_population_losses;
 
 fn id(text: &str) -> Identity {
     Identity::new(text).expect("a typed id")
@@ -21,7 +21,7 @@ fn a_population_merge_keeps_and_rescopes_its_give_ups_and_dropped_records() {
     let dropped = dropped_with(id("catia:standard:loop#7"), id("catia:standard:face#3"));
     let summary = crate::loss::CatiaLossCode::GeometryCarrierSummary.note("population summary");
     let mut merged = Vec::new();
-    merge_population_give_ups(&mut merged, vec![charge, summary, dropped], "population-1")
+    merge_population_losses(&mut merged, vec![charge, summary, dropped], "population-1")
         .expect("rescope the population give-ups");
 
     let [charge, dropped] = merged.as_slice() else {
@@ -45,6 +45,21 @@ fn a_population_merge_keeps_and_rescopes_its_give_ups_and_dropped_records() {
         "{}",
         dropped.message
     );
+}
+
+#[test]
+fn a_later_population_keeps_a_counted_loss_under_its_name() {
+    let counted = crate::loss::CatiaLossCode::GeometryFaceLocalFreeformNotTransferred
+        .note("3 faces have no surface.");
+    let file =
+        crate::loss::CatiaLossCode::GeometryCarrierSummary.note("The file states its carriers.");
+    let mut merged = Vec::new();
+    merge_population_losses(&mut merged, vec![counted, file], "population-2")
+        .expect("keep the counted loss");
+    let [kept] = merged.as_slice() else {
+        panic!("the counted loss: {merged:?}");
+    };
+    assert_eq!(kept.message, "population-2: 3 faces have no surface.");
 }
 
 #[test]

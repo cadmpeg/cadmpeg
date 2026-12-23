@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Recovered card framing: fused lines, positional sequences, census counts.
 
-use std::io::Cursor;
+use crate::test_support::{decode, decode_container, strict_options, strict_rejection};
 
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::decode::DecodeReport;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::{CARD_COLUMNS, CARD_DATA_COLUMNS, CARD_LINE_BYTES};
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::test_support::{decode, strict_options};
 use crate::IgesCodec;
 
 /// Authored coordinates of the single Type 116 point in every fixture here.
@@ -24,16 +23,16 @@ fn framing_losses(report: &DecodeReport) -> usize {
 }
 
 fn point_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00000000",
-        parameters: format!(
+    owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "00000000",
+        format!(
             "116,{},{},{},0;",
             COORDINATES[0], COORDINATES[1], COORDINATES[2]
         ),
-    }])
+    )])
 }
 
 fn decoded_position(result: &cadmpeg_ir::codec::DecodeResult) -> [f64; 3] {
@@ -135,26 +134,13 @@ fn strict_decode_refuses_recovered_framing_that_salvage_admits() {
         stride(&point_file()),
         misnumber(&point_file(), b'D'),
     ] {
-        let container_only = IgesCodec
-            .decode(
-                &mut Cursor::new(bytes.clone()),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap();
+        let container_only = decode_container(bytes.clone());
         assert_eq!(framing_losses(container_only.report()), 1);
 
-        let error = IgesCodec
-            .decode(&mut Cursor::new(bytes.clone()), &strict_options())
-            .unwrap_err();
-        match error {
-            cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-                rejection.loss().code.to_string(),
-                IgesLossCode::CardFramingRecovered.kind().to_string()
-            ),
-            other => panic!("expected a strict refusal, got {other:?}"),
-        }
+        let rejection = strict_rejection(bytes.clone(), &strict_options());
+        assert_eq!(
+            rejection.loss().code.to_string(),
+            IgesLossCode::CardFramingRecovered.kind().to_string()
+        );
     }
 }

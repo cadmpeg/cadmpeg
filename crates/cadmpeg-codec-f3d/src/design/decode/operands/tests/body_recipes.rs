@@ -16,6 +16,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroupFrame;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
+use crate::test_support::operand_group_frame;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::FaceId;
 
@@ -37,22 +38,11 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
                 crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 921,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
                     trailing_records: vec![crate::records::identity::Located {
                         value: 200,
                         offset: 943,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 971,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 975,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(921, 971)
                 },
             )
             .unwrap(),
@@ -388,24 +378,8 @@ fn class_367_body_recipe_operand_decodes_scale_member_frame() {
                 offset: 21,
             }],
             lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 0,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 18,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 22,
-                    variant: false,
-                    closing_flag: false,
-                },
-            )
-            .unwrap(),
+            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18))
+                .unwrap(),
             operand_role:
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::BODIES_A,
@@ -608,24 +582,8 @@ fn member_group() -> DesignConstructionOperandGroup {
                 offset: 21,
             }],
             lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 0,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 18,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 22,
-                    variant: false,
-                    closing_flag: false,
-                },
-            )
-            .unwrap(),
+            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18))
+                .unwrap(),
             operand_role:
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::BODIES_A,

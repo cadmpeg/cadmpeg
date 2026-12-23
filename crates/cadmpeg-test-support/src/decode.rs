@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Owner tests over already acquired input, with complete session finalization.
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::decode::{Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 
 /// Runs full decoding on a borrowed root so parser limits exclude input acquisition.
@@ -23,6 +23,57 @@ pub fn at_depth(
 ) -> Result<DecodeResult, DecodeFailure> {
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes_at(bytes, &arena, policy, depth)?;
+    let result = codec.decode_with_context(
+        &ctx,
+        root,
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
+    );
+    ctx.finish_session()?;
+    result
+}
+
+/// The id of the primary dialect that the decoded source states.
+///
+/// # Panics
+///
+/// Panics when the decode states no dialect.
+#[track_caller]
+pub fn primary_dialect(result: &DecodeResult) -> &str {
+    result
+        .ir()
+        .source
+        .as_ref()
+        .and_then(|source| source.dialect())
+        .map(|matched| matched.dialect().as_str())
+        .expect("the decoded source states a dialect")
+}
+
+/// Runs the codec's decode with `depth` as its demand.
+pub fn demanding(
+    codec: &dyn Codec,
+    bytes: &[u8],
+    depth: DecodeDepth,
+) -> Result<DecodeResult, DecodeFailure> {
+    codec.decode(
+        &mut std::io::Cursor::new(bytes),
+        &DecodeOptions {
+            demand: depth.into(),
+            ..DecodeOptions::default()
+        },
+    )
+}
+
+/// Runs full decoding with the companion files `files`.
+pub fn with_companions(
+    codec: &dyn Codec,
+    bytes: &[u8],
+    files: &dyn Companions,
+) -> Result<DecodeResult, DecodeFailure> {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy)?;
+    let ctx = ctx.with_companions(files);
     let result = codec.decode_with_context(
         &ctx,
         root,

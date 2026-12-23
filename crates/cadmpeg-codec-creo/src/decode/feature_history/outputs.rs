@@ -11,6 +11,7 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
+use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, ShellId};
@@ -228,14 +229,7 @@ fn unique_by_identity<'a, T>(
 ) -> BTreeMap<&'a str, Option<&'a T>> {
     let mut indexed = BTreeMap::new();
     for item in items {
-        match indexed.entry(identity(item)) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(item));
-            }
-        }
+        crate::insert_unique(&mut indexed, identity(item), item);
     }
     indexed
 }
@@ -536,13 +530,9 @@ pub(super) struct CommaList<'a, T>(pub(super) &'a [T]);
 
 impl<T: std::fmt::Display> std::fmt::Display for CommaList<'_, T> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, value) in self.0.iter().enumerate() {
-            if index > 0 {
-                formatter.write_str(",")?;
-            }
-            write!(formatter, "{value}")?;
-        }
-        Ok(())
+        write_separated(formatter, self.0, ",", |formatter, value| {
+            write!(formatter, "{value}")
+        })
     }
 }
 

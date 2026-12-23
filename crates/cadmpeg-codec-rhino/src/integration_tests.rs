@@ -24,8 +24,8 @@ use crate::test_support::test_dump::{
     anonymous_chunk, class_userdata_v2_with_class_and_item_direct_payload,
     class_userdata_v2_with_direct_payload, class_wrapper, class_wrapper_with_userdata, crc_chunk,
     crc_chunk_excluding, fixed_attributes, long_chunk, minimal_document, nested_crc_chunk,
-    object_record_with_payload, short_chunk, table, utf16_bytes, MESH_CLASS, POINT_CLASS,
-    SUBD_CLASS,
+    object_record_with_class_userdata, object_record_with_payload, short_chunk, table,
+    units_record, utf16_bytes, MESH_CLASS, POINT_CLASS, SUBD_CLASS,
 };
 use crate::{RhinoArchiveVersion, RhinoCodec};
 mod angular_dimension_userdata;
@@ -57,6 +57,129 @@ fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace_any("rhino").is_some());
+}
+
+/// A version 50 document in centimeters that holds `record` in the table
+/// `typecode` and one point in the object table.
+fn document_with_table_record(archive: ArchiveVersion, typecode: u32, record: &[u8]) -> Vec<u8> {
+    let point = object_record_with_payload(
+        archive,
+        1,
+        POINT_CLASS,
+        &support::point_payload([4.0, 5.0, 6.0]),
+    );
+    minimal_document(
+        "50",
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[units_record(archive, 2)]),
+            table(archive, typecode, &[record.to_vec()]),
+            table(archive, 0x1000_0013, &[point]),
+        ],
+    )
+}
+
+/// The retained record whose identity starts with `prefix` holds `record`.
+#[track_caller]
+fn assert_retained_table_record(
+    result: &EditableDecodeResult,
+    prefix: &str,
+    record: &[u8],
+    expectation: &str,
+) {
+    let (_, retained) = result
+        .source_fidelity()
+        .retained_records()
+        .iter()
+        .find(|(id, _)| id.as_str().starts_with(prefix))
+        .expect(expectation);
+    assert_eq!(retained.data(), Some(record));
+}
+
+/// Decodes a version 80 document that stores `unit` and `record` in its settings
+/// table. The decode retains `record` under `prefix` and reports a `code` loss
+/// for the missing unit binding.
+#[track_caller]
+fn assert_retained_without_unit_binding(
+    unit: Option<i32>,
+    record: &[u8],
+    prefix: &str,
+    code: &cadmpeg_ir::report::loss::LossKind,
+) -> EditableDecodeResult {
+    let archive = ArchiveVersion::V8;
+    let mut records = unit
+        .map(|value| vec![units_record(archive, value)])
+        .unwrap_or_default();
+    records.push(record.to_vec());
+    let result = decode(minimal_document(
+        "80",
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &records),
+            table(archive, 0x1000_0013, &[]),
+        ],
+    ));
+    assert!(
+        result
+            .source_fidelity()
+            .retained_records()
+            .iter()
+            .any(|(id, retained)| {
+                id.as_str().starts_with(prefix) && retained.data() == Some(record)
+            }),
+        "unit {unit:?} source was not retained"
+    );
+    let label = if unit == Some(0) {
+        "native"
+    } else {
+        "unavailable"
+    };
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == *code
+            && loss
+                .message
+                .contains(&format!("no physical millimetre binding ({label})"))
+    }));
+    assert_valid(&result);
+    result
+}
+
+/// Decodes a version 50 document that holds only the object `record`.
+fn decode_object(writer_version: i64, record: &[u8]) -> EditableDecodeResult {
+    decode(support::archive_writer(
+        "50",
+        writer_version,
+        &[record.to_vec()],
+    ))
+}
+
+/// The first object record is retained with the bytes of `record`.
+#[track_caller]
+fn assert_retained_object(result: &EditableDecodeResult, record: &[u8], expectation: &str) {
+    let retained = result
+        .source_fidelity()
+        .retained_record("rhino:object:record#000000")
+        .expect(expectation);
+    assert_eq!(retained.data(), Some(record));
+}
+
+fn object_presentation(result: &EditableDecodeResult) -> &cadmpeg_ir::native::NativeRecord {
+    let arena = &result.ir().native.namespace_any("rhino").unwrap().arenas()["object_presentation"];
+    assert_eq!(arena.len(), 1);
+    &arena[0]
+}
+
+/// The point at (1.25, -2.5, 3.75) keeps its layer and its object record.
+#[track_caller]
+fn assert_point_and_retention(result: &EditableDecodeResult, record: &[u8]) {
+    assert_eq!(result.ir().geometry.points.len(), 1);
+    assert_eq!(
+        result.ir().geometry.points[0].position().get(),
+        cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75)
+    );
+    let presentation = object_presentation(result);
+    assert!(presentation.field("layer_index").is_some());
+    assert_retained_object(result, record, "object record is retained");
 }
 
 #[test]
@@ -333,27 +456,7 @@ fn registered_future_table_major_is_retained_without_known_prefix() {
         0x2000_8073,
         &class_wrapper(archive, group_class, &future_group_payload),
     );
-    let valid_point = object_record_with_payload(
-        archive,
-        1,
-        POINT_CLASS,
-        &support::point_payload([4.0, 5.0, 6.0]),
-    );
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[units]),
-            table(archive, 0x1000_0018, std::slice::from_ref(&future_group)),
-            table(archive, 0x1000_0013, &[valid_point]),
-        ],
-    );
+    let bytes = document_with_table_record(archive, 0x1000_0018, &future_group);
     let mut pinned = DecodeOptions::default();
     pinned.strictness.pinned = true;
     RhinoCodec
@@ -362,17 +465,12 @@ fn registered_future_table_major_is_retained_without_known_prefix() {
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000018-20008073-")
-        })
-        .map(|(_, record)| record)
-        .expect("future-major table record is retained");
-    assert_eq!(retained.data(), Some(future_group.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000018-20008073-",
+        &future_group,
+        "future-major table record is retained",
+    );
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             && loss.message.contains("could not be transferred")
@@ -447,27 +545,7 @@ fn registered_userdata_future_payload_is_retained_by_table_owner() {
     light_body.extend(long_chunk(archive, 0x0200_0062, &attribute_userdata));
     light_body.extend(short_chunk(archive, 0x8200_006f, 0));
     let light_record = nested_crc_chunk(archive, 0x2000_8060, &light_body);
-    let valid_point = object_record_with_payload(
-        archive,
-        1,
-        POINT_CLASS,
-        &support::point_payload([4.0, 5.0, 6.0]),
-    );
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[units]),
-            table(archive, 0x1000_0012, std::slice::from_ref(&light_record)),
-            table(archive, 0x1000_0013, &[valid_point]),
-        ],
-    );
+    let bytes = document_with_table_record(archive, 0x1000_0012, &light_record);
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
@@ -479,17 +557,12 @@ fn registered_userdata_future_payload_is_retained_by_table_owner() {
             .and_then(|value| value.as_str().map(str::to_owned)),
         Some("key".to_owned())
     );
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000012-20008060-")
-        })
-        .map(|(_, record)| record)
-        .expect("future userdata table record is retained");
-    assert_eq!(retained.data(), Some(light_record.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000012-20008060-",
+        &light_record,
+        "future userdata table record is retained",
+    );
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("user-string") && loss.message.contains("unsupported")
     }));
@@ -563,38 +636,10 @@ fn registered_dimension_style_userdata_future_payload_is_retained_by_table_owner
         0,
         &future_extra_payload,
     );
-    let mut uuid_body = v5_dimstyle_class.to_vec();
-    uuid_body.extend(crc32fast::hash(&v5_dimstyle_class).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &dimstyle_payload);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let dimstyle_class_wrapper = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata, class_end].concat(),
-    );
+    let dimstyle_class_wrapper =
+        class_wrapper_with_userdata(archive, v5_dimstyle_class, &dimstyle_payload, &userdata);
     let dimstyle_record = nested_crc_chunk(archive, 0x2000_8075, &dimstyle_class_wrapper);
-    let valid_point = object_record_with_payload(
-        archive,
-        1,
-        POINT_CLASS,
-        &support::point_payload([4.0, 5.0, 6.0]),
-    );
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[units]),
-            table(archive, 0x1000_0020, std::slice::from_ref(&dimstyle_record)),
-            table(archive, 0x1000_0013, &[valid_point]),
-        ],
-    );
+    let bytes = document_with_table_record(archive, 0x1000_0020, &dimstyle_record);
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
@@ -607,17 +652,12 @@ fn registered_dimension_style_userdata_future_payload_is_retained_by_table_owner
             .and_then(|value| value.as_str().map(str::to_owned)),
         Some("legacy dimension style".to_owned())
     );
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000020-20008075-")
-        })
-        .map(|(_, record)| record)
-        .expect("future dimension-style userdata record is retained");
-    assert_eq!(retained.data(), Some(dimstyle_record.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000020-20008075-",
+        &dimstyle_record,
+        "future dimension-style userdata record is retained",
+    );
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("V5 dimension-style userdata")
             && loss.message.contains("could not be transferred")
@@ -683,38 +723,10 @@ fn material_rdk_userdata_is_retained_as_callback_owned_source() {
         0,
         &rdk_payload,
     );
-    let mut uuid_body = material_class.to_vec();
-    uuid_body.extend(crc32fast::hash(&material_class).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &material_class_data);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let material_class_wrapper = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata, class_end].concat(),
-    );
+    let material_class_wrapper =
+        class_wrapper_with_userdata(archive, material_class, &material_class_data, &userdata);
     let material_record = nested_crc_chunk(archive, 0x2000_8040, &material_class_wrapper);
-    let valid_point = object_record_with_payload(
-        archive,
-        1,
-        POINT_CLASS,
-        &support::point_payload([4.0, 5.0, 6.0]),
-    );
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[units]),
-            table(archive, 0x1000_0010, std::slice::from_ref(&material_record)),
-            table(archive, 0x1000_0013, &[valid_point]),
-        ],
-    );
+    let bytes = document_with_table_record(archive, 0x1000_0010, &material_record);
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
@@ -730,17 +742,12 @@ fn material_rdk_userdata_is_retained_as_callback_owned_source() {
         .field("rdk_instance_uuid")
         .and_then(|value| value.as_str().map(str::to_owned))
         .is_none());
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000010-20008040-")
-        })
-        .map(|(_, record)| record)
-        .expect("callback-owned RDK material record is retained");
-    assert_eq!(retained.data(), Some(material_record.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000010-20008040-",
+        &material_record,
+        "callback-owned RDK material record is retained",
+    );
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("RDK material userdata")
             && loss.message.contains("could not be transferred")
@@ -773,19 +780,11 @@ fn object_user_string_userdata_future_payload_is_retained_with_typed_geometry() 
         &future_list_payload,
     );
     let object_type = short_chunk(archive, 0x8200_0071, 1);
-    let mut uuid_body = POINT_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&POINT_CLASS).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(
+    let class = class_wrapper_with_userdata(
         archive,
-        0x0002_fffc,
+        POINT_CLASS,
         &support::point_payload([1.0, 2.0, 3.0]),
-    );
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata, class_end].concat(),
+        &userdata,
     );
     let attributes = crc_chunk(archive, 0x0200_8072, &fixed_attributes(0, 0, Some(true)));
     let object_end = short_chunk(archive, 0x8200_007f, 0);
@@ -800,12 +799,7 @@ fn object_user_string_userdata_future_payload_is_retained_with_typed_geometry() 
         POINT_CLASS,
         &support::point_payload([4.0, 5.0, 6.0]),
     );
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
+    let units = units_record(archive, 2);
     let bytes = minimal_document(
         "50",
         &[
@@ -865,26 +859,12 @@ fn mesh_subd_proxy_future_payload_retains_parent_mesh_record() {
         0,
         &future_proxy_payload,
     );
-    let object_type = short_chunk(archive, 0x8200_0071, 0x20);
-    let mut uuid_body = MESH_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&MESH_CLASS).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(
+    let mesh_record = object_record_with_class_userdata(
         archive,
-        0x0002_fffc,
+        0x20,
+        MESH_CLASS,
         &support::mesh_payload(3, 5, false, true),
-    );
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata, class_end].concat(),
-    );
-    let object_end = short_chunk(archive, 0x8200_007f, 0);
-    let mesh_record = nested_crc_chunk(
-        archive,
-        0x2000_8070 | crate::chunks::TCODE_CRC,
-        &[object_type, class, object_end].concat(),
+        &userdata,
     );
     let following_point = object_record_with_payload(
         archive,
@@ -901,11 +881,11 @@ fn mesh_subd_proxy_future_payload_retains_parent_mesh_record() {
         loss.message.contains("SubD mesh proxy dropped")
             && loss.message.contains("parent mesh retained")
     }));
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("future SubD proxy object record is retained");
-    assert_eq!(retained.data(), Some(mesh_record.as_slice()));
+    assert_retained_object(
+        &result,
+        &mesh_record,
+        "future SubD proxy object record is retained",
+    );
     assert_valid(&result);
 }
 
@@ -933,24 +913,14 @@ fn brep_region_userdata_future_payload_retains_parent_brep_record() {
         0,
         &future_region_payload,
     );
-    let object_type = short_chunk(archive, 0x8200_0071, 0x10);
-    let mut uuid_body = support::BREP_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&support::BREP_CLASS).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
     let mut brep_payload = support::brep_payload(false);
     brep_payload[0] = 0x32;
-    let class_data = crc_chunk(archive, 0x0002_fffc, &brep_payload);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
+    let brep_record = object_record_with_class_userdata(
         archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata, class_end].concat(),
-    );
-    let object_end = short_chunk(archive, 0x8200_007f, 0);
-    let brep_record = nested_crc_chunk(
-        archive,
-        0x2000_8070 | crate::chunks::TCODE_CRC,
-        &[object_type, class, object_end].concat(),
+        0x10,
+        support::BREP_CLASS,
+        &brep_payload,
+        &userdata,
     );
     let following_point = object_record_with_payload(
         archive,
@@ -966,11 +936,11 @@ fn brep_region_userdata_future_payload_retains_parent_brep_record() {
         loss.message
             .contains("invalid optional Brep region topology discarded")
     }));
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("future Brep userdata object record is retained");
-    assert_eq!(retained.data(), Some(brep_record.as_slice()));
+    assert_retained_object(
+        &result,
+        &brep_record,
+        "future Brep userdata object record is retained",
+    );
     assert_valid(&result);
 }
 
@@ -998,19 +968,11 @@ fn brep_nested_mesh_userdata_future_payload_retains_parent_record() {
         0,
         &future_ngon_payload,
     );
-    let mut nested_uuid_body = MESH_CLASS.to_vec();
-    nested_uuid_body.extend(crc32fast::hash(&MESH_CLASS).to_le_bytes());
-    let nested_uuid = long_chunk(ArchiveVersion::V5, 0x0002_fffb, &nested_uuid_body);
-    let nested_class_data = crc_chunk(
+    let nested_class = class_wrapper_with_userdata(
         ArchiveVersion::V5,
-        0x0002_fffc,
+        MESH_CLASS,
         &support::mesh_payload(3, 5, false, true),
-    );
-    let nested_class_end = short_chunk(ArchiveVersion::V5, 0x0002_7fff, 0);
-    let nested_class = long_chunk(
-        ArchiveVersion::V5,
-        0x0002_7ffa,
-        &[nested_uuid, nested_class_data, userdata, nested_class_end].concat(),
+        &userdata,
     );
     let mut mesh_side_body = vec![1_u8];
     mesh_side_body.extend(nested_class);
@@ -1043,16 +1005,7 @@ fn brep_nested_mesh_userdata_future_payload_retains_parent_record() {
     let replace_at = empty_positions[empty_positions.len() - 2];
     brep_payload.splice(replace_at..replace_at + empty_mesh_side.len(), mesh_side);
     let object_type = short_chunk(archive, 0x8200_0071, 0x10);
-    let mut uuid_body = support::BREP_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&support::BREP_CLASS).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &brep_payload);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, class_end].concat(),
-    );
+    let class = class_wrapper(archive, support::BREP_CLASS, &brep_payload);
     let object_end = short_chunk(archive, 0x8200_007f, 0);
     let brep_record = nested_crc_chunk(
         archive,
@@ -1105,19 +1058,11 @@ fn extrusion_display_mesh_cache_nested_userdata_future_payload_retains_parent_re
         0,
         &future_ngon_payload,
     );
-    let mut mesh_uuid_body = MESH_CLASS.to_vec();
-    mesh_uuid_body.extend(crc32fast::hash(&MESH_CLASS).to_le_bytes());
-    let mesh_uuid = long_chunk(archive, 0x0002_fffb, &mesh_uuid_body);
-    let mesh_class_data = crc_chunk(
+    let render_mesh = class_wrapper_with_userdata(
         archive,
-        0x0002_fffc,
+        MESH_CLASS,
         &support::mesh_payload(3, 5, false, true),
-    );
-    let mesh_class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let render_mesh = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[mesh_uuid, mesh_class_data, mesh_userdata, mesh_class_end].concat(),
+        &mesh_userdata,
     );
     let null_uuid = crc_chunk(archive, 0x0002_fffb, &[0; 16]);
     let null_mesh = long_chunk(archive, 0x0002_7ffa, &null_uuid);
@@ -1141,15 +1086,11 @@ fn extrusion_display_mesh_cache_nested_userdata_future_payload_retains_parent_re
     let extrusion_payload =
         crate::extrusion::tests::archive_payload(2, [false, false], false, false);
     let object_type = short_chunk(archive, 0x8200_0071, 0x10);
-    let mut uuid_body = support::EXTRUSION_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&support::EXTRUSION_CLASS).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &extrusion_payload);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
+    let class = class_wrapper_with_userdata(
         archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, cache_userdata, class_end].concat(),
+        support::EXTRUSION_CLASS,
+        &extrusion_payload,
+        &cache_userdata,
     );
     let object_end = short_chunk(archive, 0x8200_007f, 0);
     let extrusion_record = nested_crc_chunk(
@@ -1227,12 +1168,7 @@ fn mapping_crc_cache_future_payload_retains_texture_mapping_owner() {
     let mapping_record = nested_crc_chunk(archive, 0x2000_807a, &mapping_class_wrapper);
     let valid_point =
         support::object_record(1, POINT_CLASS, &support::point_payload([4.0, 5.0, 6.0]));
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
+    let units = units_record(archive, 2);
     let bytes = minimal_document(
         "50",
         &[
@@ -1267,17 +1203,12 @@ fn mapping_crc_cache_future_payload_retains_texture_mapping_owner() {
         .iter()
         .any(|loss| loss.message.contains("MappingCRCCache")
             && loss.message.contains("could not be transferred")));
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000025-2000807a-")
-        })
-        .map(|(_, record)| record)
-        .expect("future mapping cache record is retained");
-    assert_eq!(retained.data(), Some(mapping_record.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000025-2000807a-",
+        &mapping_record,
+        "future mapping cache record is retained",
+    );
     assert_valid(&result);
 }
 
@@ -1291,12 +1222,7 @@ fn future_settings_payload_is_retained_without_known_prefix() {
         POINT_CLASS,
         &support::point_payload([4.0, 5.0, 6.0]),
     );
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
+    let units = units_record(archive, 2);
     let bytes = minimal_document(
         "50",
         &[
@@ -1308,17 +1234,12 @@ fn future_settings_payload_is_retained_without_known_prefix() {
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000015-20008034-")
-        })
-        .map(|(_, record)| record)
-        .expect("future settings payload is retained");
-    assert_eq!(retained.data(), Some(future_annotation.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000015-20008034-",
+        &future_annotation,
+        "future settings payload is retained",
+    );
     assert_valid(&result);
 }
 

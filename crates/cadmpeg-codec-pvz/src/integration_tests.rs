@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codec-wide inspect and decode contracts over synthetic packages.
 
+use cadmpeg_test_support::decode::primary_dialect;
+use cadmpeg_test_support::losses::loss_kinds;
+use cadmpeg_test_support::zip_fixture::stored_archive;
 use std::io::Cursor;
 
 use cadmpeg_core::container::ContainerRole;
@@ -13,7 +16,7 @@ use cadmpeg_ir::ContainerSummary;
 
 use crate::loss::PvzLossCode;
 use crate::test_support::{
-    assembly, assembly_structure, bracket_member, cube_and_sheet_assembly, exact_assembly, package,
+    assembly, assembly_structure, bracket_member, cube_and_sheet_assembly, exact_assembly,
     plate_member, OL_08, OL_09, PVS_0301, PVS_0304,
 };
 use crate::PvzCodec;
@@ -43,28 +46,9 @@ fn decode(bytes: &[u8]) -> DecodeResult {
     decode_at(bytes, DecodeDepth::default()).unwrap()
 }
 
-fn primary_dialect(result: &DecodeResult) -> &str {
-    result
-        .ir()
-        .source
-        .as_ref()
-        .and_then(|source| source.dialect())
-        .map(|matched| matched.dialect().as_str())
-        .unwrap()
-}
-
-fn loss_codes(result: &DecodeResult) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    result
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.code.clone())
-        .collect()
-}
-
 #[test]
 fn inspect_lists_every_member_with_its_role_and_signature() {
-    let bytes = package(&[
+    let bytes = stored_archive(&[
         ("model.pvs", PVS_0304),
         ("part_a.ol", OL_08),
         ("part_b.ol", OL_09),
@@ -105,7 +89,7 @@ fn inspect_lists_every_member_with_its_role_and_signature() {
 
 #[test]
 fn decode_classifies_the_package_and_reports_an_undecodable_structure() {
-    let bytes = package(&[("model.pvs", PVS_0301), ("model.ol", OL_09)]);
+    let bytes = stored_archive(&[("model.pvs", PVS_0301), ("model.ol", OL_09)]);
     let result = decode(&bytes);
 
     let source = result.ir().source.as_ref().unwrap();
@@ -122,7 +106,7 @@ fn decode_classifies_the_package_and_reports_an_undecodable_structure() {
     );
 
     assert!(!result.report().geometry_transferred());
-    assert_eq!(loss_codes(&result), [record_unreadable_kind()]);
+    assert_eq!(loss_kinds(&result), [record_unreadable_kind()]);
     let message = &result.report().losses[0].message;
     assert!(
         message.starts_with("part archive-entry \"model.pvs\" stream=\"\" offset=")
@@ -252,7 +236,7 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
     assert_eq!(model.appearance_bindings[0].appearance, appearance.id);
 
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             PvzLossCode::StructureBoundsNotTransferred.kind(),
             PvzLossCode::AttributeRecordsUndecoded.kind(),
@@ -316,7 +300,7 @@ fn wide_package(count: usize) -> Vec<u8> {
     )
     .encode();
     let member = pvs::member("PV-PVS0304", &[(1, "", pool), (2, "", structure)]);
-    package(&[("model.pvs", &member)])
+    stored_archive(&[("model.pvs", &member)])
 }
 
 #[test]
@@ -370,7 +354,7 @@ fn a_pinned_decode_accepts_a_member_with_two_exact_streams() {
             (STREAM_EXACT_F64, stream_index(STREAM_EXACT_F64)),
         ],
     );
-    let bytes = package(&[
+    let bytes = stored_archive(&[
         ("model.pvs", &assembly_structure("PV-PVS0301")),
         ("bracket.ol", &bracket_member()),
         ("plate.ol", &plate),
@@ -412,13 +396,13 @@ fn a_pinned_decode_accepts_a_member_with_two_exact_streams() {
 
 #[test]
 fn missing_and_unreferenced_members_are_reported() {
-    let bytes = package(&[
+    let bytes = stored_archive(&[
         ("model.pvs", &assembly_structure("PV-PVS0301")),
         ("bracket.ol", &bracket_member()),
         ("spare.ol", &plate_member()),
     ]);
     let result = decode(&bytes);
-    let codes = loss_codes(&result);
+    let codes = loss_kinds(&result);
     assert!(codes.contains(&PvzLossCode::GeometryMemberMissing.kind()));
     assert!(codes.contains(&PvzLossCode::GeometryMemberUnreferenced.kind()));
     assert_eq!(result.ir().model.tessellations.len(), 1);
@@ -427,13 +411,13 @@ fn missing_and_unreferenced_members_are_reported() {
 
 #[test]
 fn a_malformed_geometry_member_is_reported_and_the_rest_decodes() {
-    let bytes = package(&[
+    let bytes = stored_archive(&[
         ("model.pvs", &assembly_structure("PV-PVS0301")),
         ("bracket.ol", OL_08),
         ("plate.ol", &plate_member()),
     ]);
     let result = decode(&bytes);
-    assert!(loss_codes(&result).contains(&record_unreadable_kind()));
+    assert!(loss_kinds(&result).contains(&record_unreadable_kind()));
     assert_eq!(result.ir().model.tessellations.len(), 1);
     // §8.1: the root definition owns the three placements.
     assert_eq!(result.ir().model.occurrences.len(), 3);
@@ -507,12 +491,12 @@ fn a_container_decode_reports_no_content_loss() {
     let result = decode_at(&assembly("PV-PVS0304"), DecodeDepth::Container).unwrap();
 
     assert!(result.report().container_only());
-    assert!(loss_codes(&result).is_empty());
+    assert!(loss_kinds(&result).is_empty());
 }
 
 #[test]
 fn an_unknown_structure_signature_is_residual_and_charged() {
-    let bytes = package(&[("model.pvs", b"PV-PVS9999 body"), ("model.ol", OL_09)]);
+    let bytes = stored_archive(&[("model.pvs", b"PV-PVS9999 body"), ("model.ol", OL_09)]);
 
     let summary = inspect(&bytes);
     let primary = summary.dialects().unwrap().primary();
@@ -526,7 +510,7 @@ fn an_unknown_structure_signature_is_residual_and_charged() {
     let result = decode(&bytes);
     assert_eq!(primary_dialect(&result), "pvz:unknown");
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             PvzLossCode::SourceDialectUnverified.kind(),
             record_unreadable_kind(),
@@ -536,7 +520,7 @@ fn an_unknown_structure_signature_is_residual_and_charged() {
 
 #[test]
 fn an_unreadable_central_directory_is_recovered_and_charged() {
-    let bytes = package(&[("model.pvs", PVS_0304), ("model.ol", OL_09)]);
+    let bytes = stored_archive(&[("model.pvs", PVS_0304), ("model.ol", OL_09)]);
     let central = bytes
         .windows(4)
         .position(|window| window == b"PK\x01\x02")
@@ -546,7 +530,7 @@ fn an_unreadable_central_directory_is_recovered_and_charged() {
     let result = decode(local_only);
     assert_eq!(primary_dialect(&result), "pvz:pvs-0304");
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             PvzLossCode::ContainerDirectoryRecovered.kind(),
             record_unreadable_kind(),
@@ -556,7 +540,7 @@ fn an_unreadable_central_directory_is_recovered_and_charged() {
 
 #[test]
 fn a_package_without_a_structure_member_is_the_wrong_format() {
-    let bytes = package(&[("model.ol", OL_09)]);
+    let bytes = stored_archive(&[("model.ol", OL_09)]);
     assert!(matches!(
         decode_at(&bytes, DecodeDepth::default()),
         Err(CodecError::WrongFormat(_))
@@ -565,7 +549,7 @@ fn a_package_without_a_structure_member_is_the_wrong_format() {
 
 #[test]
 fn a_package_with_two_structure_members_is_malformed() {
-    let bytes = package(&[
+    let bytes = stored_archive(&[
         ("a.pvs", PVS_0304),
         ("b.pvs", PVS_0304),
         ("model.ol", OL_09),

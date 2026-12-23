@@ -3,6 +3,7 @@
 
 use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_utf16_bounded;
 use crate::bytes::take_reference;
 use crate::bytes::Reference;
@@ -38,7 +39,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-const MARKED_REFERENCE_LEN: usize = 11;
 const COMBINE_CLAUSE_LEN: usize = 12;
 /// An empty property block is its u32 entry count.
 const EMPTY_PROPERTY_BLOCK_LEN: usize = 4;

@@ -1,19 +1,16 @@
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
 use super::super::sketchextref;
-use crate::carchive::reader::{Reader, Res, V};
+use crate::carchive::reader::{Res, V};
 use crate::test_support::sketch_records::named_edge_reference;
 
 fn try_read(bytes: &[u8], version: u32, class: &str) -> (Res<V>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, class.into()), (2, "moUnitComponent_c".into())]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 10, Some(version));
-    let value = sketchextref(&mut reader);
-    (value, reader.p)
+    read_with_classes(bytes, known, 10, Some(version), |reader| {
+        let value = sketchextref(reader);
+        (value, reader.p)
+    })
 }
 
 fn read(bytes: &[u8], version: u32) -> (V, usize) {

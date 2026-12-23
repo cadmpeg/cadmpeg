@@ -3830,7 +3830,7 @@ mod feature_row_definition_tests {
     use crate::feature;
     use crate::feature::operations::{FeatureOperation, FeatureRecipe, FeatureReferenceName};
     use crate::feature::rows::FeatureRow;
-    use crate::surface::SurfaceRow;
+    use crate::test_support::surface_row;
 
     fn feature_row_definitions(rows: &[FeatureRow]) -> Vec<super::FeatureDefinition> {
         super::feature_row_definitions(rows).expect("feature row definitions admitted")
@@ -3845,15 +3845,7 @@ mod feature_row_definition_tests {
 
     #[test]
     fn surface_and_curve_generators_are_structural_feature_identities() {
-        let surface = SurfaceRow {
-            id: 12,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 40,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        };
+        let surface = surface_row(12, crate::surface::SurfaceKind::Plane, 40, 0);
         let curve = CurveTopologyRow {
             id: 45,
             type_byte: 8,

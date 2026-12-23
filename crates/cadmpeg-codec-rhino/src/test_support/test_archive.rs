@@ -35,34 +35,12 @@ const PLANE_SURFACE_CLASS: [u8; 16] = [
     0xdf, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ];
 
-fn nested_crc_chunk(typecode: u32, body: &[u8]) -> Vec<u8> {
-    let mut payload = body.to_vec();
-    payload.extend(0_u32.to_le_bytes());
-    test_dump::long_chunk(CHUNKS, typecode, &payload)
-}
-
 pub(crate) fn object_record(object_type: i64, class_uuid: [u8; 16], payload: &[u8]) -> Vec<u8> {
-    let object_type = test_dump::short_chunk(CHUNKS, 0x0200_0071, object_type);
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = test_dump::long_chunk(CHUNKS, 0x0002_fffb, &uuid_body);
-    let class_data = test_dump::crc_chunk(CHUNKS, 0x0002_fffc, payload);
-    let class_end = test_dump::short_chunk(CHUNKS, 0x0002_7fff, 0);
-    let class = test_dump::long_chunk(CHUNKS, 0x0002_7ffa, &[uuid, class_data, class_end].concat());
-    let object_end = test_dump::short_chunk(CHUNKS, 0x0200_007f, 0);
-    nested_crc_chunk(
-        0x2000_8070 | 0x0000_8000,
-        &[object_type, class, object_end].concat(),
-    )
+    test_dump::object_record_with_payload(CHUNKS, object_type, class_uuid, payload)
 }
 
 pub(crate) fn class_wrapper(class_uuid: [u8; 16], payload: &[u8]) -> Vec<u8> {
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = test_dump::long_chunk(CHUNKS, 0x0002_fffb, &uuid_body);
-    let class_data = test_dump::crc_chunk(CHUNKS, 0x0002_fffc, payload);
-    let class_end = test_dump::short_chunk(CHUNKS, 0x0002_7fff, 0);
-    test_dump::long_chunk(CHUNKS, 0x0002_7ffa, &[uuid, class_data, class_end].concat())
+    test_dump::class_wrapper(CHUNKS, class_uuid, payload)
 }
 
 pub(crate) fn point_payload(point: [f64; 3]) -> Vec<u8> {
@@ -130,6 +108,25 @@ pub(crate) fn arc_payload(angle: [f64; 2], domain: [f64; 2]) -> Vec<u8> {
     payload
 }
 
+/// The version 1.1 payload of a degree-one NURBS curve on `[0, 1]` with the two
+/// poles `poles`, of `dimension` coordinates each.
+pub(crate) fn segment_curve_payload(dimension: i32, poles: &[f64]) -> Vec<u8> {
+    let mut bytes = vec![0x11];
+    for value in [dimension, 0, 2, 2, 0, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 48]);
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(0.0_f64.to_le_bytes());
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    for value in poles {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(0);
+    bytes
+}
+
 pub(crate) fn polyline_payload(points: &[[f64; 3]], parameters: &[f64]) -> Vec<u8> {
     let mut payload = vec![0x10];
     payload.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
@@ -161,7 +158,9 @@ pub(crate) fn polycurve_payload(parameters: &[f64], children: &[([u8; 16], Vec<u
     payload
 }
 
-fn mesh_buffer(bytes: &[u8]) -> Vec<u8> {
+/// A stored buffer: its byte count, then, for a nonempty buffer, its checksum,
+/// the uncompressed method and the bytes.
+pub(crate) fn stored_buffer(bytes: &[u8]) -> Vec<u8> {
     let mut result = (u32::try_from(bytes.len()).expect("fixture value fits u32"))
         .to_le_bytes()
         .to_vec();
@@ -227,7 +226,7 @@ pub(crate) fn mesh_payload(major: u8, minor: u8, bad_vertex_crc: bool, mapping: 
     } else {
         for bytes in [vertex_bytes, normals, uv, Vec::new(), colors] {
             let start = payload.len();
-            payload.extend(mesh_buffer(&bytes));
+            payload.extend(stored_buffer(&bytes));
             if bad_vertex_crc && start == mesh_common((major << 4) | minor).len() {
                 payload[start + compressed::CRC32..start + compressed::METHOD]
                     .copy_from_slice(&0_u32.to_le_bytes());
@@ -244,7 +243,7 @@ pub(crate) fn mesh_payload(major: u8, minor: u8, bad_vertex_crc: bool, mapping: 
             .flatten()
             .flat_map(|value| value.to_le_bytes())
             .collect::<Vec<_>>();
-        payload.extend(mesh_buffer(&parameters));
+        payload.extend(stored_buffer(&parameters));
     }
     if major == 3 && minor >= 4 && mapping {
         let mut body = 1_i32.to_le_bytes().to_vec();
@@ -281,7 +280,7 @@ pub(crate) fn mesh_payload(major: u8, minor: u8, bad_vertex_crc: bool, mapping: 
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(0_i32.to_le_bytes());
         body.extend(4_u32.to_le_bytes());
-        body.extend(mesh_buffer(&doubles));
+        body.extend(stored_buffer(&doubles));
         payload.extend(test_dump::crc_chunk(CHUNKS, 0x4000_8000, &body));
     }
     if major == 3 && minor >= 8 && mapping {
@@ -584,15 +583,6 @@ fn brep_payload_with_topology(singular_seam: bool, malformed: bool, is_solid: i3
     payload
 }
 
-fn units_record(unit: i32) -> Vec<u8> {
-    let mut body = 100_i32.to_le_bytes().to_vec();
-    body.extend(unit.to_le_bytes());
-    body.extend(0.01_f64.to_le_bytes());
-    body.extend(0.1_f64.to_le_bytes());
-    body.extend(0.001_f64.to_le_bytes());
-    test_dump::crc_chunk(CHUNKS, 0x2000_8031, &body)
-}
-
 pub(crate) fn archive(objects: &[Vec<u8>]) -> Vec<u8> {
     archive_version("50", objects)
 }
@@ -643,7 +633,11 @@ fn archive_version_unit_with_user(
         .map(|value| vec![test_dump::short_chunk(CHUNKS, 0x2000_0026, value)])
         .unwrap_or_default();
     bytes.extend(test_dump::table(CHUNKS, 0x1000_0014, &properties));
-    bytes.extend(test_dump::table(CHUNKS, 0x1000_0015, &[units_record(unit)]));
+    bytes.extend(test_dump::table(
+        CHUNKS,
+        0x1000_0015,
+        &[test_dump::units_record(CHUNKS, unit)],
+    ));
     bytes.extend(test_dump::table(CHUNKS, 0x1000_0013, objects));
     if !user_records.is_empty() {
         bytes.extend(test_dump::table(CHUNKS, 0x1000_0017, user_records));

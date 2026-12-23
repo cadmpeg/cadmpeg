@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode_valid;
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
@@ -26,14 +27,6 @@ const CORE_OPERATIONS: &[u8] = include_bytes!(concat!(
     "/../../corpus/freecad_fcstd/fixtures/core_operations.FCStd"
 ));
 
-fn decode(bytes: &[u8]) -> CadIr {
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    assert_valid_document(decoded.ir());
-    decoded.ir().clone()
-}
-
 fn parameter<'a>(ir: &'a CadIr, id: &str) -> &'a DesignParameter {
     ir.design
         .parameters
@@ -59,7 +52,7 @@ fn neutral(parameter: &DesignParameter) -> (String, Vec<String>) {
 
 #[test]
 fn a_property_bound_to_a_named_constraint_is_a_neutral_expression() {
-    let ir = decode(CONSTRAINT_BOUND);
+    let ir = decode_valid(CONSTRAINT_BOUND);
     let width = "fcstd:design:parameter#Sketch:constraint:10";
     assert_eq!(
         neutral(parameter(&ir, "fcstd:design:parameter#Pad:Length")),
@@ -79,7 +72,7 @@ fn a_property_bound_to_a_named_constraint_is_a_neutral_expression() {
 
 #[test]
 fn a_reference_to_a_sheet_alias_names_the_cell_parameter() {
-    let ir = decode(SHEET_BOUND);
+    let ir = decode_valid(SHEET_BOUND);
     let sheet =
         cadmpeg_ir::design::ids::FeatureId::mint("fcstd:design:feature#Parameters").unwrap();
     let cell = ir
@@ -118,7 +111,7 @@ fn a_dimensionless_reference_bound_to_a_length_is_in_millimetres() {
 </ConstraintList></Property>
 <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Constraints.width" expression="Sheet.w"/></ExpressionEngine></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let distance = parameter(&ir, "fcstd:design:parameter#Sketch:constraint:1");
     assert_eq!(distance.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     let (text, refs) = neutral(distance);
@@ -139,7 +132,7 @@ fn a_dimensionless_reference_bound_to_an_angle_is_in_degrees() {
 </ConstraintList></Property>
 <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Constraints.tilt" expression="Sheet.tilt"/></ExpressionEngine></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let angle = parameter(&ir, "fcstd:design:parameter#Sketch:constraint:1");
     assert_eq!(angle.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     let (text, refs) = neutral(angle);
@@ -220,7 +213,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
 <Cell address="A11" content="3 dm" displayUnit="dm"/>
 </Cells></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let cell =
         |address: &str| parameter(&ir, &format!("fcstd:design:parameter#Sheet:cell:{address}"));
     let text = |address: &str, text: &str| {
@@ -306,7 +299,7 @@ fn a_cell_reads_its_content_as_freecad_does() {
 
 #[test]
 fn a_stored_angle_is_a_literal_in_degrees() {
-    let ir = decode(CORE_OPERATIONS);
+    let ir = decode_valid(CORE_OPERATIONS);
     let angle = parameter(&ir, "fcstd:design:parameter#Draft:Angle");
     assert_eq!(neutral(angle), ("5[deg]".to_owned(), Vec::new()));
     assert_eq!(angle.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
@@ -321,7 +314,7 @@ fn literal_text(text: &str, value: &StoredValue, carrier: Option<&str>) -> Optio
 
 #[test]
 fn pattern_count_is_a_unitless_integer_literal() {
-    let ir = decode(CORE_OPERATIONS);
+    let ir = decode_valid(CORE_OPERATIONS);
     let count = parameter(&ir, "fcstd:design:parameter#LinearPattern:Occurrences");
     assert_eq!(count.kind, Some(ValueKind::Integer));
     assert_eq!(neutral(count), ("4".to_owned(), Vec::new()));
@@ -417,7 +410,7 @@ fn sheet_cells_are_parameters_named_by_their_alias() {
 <Cell address="B2" content="=Sheet.w / 4"/>
 </Cells></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let cell =
         |address: &str| parameter(&ir, &format!("fcstd:design:parameter#Sheet:cell:{address}"));
     let name = |address: &str| {
@@ -485,7 +478,7 @@ fn a_lone_reference_to_a_formula_cell_takes_the_cells_quantity() {
 </ConstraintList></Property>
 <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Constraints.width" expression="Sheet.double"/></ExpressionEngine></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     let distance = parameter(&ir, "fcstd:design:parameter#Sketch:constraint:1");
     assert_eq!(
         neutral(distance),
@@ -811,7 +804,7 @@ fn bound_constraint(is_driving: &str) -> CadIr {
 <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Constraints[0]" expression="Sheet.w"/></ExpressionEngine></Property>
 </Properties></Object></ObjectData></Document>"#
     );
-    decode(&archive(&document))
+    decode_valid(&archive(&document))
 }
 
 #[test]
@@ -876,7 +869,7 @@ fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
 <Constrain Name="" Type="6" First="1" FirstPos="1" Second="1" SecondPos="2" Value="7" IsDriving="1"/>
 </ConstraintList></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let ir = decode(&archive(document));
+    let ir = decode_valid(&archive(document));
     for (key, position) in [(1, 0), (2, 1)] {
         let id = format!("fcstd:design:parameter#Sketch:constraint:{key}");
         assert_eq!(parameter(&ir, &id).position, Some(position), "{id}");
@@ -887,7 +880,7 @@ fn a_constraint_parameter_is_placed_by_its_index_in_the_constraint_list() {
 /// parameter states no position.
 #[test]
 fn a_spreadsheet_cell_parameter_states_no_position() {
-    let ir = decode(SHEET_BOUND);
+    let ir = decode_valid(SHEET_BOUND);
     let cells = ir
         .design
         .parameters
