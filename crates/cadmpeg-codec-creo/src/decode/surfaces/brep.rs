@@ -1034,10 +1034,11 @@ fn surface_owned_body_components(
             } else {
                 twin_partners.get(face).copied()
             };
-            let active_datum_without_visible_row = row_face.is_none()
-                && (namespaces.active_plane(*face).is_some()
+            let carrier_without_visible_row = row_face.is_none()
+                && (nonvisible_faces.contains(face)
+                    || namespaces.active_plane(*face).is_some()
                     || unique_datum_cylinders.get(*face).is_some());
-            if unowned_face_ids.contains(face) || active_datum_without_visible_row {
+            if unowned_face_ids.contains(face) || carrier_without_visible_row {
                 continue;
             }
             let row_face = row_face?;
@@ -1200,7 +1201,7 @@ fn component_is_closed(
 ) -> bool {
     let sources: BTreeSet<u32> = faces.iter().map(|face| face.source).collect();
     component_face_curves.iter().all(|curve_id| {
-        let mut face_uses = emitted_half_edges
+        let emitted = emitted_half_edges
             .range(
                 HalfEdgeId {
                     curve_id: *curve_id,
@@ -1210,14 +1211,17 @@ fn component_is_closed(
                     side: Side::One,
                 },
             )
-            .filter_map(|half_edge| half_edges.get(half_edge))
-            .filter_map(|half_edge| half_edge.face_id);
-        let (Some(first), Some(second), None) =
-            (face_uses.next(), face_uses.next(), face_uses.next())
-        else {
-            return false;
-        };
-        sources.contains(&first.get()) && sources.contains(&second.get())
+            .any(|half_edge| half_edges.contains_key(half_edge));
+        emitted
+            && [Side::Zero, Side::One].into_iter().all(|side| {
+                half_edges
+                    .get(&HalfEdgeId {
+                        curve_id: *curve_id,
+                        side,
+                    })
+                    .and_then(|half_edge| half_edge.face_id)
+                    .is_some_and(|face_id| sources.contains(&face_id.get()))
+            })
     })
 }
 

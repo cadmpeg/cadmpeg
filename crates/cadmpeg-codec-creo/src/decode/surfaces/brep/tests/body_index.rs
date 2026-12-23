@@ -170,7 +170,7 @@ fn surface_owners_group_components_and_leave_unowned_ones_native() {
 }
 
 #[test]
-fn owner_grouping_uses_admitted_faces_and_skips_active_datum_faces() {
+fn owner_grouping_uses_admitted_faces_and_skips_datum_and_nonvisible_faces() {
     use crate::surface::owners::{SurfaceOwner, SurfaceRowOwner};
     use crate::topology::FaceComponent;
 
@@ -190,6 +190,17 @@ fn owner_grouping_uses_admitted_faces_and_skips_active_datum_faces() {
         owner: SurfaceOwner::Body(368),
         offset: 0,
     });
+    scan.surfaces
+        .nonvisible_rows
+        .push(crate::surface::SurfaceRow {
+            id: 4,
+            kind: crate::surface::SurfaceKind::Plane,
+            feature_id: 4,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::CodeF6,
+            next_surface: 0,
+            offset: 1,
+        });
     scan.planes
         .datum_cylinders
         .push(crate::datum::DatumCylinder {
@@ -206,23 +217,23 @@ fn owner_grouping_uses_admitted_faces_and_skips_active_datum_faces() {
             .expect("datum cylinder frame"),
             offset_in_payload: 0,
         });
-    let component =
-        FaceComponent::new_for_test(vec![1, 2, 3], vec![10, 11, 12]).expect("partial component");
+    let component = FaceComponent::new_for_test(vec![1, 2, 3, 4], vec![10, 11, 12, 13])
+        .expect("partial component");
     let grouped = super::super::surface_owned_body_components(
         &scan,
         &[&component],
         &[NeutralShellSpec {
-            faces: vec![1.into(), 2.into()],
+            faces: vec![1.into(), 2.into(), 4.into()],
             wire_curves: BTreeSet::new(),
         }],
         Some(1),
         &BTreeSet::new(),
     )
-    .expect("body component with an active-datum face and a rejected face");
+    .expect("body component with datum and non-visible carrier faces and a rejected face");
     assert_eq!(
         grouped.bodies,
         [NeutralShellSpec {
-            faces: vec![1.into(), 2.into()],
+            faces: vec![1.into(), 2.into(), 4.into()],
             wire_curves: BTreeSet::new(),
         }]
     );

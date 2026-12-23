@@ -624,22 +624,74 @@ fn retains_wire_curve_when_shell_attachment_is_ambiguous() {
 }
 
 #[test]
-fn closed_component_counts_two_uses_of_one_face() {
-    let edges = BTreeMap::from([
+fn closed_component_counts_both_native_half_edge_faces() {
+    let edge = |curve_id, side, face_id| {
         (
-            crate::topology::HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::Zero,
-            },
+            crate::topology::HalfEdgeId { curve_id, side },
             crate::topology::HalfEdge {
-                id: crate::topology::HalfEdgeId {
-                    curve_id: 7,
-                    side: crate::topology::Side::Zero,
-                },
-                face_id: std::num::NonZeroU32::new(5),
+                id: crate::topology::HalfEdgeId { curve_id, side },
+                face_id: std::num::NonZeroU32::new(face_id),
                 next: None,
             },
-        ),
+        )
+    };
+    let half_edges = BTreeMap::from([
+        edge(7, crate::topology::Side::Zero, 5),
+        edge(7, crate::topology::Side::One, 5),
+    ]);
+    let half_edges = half_edges
+        .iter()
+        .map(|(id, edge)| (*id, edge))
+        .collect::<BTreeMap<_, _>>();
+    let one_emitted = BTreeSet::from([crate::topology::HalfEdgeId {
+        curve_id: 7,
+        side: crate::topology::Side::Zero,
+    }]);
+    let both_emitted = BTreeSet::from([
+        crate::topology::HalfEdgeId {
+            curve_id: 7,
+            side: crate::topology::Side::Zero,
+        },
+        crate::topology::HalfEdgeId {
+            curve_id: 7,
+            side: crate::topology::Side::One,
+        },
+    ]);
+
+    assert!(component_is_closed(
+        &BTreeSet::from([7]),
+        &both_emitted,
+        &half_edges,
+        &[5.into()],
+    ));
+    assert!(component_is_closed(
+        &BTreeSet::from([7]),
+        &one_emitted,
+        &half_edges,
+        &[5.into()],
+    ));
+    assert!(!component_is_closed(
+        &BTreeSet::from([7]),
+        &both_emitted,
+        &half_edges,
+        &[6.into()],
+    ));
+    let other_face = BTreeMap::from([
+        edge(7, crate::topology::Side::Zero, 5),
+        edge(7, crate::topology::Side::One, 6),
+    ]);
+    let other_face = other_face
+        .iter()
+        .map(|(id, edge)| (*id, edge))
+        .collect::<BTreeMap<_, _>>();
+    assert!(!component_is_closed(
+        &BTreeSet::from([7]),
+        &both_emitted,
+        &other_face,
+        &[5.into()],
+    ));
+    let open_face = BTreeMap::from([
+        edge(7, crate::topology::Side::Zero, 5),
         (
             crate::topology::HalfEdgeId {
                 curve_id: 7,
@@ -650,38 +702,19 @@ fn closed_component_counts_two_uses_of_one_face() {
                     curve_id: 7,
                     side: crate::topology::Side::One,
                 },
-                face_id: std::num::NonZeroU32::new(5),
+                face_id: None,
                 next: None,
             },
         ),
     ]);
-    let half_edges = edges
+    let open_face = open_face
         .iter()
         .map(|(id, edge)| (*id, edge))
         .collect::<BTreeMap<_, _>>();
-
-    assert!(component_is_closed(
-        &BTreeSet::from([7]),
-        &BTreeSet::from([
-            crate::topology::HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::Zero,
-            },
-            crate::topology::HalfEdgeId {
-                curve_id: 7,
-                side: crate::topology::Side::One,
-            },
-        ]),
-        &half_edges,
-        &[5.into()],
-    ));
     assert!(!component_is_closed(
         &BTreeSet::from([7]),
-        &BTreeSet::from([crate::topology::HalfEdgeId {
-            curve_id: 7,
-            side: crate::topology::Side::Zero,
-        }]),
-        &half_edges,
+        &both_emitted,
+        &open_face,
         &[5.into()],
     ));
 }

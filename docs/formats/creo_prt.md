@@ -630,7 +630,8 @@ An identified DEPDB layout does not grant a physical section this namespace.
 The `geom_id`, `feat_id`, and `next_geom_ptr` fields of positional and
 named-record rows also use the packed tier
 `c0..df XX YY = ((head-c0)<<16) | (XX<<8) | YY`, which stores values of at
-least `0x4000`.
+least `0x4000`. The `topol_ref_data` owner `list_id` also accepts the packed
+tier for values at least `0x4000`.
 
 A counted surface-array frame ends at the next `srf_array`, `crv_array`,
 `lo_array`, or `qlt_array` label. Header-shaped bytes outside that frame do not
@@ -3601,14 +3602,19 @@ Within an independently owned material group, neutral shells follow admitted
 face connectivity through shared edges or vertices. Solved edges not used by
 an admitted face loop remain wire topology. Components without admitted faces
 or solved edges remain Native. Body cardinality and the independently proved
-grouping must agree before neutral body/region ownership is assigned.
+grouping must agree before neutral body/region ownership is assigned. A
+component is solid when every curve used by its admitted face loops has both
+native half-edge faces in the same component; a side outside every closed loop
+still names its face in the source row.
 
 In an ND layout, faces whose surface rows have a null owner are outside material
 body boundaries. The remaining surface-row owners give the body grouping when
 the selected count does not equal the admitted component count or a component
 has no admitted face or solved edge. A component is owned by a body when each
-of its admitted faces that is not an active-datum surface has one visible row
-and every such row names that body; active-datum faces have no visible row and
+of its admitted faces that is not an active-datum or non-visible-carrier
+surface has one visible row
+and every such row names that body; active-datum faces and faces carried only
+by a non-visible surface row have no visible row and
 do not constrain the owner. A component whose faces name a quilt or only
 non-visible or active-datum rows is a non-body component: it remains native and
 its admitted face identifiers are reported as `topology.non-body-component`.
