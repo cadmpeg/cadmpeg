@@ -615,7 +615,7 @@ fn each_tail_form_charges_a_note_naming_its_stored_length_and_frame() {
     for (marked, matrix, carrier_matrix, text) in [
         (true, true, Some(TRANSFORM), "the 588-byte typed Component Insert frame is read as the 584-byte typed frame; its marked head is assumed"),
         (false, false, None, "the 456-byte typed Component Insert frame is read as the 584-byte typed frame; its identity placement is assumed"),
-        (true, false, None, "the 460-byte typed Component Insert frame is read as the 584-byte typed frame; its marked head and identity placement is assumed"),
+        (true, false, None, "the 460-byte typed Component Insert frame is read as the 584-byte typed frame; its marked head and identity placement are assumed"),
     ] {
         let (bytes, scope) = typed_fixture(marked, matrix, carrier_matrix, 30);
         let (decoded, losses) = charged(&bytes, &scope);

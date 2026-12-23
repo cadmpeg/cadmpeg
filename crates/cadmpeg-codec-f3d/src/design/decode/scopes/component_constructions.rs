@@ -75,14 +75,14 @@ pub(super) fn component_insert_construction(
     };
     let message = if form.prologue.typed {
         format!(
-            "{}: the {}-byte typed Component Insert frame is read as the {}-byte typed frame; its {} is assumed to keep the fields of that frame (DR-4360A).",
+            "{}: the {}-byte typed Component Insert frame is read as the {}-byte typed frame; its {} assumed to keep the fields of that frame (DR-4360A).",
             scope.id,
             form.frame_length,
             form.read_as,
             match (form.prologue.head, form.prologue.matrix) {
-                (InsertPrologueHead::Marked, false) => "marked head and identity placement",
-                (InsertPrologueHead::Marked, true) => "marked head",
-                _ => "identity placement",
+                (InsertPrologueHead::Marked, false) => "marked head and identity placement are",
+                (InsertPrologueHead::Marked, true) => "marked head is",
+                _ => "identity placement is",
             },
         )
     } else {
@@ -141,6 +141,7 @@ const TRANSFORM_LEN: usize = matrix_insert::NULL_GUID - matrix_insert::TRANSFORM
 const ZEROS_BEFORE_TABLE: usize =
     component_scope_283_385::REFERENCE_COUNT - component_scope_283_385::ZERO_AFTER_NULL_GUID;
 
+/// The prologue of a `Component Insert` scope, read from its bytes within
 /// its record.
 fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<InsertPrologueForm> {
     let bytes = bytes.get(..usize::try_from(scope.paired_byte_offset()).ok()?)?;
