@@ -2353,6 +2353,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 68 | 4 | `profile` | `u32` | little | spec | \| 68 \| the `CLSID_JProfile` open profile (§5.3) \| |
+| 96 | 4 | `thickness` | `u32` | little | spec | \| 96 \| `Double Value Object` sheet thickness \| |
 | 124 | 4 | `thickness_side` | `u32` | little | spec | \| 124 \| `Double Value Object` thickness side \| |
 | 152 | 4 | `kind` | `u32` | little | spec | \| 152 \| `Double Value Object` extent kind, `13` for a finite extent (§6.2) \| |
 | 180 | 4 | `projection_side` | `u32` | little | spec | \| 180 \| `Double Value Object` projection side \| |
@@ -2363,7 +2364,8 @@ Parsed by:
 Unstated regions:
 
 - `0..68` (68 B): Other feature fields.
-- `72..124` (52 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..124` (24 B): Other feature fields.
 - `128..152` (24 B): Other feature fields.
 - `156..180` (24 B): Other feature fields.
 - `184..208` (24 B): Other feature fields.
@@ -2937,6 +2939,41 @@ Unstated regions:
 
 - `0..88` (88 B): Fields before the marker are not read.
 - `96..126` (30 B): Fields between the target references are not read.
+
+## `topology_proxy`
+
+Spec §7.6 · layout: byte offsets · size: 34 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 1 | `marker` | `u8` | little | spec | \| 16 \| `u8` `0xC8` \| · value `200` |
+| 17 | 1 | `entity_kind` | `u8` | little | spec | \| 17 \| `u8` entity kind: |
+| 21 | 4 | `body_key` | `u32` | little | spec | \| 21 \| `u32` body identifier (§12.1) for entity kind `15` \| |
+| 30 | 4 | `face_name_count` | `u32` | little | spec | \| 30 \| `u32` count of named faces, `0` for entity kind `15` \| |
+
+Unstated regions:
+
+- `0..16` (16 B): Fields before the marker are not read.
+- `18..21` (3 B): Fields before the body identifier are not read.
+- `25..30` (5 B): Fields before the face name count are not read.
+
+## `spline_face`
+
+Spec §7.6 · layout: byte offsets · size: 9 B
+
+Offsets are relative to the kind byte. The poles follow the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | \| 0 \| `u8` `24` \| · value `24` |
+| 1 | 4 | `u_count` | `u32` | little | spec | \| 1 \| `u32` pole count `nu` in the u direction \| |
+| 5 | 4 | `v_count` | `u32` | little | spec | \| 5 \| `u32` pole count `nv` in the v direction \| |
 
 ## `part_owner_bodies`
 
