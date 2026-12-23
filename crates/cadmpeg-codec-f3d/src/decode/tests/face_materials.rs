@@ -290,8 +290,8 @@ fn entries_of_one_body_that_differ_charge_a_loss() {
 fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
     const MISSING: &str = "99999999-2222-3333-4444-555555555555";
     let entry = |owner, token, color| FaceAppearanceAssignment {
-        owner,
         color,
+        owner,
         ..assignment(FACE_GUID, token)
     };
     let blue = assignment(FACE_GUID, VISUAL).color;
