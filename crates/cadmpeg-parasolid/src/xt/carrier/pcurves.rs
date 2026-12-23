@@ -5174,15 +5174,10 @@ fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
         return Ok(None);
     };
     match carrier.geometry.solved() {
-        Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => fit_nurbs_surface_parameter(
-            geometry_budget.ctx,
-            nurbs,
-            point,
-            seed,
-            tolerance,
-            geometry_budget,
-        )
-        .map(|parameter| parameter.map(FinitePoint2::get)),
+        Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+            fit_nurbs_surface_parameter(surface, nurbs, point, seed, tolerance, geometry_budget)
+                .map(|parameter| parameter.map(FinitePoint2::get))
+        }
         None => {
             if let Some(parameters) =
                 super::revolution::axis_revolution_surface_parameters_with_index_and_budget(

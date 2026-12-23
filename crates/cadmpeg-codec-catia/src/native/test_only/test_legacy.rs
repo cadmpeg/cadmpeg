@@ -4,15 +4,13 @@ use crate::entity_table;
 use crate::legacy_entity;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::{
-    entity_suffix_value, CatiaLegacyEntityRun, CatiaLegacyIntegerEncoding, CatiaLegacyRelation,
-    CatiaLegacyRoleSelector, CatiaLegacyScalarEvaluation, CatiaLegacySchemaField,
-    CatiaLegacySchemaIdentifier, CatiaLegacySchemaProgram, CatiaLegacyTextEncoding,
-    CatiaLegacyTextField, CatiaLegacyTypeValue,
+    CatiaLegacyEntityRun, CatiaLegacyField, CatiaLegacyRelation, CatiaLegacyRelationParameter,
+    CatiaLegacySchemaIdentifier, CatiaLegacySchemaProgram, CatiaLegacyTypedValue, CatiaLegacyValue,
 };
 
 pub(super) fn valid_entity_record_shape(record: &CatiaEntityRecord) -> bool {
     if let Some(body) = &record.inline_body() {
-        return record.lead == 0x03
+        return matches!(record.lead, 0x03 | 0x08)
             && body.first() == Some(&record.lead)
             && record.definition_prefix().is_empty()
             && record.definition_schema_selections.is_empty()
@@ -21,16 +19,9 @@ pub(super) fn valid_entity_record_shape(record: &CatiaEntityRecord) -> bool {
             && record.value_schema_selections.is_empty()
             && record.reference_signature.is_none()
             && record.record_suffix().is_empty()
-            && record.suffix_value().is_none()
-            && record.suffix_framing().is_none()
-            && record.suffix_schema_selection.is_none();
+            && record.suffix_framing.is_none();
     }
-    record
-        .reference_signature
-        .as_ref()
-        .map(|signature| &signature.production)
-        == entity_table::parse_reference_signature(record.value_payload()).as_ref()
-        && record.suffix_value() == entity_suffix_value(record.record_suffix()).as_ref()
+    record.reference_signature == entity_table::parse_reference_signature(record.value_payload())
 }
 
 fn legacy_schema_identifiers(
@@ -48,175 +39,83 @@ fn legacy_schema_identifiers(
     )
 }
 
-fn legacy_value_name(
-    roles: &[CatiaLegacyRoleSelector],
-    fields: &[CatiaLegacyTextField],
-    entity_id: u32,
-    value_offset: u64,
-) -> Option<(u64, String)> {
-    let mut literal_names = fields.iter().filter(|field| {
-        field.entity_id == entity_id
-            && field
-                .role
-                .as_ref()
-                .is_some_and(|role| role.name.literal() == Some("name"))
-    });
-    if let Some(name) = literal_names.next() {
-        if literal_names.next().is_none() {
-            return Some((name.byte_offset, name.value.clone()));
-        }
-        return None;
-    }
-
-    let name = crate::legacy_entity::LegacyEvaluatedValueNames::new(
-        crate::native::legacy_evaluation_roles(roles),
-        fields,
-    )
-    .get(entity_id, value_offset)?;
-    Some((name.byte_offset, name.value.clone()))
+/// Whether the record of `entity_id` holds the byte at `offset`.
+fn holds(run: &CatiaLegacyEntityRun, entity_id: u32, offset: u64) -> bool {
+    let following = run
+        .identities
+        .partition_point(|identity| identity.byte_offset < offset);
+    offset < run.catalog_offset
+        && following
+            .checked_sub(1)
+            .and_then(|index| run.identities.get(index))
+            .is_some_and(|identity| identity.entity_id == entity_id)
 }
 
-fn legacy_schema_boundary_closes_text(
+/// The one text of the first field `role` of a record.
+fn field_text<'r>(
+    run: &'r CatiaLegacyEntityRun,
+    entity_id: u32,
+    role: &str,
+) -> Option<(u64, &'r str)> {
+    let field = run
+        .fields
+        .iter()
+        .find(|field| field.entity_id == entity_id && field.role.as_deref() == Some(role))?;
+    match &field.value {
+        Some(CatiaLegacyValue::Text { value }) => Some((field.byte_offset, value)),
+        _ => None,
+    }
+}
+
+fn valid_legacy_field(run: &CatiaLegacyEntityRun, field: &CatiaLegacyField) -> bool {
+    holds(run, field.entity_id, field.byte_offset)
+        && field.byte_offset < field.value_byte_offset
+        && holds(run, field.entity_id, field.value_byte_offset - 1)
+        && matches!(field.lead, 0xe8 | 0xe9)
+        && (field.role.is_some() || field.role_entry.is_some())
+}
+
+fn valid_legacy_typed_value(
     run: &CatiaLegacyEntityRun,
-    field: &CatiaLegacySchemaField,
-    role: &CatiaLegacyRoleSelector,
+    index: usize,
+    typed: &CatiaLegacyTypedValue,
 ) -> bool {
-    run.text_fields.iter().any(|text| {
-        text.byte_offset == field.byte_offset
-            && text.entity_id == field.entity_id
-            && text.encoding == CatiaLegacyTextEncoding::U8InclusiveLengthE3RoleTail
-            && text.role.as_ref() == Some(role)
-            && text
-                .value
-                .len()
-                .checked_add(1)
-                .and_then(|length| u8::try_from(length).ok())
-                .is_some_and(|length| {
-                    field.payload.first() == Some(&length)
-                        && field.payload.get(1..) == Some(text.value.as_bytes())
-                })
-    })
+    let single = run
+        .typed_values
+        .iter()
+        .filter(|other| other.entity_id == typed.entity_id)
+        .count()
+        == 1;
+    let name = field_text(run, typed.entity_id, "name")
+        .filter(|_| single)
+        .map(|(_, name)| name);
+    typed.id == format!("catia:legacy:value#{index:08}-{:016}", typed.byte_offset)
+        && holds(run, typed.entity_id, typed.byte_offset)
+        && typed.name.as_deref() == name
 }
 
 fn valid_legacy_relation(run: &CatiaLegacyEntityRun, relation: &CatiaLegacyRelation) -> bool {
     let Some(parsed) = legacy_entity::parse_relation_signature(&relation.type_signature) else {
         return false;
     };
-    let Some(expression_field) = run.text_fields.iter().find(|field| {
-        field.entity_id == relation.entity_id
-            && field.byte_offset == relation.expression_offset
-            && field.value == relation.expression
-    }) else {
-        return false;
+    let (inputs, output, result_type) = parsed.into_parts();
+    let pair = |parameter: legacy_entity::LegacyRelationParameter| {
+        (parameter.parameter, parameter.value_type)
     };
-    let Some(signature_field) = run.text_fields.iter().find(|field| {
-        field.entity_id == relation.entity_id
-            && field.byte_offset == relation.signature_offset
-            && field.value == relation.type_signature
-    }) else {
-        return false;
+    let stored = |parameter: &CatiaLegacyRelationParameter| {
+        (parameter.parameter.clone(), parameter.value_type.clone())
     };
-    let parameter_entity_id = expression_field
-        .role
-        .as_ref()
-        .zip(signature_field.role.as_ref())
-        .and_then(|(owner, parameter)| {
-            (owner.name.literal() == Some("body")
-                && owner.selector == relation.entity_id
-                && parameter.name.literal() == Some("param")
-                && run
-                    .identities
-                    .iter()
-                    .any(|identity| identity.entity_id == parameter.selector))
-            .then_some(parameter.selector)
-        });
-    let body_selector = expression_field
-        .role
-        .as_ref()
-        .filter(|role| role.name.literal() == Some("body"))
-        .map(|role| role.selector);
-    let parameter_selector = signature_field
-        .role
-        .as_ref()
-        .filter(|role| role.name.literal() == Some("param"))
-        .map(|role| role.selector);
-    valid_legacy_relation_field_pair(run, expression_field, signature_field)
-        && relation.body_selector == body_selector
-        && relation.parameter_selector == parameter_selector
-        && relation.parameter_entity_id == parameter_entity_id
-        && (relation.result_type == "VoidType") == relation.output.is_some()
-        && parsed.result_type() == relation.result_type
-        && parsed.inputs.len() == relation.inputs.len()
-        && parsed
+    field_text(run, relation.entity_id, "body")
+        == Some((relation.expression_offset, relation.expression.as_str()))
+        && field_text(run, relation.entity_id, "param")
+            == Some((relation.signature_offset, relation.type_signature.as_str()))
+        && relation.result_type == result_type
+        && relation
             .inputs
             .iter()
-            .zip(&relation.inputs)
-            .all(|(parsed, stored)| {
-                parsed.parameter == stored.parameter && parsed.value_type == stored.value_type
-            })
-        && parsed
-            .output()
-            .map(|output| (output.parameter.as_str(), output.value_type.as_str()))
-            == relation
-                .output
-                .as_ref()
-                .map(|output| (output.parameter.as_str(), output.value_type.as_str()))
-}
-
-fn valid_legacy_relation_field_pair(
-    run: &CatiaLegacyEntityRun,
-    expression: &CatiaLegacyTextField,
-    signature: &CatiaLegacyTextField,
-) -> bool {
-    let fields = run
-        .text_fields
-        .iter()
-        .filter(|field| field.entity_id == expression.entity_id)
-        .collect::<Vec<_>>();
-    let mut body_fields = fields.iter().copied().filter(|field| {
-        field
-            .role
-            .as_ref()
-            .is_some_and(|role| role.name.literal() == Some("body"))
-    });
-    let body = body_fields.next();
-    let unique_body = body_fields.next().is_none();
-    let mut parameter_fields = fields.iter().copied().filter(|field| {
-        field
-            .role
-            .as_ref()
-            .is_some_and(|role| role.name.literal() == Some("param"))
-    });
-    let parameter = parameter_fields.next();
-    let unique_parameter = parameter_fields.next().is_none();
-    let role_bound = unique_body
-        && unique_parameter
-        && body == Some(expression)
-        && parameter == Some(signature)
-        && expression.byte_offset < signature.byte_offset;
-    let selected_role_bound = matches!(
-        fields.as_slice(),
-        [prelude, selected_expression, selected_signature]
-            if prelude.value.is_empty()
-                && prelude.role.as_ref().is_none_or(|role| {
-                    matches!(&role.name, legacy_entity::LegacyRoleName::Selector(_))
-                })
-                && prelude.encoding == CatiaLegacyTextEncoding::U8InclusiveLengthE3RoleTail
-                && selected_expression.encoding
-                    == CatiaLegacyTextEncoding::U8InclusiveLengthE3RoleTail
-                && selected_signature.encoding
-                    == CatiaLegacyTextEncoding::U8InclusiveLengthE3RoleTail
-                && selected_expression.role.as_ref().is_some_and(|role| {
-                    matches!(&role.name, legacy_entity::LegacyRoleName::Selector(_))
-                })
-                && selected_signature.role.as_ref().is_some_and(|role| {
-                    matches!(&role.name, legacy_entity::LegacyRoleName::Selector(_))
-                })
-                && *selected_expression == expression
-                && *selected_signature == signature
-    );
-    let complete_pair = matches!(fields.as_slice(), [first, second] if *first == expression && *second == signature);
-    role_bound || selected_role_bound || complete_pair
+            .map(stored)
+            .eq(inputs.into_iter().map(pair))
+        && relation.output.as_ref().map(stored) == output.map(pair)
 }
 
 pub(super) fn validate_legacy_entity_runs(
@@ -259,288 +158,25 @@ pub(super) fn validate_legacy_entity_runs(
                     .is_some_and(|end| end <= run.catalog_offset)
             })
             && run
-                .role_selectors
+                .fields
                 .windows(2)
                 .all(|pair| pair[0].byte_offset < pair[1].byte_offset)
-            && run.role_selectors.iter().all(|role| {
-                role.byte_offset >= run.byte_offset
-                    && role.byte_offset < run.catalog_offset
-                    && role.selector != 0
-                    && match &role.name {
-                        legacy_entity::LegacyRoleName::Literal(name) => {
-                            legacy_entity::valid_identifier(name)
-                        }
-                        legacy_entity::LegacyRoleName::Selector(selector) => *selector != 0,
-                    }
-                    && run
-                        .identities
-                        .iter()
-                        .rfind(|identity| identity.byte_offset < role.byte_offset)
-                        .is_some_and(|identity| {
-                            let interval_end = run
-                                .identities
-                                .iter()
-                                .find(|next| next.byte_offset > identity.byte_offset)
-                                .map_or(run.catalog_offset, |next| next.byte_offset);
-                            identity.entity_id == role.entity_id
-                                && role.end_offset().is_none_or(|end| {
-                                    end <= interval_end
-                                        && role.field_code.is_none_or(|_| {
-                                            end.checked_add(4)
-                                                .is_some_and(|field_end| field_end <= interval_end)
-                                        })
-                                })
-                        })
-            })
             && run
-                .text_fields
-                .windows(2)
-                .all(|pair| pair[0].byte_offset < pair[1].byte_offset)
-            && run.text_fields.iter().all(|field| {
-                (!field.value.is_empty()
-                    || field.encoding == CatiaLegacyTextEncoding::U8InclusiveLengthE3RoleTail)
-                    && field.value.chars().all(|character| {
-                        !character.is_control() || matches!(character, '\t' | '\n' | '\r')
-                    })
-                    && field.byte_offset >= run.byte_offset
-                    && field.byte_offset < run.catalog_offset
-                    && run
-                        .identities
-                        .iter()
-                        .rfind(|identity| identity.byte_offset < field.byte_offset)
-                        .is_some_and(|identity| identity.entity_id == field.entity_id)
-                    && field.role.as_ref().is_none_or(|role| {
-                        role.byte_offset >= run.byte_offset
-                            && role.byte_offset < field.byte_offset
-                            && role.entity_id == field.entity_id
-                            && role.selector != 0
-                            && match &role.name {
-                                legacy_entity::LegacyRoleName::Literal(name) => {
-                                    legacy_entity::valid_identifier(name)
-                                }
-                                legacy_entity::LegacyRoleName::Selector(selector) => *selector != 0,
-                            }
-                            && run.role_selectors.contains(role)
-                            && role.end_offset().is_none_or(|end| end == field.byte_offset)
-                            && role.field_code == Some(0x1200)
-                            && run
-                                .identities
-                                .iter()
-                                .rfind(|identity| identity.byte_offset < role.byte_offset)
-                                .is_some_and(|identity| identity.entity_id == field.entity_id)
-                    })
-            })
-            && run
-                .schema_fields
-                .windows(2)
-                .all(|pair| pair[0].byte_offset < pair[1].byte_offset)
-            && run.schema_fields.iter().all(|field| {
-                field.byte_offset >= run.byte_offset
-                    && field.byte_offset < run.catalog_offset
-                    && field.boundary_role_byte_offset > field.byte_offset
-                    && field.byte_offset.checked_add(4).and_then(|payload_offset| {
-                        payload_offset.checked_add(u64::try_from(field.payload.len()).ok()?)
-                    }) == Some(field.boundary_role_byte_offset)
-                    && run.role_selectors.windows(2).any(|roles| {
-                        roles[0].byte_offset == field.role_byte_offset
-                            && roles[0].entity_id == field.entity_id
-                            && roles[0].end_offset() == Some(field.byte_offset)
-                            && roles[0].field_code == Some(field.field_code)
-                            && roles[1].byte_offset == field.boundary_role_byte_offset
-                            && roles[1].entity_id == field.entity_id
-                            && (roles[1].field_code.is_some()
-                                || legacy_schema_boundary_closes_text(run, field, &roles[0]))
-                    })
-            })
+                .fields
+                .iter()
+                .all(|field| valid_legacy_field(run, field))
             && run
                 .relations
                 .iter()
                 .all(|relation| valid_legacy_relation(run, relation))
             && run
-                .synchronous_states
-                .windows(2)
-                .all(|pair| pair[0].role_byte_offset < pair[1].role_byte_offset)
-            && run.synchronous_states.iter().all(|state| {
-                state.role_byte_offset >= run.byte_offset
-                    && state.role_byte_offset < run.catalog_offset
-                    && run
-                        .identities
-                        .iter()
-                        .rfind(|identity| identity.byte_offset < state.role_byte_offset)
-                        .is_some_and(|identity| identity.entity_id == state.entity_id)
-                    && run
-                        .role_selectors
-                        .iter()
-                        .filter(|role| {
-                            role.byte_offset == state.role_byte_offset
-                                && role.entity_id == state.entity_id
-                                && (role.name.literal() == Some("synchrone")
-                                    || (matches!(
-                                        &role.name,
-                                        legacy_entity::LegacyRoleName::Selector(_)
-                                    ) && role
-                                        .end_offset()
-                                        .and_then(|end| end.checked_add(5))
-                                        .is_some_and(|next_role_offset| {
-                                            run.role_selectors.iter().any(|next| {
-                                                next.entity_id == state.entity_id
-                                                    && next.byte_offset == next_role_offset
-                                            })
-                                        })))
-                                && role.selector == state.selector
-                        })
-                        .count()
-                        == 1
-            })
-            && run
-                .type_descriptors
+                .typed_values
                 .windows(2)
                 .all(|pair| pair[0].byte_offset < pair[1].byte_offset)
-            && run.type_descriptors.iter().all(|descriptor| {
-                descriptor.byte_offset >= run.byte_offset
-                    && descriptor.byte_offset < run.catalog_offset
-                    && run
-                        .identities
-                        .iter()
-                        .rfind(|identity| identity.byte_offset < descriptor.byte_offset)
-                        .is_some_and(|identity| identity.entity_id == descriptor.entity_id)
-                    && match &descriptor.value {
-                        CatiaLegacyTypeValue::Name { value } => {
-                            legacy_entity::valid_identifier(value)
-                        }
-                        CatiaLegacyTypeValue::Selector { value } => *value != 0,
-                    }
-            })
             && run
-                .scalar_values
-                .windows(2)
-                .all(|pair| pair[0].byte_offset < pair[1].byte_offset)
-            && run.scalar_values.iter().all(|value| {
-                value.id == format!("catia:legacy:scalar#{index:08}-{:016}", value.byte_offset)
-                    && value.byte_offset >= run.byte_offset
-                    && value.byte_offset < run.catalog_offset
-                    && run
-                        .identities
-                        .iter()
-                        .rfind(|identity| identity.byte_offset < value.byte_offset)
-                        .is_some_and(|identity| identity.entity_id == value.entity_id)
-                    && (value.name.is_none()
-                        || run
-                            .scalar_values
-                            .iter()
-                            .filter(|candidate| candidate.entity_id == value.entity_id)
-                            .count()
-                            == 1)
-                    && match (&value.name_field, &value.name) {
-                        (Some(name_field), Some(name)) => {
-                            legacy_value_name(
-                                &run.role_selectors,
-                                &run.text_fields,
-                                value.entity_id,
-                                value.byte_offset,
-                            ) == Some((*name_field, name.clone()))
-                        }
-                        (None, None) => legacy_value_name(
-                            &run.role_selectors,
-                            &run.text_fields,
-                            value.entity_id,
-                            value.byte_offset,
-                        )
-                        .is_none(),
-                        (Some(_), None) | (None, Some(_)) => false,
-                    }
-                    && match value.evaluation {
-                        CatiaLegacyScalarEvaluation::Value { bits } => {
-                            f64::from_bits(bits).is_finite()
-                        }
-                        CatiaLegacyScalarEvaluation::Unset => true,
-                    }
-            })
-            && run
-                .string_values
-                .windows(2)
-                .all(|pair| pair[0].byte_offset < pair[1].byte_offset)
-            && run.string_values.iter().all(|value| {
-                value.id == format!("catia:legacy:string#{index:08}-{:016}", value.byte_offset)
-                    && value.byte_offset >= run.byte_offset
-                    && value.byte_offset < run.catalog_offset
-                    && value.value.chars().all(|character| {
-                        !character.is_control() || matches!(character, '\t' | '\n' | '\r')
-                    })
-                    && run
-                        .identities
-                        .iter()
-                        .rfind(|identity| identity.byte_offset < value.byte_offset)
-                        .is_some_and(|identity| identity.entity_id == value.entity_id)
-                    && (value.name.is_none()
-                        || run
-                            .string_values
-                            .iter()
-                            .filter(|candidate| candidate.entity_id == value.entity_id)
-                            .count()
-                            == 1)
-                    && match (&value.name_field, &value.name) {
-                        (Some(name_field), Some(name)) => {
-                            legacy_value_name(
-                                &run.role_selectors,
-                                &run.text_fields,
-                                value.entity_id,
-                                value.byte_offset,
-                            ) == Some((*name_field, name.clone()))
-                        }
-                        (None, None) => legacy_value_name(
-                            &run.role_selectors,
-                            &run.text_fields,
-                            value.entity_id,
-                            value.byte_offset,
-                        )
-                        .is_none(),
-                        (Some(_), None) | (None, Some(_)) => false,
-                    }
-            })
-            && run
-                .integer_values
-                .windows(2)
-                .all(|pair| pair[0].byte_offset < pair[1].byte_offset)
-            && run.integer_values.iter().all(|value| {
-                value.id == format!("catia:legacy:integer#{index:08}-{:016}", value.byte_offset)
-                    && value.byte_offset >= run.byte_offset
-                    && value.byte_offset < run.catalog_offset
-                    && match value.encoding {
-                        CatiaLegacyIntegerEncoding::Inline => (0..=126).contains(&value.value),
-                        CatiaLegacyIntegerEncoding::WideI32 => true,
-                    }
-                    && run
-                        .identities
-                        .iter()
-                        .rfind(|identity| identity.byte_offset < value.byte_offset)
-                        .is_some_and(|identity| identity.entity_id == value.entity_id)
-                    && (value.name.is_none()
-                        || run
-                            .integer_values
-                            .iter()
-                            .filter(|candidate| candidate.entity_id == value.entity_id)
-                            .count()
-                            == 1)
-                    && match (&value.name_field, &value.name) {
-                        (Some(name_field), Some(name)) => {
-                            legacy_value_name(
-                                &run.role_selectors,
-                                &run.text_fields,
-                                value.entity_id,
-                                value.byte_offset,
-                            ) == Some((*name_field, name.clone()))
-                        }
-                        (None, None) => legacy_value_name(
-                            &run.role_selectors,
-                            &run.text_fields,
-                            value.entity_id,
-                            value.byte_offset,
-                        )
-                        .is_none(),
-                        (Some(_), None) | (None, Some(_)) => false,
-                    }
-            });
+                .typed_values
+                .iter()
+                .all(|typed| valid_legacy_typed_value(run, index, typed));
         if !valid {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                 "legacy entity run `{}` has an invalid identity sequence",

@@ -5,14 +5,24 @@ use crate::test_support::test_b2::b2_adjacent_face_counted_owner_stream;
 use crate::wire::records::{consolidated_records, consolidated_records_in_range_sources};
 use cadmpeg_core::serde_erase::json;
 
+fn owner_packets(
+    bytes: &[u8],
+    records: &[crate::wire::records::ConsolidatedRecord],
+) -> Result<Vec<crate::native::CatiaConsolidatedOwnerPacket>, cadmpeg_core::CodecError> {
+    let endpoints =
+        crate::families::consolidated::records::consolidated_compact_edge_endpoints_from_records(
+            bytes, records,
+        );
+    crate::native::projection::consolidated_owner_packets(bytes, records, &endpoints)
+}
+
 #[test]
 fn compact_face_double_three_counted_owner_survives_native_wire_roundtrip() {
     let mut bytes = b2_adjacent_face_counted_owner_stream();
     bytes[10] = 0x03;
     let records = consolidated_records(&bytes);
     let packets = crate::test_support::with_service_context(|_ctx| {
-        crate::native::projection::consolidated_owner_packets(&bytes, &records)
-            .expect("valid owner records")
+        owner_packets(&bytes, &records).expect("valid owner records")
     });
     let [packet] = packets.as_slice() else {
         panic!("one owner packet")
@@ -38,8 +48,7 @@ fn owned_child_face_target_survives_native_projection_and_wire_roundtrip() {
     ];
     let records = consolidated_records(&bytes);
     let packets = crate::test_support::with_service_context(|_ctx| {
-        crate::native::projection::consolidated_owner_packets(&bytes, &records)
-            .expect("valid owner records")
+        owner_packets(&bytes, &records).expect("valid owner records")
     });
     let [packet] = packets.as_slice() else {
         panic!("one owner packet")
@@ -58,8 +67,8 @@ fn owned_child_face_target_survives_native_projection_and_wire_roundtrip() {
 
     bytes[8] = 0x05;
     let records = consolidated_records(&bytes);
-    let packets = crate::native::projection::consolidated_owner_packets(&bytes, &records)
-        .expect("project owner with unsupported face link");
+    let packets =
+        owner_packets(&bytes, &records).expect("project owner with unsupported face link");
     let [packet] = packets.as_slice() else {
         panic!("retain the owner packet");
     };
@@ -84,8 +93,7 @@ fn owner_incidence_preserves_reversed_physical_extents() {
         [vec![node_start..bytes.len(), 0..node_start]],
     );
     let packets = crate::test_support::with_service_context(|_ctx| {
-        crate::native::projection::consolidated_owner_packets(&bytes, &records)
-            .expect("valid source fixture")
+        owner_packets(&bytes, &records).expect("valid source fixture")
     });
     let [packet] = packets.as_slice() else {
         panic!("one owner")
@@ -135,8 +143,7 @@ fn owner_incidence_refuses_unframed_gaps_and_other_sources() {
     ];
     for (bytes, records) in cases {
         let packets = crate::test_support::with_service_context(|_ctx| {
-            crate::native::projection::consolidated_owner_packets(&bytes, &records)
-                .expect("valid source fixture")
+            owner_packets(&bytes, &records).expect("valid source fixture")
         });
         assert_eq!(packets.len(), 1);
         assert!(packets[0].face_node.is_none());
@@ -195,8 +202,7 @@ fn counted_incidence_requires_two_pairs_and_one_final_reference() {
         stream.extend_from_slice(&payload);
         let records = crate::wire::records::consolidated_records(&stream);
         let packets = crate::test_support::with_service_context(|_ctx| {
-            crate::native::projection::consolidated_owner_packets(&stream, &records)
-                .expect("valid source fixture")
+            owner_packets(&stream, &records).expect("valid source fixture")
         });
         assert_eq!(
             packets.len(),
