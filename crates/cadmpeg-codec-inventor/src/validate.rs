@@ -1225,6 +1225,23 @@ fn validate_features_with_raw(
                 point,
                 value,
             } => references.extend([transform.index(), point.index(), value.index()]),
+            PmDcFeaturePropertyKind::VariableFilletSet {
+                edges,
+                stations,
+                control,
+            } => references.extend([edges.index(), stations.index(), control.index()]),
+            PmDcFeaturePropertyKind::FilletStation {
+                point,
+                radius,
+                edge,
+            } => references.extend([point.index(), radius.index(), edge.index()]),
+            PmDcFeaturePropertyKind::FilletStations { items, extra } => references.extend(
+                items
+                    .references()
+                    .iter()
+                    .chain(extra.references())
+                    .map(|r| r.index()),
+            ),
             PmDcFeaturePropertyKind::FilletEdgeSet {
                 edges,
                 radius,

@@ -575,6 +575,8 @@ pub(crate) fn feature_document_streams(
 pub(crate) enum Member2d {
     /// A line from (x0, y0) to (x1, y1).
     Line([f64; 4]),
+    /// A line with its own object identifier.
+    KeyedLine(u32, [f64; 4]),
     /// A circle by centre x, y and radius.
     Circle([f64; 3]),
     /// An arc by centre x, y, radius, start angle and end angle.
@@ -644,13 +646,18 @@ pub(crate) fn profile_group(
             ids.push(*id);
             continue;
         }
-        let id = first_member + u32::try_from(index).unwrap();
+        let id = match member {
+            Member2d::KeyedLine(id, _) => *id,
+            _ => first_member + u32::try_from(index).unwrap(),
+        };
         ids.push(id);
         let (form, body) = match member {
             Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) | Member2d::Shared(_) => {
                 panic!("handled above")
             }
-            Member2d::Line(values) => (8, curve_body(&values[..], 42)),
+            Member2d::Line(values) | Member2d::KeyedLine(_, values) => {
+                (8, curve_body(&values[..], 42))
+            }
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values, 1)),
             Member2d::DirectedArc(values, direction) => (10, arc_body(values, *direction)),
@@ -1515,13 +1522,15 @@ pub(crate) use navigator::{
 };
 
 mod profiles;
-pub(crate) use profiles::{part_body_with_profile, profile_2d_body, profile_body, ProfileFrame};
+pub(crate) use profiles::{
+    part_body_with_profile, profile_2d_body, profile_body, second_member_table, ProfileFrame,
+};
 use profiles::{put_reals, put_words};
 
 mod patterns;
 pub(crate) use patterns::{
-    fast_mirror_document, mirror_document, mirror_document_listing, pattern_document, MirrorSpec,
-    PatternSpec,
+    fast_mirror_document, mirror_document, mirror_document_listing, mirror_of_mirror_document,
+    pattern_document, MirrorSpec, PatternSpec, FIRST_COPY, SECOND_MIRROR,
 };
 
 mod assembly;
