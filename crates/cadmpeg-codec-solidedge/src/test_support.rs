@@ -1462,6 +1462,8 @@ pub(crate) enum Dress {
     Vertex([f64; 3]),
     /// A `CLSID_JMHolePropData`.
     Props(HoleProps),
+    /// The object that the bytes hold, from its 8-byte frame.
+    Proxied(fn() -> Vec<u8>),
 }
 
 /// The body of a synthetic topology proxy up to its geometry record: leading
@@ -1569,6 +1571,12 @@ fn slotted_document(
                     body: bytes,
                 })
             }
+            Dress::Proxied(bytes) => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: bytes().split_off(8),
+            }),
             Dress::Props(props) => {
                 let mut bytes = vec![0_u8; 80 - 8];
                 put_words(&mut bytes, 8, &[props.kind]);
