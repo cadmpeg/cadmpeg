@@ -174,7 +174,7 @@ pub(crate) enum F3dLossCode {
     /// Sketch splines that do not read in the settled layout of carrier type
     /// version `4` are read in the form that their stored values fit.
     SketchSplineLayoutAssumed,
-    /// Sketch lines, arcs, and ellipses with an inline-typed reference after
+    /// Sketch lines, circles, arcs, and ellipses with an inline-typed reference after
     /// their identity properties take their values from the bytes after it.
     SketchTypedReferenceCurveAssumed,
     /// Planar sketch lines that store a unit auxiliary normal and `1` in the

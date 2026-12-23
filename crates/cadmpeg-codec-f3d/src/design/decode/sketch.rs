@@ -4666,7 +4666,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if typed_reference_curves != 0 {
         losses.push(F3dLossCode::SketchTypedReferenceCurveAssumed.note(format!(
-            "{typed_reference_curves} sketch line(s), arc(s), or ellipse(s) in {stream} store an inline-typed reference after their identity properties; each is assumed to store its values after that reference (DR-4614)."
+            "{typed_reference_curves} sketch line(s), circle(s), arc(s), or ellipse(s) in {stream} store an inline-typed reference after their identity properties; each is assumed to store its values after that reference (DR-4614)."
         )));
     }
     if open_construction != 0 {
@@ -5446,11 +5446,9 @@ fn decode_sketch_curve_geometry(
                     decode_carried_sketch_nurbs(geometry_payload, members, record_at)
                 })
                 .transpose()?;
-            assumed_layout = sketch_nurbs_layout_is_assumed(
-                carrier_version,
-                members.as_ref(),
-                carried.is_some(),
-            );
+            assumed_layout = carried.is_none()
+                || carrier_version != Some(4)
+                || members.is_some_and(|members| !members.settled);
             let geometry = match carried {
                 Some(geometry) => Some(geometry),
                 None => decode_sketch_nurbs(geometry_payload, record_at).transpose()?,
@@ -5839,11 +5837,31 @@ pub(crate) fn sketch_nurbs_members(
         .find_map(|state_word| sketch_nurbs_layout(bytes, base, state_word))
 }
 
+/// The members of the carrier sequence at `base` when a spline reads from them,
+/// as [`decode_sketch_curve_geometry`] reads it.
+pub(crate) fn readable_sketch_nurbs_members(
+    bytes: &[u8],
+    base: usize,
+) -> Option<SketchNurbsMembers> {
+    let shift = base.checked_sub(133)?;
+    let members = sketch_nurbs_members(bytes, base, None)?;
+    let relative = SketchNurbsMembers {
+        fit_tolerance: members.fit_tolerance - shift,
+        degree: members.degree - shift,
+        knots: members.knots - shift,
+        settled: members.settled,
+    };
+    matches!(
+        decode_carried_sketch_nurbs(bytes.get(shift..)?, &relative, shift),
+        Some(Ok(_))
+    )
+    .then_some(members)
+}
+
 /// The members in the layout with (`state_word`) or without the u32 of carrier
 /// version 4 after the fit tolerance.
 fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<SketchNurbsMembers> {
     use crate::layout::sketch_spline_carrier_head as head;
-    const PLAIN_REFERENCE: usize = 11;
 
     let fields = bytes.get(base..base.checked_add(head::LEN)?)?;
     if View::u32_le_at(fields, head::CLASS_TAG_LENGTH) != Some(3)
@@ -5858,14 +5876,14 @@ fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<Sk
     }
     let fit_tolerance = at + 4;
     let state = fit_tolerance + 8 + if state_word { 4 } else { 0 };
-    let mut settled = fit_tolerance == base + head::LEN + PLAIN_REFERENCE + 4
+    let mut settled = fit_tolerance == base + head::LEN + MARKED_REFERENCE_LEN + 4
         && state_word
         && matches!(View::u32_le_at(bytes, fit_tolerance + 8), Some(0 | 3));
     at = state + 1;
     for _ in 0..3 {
         let start = at;
         take_local_target(bytes, &mut at)?;
-        settled &= at - start == PLAIN_REFERENCE;
+        settled &= at - start == MARKED_REFERENCE_LEN;
     }
     let degree = at + 2;
     let knots = degree + 4 + TXT_TAG_OUTLINE_CURVE_TOKEN.len();
@@ -5903,21 +5921,6 @@ fn sketch_nurbs_carrier_version(
             .as_str()
             .eq_ignore_ascii_case(SKETCH_NURBS_CARRIER_TYPE.0))
     .then_some(carrier.version)
-}
-
-/// Whether the form in which a sketch spline is read is assumed (DR-4614).
-/// `members` are those of the carrier layout that the record fits, and
-/// `carried` tells whether the spline is read from them.
-fn sketch_nurbs_layout_is_assumed(
-    carrier_version: Option<u32>,
-    members: Option<&SketchNurbsMembers>,
-    carried: bool,
-) -> bool {
-    match (carrier_version, members) {
-        (None, None) => false,
-        (Some(4), Some(members)) if carried => !members.settled,
-        _ => true,
-    }
 }
 
 /// Decode the sketch spline in the carrier sequence at offset 133.

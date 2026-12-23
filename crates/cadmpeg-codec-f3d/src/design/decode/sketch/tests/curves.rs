@@ -1001,7 +1001,12 @@ fn a_nurbs_curve_reads_its_base_members_after_its_slot_and_trailer() {
             Some(SketchCurveGeometry::Nurbs { .. })
         ));
         assert_eq!(curves[0].construction, Some(construction == 1));
-        assert!(losses.is_empty(), "{losses:?}");
+        // The form without the carrier sequence is an assumed reading.
+        let assumed = crate::loss::F3dLossCode::SketchSplineLayoutAssumed.kind();
+        assert!(
+            losses.iter().all(|loss| loss.code == assumed) && losses.len() == 1,
+            "{losses:?}"
+        );
     }
 }
 
@@ -1013,7 +1018,7 @@ fn ellipse_payload(values: [f64; 13]) -> Vec<u8> {
     payload
 }
 
-const CLOCKWISE_FULL_ELLIPSE: [f64; 13] = [
+pub(super) const CLOCKWISE_FULL_ELLIPSE: [f64; 13] = [
     0.0,
     0.0,
     0.0,

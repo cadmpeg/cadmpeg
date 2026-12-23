@@ -106,35 +106,7 @@ fn a_sketch_nurbs_edit_writes_at_the_offsets_of_its_carrier_layout() {
                     .expect("carried NURBS")
                     .0
             };
-            let SketchCurveGeometry::Nurbs {
-                carrier_reference,
-                subtype_class_tag,
-                subtype_record_index,
-                geometry,
-            } = read(&payload)
-            else {
-                panic!("expected NURBS");
-            };
-            let mut points = geometry.poles().points().copied().collect::<Vec<_>>();
-            points[1].x += 20.0;
-            let poles = crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
-                points,
-                geometry.poles().weights().collect(),
-            )
-            .expect("edited poles");
-            let edited = SketchCurveGeometry::nurbs_from_parts(
-                carrier_reference,
-                subtype_class_tag,
-                subtype_record_index,
-                crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
-                    geometry.degree(),
-                    0.25,
-                    8,
-                    geometry.knots().to_vec(),
-                    poles,
-                )
-                .expect("edited NURBS"),
-            );
+            let edited = edited(read(&payload));
             let mut bytes = payload.clone();
             crate::writer::patch::records::patch_sketch_curves(
                 &mut bytes,
@@ -221,16 +193,31 @@ fn a_sketch_nurbs_outside_the_settled_carrier_layout_reports_the_assumption() {
 #[test]
 fn an_analytic_curve_after_an_inline_typed_reference_reports_the_assumption() {
     const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
-    let line = [0.5, 0.875, 0.0, 0.0, -1.75, 0.0, 0.0, -1.0, 0.0f64];
-    let mut table = meta(CARRIER, "Geometry", 4);
-    table.types[0].type_guid = "EA3B930A-3383-4AD3-BE25-4B2814EA3985"
-        .to_owned()
-        .try_into()
-        .expect("type GUID");
-    table.types[0].version = 0;
-    table.types[0].module = "Geometry".into();
-    table.secondary_records.clear();
-    for typed in [true, false] {
+    let line = vec![0.5, 0.875, 0.0, 0.0, -1.75, 0.0, 0.0, -1.0, 0.0];
+    let arc = vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 0.0, 1.0];
+    for (type_guid, version, values, typed) in [
+        ("EA3B930A-3383-4AD3-BE25-4B2814EA3985", 0, &line, true),
+        ("EA3B930A-3383-4AD3-BE25-4B2814EA3985", 0, &line, false),
+        ("F0130424-8B7E-4092-93C9-1CA807482534", 0, &arc, true),
+        ("F0130424-8B7E-4092-93C9-1CA807482534", 0, &arc, false),
+        (
+            "FF23079A-D99C-47AB-940E-2F4E18F022AB",
+            2,
+            &super::curves::CLOCKWISE_FULL_ELLIPSE.to_vec(),
+            true,
+        ),
+        (
+            "FF23079A-D99C-47AB-940E-2F4E18F022AB",
+            2,
+            &super::curves::CLOCKWISE_FULL_ELLIPSE.to_vec(),
+            false,
+        ),
+    ] {
+        let mut table = meta(CARRIER, "Geometry", 4);
+        table.types[0].type_guid = type_guid.to_owned().try_into().expect("type GUID");
+        table.types[0].version = version;
+        table.types[0].module = "Geometry".into();
+        table.secondary_records.clear();
         let mut payload = legacy_sketch_nurbs_payload()[..133].to_vec();
         for target in [42, 37] {
             if typed {
@@ -239,7 +226,7 @@ fn an_analytic_curve_after_an_inline_typed_reference_reports_the_assumption() {
                 crate::test_support::push_marked_reference(&mut payload, target);
             }
             if target == 42 {
-                payload.extend(line.iter().flat_map(|value| value.to_le_bytes()));
+                payload.extend(values.iter().flat_map(|value| value.to_le_bytes()));
             }
         }
         let mut losses = Vec::new();
@@ -250,11 +237,15 @@ fn an_analytic_curve_after_an_inline_typed_reference_reports_the_assumption() {
             &mut losses,
             &mut Vec::new(),
         )
-        .expect("line frame");
+        .expect("curve frame");
         assert_eq!(curves.len(), 1);
-        assert!(curves[0].geometry.is_some());
+        assert!(curves[0].geometry.is_some(), "{type_guid}");
         let code = crate::loss::F3dLossCode::SketchTypedReferenceCurveAssumed.kind();
-        assert_eq!(losses.iter().any(|loss| loss.code == code), typed);
+        assert_eq!(
+            losses.iter().any(|loss| loss.code == code),
+            typed,
+            "{type_guid}"
+        );
     }
 }
 
@@ -272,13 +263,12 @@ fn a_sketch_nurbs_in_neither_carrier_layout_reports_the_assumption() {
     }
     // A class tag that names another type gives no carrier version.
     payload[133 + 12..133 + 15].copy_from_slice(b"258");
-    let (curve, reported) = identity(&payload, 4);
-    assert!(curve.geometry.is_some());
-    assert!(!reported);
-    payload[133 + 38] = 0;
-    let (curve, reported) = identity(&payload, 4);
-    assert!(curve.geometry.is_some());
-    assert!(reported);
+    for zero in [2, 0] {
+        payload[133 + 38] = zero;
+        let (curve, reported) = identity(&payload, 4);
+        assert!(curve.geometry.is_some(), "{zero}");
+        assert!(reported, "{zero}");
+    }
 }
 
 #[test]
@@ -427,4 +417,59 @@ fn identity(
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::SketchSplineLayoutAssumed.kind());
     (curves.remove(0), assumed)
+}
+
+/// `curve` with another fit tolerance and another second point.
+fn edited(curve: SketchCurveGeometry) -> SketchCurveGeometry {
+    let SketchCurveGeometry::Nurbs {
+        carrier_reference,
+        subtype_class_tag,
+        subtype_record_index,
+        geometry,
+    } = curve
+    else {
+        panic!("expected NURBS");
+    };
+    let mut points = geometry.poles().points().copied().collect::<Vec<_>>();
+    points[1].x += 20.0;
+    let poles = crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+        points,
+        geometry.poles().weights().collect(),
+    )
+    .expect("edited poles");
+    SketchCurveGeometry::nurbs_from_parts(
+        carrier_reference,
+        subtype_class_tag,
+        subtype_record_index,
+        crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
+            geometry.degree(),
+            0.25,
+            8,
+            geometry.knots().to_vec(),
+            poles,
+        )
+        .expect("edited NURBS"),
+    )
+}
+
+#[test]
+fn a_sketch_nurbs_edit_writes_at_the_offsets_that_the_reader_uses() {
+    // The record fits the version 4 layout with an unusable fit tolerance, so
+    // it is read in the form without the sequence.
+    let mut payload = legacy_sketch_nurbs_payload();
+    payload[133 + 88] = 1;
+    payload[133 + 42..133 + 50].copy_from_slice(&(-1.0f64).to_le_bytes());
+    let geometry = |bytes: &[u8]| identity(bytes, 4).0.geometry.expect("NURBS");
+    let edited = edited(geometry(&payload));
+    let mut bytes = payload.clone();
+    crate::writer::patch::records::patch_sketch_curves(
+        &mut bytes,
+        &[crate::writer::patch::edits::SketchCurveEdit {
+            offset: 0,
+            geometry_offset: 133,
+            geometry: edited.clone(),
+        }],
+    )
+    .expect("spline edit");
+    assert_eq!(geometry(&bytes), edited);
 }
