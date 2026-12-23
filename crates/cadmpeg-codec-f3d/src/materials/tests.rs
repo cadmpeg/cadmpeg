@@ -1184,15 +1184,24 @@ fn decode_transfers_generated_custom_attribute() {
         value,
         Some(cadmpeg_ir::attributes::AttributeValue::String(text)) if text == "322"
     )));
-    assert_eq!(f3d_native(result.ir()).persistent_design_links.len(), 2);
+    assert_eq!(f3d_native(result.ir()).persistent_design_links.len(), 3);
     assert_eq!(
-        f3d_native(result.ir()).persistent_design_links[1]
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::F3dLossCode::BodyLinkLengthAssumed.kind())
+            .count(),
+        1
+    );
+    assert_eq!(
+        f3d_native(result.ir()).persistent_design_links[2]
             .design_id
             .as_str(),
         "322"
     );
     assert_eq!(
-        f3d_native(result.ir()).persistent_design_links[1].design_reference,
+        f3d_native(result.ir()).persistent_design_links[2].design_reference,
         7
     );
     let native = f3d_native(result.ir());
@@ -1204,7 +1213,7 @@ fn decode_transfers_generated_custom_attribute() {
             .values()
             .map(|link| link.ordinal)
             .collect::<Vec<_>>(),
-        [native.persistent_design_links[1].ordinal]
+        [native.persistent_design_links[2].ordinal]
     );
     assert!(attribute.values.iter().any(|value| matches!(
         value,

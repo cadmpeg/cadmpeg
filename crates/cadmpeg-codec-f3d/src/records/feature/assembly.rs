@@ -308,8 +308,8 @@ pub(crate) struct DesignAssemblyAlignment {
     /// another index than the one before the scope and names the occurrences
     /// of the operand paths.
     pub(crate) joint_reference: Option<Located<u32>>,
-    /// The kind code after the freedom slots of the joint record of an
-    /// `As-built` scope without freedoms.
+    /// The kind code in the joint record of an `As-built` scope without
+    /// freedoms.
     pub(crate) joint_code: Option<Located<u32>>,
     /// Whether the fixed layout of the span of a version-3 `Assemble` scope
     /// also reads its operand paths. The first occurrence key of each path of

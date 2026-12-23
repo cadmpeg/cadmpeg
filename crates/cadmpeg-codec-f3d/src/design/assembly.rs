@@ -535,10 +535,17 @@ const RIGID_JOINT_CODE: u32 = 0;
 /// The kind code of a rigid group.
 const RIGID_GROUP_CODE: u32 = 11;
 
+/// The type version of the joint record whose kind code `0` is read as in the
+/// later versions.
+const JOINT_CODE_ASSUMED_VERSION: u32 = 3;
+
 /// What an `As-built` scope in the rigid-group layout is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RigidAsBuilt {
     Joint,
+    /// Two members with the kind code of a joint in a version-3 joint record,
+    /// read as a joint.
+    JointAssumed,
     Group,
     /// Two members and no known kind code, read as a group.
     PairAssumed,
@@ -548,13 +555,16 @@ pub(crate) enum RigidAsBuilt {
 
 impl RigidAsBuilt {
     pub(crate) fn is_group(self) -> bool {
-        self != Self::Joint
+        !matches!(self, Self::Joint | Self::JointAssumed)
     }
 }
 
-/// The kind of `scope`, by its member count and the kind code of its joint
-/// record. `None` in another layout.
-pub(crate) fn rigid_as_built_kind(scope: &DesignParameterScope) -> Option<RigidAsBuilt> {
+/// The kind of `scope`, by its member count, and the kind code and the type
+/// version of its joint record. `None` in another layout.
+pub(crate) fn rigid_as_built_kind(
+    scope: &DesignParameterScope,
+    joint_version: Option<u32>,
+) -> Option<RigidAsBuilt> {
     if !rigid_as_built_scope(scope) {
         return None;
     }
@@ -569,6 +579,9 @@ pub(crate) fn rigid_as_built_kind(scope: &DesignParameterScope) -> Option<RigidA
         });
     }
     Some(match code {
+        Some(RIGID_JOINT_CODE) if joint_version == Some(JOINT_CODE_ASSUMED_VERSION) => {
+            RigidAsBuilt::JointAssumed
+        }
         Some(RIGID_JOINT_CODE) => RigidAsBuilt::Joint,
         Some(RIGID_GROUP_CODE) => RigidAsBuilt::Group,
         _ => RigidAsBuilt::PairAssumed,
@@ -2873,38 +2886,69 @@ mod tests {
         assert!(super::rigid_as_built_scope(&null_group[0]));
         // The kind code of a joint record tells a pair, and a larger scope is a
         // group.
-        for (code, group, pair) in [
+        for (code, version, group, pair) in [
             (
                 None,
+                4,
                 super::RigidAsBuilt::Group,
                 super::RigidAsBuilt::PairAssumed,
             ),
             (
                 Some(0),
+                3,
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::JointAssumed,
+            ),
+            (
+                Some(0),
+                4,
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::Joint,
+            ),
+            (
+                Some(0),
+                6,
                 super::RigidAsBuilt::GroupAgainstCode,
                 super::RigidAsBuilt::Joint,
             ),
             (
                 Some(11),
+                3,
+                super::RigidAsBuilt::Group,
+                super::RigidAsBuilt::Group,
+            ),
+            (
+                Some(11),
+                6,
                 super::RigidAsBuilt::Group,
                 super::RigidAsBuilt::Group,
             ),
             (
                 Some(5),
+                3,
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::PairAssumed,
+            ),
+            (
+                Some(5),
+                6,
                 super::RigidAsBuilt::GroupAgainstCode,
                 super::RigidAsBuilt::PairAssumed,
             ),
         ] {
+            let kind = |scope: &super::DesignParameterScope| {
+                super::rigid_as_built_kind(scope, Some(version))
+            };
             let mut scope = null_group[0].clone();
             let alignment = scope.assembly_alignment_mut().unwrap();
             alignment.joint_code =
                 code.map(|value| crate::records::identity::Located { value, offset: 90 });
             assert!(super::joint_code_holds(&scope), "{code:?}");
-            assert_eq!(super::rigid_as_built_kind(&scope), Some(group), "{code:?}");
+            assert_eq!(kind(&scope), Some(group), "{code:?} {version}");
             let alignment = scope.assembly_alignment_mut().unwrap();
             alignment.additional_members.clear();
             assert!(super::joint_code_holds(&scope), "{code:?}");
-            assert_eq!(super::rigid_as_built_kind(&scope), Some(pair), "{code:?}");
+            assert_eq!(kind(&scope), Some(pair), "{code:?} {version}");
         }
         // The kind code belongs to the rigid-group layout.
         let mut assemble = group[0].clone();
@@ -2915,7 +2959,7 @@ mod tests {
                 offset: 90,
             });
         assert!(!super::joint_code_holds(&assemble));
-        assert_eq!(super::rigid_as_built_kind(&assemble), None);
+        assert_eq!(super::rigid_as_built_kind(&assemble, Some(6)), None);
         let projection = super::project_assembly_joints(&null_group, &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
         let [loss] = projection.losses.as_slice() else {

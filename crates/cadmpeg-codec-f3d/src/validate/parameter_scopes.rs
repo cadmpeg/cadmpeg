@@ -611,6 +611,9 @@ pub(super) fn validate_parameter_scopes(
                     .any(|carrier| {
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)
+                            && (!carrier.is_identity
+                                || origin.joint_origin_transform
+                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
                             && carrier.has_registered_types(target, stream_types)
                             && carrier
                                 .construction_index(
@@ -1286,6 +1289,13 @@ pub(super) fn validate_parameter_scopes(
                     }
                     _ => false,
                 };
+                let frame_matches_transform =
+                    match crate::records::feature::assembly_features::component_insert_tail_form(
+                        scope,
+                    ) {
+                        Some(form) => form.admits(scope, construction),
+                        None => frame_matches_transform,
+                    };
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()

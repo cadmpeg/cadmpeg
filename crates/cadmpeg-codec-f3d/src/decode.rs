@@ -1570,8 +1570,22 @@ fn store_bodyless_design(
     let tails = std::mem::take(&mut design.body_history_tails);
     let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
+    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
     design.store(native);
-    attach_design(ctx, scan, native, sketches, &parameters, ir, losses)?;
+    attach_design(
+        ctx,
+        scan,
+        native,
+        &crate::history::owners::AttachInputs {
+            sketches,
+            parameters: &parameters,
+            scope_histories: &scope_histories,
+            inactive_outputs: &inactive_outputs,
+            history_owners: &std::collections::HashMap::new(),
+        },
+        ir,
+        losses,
+    )?;
     losses.extend(crate::history::body_history_tail::losses(
         &tails,
         &ir.model.product_definitions,
@@ -1586,13 +1600,12 @@ pub(crate) fn attach_design(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
-    sketches: &crate::design::sketches::Sketches,
-    parameters: &[crate::design::parameters::Parameter],
+    inputs: &crate::history::owners::AttachInputs<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
-    crate::history::owners::attach(ctx, scan, native, sketches, parameters, ir, losses)?;
+    crate::history::owners::attach(ctx, scan, native, inputs, ir, losses)?;
     crate::design::configurations::configure(native, &producers);
     Ok(())
 }
@@ -2719,14 +2732,20 @@ impl<'a> F3dDecodeSession<'a> {
                     let tails = std::mem::take(&mut design.body_history_tails);
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
                     self.parameters = std::mem::take(&mut design.parameters);
+                    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
                     let roots_unbound = design.configuration_roots_unbound;
                     design.store(&mut self.native);
                     attach_design(
                         ctx,
                         scan,
                         &mut self.native,
-                        &self.sketches,
-                        &self.parameters,
+                        &crate::history::owners::AttachInputs {
+                            sketches: &self.sketches,
+                            parameters: &self.parameters,
+                            scope_histories: &self.scope_histories,
+                            inactive_outputs: &inactive_outputs,
+                            history_owners: &self.history_owners,
+                        },
                         &mut self.ir,
                         &mut self.report.losses,
                     )?;
@@ -3075,8 +3094,10 @@ fn standalone(
         token,
         scan,
         &decoded.ir,
+        &decoded.records.component_paths,
         &mut decoded.body.losses,
     )?;
+    decoded.records.component_paths = Vec::new();
     let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
         ctx,
         token,
@@ -3259,8 +3280,10 @@ pub(crate) fn decode_archive_member<'a>(
         token,
         scan,
         &decoded.ir,
+        &decoded.records.component_paths,
         &mut decoded.body.losses,
     )?;
+    decoded.records.component_paths = Vec::new();
     decoded.scene_sources = crate::scene::sources(ctx, token, scan, &decoded.ir)?;
     Ok(decoded)
 }
@@ -6734,6 +6757,23 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             F3dLossCode::BodyMapSelectorsOrdinalAssumed,
             format_args!(
                 "The Design body maps of BREP blob {blob} name a body twice when their selectors are read as ASM body keys; their selectors are read as the zero-based ordinals of the blob's bodies."
+            ),
+        );
+    }
+    let assumed_links = decoded
+        .asm
+        .attributes
+        .iter()
+        .filter_map(|attribute| crate::brep::body_link_groups(attribute).ok())
+        .flatten()
+        .filter(|group| !group.states_length)
+        .count();
+    if assumed_links > 0 {
+        push_loss_vec(
+            &mut losses,
+            F3dLossCode::BodyLinkLengthAssumed,
+            format_args!(
+                "{assumed_links} body group(s) of the solved bodies state a length other than the length of their Design id; each is assumed to link that Design entity."
             ),
         );
     }
