@@ -274,6 +274,9 @@ pub(crate) fn checked_ref_u32(value: u64, overflow: &mut bool) -> u32 {
 /// Output byte sink for STEP serialization.
 pub(crate) trait StepByteSink: std::io::Write {
     fn reserve_hint(&mut self, _bytes: usize) {}
+    fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) -> std::io::Result<()> {
+        self.write_all(&chunk)
+    }
 }
 
 impl StepByteSink for Vec<u8> {
@@ -281,6 +284,13 @@ impl StepByteSink for Vec<u8> {
         if bytes > self.capacity() {
             self.reserve(bytes - self.len());
         }
+    }
+}
+
+impl StepByteSink for cadmpeg_ir::codec::write::SpoolSink<'_> {
+    fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) -> std::io::Result<()> {
+        Self::write_shared(self, chunk);
+        Ok(())
     }
 }
 
@@ -400,20 +410,16 @@ impl Emitter {
     }
 
     pub(crate) fn estimated_output_bytes(&self) -> usize {
-        let deferred_bytes: usize = self
-            .deferred_chunks
-            .iter()
-            .map(|chunk| {
-                chunk
-                    .text
-                    .len()
-                    .saturating_add(chunk.pieces.len().saturating_mul(8))
-            })
-            .sum();
-        self.arena
-            .len()
-            .saturating_add(deferred_bytes)
-            .saturating_add(self.lines.len().saturating_mul(14))
+        let mut total = self.arena.len();
+        for chunk in &self.deferred_chunks {
+            let piece_est = chunk.pieces.len().checked_mul(8).unwrap_or(0);
+            total = total
+                .checked_add(chunk.text.len())
+                .and_then(|n| n.checked_add(piece_est))
+                .unwrap_or(total);
+        }
+        let line_est = self.lines.len().checked_mul(14).unwrap_or(0);
+        total.checked_add(line_est).unwrap_or(total)
     }
 
     pub(crate) fn mark_non_finite(&mut self) {
@@ -443,16 +449,33 @@ impl Emitter {
 
     fn tally_id(&mut self, tally: &'static str) -> TallyId {
         if let Some(idx) = tally_index(tally) {
-            return TallyId(u16::try_from(idx).unwrap_or(u16::MAX));
+            if let Ok(id) = u16::try_from(idx) {
+                return TallyId(id);
+            }
+            self.span_overflow = true;
+            return TallyId(0);
         }
         if let Some(pos) = self.overflow_names.iter().position(|&name| name == tally) {
-            let full = N_TALLIES.saturating_add(pos);
-            return TallyId(u16::try_from(full).unwrap_or(u16::MAX));
+            if let Some(id) = N_TALLIES
+                .checked_add(pos)
+                .and_then(|full| u16::try_from(full).ok())
+            {
+                return TallyId(id);
+            }
+            self.span_overflow = true;
+            return TallyId(0);
         }
         let pos = self.overflow_names.len();
         self.overflow_names.push(tally);
-        let full = N_TALLIES.saturating_add(pos);
-        TallyId(u16::try_from(full).unwrap_or(u16::MAX))
+        if let Some(id) = N_TALLIES
+            .checked_add(pos)
+            .and_then(|full| u16::try_from(full).ok())
+        {
+            TallyId(id)
+        } else {
+            self.span_overflow = true;
+            TallyId(0)
+        }
     }
 
     fn tally_name(&self, id: TallyId) -> &'static str {
@@ -470,7 +493,11 @@ impl Emitter {
     fn increment_tally(&mut self, tally: &'static str) -> TallyId {
         if let Some(idx) = tally_index(tally) {
             self.tallies[idx] += 1;
-            return TallyId(u16::try_from(idx).unwrap_or(u16::MAX));
+            if let Ok(id) = u16::try_from(idx) {
+                return TallyId(id);
+            }
+            self.span_overflow = true;
+            return TallyId(0);
         }
         *self.overflow_counts.entry(tally).or_insert(0) += 1;
         self.tally_id(tally)
@@ -1150,9 +1177,9 @@ impl Emitter {
     #[cfg(test)]
     pub(crate) fn write_data(
         self,
-        out: &mut (impl std::io::Write + ?Sized),
+        mut out: &mut (impl std::io::Write + ?Sized),
     ) -> std::io::Result<()> {
-        self.write_data_with_workers(1, out)
+        self.write_data_with_workers(1, &mut out)
     }
 
     /// Write all live DATA lines, formatting deferred entity chunks in
@@ -1160,7 +1187,7 @@ impl Emitter {
     pub(crate) fn write_data_with_workers(
         self,
         workers: usize,
-        out: &mut (impl std::io::Write + ?Sized),
+        out: &mut (impl StepByteSink + ?Sized),
     ) -> std::io::Result<()> {
         let Self {
             lines,
@@ -1237,7 +1264,7 @@ impl Emitter {
             },
             Vec::len,
             |_idx, buf| {
-                if let Err(err) = out.write_all(&buf) {
+                if let Err(err) = out.write_shared(std::sync::Arc::new(buf)) {
                     outcome = Err(err);
                     false
                 } else {

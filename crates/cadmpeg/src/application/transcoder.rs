@@ -538,7 +538,9 @@ pub(crate) fn open_conversion(
         .map_err(ApplicationError::from)?;
 
     let spool = match &destination {
-        ResolvedDestination::File(path) if format == Format::Cadir && !policy.dry_run => {
+        ResolvedDestination::File(path)
+            if matches!(format, Format::Cadir | Format::Step | Format::Usd) && !policy.dry_run =>
+        {
             PayloadSpool::beside(path)
         }
         ResolvedDestination::File(_) | ResolvedDestination::Stdout => None,
@@ -555,7 +557,11 @@ pub(crate) fn open_conversion(
         source.path,
         &source.options,
         source.forced,
-        spool.as_ref(),
+        if format == Format::Cadir {
+            spool.as_ref()
+        } else {
+            None
+        },
         readers,
     )?;
     Ok(OpenedConversion {

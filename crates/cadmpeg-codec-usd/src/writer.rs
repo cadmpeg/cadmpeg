@@ -197,6 +197,7 @@ pub(crate) fn plan(
     target: &ResolvedWrite<'_>,
     packaged: bool,
     holding: bool,
+    spool: Option<&dyn cadmpeg_core::decode::Spool>,
 ) -> Result<(ExportBody, Vec<Member>, Vec<Value>), CodecError> {
     let version = target
         .synthesized_row()
@@ -222,7 +223,8 @@ pub(crate) fn plan(
     if holding {
         writer.out = Emitter::holding();
     }
-    let (text, stored, holds_prims) = writer.layer();
+    let (text, spooled, stored, holds_prims) =
+        writer.layer_with_workers_and_spool(cadmpeg_core::parallelism(), spool);
     // A face the session refused is no unmeshed face but the session's
     // refusal (§2.5).
     if let Some(limit) = ctx.resource_refusal() {
@@ -240,7 +242,7 @@ pub(crate) fn plan(
     let body = {
         // A USD layer holds no native record of any format.
         let mut body = ExportBody::new(
-            text.into_bytes(),
+            text.map_or_else(Vec::new, String::into_bytes),
             cadmpeg_ir::report::export::EntityCensus {
                 basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
                 counts: written.census(),
@@ -253,7 +255,10 @@ pub(crate) fn plan(
         );
         body.losses = losses;
         body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
-        body
+        match spooled {
+            Some(digest) => body.with_spooled(digest),
+            None => body,
+        }
     };
     Ok((body, members, stored))
 }
@@ -909,11 +914,22 @@ impl<'ir> Writer<'ir> {
     /// The layer text, the values it holds beside it, and whether it holds
     /// a prim. Every prim writes a record of the document; the layer
     /// metadata is the writer's own.
-    fn layer(&mut self) -> (String, Vec<Value>, bool) {
-        self.layer_with_workers(cadmpeg_core::parallelism())
+    #[cfg(test)]
+    fn layer_with_workers(&mut self, workers: usize) -> (String, Vec<Value>, bool) {
+        let (text, _, stored, holds) = self.layer_with_workers_and_spool(workers, None);
+        (text.unwrap_or_default(), stored, holds)
     }
 
-    fn layer_with_workers(&mut self, workers: usize) -> (String, Vec<Value>, bool) {
+    fn layer_with_workers_and_spool(
+        &mut self,
+        workers: usize,
+        spool: Option<&dyn cadmpeg_core::decode::Spool>,
+    ) -> (
+        Option<String>,
+        Option<cadmpeg_ir::hash::digest::Sha256Digest>,
+        Vec<Value>,
+        bool,
+    ) {
         // A root definition the source names, or one that owns bodies beside
         // stating structure, is written as the root prim; an unnamed one is
         // the layer itself, and its occurrences are the root prims.
@@ -1072,6 +1088,94 @@ impl<'ir> Writer<'ir> {
         self.mesh_options.clear();
         self.tessellator =
             cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
+        if let Some(spool) = spool {
+            let mut chunked = std::mem::take(&mut self.out).into_chunks();
+            if !chunked.meta.has_physx_placeholders && chunked.meta.prims.is_empty() {
+                self.unwritten.rounded_points = chunked.meta.rounded;
+                self.unwritten.past_range_values = chunked.meta.values;
+                let mut skip = initial.text.len();
+                let mut holds_prims = false;
+                for chunk in &chunked.chunks {
+                    if skip >= chunk.len() {
+                        skip -= chunk.len();
+                        continue;
+                    }
+                    if !chunk[skip..].trim().is_empty() {
+                        holds_prims = true;
+                        break;
+                    }
+                    skip = 0;
+                }
+                let actual = default_prim;
+                let header_changed =
+                    actual != first || kilograms != (physics || !self.physics.is_empty());
+                if header_changed {
+                    let corrected =
+                        self.header(actual.as_deref(), physics || !self.physics.is_empty());
+                    let mut remove = initial.text.len();
+                    while remove > 0 {
+                        let Some(front) = chunked.chunks.first_mut() else {
+                            break;
+                        };
+                        if remove >= front.len() {
+                            remove -= front.len();
+                            chunked.chunks.remove(0);
+                        } else {
+                            front.replace_range(..remove, "");
+                            remove = 0;
+                        }
+                    }
+                    chunked.chunks.insert(0, corrected.text);
+                }
+                let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+                for chunk in chunked.chunks {
+                    sink.write_shared(std::sync::Arc::new(chunk.into_bytes()));
+                }
+                self.unwritten.past_range_values.extend(initial.values);
+                return (None, Some(sink.finish()), chunked.meta.stored, holds_prims);
+            }
+            // Rare fallback: reassemble when placeholders or dropped prims require rewrites.
+            let total: usize = chunked.chunks.iter().map(String::len).sum();
+            let mut prims = String::with_capacity(total);
+            for chunk in chunked.chunks {
+                prims.push_str(&chunk);
+            }
+            self.unwritten.rounded_points = chunked.meta.rounded;
+            self.unwritten.past_range_values = chunked.meta.values;
+            let (prims, unresolved) = if chunked.meta.has_physx_placeholders {
+                for (occurrence, path) in &self.paths {
+                    if let Some(key) =
+                        physx::placeholder(&cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
+                            occurrence: occurrence.clone(),
+                        })
+                    {
+                        self.target_paths.insert(key, path.clone());
+                    }
+                }
+                physx::resolve(&prims, &self.target_paths)
+            } else {
+                (prims, 0)
+            };
+            let cut = text::cut_links(prims, &chunked.meta.prims);
+            let mut prims = cut.text;
+            self.unwritten.past_range_prims = chunked.meta.prims;
+            self.unwritten.cut_links = cut.links;
+            self.unwritten.cut_links.extend(cut.needing.iter().cloned());
+            self.unwritten.solver_properties += unresolved + self.physics.unwritten_settings;
+            let holds_prims = !prims[initial.text.len()..].trim().is_empty();
+            let actual = default_prim.filter(|name| {
+                let path = format!("/{name}");
+                !self.unwritten.past_range_prims.contains(&path) && !cut.needing.contains(&path)
+            });
+            if actual != first || kilograms != (physics || !self.physics.is_empty()) {
+                let corrected = self.header(actual.as_deref(), physics || !self.physics.is_empty());
+                prims.replace_range(..initial.text.len(), &corrected.text);
+            }
+            self.unwritten.past_range_values.extend(initial.values);
+            let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+            sink.write_shared(std::sync::Arc::new(prims.into_bytes()));
+            return (None, Some(sink.finish()), chunked.meta.stored, holds_prims);
+        }
         let finished = std::mem::take(&mut self.out).finish();
         self.unwritten.rounded_points = finished.rounded;
         self.unwritten.past_range_values = finished.values;
@@ -1107,7 +1211,7 @@ impl<'ir> Writer<'ir> {
             prims.replace_range(..initial.text.len(), &corrected.text);
         }
         self.unwritten.past_range_values.extend(initial.values);
-        (prims, finished.stored, holds_prims)
+        (Some(prims), None, finished.stored, holds_prims)
     }
 
     fn header(&self, default_prim: Option<&str>, physics: bool) -> text::Finished {
@@ -3271,9 +3375,10 @@ fn positions(ir: &CadIr) -> FastMap<&str, u32> {
     let total = geometry
         .regions
         .len()
-        .saturating_add(geometry.shells.len())
-        .saturating_add(geometry.faces.len())
-        .saturating_add(geometry.edges.len());
+        .checked_add(geometry.shells.len())
+        .and_then(|n| n.checked_add(geometry.faces.len()))
+        .and_then(|n| n.checked_add(geometry.edges.len()))
+        .unwrap_or(0);
     let mut out =
         FastMap::with_capacity_and_hasher(total, cadmpeg_ir::index::FastBuildHasher::default());
     for (position, region) in geometry.regions.iter().enumerate() {

@@ -187,7 +187,33 @@ impl Emitter {
         debug_assert!(self.chunks.is_empty() && self.text.is_empty());
         self.text.push_str(header);
     }
+}
 
+/// Chunked layer output returned without flattening into one contiguous buffer.
+pub(super) struct ChunkedLayer {
+    pub(super) chunks: Vec<String>,
+    pub(super) meta: Finished,
+}
+
+impl Emitter {
+    /// Consumes the emitter without concatenating its chunks into one `String`.
+    pub(super) fn into_chunks(mut self) -> ChunkedLayer {
+        if !self.text.is_empty() {
+            self.chunks.push(self.text);
+        }
+        ChunkedLayer {
+            chunks: self.chunks,
+            meta: Finished {
+                text: String::new(),
+                depth: 0,
+                stored: self.stored.unwrap_or_default(),
+                ..self.left_out
+            },
+        }
+    }
+}
+
+impl Emitter {
     /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
         let text = if self.chunks.is_empty() {

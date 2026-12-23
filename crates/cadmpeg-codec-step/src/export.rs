@@ -274,6 +274,17 @@ pub(crate) fn write_step_outcome_overlay(
     overlay: EdgeRecoveryOverlay,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_overlay_sink(ir, w, schema, opts, overlay, context)
+}
+
+pub(crate) fn write_step_outcome_overlay_sink(
+    ir: &CadIr,
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: EdgeRecoveryOverlay,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     let extra_doc = (!overlay.extra_curves.is_empty()).then(|| {
         let mut doc = CadIr::empty();
         doc.tolerances = ir.tolerances;
@@ -352,7 +363,12 @@ fn write_step_outcome_inner(
     b.note_written();
     let (outcome, emitter) = b.finish();
 
-    w.reserve_hint(emitter.estimated_output_bytes().saturating_add(4096));
+    w.reserve_hint(
+        emitter
+            .estimated_output_bytes()
+            .checked_add(4096)
+            .unwrap_or(0),
+    );
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
     emitter.write_data_with_workers(run.workers, w)?;
