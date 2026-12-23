@@ -2805,7 +2805,10 @@ sheet-metal defaults at its history position. Its design operation is
 `ApplyRule`, with a reference to the template rule. The record's properties, and
 the parameters the rule does not refer to, are native options; a thickness,
 `D1` or `D2` the rule refers to is stated by the rule alone (`cadir-v11.md`
-rule D3). Body selection, bend radius side, relief and
+rule D3). `D1` is the inner radius of a bend: a conversion to sheet metal
+writes the same value as its default inner bend radius (below). A rule with a
+`D1` therefore states `radius_side: Inside`, and a rule without one states no
+side. Body selection, relief and
 remaining settings stay in the native record with
 `design.sheet-template-fields-unread`. A template with no readable thickness
 or bend radius keeps its source kind.
