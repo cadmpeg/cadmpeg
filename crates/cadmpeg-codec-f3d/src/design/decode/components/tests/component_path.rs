@@ -300,21 +300,29 @@ fn zero_fill_after_the_last_component_path_record_is_no_part_of_it() {
 fn a_component_path_record_cut_before_its_closing_targets_stays_unread_in_zero_fill() {
     let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
     let closing = local_reference(6).len();
-    for tagged in [true, false] {
+    for (tagged, identity) in [(true, false), (true, true), (false, false), (false, true)] {
         let first = registered_path(100, tagged);
-        let last = registered_path(101, tagged);
+        let mut last = registered_path(101, tagged);
         let matrix = translation(0.5)
             .as_flattened()
             .iter()
             .flat_map(|value| value.to_le_bytes())
             .collect::<Vec<_>>();
-        let matrix_end = matrix.len()
+        let mut placement_end = matrix.len()
             + last
                 .windows(matrix.len())
                 .position(|window| window == matrix)
                 .unwrap();
-        // From the end of the matrix to the presence byte of the second closing reference.
-        for cut in matrix_end..=last.len() - closing + 1 {
+        if identity {
+            // The identity marker replaces the zero marker and the matrix.
+            let marker = placement_end - matrix.len() - 1;
+            last.splice(marker..placement_end, [1]);
+            placement_end = marker + 1;
+        }
+        let whole = [last.as_slice(), &[0; 64]].concat();
+        assert_eq!(unread_paths_of(&[first.clone(), whole]), 0);
+        // From the end of the placement to the presence byte of the second closing reference.
+        for cut in placement_end..=last.len() - closing + 1 {
             let mut damaged = last[..cut].to_vec();
             damaged.resize(last.len() + 64, 0);
             let records = [first.clone(), damaged];
