@@ -124,6 +124,9 @@ pub(crate) struct Walk {
     pub(crate) native_body_lists: Vec<reader::V>,
     /// The body identifiers each hole wizard cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
+    /// The object identifier of each hole whose scope lists bodies, where the list starts, and
+    /// its count.
+    pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// The offset of the suppression flag of each feature block read whose
     /// twelve bytes follow its inputs, with the object identifier of its named
@@ -502,6 +505,7 @@ fn read<'b>(
         jumped: r.jumped,
         native_body_lists: Arc::unwrap_or_clone(r.native_body_lists),
         hole_scopes: r.hole_scopes,
+        hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
         block_flags: r.block_flags,
         scale_tails: r.scale_tails,
