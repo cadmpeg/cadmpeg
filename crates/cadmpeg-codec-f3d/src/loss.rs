@@ -493,8 +493,8 @@ pub(crate) enum F3dLossCode {
     /// A Thread scope stores face-entry count `0` for a thread whose
     /// modeled flag is `1`; the thread is read as modeled.
     ThreadModeledEntriesAbsent,
-    /// A Thread scope stores face entries and no designation copy, as no known
-    /// type version does; its members are read in the order of the others.
+    /// A Thread scope has another layout than type version `5`; its members are
+    /// read in the order of that version.
     ThreadLayoutAssumed,
     /// A Thread scope names a length or an offset owner that its reference
     /// table or the owner records do not confirm.

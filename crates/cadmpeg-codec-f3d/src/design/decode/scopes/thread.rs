@@ -141,8 +141,8 @@ pub(super) struct StoredThread {
     pub(super) construction: DesignThreadConstruction,
     /// `None` in a record without that member.
     pub(super) entries: Option<usize>,
-    /// Whether the record has the members of a known type version.
-    pub(super) known_layout: bool,
+    /// Whether the record has another layout than type version `5` (DR-142).
+    pub(super) assumed_layout: bool,
 }
 
 /// Which of the members that depend on the type version a Thread record stores.
@@ -305,13 +305,19 @@ fn thread_members(
     )?;
     let pitch = cadmpeg_ir::scalar::PositiveReal::new(scalar(scalars::PITCH)?)?;
     at += scalars::LEN;
+    let mut typed = false;
+    let mut take = |type_guid| {
+        let reference = take_thread_reference(record, record_offset, &mut at, type_guid)?;
+        typed |= reference.as_ref().is_some_and(|reference| reference.typed);
+        Some(reference.map(|reference| reference.target))
+    };
     let hole = if layout.hole {
-        take_thread_reference(record, record_offset, &mut at, HOLE_TYPE_GUID)?
+        take(HOLE_TYPE_GUID)?
     } else {
         None
     };
-    let length = take_thread_reference(record, record_offset, &mut at, PARAMETER_OWNER_TYPE_GUID)?;
-    let offset = take_thread_reference(record, record_offset, &mut at, PARAMETER_OWNER_TYPE_GUID)?;
+    let length = take(PARAMETER_OWNER_TYPE_GUID)?;
+    let offset = take(PARAMETER_OWNER_TYPE_GUID)?;
     let owners = match (length, offset) {
         (None, None) if full_length => None,
         (Some(length), Some(offset)) => Some(thread::DesignThreadOwners {
@@ -336,8 +342,10 @@ fn thread_members(
     at += 4;
     let face_group_record_indices = (0..group_count)
         .map(|_| {
-            take_thread_reference(record, record_offset, &mut at, OPERAND_GROUP_TYPE_GUID)?
-                .map(|group| group.value.get())
+            let group =
+                take_thread_reference(record, record_offset, &mut at, OPERAND_GROUP_TYPE_GUID)??;
+            typed |= group.typed;
+            Some(group.target.value.get())
         })
         .collect::<Option<Vec<_>>>()?;
     if face_group_record_indices.is_empty()
@@ -364,7 +372,7 @@ fn thread_members(
             face_group_record_indices,
         },
         entries,
-        known_layout: layout.entries == layout.designation_copy,
+        assumed_layout: typed || !(layout.entries && layout.designation_copy && layout.hole),
     })
 }
 
@@ -379,6 +387,13 @@ fn take_text(
     Some(text)
 }
 
+/// A non-null reference of a Thread record.
+struct ThreadReference {
+    target: Located<NonZeroU32>,
+    /// Whether the reference states the type of its target.
+    typed: bool,
+}
+
 /// Take one null or same-segment reference, advancing `at` past it. An inline
 /// type GUID must be `type_guid`.
 fn take_thread_reference(
@@ -386,7 +401,7 @@ fn take_thread_reference(
     record_offset: u64,
     at: &mut usize,
     type_guid: &str,
-) -> Option<Option<Located<NonZeroU32>>> {
+) -> Option<Option<ThreadReference>> {
     let index_at = u64::try_from(at.checked_add(1)?).ok()?;
     match take_reference(record, at)? {
         Reference::Null => Some(None),
@@ -394,9 +409,12 @@ fn take_thread_reference(
             target,
             inline_type_guid,
         } if inline_type_guid.is_none_or(|guid| guid.eq_ignore_ascii_case(type_guid)) => {
-            Some(Some(Located {
-                value: NonZeroU32::new(u32::try_from(target).ok()?)?,
-                offset: record_offset.checked_add(index_at)?,
+            Some(Some(ThreadReference {
+                target: Located {
+                    value: NonZeroU32::new(u32::try_from(target).ok()?)?,
+                    offset: record_offset.checked_add(index_at)?,
+                },
+                typed: inline_type_guid.is_some(),
             }))
         }
         _ => None,
@@ -409,9 +427,9 @@ pub(super) fn thread_losses(
     stored: &StoredThread,
     owners: &[crate::records::parameters::DesignParameterOwner],
 ) -> impl Iterator<Item = LossNote> {
-    let layout = (!stored.known_layout).then(|| {
+    let layout = stored.assumed_layout.then(|| {
         crate::loss::F3dLossCode::ThreadLayoutAssumed.note(format!(
-            "Thread scope {} stores face entries and no designation copy, as no known type version does; its members are read in the order of the other versions (DR-142).",
+            "Thread scope {} has another layout than type version 5; its members, with its side, hand, and full-length flag, are read with the assumption that they have the order of that version (DR-142).",
             scope.id
         ))
     });

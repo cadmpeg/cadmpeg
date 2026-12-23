@@ -1888,23 +1888,25 @@ A Fillet scope whose scalar lanes are stored as ordered fixed scalar records rat
 
 A Chamfer scope without indexed Design parameters carries one or two positive fixed scalar lanes in owner-local order. One lane is an equal-distance chamfer. Two lanes are the independently oriented first-face and second-face setback distances. Both forms have one group, or one edge-role group and one or more face-role groups. The specification applies to the single group or to the edge-role group.
 
-A `Thread` scope record has the type `584D9526-EF22-4F6F-9FE1-5FCF1F3CE575`. Its members have one order in every type version. The record starts with a direct prologue or an owner-marked prologue. The direct prologue stores ten zero bytes at offsets 11 through 20, the f64 thread angle at offset 21, and the side byte at offset 29. The owner-marked prologue stores nine zero bytes at offsets 11 through 19, u32 `1` at offset 20, one zero byte at offset 24, the f64 thread angle at offset 25, and the side byte at offset 33. The thread angle is the angle between the thread flanks in degrees, finite and strictly between `0` and `180`. The side byte is `1` for an external thread and `0` for an internal thread. These members follow the side byte:
+A `Thread` scope record has the type `584D9526-EF22-4F6F-9FE1-5FCF1F3CE575`. The record starts with a direct prologue or an owner-marked prologue. The direct prologue stores ten zero bytes at offsets 11 through 20, the f64 thread angle at offset 21, and the side byte at offset 29. The owner-marked prologue stores nine zero bytes at offsets 11 through 19, u32 `1` at offset 20, one zero byte at offset 24, the f64 thread angle at offset 25, and the side byte at offset 33. The thread angle is the angle between the thread flanks in degrees, finite and strictly between `0` and `180`. The side byte is `1` for an external thread and `0` for an internal thread. In type version `5`, these members follow the side byte:
 
-| Member | Wire form | Type versions |
-|---|---|---|
-| Face entries | u32 count, then 16-byte entries | `5` |
-| Thread class | LP-UTF16 | all |
-| Designation copy | LP-UTF16, empty or equal to the designation | `5` |
-| Designation, nominal-size text, profile name | three LP-UTF16 | all |
-| Construction scalars | 38 bytes | all |
-| Hole reference | reference or null | `1`, `2`, and `5` |
-| Length-owner reference | reference or null | all |
-| Offset-owner reference | reference or null | all |
-| Right-handed flag | u8: `1` for a right-handed thread, `0` for a left-handed thread | all |
-| Zero block | forty zero bytes | `2` and `5` |
-| Face-selection groups | u32 count, then one reference for each group in selection order | all |
+| Member | Wire form |
+|---|---|
+| Face entries | u32 count, then 16-byte entries |
+| Thread class | LP-UTF16 |
+| Designation copy | LP-UTF16, empty or equal to the designation |
+| Designation, nominal-size text, profile name | three LP-UTF16 |
+| Construction scalars | 38 bytes |
+| Hole reference | reference or null |
+| Length-owner reference | reference or null |
+| Offset-owner reference | reference or null |
+| Right-handed flag | u8: `1` for a right-handed thread, `0` for a left-handed thread |
+| Zero block | forty zero bytes |
+| Face-selection groups | u32 count, then one reference for each group in selection order |
 
-A record can store the face entries without the designation copy. The members after the class do not change. A null reference is one zero byte. A reference is a same-segment reference: byte `01`, a u32 record index, and six zero bytes. Type versions `0` and `1` store the 51-byte typed form, whose inline type is `1C037A07-4A15-43F6-ABFC-BBF61B9038D4` for the Hole, `D91D429C-1BB5-4640-B49F-69AF14F463E9` for an owner, and `2CA5A1CD-C99B-4C9B-91AF-57989148E841` for a face-selection group.
+A null reference is one zero byte. A reference is a same-segment reference: byte `01`, a u32 record index, and six zero bytes.
+
+The decoder assumes that the other type versions store these members in this order, each without some of them: version `2` without the face entries and the designation copy, version `1` also without the zero block, and version `0` also without the Hole reference. It reads a record with the face entries and no designation copy in the same way. It charges `feature.thread-layout-assumed` for each layout other than that of version `5` ([DR-142](f3d-open-items.md#dr-142-thread-construction-option-bytes)). In these layouts a reference can have the 51-byte typed form, whose inline type is `1C037A07-4A15-43F6-ABFC-BBF61B9038D4` for the Hole, `D91D429C-1BB5-4640-B49F-69AF14F463E9` for an owner, and `2CA5A1CD-C99B-4C9B-91AF-57989148E841` for a face-selection group.
 
 The thread class, such as `6g`, `4g6g`, `6H`, `2A`, or `3B`, has 1 through 16 units; [DR-142](f3d-open-items.md#dr-142-thread-construction-option-bytes) holds a thread with an empty class. The class supplies the class of the thread specification. A cosmetic thread stores face-entry count `0`. A modeled thread stores one entry for each face-selection group; [DR-205](f3d-open-items.md#dr-205-face-entries-of-a-modeled-thread) holds one that stores count `0`. Each entry is two u64 values; the second values of one thread are consecutive.
 

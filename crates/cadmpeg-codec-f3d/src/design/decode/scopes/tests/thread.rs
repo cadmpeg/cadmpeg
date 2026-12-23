@@ -396,7 +396,7 @@ fn an_owner_that_its_record_does_not_confirm_charges_a_loss() {
     let unconfirmed = |full_length, owners: &[DesignParameterOwner]| {
         let record = Record {
             full_length,
-            ..Record::version_two()
+            ..Record::version_five()
         };
         match codes(&record, &record.table(), owners).as_slice() {
             [] => false,
@@ -428,14 +428,14 @@ fn an_owner_that_its_record_does_not_confirm_charges_a_loss() {
 
     let same = Record {
         owners: [LENGTH_OWNER, LENGTH_OWNER],
-        ..Record::version_two()
+        ..Record::version_five()
     };
     assert_eq!(codes(&same, &same.table(), &owners(0.0, 1.0)).len(), 1);
 }
 
 #[test]
 fn an_owner_outside_the_reference_table_charges_a_loss() {
-    let record = Record::version_two();
+    let record = Record::version_five();
     let owners = owners(0.0, 1.0);
     let all = [101, 102, OFFSET_OWNER, LENGTH_OWNER];
     assert!(codes(&record, &all, &owners).is_empty());
@@ -449,14 +449,31 @@ fn an_owner_outside_the_reference_table_charges_a_loss() {
 }
 
 #[test]
-fn the_layout_of_no_known_type_version_charges_a_loss() {
-    for layout in Record::layouts() {
-        let expected = (layout.entries.is_some() && layout.copy.is_none())
-            .then_some("feature.thread-layout-assumed");
+fn a_layout_other_than_type_version_five_charges_the_layout_assumption() {
+    let typed_groups = Record {
+        typed: true,
+        hole: Some(0),
+        full_length: 1,
+        owners: [0, 0],
+        ..Record::version_five()
+    };
+    let typed_owners = Record {
+        typed: true,
+        ..Record::version_five()
+    };
+    for (record, assumed) in Record::layouts()
+        .map(|record| {
+            let settled = record.entries.is_some() && record.copy.is_some();
+            (record, !settled)
+        })
+        .into_iter()
+        .chain([(typed_groups, true), (typed_owners, true)])
+    {
+        let expected = assumed.then_some("feature.thread-layout-assumed");
         assert_eq!(
-            codes(&layout, &layout.table(), &owners(0.0, 1.0)),
+            codes(&record, &record.table(), &owners(0.0, 1.0)),
             expected.into_iter().collect::<Vec<_>>(),
-            "{layout:?}"
+            "{record:?}"
         );
     }
 }
@@ -647,10 +664,11 @@ fn a_face_entry_count_or_the_modeled_flag_states_a_modeled_thread() {
             )
         })
     };
-    let assumed = vec![F3dLossCode::ThreadModeledFlagAssumed.kind()];
+    let layout = F3dLossCode::ThreadLayoutAssumed.kind();
+    let assumed = vec![layout, F3dLossCode::ThreadModeledFlagAssumed.kind()];
     let absent = vec![F3dLossCode::ThreadModeledEntriesAbsent.kind()];
     assert_eq!(read(None, 0), Some((false, assumed)));
-    assert_eq!(read(None, 1), Some((true, Vec::new())));
+    assert_eq!(read(None, 1), Some((true, vec![layout])));
     assert_eq!(read(Some(0), 0), Some((false, Vec::new())));
     assert_eq!(read(Some(0), 1), Some((true, absent)));
     assert_eq!(read(Some(2), 0), Some((true, Vec::new())));
@@ -661,9 +679,12 @@ fn a_face_entry_count_or_the_modeled_flag_states_a_modeled_thread() {
 }
 
 #[test]
-fn a_cosmetic_flag_in_a_scope_that_commits_a_state_charges_no_loss() {
+fn a_cosmetic_flag_in_a_scope_that_commits_a_state_is_not_an_assumption() {
     let record = Record::version_two();
-    assert!(codes(&record, &record.table(), &owners(0.0, 1.0)).is_empty());
+    assert_eq!(
+        codes(&record, &record.table(), &owners(0.0, 1.0)),
+        ["feature.thread-layout-assumed"]
+    );
 }
 
 #[test]
