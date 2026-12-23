@@ -58,6 +58,12 @@ has another character, and the reason names `assembly.record-unsupported`. It
 gives up a Part Studio element that does not decode, and the reason names
 `assembly.reference-unresolved`; when the decode stops at a resource bound,
 the element charges `assembly.reference-unresolved` without a give-up.
+An empty external `versionId` is absent. Such an entry selects its stated
+microversion. An unresolved occurrence reports whether its Part Studio was
+captured and whether its requested part id is among the final bodies. A linked
+reference also names the identity fields that differ. A part table entry alone
+does not supply a final body.
+
 Each `external` entry stores `documentId`, `elementId`, optional
 `microversionId` and `versionId` for a reference into another document. One
 entry selects each distinct (document, element, version or microversion,
@@ -950,6 +956,7 @@ settings, so the solved connector frames carry those settings.
 | `SLIDER` | Slider |
 | `CYLINDRICAL` | Cylindrical |
 | `PLANAR` | Plane coincidence |
+| `PIN_SLOT` | Pin-slot |
 | `BALL` | Ball |
 
 The solved connector world frame is the occurrence transform multiplied by
@@ -1007,7 +1014,20 @@ connector frame whose axes are not orthonormal within the document tolerance
 states no resolved frame and charges `assembly.mate-frame-unresolved`. A
 mapped mate whose connector path passes through a subassembly reads `matedCS`
 in the coordinates of the placed part and charges
-`assembly.mate-frame-assumed` (ONSHAPE-011). A mapped mate with parameter
+`assembly.mate-frame-assumed` (ONSHAPE-011). An empty `mateLimits` object states no limits. `mateConnectorsQuery` is a
+connector selection, not a quantity. Neither charges a limit loss.
+`limitsEnabled` controls all limit rows. When false, stored bounds have no
+effect. `mateOffsetEnabled` controls the offset distances. Nullable quantity
+rows use `isNull` for absent bounds, with `expression`, `value`, and `units`
+for quantities. Revolute mates read `limitAxialZMin/Max`; slider mates read
+`limitZMin/Max`; cylindrical mates read both. Planar mates read `limitXMin/Max`,
+`limitYMin/Max`, and `limitAxialZMin/Max`. Pin-slot mates read `limitXMin/Max`
+and `limitAxialZMin/Max`. Rows hidden for the mate type have no effect.
+Each bound binds a CADIR parameter with its stored expression and number.
+The sign is interpreted from the first connector toward the second; this
+reading is unproven and charges `assembly.mate-limits-assumed` (ONSHAPE-011).
+Unsupported visible limits retain their names in `assembly.mate-limits-unresolved`.
+ A mapped mate with parameter
 values that remain after classification keeps those values in its native
 response and charges `assembly.mate-limits-unresolved`. A mapped mate whose
 `parameters` value cannot be read as an array within the row bound charges
@@ -1040,7 +1060,9 @@ record with the same reference. External reference entries supply an omitted
 element identify one microversion.
 
 A part that binds no final body charges `assembly.reference-unresolved`, and
-its definition leaves its members unstated. An instance whose product
+its definition leaves its members unstated. For a part of the bundle's own
+document, the loss states whether a final body carries the name of the part
+record, and which condition of the binding failed. An instance whose product
 reference does not resolve, or a `Part` instance whose part record the decoder
 cannot read, charges `assembly.reference-unresolved`; the instance keeps the
 reference.
@@ -1174,11 +1196,17 @@ by `targets` with the `tool` query. `keepTools` retains the tool, and
 `keepTools` means false. With false retention, sheet and wire body tools are
 consumed. Plane and sketch tools remain because they are construction entities.
 Face and edge tools select subentities; their owning bodies remain.
-Without a tool-class hint, the decoder accepts face tools only when every
-`tool` ID resolves to a face and every `targets` ID resolves to a body at the
-feature input. Other selections remain unresolved and name `tool` or `targets`.
-A solid tool, or an unclassified tool that is not a face, requires `keepTools`
-true. An absent `keepBothSides` keeps
+Without a tool-class hint, the decoder accepts two tool forms: every `tool` ID
+resolves to a face, or every `tool` query selects the `SWEPT_BODY` `BODY` of
+an earlier `NEW` surface extrude. Face IDs and every `targets` ID must resolve
+at the feature input. A sheet ID that no rollback state lists, also not the
+state directly after its surface extrude, does not show that the sheet was
+consumed: the decoder reads the sheet as present and charges
+`history.split-tool-state-assumed`. It does so only when that extrude is typed
+and not suppressed. A sheet that the state after its extrude lists and the
+feature input omits stays refused. Other selections remain unresolved and name
+`tool` or `targets`. A solid tool, or any other unclassified tool, requires
+`keepTools` true. An absent `keepBothSides` keeps
 both sides. `keepBothSides` false keeps the front side when `keepFront` is true
 and the opposite side when it is false; an absent `keepFront` is then read as
 false. The decoder reads the front side as the side the tool's oriented
@@ -1236,6 +1264,15 @@ and vertex overrides have no admitted line-section form.
 Surface extrusion and revolution use `bodyType: SURFACE` and
 `surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
 `defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+
+A surface extrusion takes `SKETCH_ENTITY` `EDGE` queries in `surfaceEntities`
+as its profile curves. The curves belong to one sketch and form an open chain or
+a closed curve. With `surfaceOperationType` `NEW`, the operation creates a sheet
+body from the selected sketch entities. With `ADD`, the sheet joins the bodies
+of the stored merge scope. A `BLIND` bound with `symmetric` true takes `depth`
+as the total distance, centered on the sketch plane; with `symmetric` false, the
+sheet starts at the sketch plane. A selected sketch point and a deterministic ID
+without a sketch query stay unresolved.
 
 ### Solid feature parameter forms
 
@@ -1384,7 +1421,13 @@ select a minimal-gap control.
 `sheetMetalFlange` selects `edges`. `limitType = BLIND` uses `distance`.
 `angleControlType = BEND_ANGLE` uses `bendAngle` and `oppositeDirection`.
 `flangeAlignment` takes `INNER`, `OUTER`, `MIDDLE`, or `BEND`.
-`MIDDLE` places the bend tangent to the side face.
+The decoder reads `OUTER` as the outer face of the flange on the selected edge,
+so the material lies inside it, and `INNER` as the inner face there, so the
+flange adds its thickness outside the edge. `MIDDLE` places the bend tangent to
+the side face. At a right angle, the decoder reads `distance` from the
+intersection of the outer faces. It states no height datum for another angle.
+Each of the `OUTER`, `INNER` and right-angle readings charges
+`sheet-metal.flange-placement-assumed` (ONSHAPE-4440).
 `useDefaultRadius` selects the shared radius; otherwise `bendRadius` is active.
 An absent `isPartialFlange` is read as a full-edge flange and charges
 `sheet-metal.controls-assumed`. Partial flanges with bounding entities stay

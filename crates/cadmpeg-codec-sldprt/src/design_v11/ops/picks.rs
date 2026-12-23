@@ -48,6 +48,13 @@ impl Reader<'_> {
         Some(picked)
     }
 
+    /// The pick of the face of `list` by its name.
+    pub(super) fn named_face(&self, list: &[u32]) -> Option<Picked> {
+        let mut picked = pick(PickTarget::Entity(self.name(list)?));
+        picked.native = Some(native(list));
+        Some(picked)
+    }
+
     /// The picks of `faces`: each by its name, else by its path in the result
     /// that holds it.
     pub(super) fn faces<'f, O: MemberOrder>(
@@ -58,14 +65,7 @@ impl Reader<'_> {
             let [list] = face.hops else {
                 return self.native(face);
             };
-            match self.name(list) {
-                Some(name) => {
-                    let mut picked = pick(PickTarget::Entity(name));
-                    picked.native = Some(native(list));
-                    Some(picked)
-                }
-                None => self.native(face),
-            }
+            self.named_face(list).or_else(|| self.native(face))
         });
         let picks = named(picks)?;
         Some(self.selection(picks))

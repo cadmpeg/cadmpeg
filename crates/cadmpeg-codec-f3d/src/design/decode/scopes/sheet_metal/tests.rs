@@ -44,7 +44,7 @@ fn hem_direction_fixtures_keep_flip_separate_from_compatibility_lanes() {
             crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent
         );
         assert_eq!(operation.settings_record_index, 724);
-        assert_eq!(operation.bend_radius.get(), 0.25);
+        assert_eq!(operation.thickness_copy.get(), 0.25);
     }
 }
 
@@ -57,14 +57,14 @@ struct HemFixture {
     length_owner: u32,
     aggregate_group: u32,
     edge_group: u32,
-    bend_radius: f64,
+    thickness_copy: f64,
 }
 
 /// A synthetic frame plus the offsets the reader is expected to derive.
 struct HemFrame {
     bytes: Vec<u8>,
     paired_at: usize,
-    bend_radius_offset: u64,
+    thickness_copy_offset: u64,
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn hem_scope_binds_parameters_edge_groups_and_rule_radius() {
             length_owner: 304,
             aggregate_group: 240,
             edge_group: 251,
-            bend_radius: 0.25,
+            thickness_copy: 0.25,
         });
 
         let operation = crate::design::decode::scopes::sheet_metal::exact_hem_operation(
@@ -104,8 +104,8 @@ fn hem_scope_binds_parameters_edge_groups_and_rule_radius() {
         assert_eq!(operation.aggregate_operand_record_index(), 243);
         assert_eq!(operation.edge_group_record_index.get(), 251);
         assert_eq!(operation.edge_operand_record_index(), 254);
-        assert_eq!(operation.bend_radius.get(), 0.25);
-        assert_eq!(operation.bend_radius_offset, frame.bend_radius_offset);
+        assert_eq!(operation.thickness_copy.get(), 0.25);
+        assert_eq!(operation.thickness_copy_offset, frame.thickness_copy_offset);
     }
 }
 
@@ -120,7 +120,7 @@ fn hem_scope_refuses_a_frame_whose_owner_slot_is_absent() {
         length_owner: 304,
         aggregate_group: 240,
         edge_group: 251,
-        bend_radius: 0.25,
+        thickness_copy: 0.25,
     });
     // Move the length-owner reference one byte later, as the rolled form does.
     let at = 85 + 53;
@@ -168,8 +168,8 @@ fn hem_scope_reads_the_rolled_owner_layout() {
             angle_owner_record_index: 788,
         }
     );
-    assert_eq!(operation.bend_radius.get(), 0.25);
-    assert_eq!(operation.bend_radius_offset, 160);
+    assert_eq!(operation.thickness_copy.get(), 0.25);
+    assert_eq!(operation.thickness_copy_offset, 160);
 }
 
 #[test]
@@ -192,8 +192,8 @@ fn hem_scope_reads_the_teardrop_owner_layout() {
             radius_owner_record_index: 775,
         }
     );
-    assert_eq!(operation.bend_radius.get(), 0.25);
-    assert_eq!(operation.bend_radius_offset, 170);
+    assert_eq!(operation.thickness_copy.get(), 0.25);
+    assert_eq!(operation.thickness_copy_offset, 170);
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn hem_scope_refuses_an_owner_layout_whose_parameter_kinds_name_another_form() {
         length_owner: 304,
         aggregate_group: 240,
         edge_group: 251,
-        bend_radius: 0.25,
+        thickness_copy: 0.25,
     });
 
     assert!(
@@ -238,14 +238,14 @@ fn hem_frame(fixture: &HemFixture) -> HemFrame {
     write_marked_reference(&mut bytes, common + 42, fixture.gap_owner);
     write_marked_reference(&mut bytes, common + 53, fixture.length_owner);
     let radius_at = common + 71;
-    bytes[radius_at..radius_at + 8].copy_from_slice(&fixture.bend_radius.to_le_bytes());
+    bytes[radius_at..radius_at + 8].copy_from_slice(&fixture.thickness_copy.to_le_bytes());
     write_marked_reference(&mut bytes, common + 108, fixture.aggregate_group);
     write_marked_reference(&mut bytes, common + 135, fixture.edge_group);
 
     HemFrame {
         bytes,
         paired_at,
-        bend_radius_offset: u64::try_from(radius_at).expect("radius offset fits u64"),
+        thickness_copy_offset: u64::try_from(radius_at).expect("radius offset fits u64"),
     }
 }
 
@@ -269,7 +269,7 @@ fn rolled_hem_frame() -> HemFrame {
     HemFrame {
         bytes,
         paired_at,
-        bend_radius_offset: 160,
+        thickness_copy_offset: 160,
     }
 }
 
@@ -294,7 +294,7 @@ fn teardrop_hem_frame() -> HemFrame {
     HemFrame {
         bytes,
         paired_at,
-        bend_radius_offset: 170,
+        thickness_copy_offset: 170,
     }
 }
 

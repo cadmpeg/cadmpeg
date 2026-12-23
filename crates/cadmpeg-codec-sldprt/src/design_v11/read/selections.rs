@@ -198,6 +198,39 @@ impl Read<'_> {
         lists.next().is_none().then_some((lane, list))
     }
 
+    /// The history records of the section and of the path of the sweep
+    /// `record`, where the archive walk read their feature numbers.
+    pub(in crate::design_v11) fn sweep_sources(
+        &self,
+        record: &records::Feature,
+    ) -> [Option<&'_ records::Feature>; 2] {
+        let exact = self.objects.witnessed.exact_profiles;
+        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
+        let Some(sweep) = self.lane(|lane| walked(lane).is_some()).and_then(walked) else {
+            return [None, None];
+        };
+        [sweep.section, sweep.path].map(|source| {
+            let source = source?;
+            let mut named = self
+                .histories
+                .iter()
+                .filter(|history| history.id == record.parent)
+                .flat_map(|history| &history.features)
+                .filter(|other| other.source_value() == Some(source));
+            named.next().filter(|_| named.next().is_none())
+        })
+    }
+
+    /// The modeled thread `record` that the archive walk read.
+    pub(in crate::design_v11) fn thread(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedThread> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.thread(&lane.id, &record.name).is_some())?;
+        exact.thread(&lane.id, &record.name)
+    }
+
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
         self.hops.by_vector.get(vector).map_or(&[], Vec::as_slice)
     }
@@ -323,8 +356,7 @@ impl Read<'_> {
         paths
             .iter()
             .map(|path| {
-                let features = self.histories.iter().flat_map(|history| &history.features);
-                let owner = component_path_terminal_feature(path, features);
+                let owner = component_path_terminal_feature(path, &self.features);
                 let lane = self.lane(|lane| {
                     lane.surface_selections
                         .iter()
@@ -550,9 +582,10 @@ fn unique_walked_face_candidate(
 ) -> Option<HoleStartCandidate> {
     let mut unique: Option<Vec<u32>> = None;
     for fr in refs {
-        let first = fr.hops.first().and_then(|hop| {
-            crate::resolved_features::hops::face_id_list(&hop.class, hop.fid, hop.ts, &hop.own)
-        })?;
+        let first = fr
+            .hops
+            .first()
+            .and_then(crate::carchive::reader::WalkedFaceHop::list)?;
         match &unique {
             Some(prev) if prev != &first => return None,
             Some(_) => {}

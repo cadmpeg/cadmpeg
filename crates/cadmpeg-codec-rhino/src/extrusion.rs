@@ -295,8 +295,12 @@ pub(crate) fn decode(
     let mut boundaries = Vec::new();
     let mut orientations = Vec::new();
     for source in source_boundaries {
-        orientations.push(exact_orientation(expand.ctx(), &source, version_offset)?);
         let source_nurbs = exact_nurbs(expand.ctx(), &source, version_offset)?;
+        orientations.push(exact_orientation(
+            expand.ctx(),
+            &source_nurbs,
+            version_offset,
+        )?);
         require_profile_plane(&source_nurbs, version_offset)?;
         let start_nurbs = transform_nurbs(
             &source_nurbs,
@@ -408,17 +412,16 @@ fn split_profiles(
 
 fn exact_orientation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    curve: &DecodedCurve,
+    curve: &NurbsCurve,
     offset: usize,
 ) -> Result<i8, GeometryError> {
-    let curve = exact_nurbs(ctx, curve, offset)?;
     if curve.pole_count() < 2 || curve.degree() == 0 {
         return Err(error(offset, "extrusion profile closure is degenerate"));
     }
-    if profile_off_plane(&curve) {
+    if profile_off_plane(curve) {
         return Err(error(offset, "extrusion profile is not in the XY plane"));
     }
-    let domain = nurbs_curve_parameter_domain(&curve)
+    let domain = nurbs_curve_parameter_domain(curve)
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
         .ok_or_else(|| error(offset, "extrusion profile parameter domain is invalid"))?;
     let degree = usize::try_from(curve.degree())
@@ -427,8 +430,8 @@ fn exact_orientation(
         .checked_add(1)
         .ok_or_else(|| error(offset, "extrusion profile degree is too large"))?;
     let mut basis = ctx.alloc_filled(basis_count, 0.0, "Rhino extrusion profile basis")?;
-    let start = evaluate_profile_point(ctx, &curve, domain[0], offset, &mut basis)?;
-    let end = evaluate_profile_point(ctx, &curve, domain[1], offset, &mut basis)?;
+    let start = evaluate_profile_point(ctx, curve, domain[0], offset, &mut basis)?;
+    let end = evaluate_profile_point(ctx, curve, domain[1], offset, &mut basis)?;
     let sample_parameter = |start: f64, end: f64, fraction: f64, ordinary: f64| {
         if ordinary.is_finite() {
             Ok(ordinary)
@@ -438,21 +441,21 @@ fn exact_orientation(
                 .ok_or_else(|| error(offset, "extrusion profile parameter domain is invalid"))
         }
     };
-    if !source_periodic(&curve) {
+    if !source_periodic(curve) {
         if !points_coincident(start, end) {
             return Ok(0);
         }
         let span = domain[1] - domain[0];
         let one_third = evaluate_profile_point(
             ctx,
-            &curve,
+            curve,
             sample_parameter(domain[0], domain[1], 1.0 / 3.0, domain[0] + span / 3.0)?,
             offset,
             &mut basis,
         )?;
         let two_thirds = evaluate_profile_point(
             ctx,
-            &curve,
+            curve,
             sample_parameter(
                 domain[0],
                 domain[1],
@@ -519,12 +522,12 @@ fn exact_orientation(
                 fraction,
                 span_start + fraction * (span_end - span_start),
             )?;
-            let current = evaluate_profile_point(ctx, &curve, parameter, offset, &mut basis)?;
+            let current = evaluate_profile_point(ctx, curve, parameter, offset, &mut basis)?;
             twice_area += (previous.x - current.x) * (previous.y + current.y);
             previous = current;
         }
     }
-    let final_point = evaluate_profile_point(ctx, &curve, domain[1], offset, &mut basis)?;
+    let final_point = evaluate_profile_point(ctx, curve, domain[1], offset, &mut basis)?;
     twice_area += (previous.x - final_point.x) * (previous.y + final_point.y);
     if !twice_area.is_finite() {
         return Err(error(offset, "extrusion profile orientation is invalid"));
@@ -1496,6 +1499,15 @@ pub(crate) mod tests {
         .is_err());
     }
 
+    fn decoded_orientation(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        curve: &DecodedCurve,
+        offset: usize,
+    ) -> Result<i8, crate::curves::GeometryError> {
+        let curve = crate::curves::exact_nurbs(ctx, curve, offset)?;
+        exact_orientation(ctx, &curve, offset)
+    }
+
     #[test]
     fn orientation_supports_polygon_rational_and_open_profiles() {
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -1503,24 +1515,26 @@ pub(crate) mod tests {
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
             .expect("test context input fits the default profile");
         assert_eq!(
-            exact_orientation(&ctx, &decoded_polygon(false, true), 0).expect("required invariant"),
-            1
-        );
-        assert_eq!(
-            exact_orientation(&ctx, &decoded_polygon(true, true), 0).expect("required invariant"),
-            -1
-        );
-        assert_eq!(
-            exact_orientation(&ctx, &decoded_polygon(false, false), 0).expect("required invariant"),
-            0
-        );
-        assert_eq!(
-            exact_orientation(&ctx, &decoded_quadratic_circle(false), 0)
+            decoded_orientation(&ctx, &decoded_polygon(false, true), 0)
                 .expect("required invariant"),
             1
         );
         assert_eq!(
-            exact_orientation(&ctx, &decoded_quadratic_circle(true), 0)
+            decoded_orientation(&ctx, &decoded_polygon(true, true), 0).expect("required invariant"),
+            -1
+        );
+        assert_eq!(
+            decoded_orientation(&ctx, &decoded_polygon(false, false), 0)
+                .expect("required invariant"),
+            0
+        );
+        assert_eq!(
+            decoded_orientation(&ctx, &decoded_quadratic_circle(false), 0)
+                .expect("required invariant"),
+            1
+        );
+        assert_eq!(
+            decoded_orientation(&ctx, &decoded_quadratic_circle(true), 0)
                 .expect("required invariant"),
             -1
         );
@@ -1545,7 +1559,7 @@ pub(crate) mod tests {
                 })
             })
             .expect("valid test curve edit");
-        assert!(exact_orientation(&ctx, &off_plane, 0).is_err());
+        assert!(decoded_orientation(&ctx, &off_plane, 0).is_err());
     }
 
     #[test]
@@ -1576,7 +1590,7 @@ pub(crate) mod tests {
             })
             .expect("wide polygon knot interval");
         assert_eq!(
-            exact_orientation(&ctx, &profile, 0).expect("finite orientation"),
+            decoded_orientation(&ctx, &profile, 0).expect("finite orientation"),
             1
         );
     }

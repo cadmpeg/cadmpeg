@@ -19,7 +19,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum HolderMention {
+pub(super) enum HolderMention {
     None,
     Direct,
     Wrapped,
@@ -746,6 +746,16 @@ impl Declarations {
         else {
             return Ok(HolderMention::None);
         };
+        // A walk that is already inside a parameter leaves that parameter out,
+        // so only a walk that starts here has the whole answer.
+        let memo = (seen_params.is_empty() && site.impl_parameters.is_none())
+            .then(|| (owner.clone(), position, holder.clone()));
+        if let Some(mention) = memo
+            .as_ref()
+            .and_then(|memo| self.parameter_holders.borrow().get(memo).copied())
+        {
+            return Ok(mention);
+        }
         let key = (owner.clone(), position);
         if !seen_params.insert(key.clone()) {
             return Ok(HolderMention::None);
@@ -819,6 +829,9 @@ impl Declarations {
             );
         }
         seen_params.remove(&key);
+        if let Some(memo) = memo {
+            self.parameter_holders.borrow_mut().insert(memo, mention);
+        }
         Ok(mention)
     }
 
@@ -866,6 +879,16 @@ impl Declarations {
         let [trait_declaration] = declaring.as_slice() else {
             return Ok(HolderMention::None);
         };
+        // As for a parameter, a walk inside one does not have the whole answer.
+        let memo = seen_params
+            .is_empty()
+            .then(|| (trait_declaration.clone(), name.to_owned(), holder.clone()));
+        if let Some(mention) = memo
+            .as_ref()
+            .and_then(|memo| self.associated_holders.borrow().get(memo).copied())
+        {
+            return Ok(mention);
+        }
         let names = index.renamed(&trait_declaration.name);
         let no_generics = syn::Generics::default();
         let mut combined = HolderMention::None;
@@ -909,6 +932,9 @@ impl Declarations {
                 )?;
                 combined = combine_mentions(combined, mention);
             }
+        }
+        if let Some(memo) = memo {
+            self.associated_holders.borrow_mut().insert(memo, combined);
         }
         Ok(combined)
     }

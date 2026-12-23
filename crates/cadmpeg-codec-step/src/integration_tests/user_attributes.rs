@@ -3,14 +3,11 @@
 //! `corpus/nist-pmi/step`, checked against their attribute validation
 //! properties.
 
-use std::io::Cursor;
-use std::path::Path;
-
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 
+use super::nist_pmi_conformance::decode_specimen;
 use crate::loss::StepLossCode;
-use crate::StepCodec;
 
 const SPECIMENS: [&str; 8] = [
     "nist_ctc_01_asme1_ap242-e1.stp",
@@ -22,17 +19,6 @@ const SPECIMENS: [&str; 8] = [
     "nist_ftc_07_asme1_ap242-e2.stp",
     "nist_ftc_10_asme1_ap242-e2.stp",
 ];
-
-fn decode(name: &str) -> DecodeResult {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/nist-pmi/step")
-        .join(name);
-    let bytes =
-        std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap_or_else(|error| panic!("decode {name}: {error}"))
-}
 
 fn text_attributes(result: &DecodeResult) -> Vec<(String, String)> {
     result
@@ -65,7 +51,7 @@ fn text_attributes(result: &DecodeResult) -> Vec<(String, String)> {
 #[test]
 fn each_specimen_states_as_many_part_attributes_as_the_decode_finds() {
     for name in SPECIMENS {
-        let result = decode(name);
+        let result = decode_specimen(name);
         let differing: Vec<&str> = result
             .report()
             .losses
@@ -82,7 +68,7 @@ fn each_specimen_states_as_many_part_attributes_as_the_decode_finds() {
 
 #[test]
 fn ctc_01_states_who_modelled_it() {
-    let attributes = text_attributes(&decode("nist_ctc_01_asme1_ap242-e1.stp"));
+    let attributes = text_attributes(decode_specimen("nist_ctc_01_asme1_ap242-e1.stp"));
     assert!(
         attributes.contains(&("Modeled By".to_owned(), "Engineer".to_owned())),
         "{attributes:?}"
