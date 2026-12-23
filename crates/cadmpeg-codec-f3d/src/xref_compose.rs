@@ -316,14 +316,32 @@ pub(crate) mod operation_pose {
             losses: &mut Vec<LossNote>,
         ) -> Option<OperationPose> {
             let entries = self.by_target.get(&(stream.to_owned(), target))?;
-            let selected = self.select(id, entries);
             let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
+            if tables != 0
+                && entries
+                    .iter()
+                    .all(|(path, pose)| pose.is_none() || self.is_superseded(id, path))
+            {
+                losses.push(F3dLossCode::OperationPoseSuperseded.note(format!(
+                    "occurrence {id}: the path of each of {tables} operation table(s) omits an outer containing occurrence; the poses are assumed to be older than the present container and stay native (DR-1244)"
+                )));
+                return None;
+            }
+            let selected = self.select(id, entries);
             if selected.is_none() && tables != 0 {
                 losses.push(F3dLossCode::OperationPoseNative.note(format!(
                     "occurrence {id}: {tables} operation table(s) name it and no one table fits every instance; the definition keeps its stored pose"
                 )));
             }
             selected.cloned()
+        }
+
+        /// Whether `path` names the innermost containing occurrences of an instance of
+        /// `id`, and the whole containing chain of none.
+        fn is_superseded(&self, id: &str, path: &[u64]) -> bool {
+            self.instance_paths.get(id).is_some_and(|chains| {
+                !chains.contains(path) && chains.iter().any(|chain| chain.ends_with(path))
+            })
         }
 
         fn select<'e>(
@@ -1312,6 +1330,48 @@ pub(crate) mod operation_pose {
             );
             // `read` and `bind_source_roots` charge a table without a pose.
             assert_eq!(select(vec![(&left[..], None)], &[&left]), (None, 0));
+        }
+
+        #[test]
+        fn a_table_without_the_outer_container_is_superseded_in_every_version() {
+            let chain = [11_u64, 12, 10];
+            for version in 0..=4 {
+                let mut table = pose(20);
+                table.table_version = Some(version);
+                let present = pose(21);
+                let select = |tables: &[(&[u64], bool)], chains: &[&[u64]]| {
+                    let tables = tables
+                        .iter()
+                        .map(|(path, whole)| (*path, Some(if *whole { &present } else { &table })))
+                        .collect();
+                    let selection = PoseSelection {
+                        by_target: BTreeMap::from([(("s".to_owned(), 10), tables)]),
+                        instance_paths: BTreeMap::from([(
+                            "occurrence",
+                            chains.iter().map(|chain| chain.to_vec()).collect(),
+                        )]),
+                    };
+                    let mut losses = Vec::new();
+                    let carrier = selection
+                        .pose("occurrence", "s", 10, &mut losses)
+                        .map(|pose| pose.carrier);
+                    let superseded = F3dLossCode::OperationPoseSuperseded.kind();
+                    let codes = losses.iter().map(|loss| loss.code == superseded);
+                    (carrier, codes.collect::<Vec<_>>())
+                };
+                for path in [&chain[2..], &chain[1..]] {
+                    assert_eq!(select(&[(path, false)], &[&chain]), (None, vec![true]));
+                    assert_eq!(
+                        select(&[(path, false), (&chain, true)], &[&chain]),
+                        (Some(21), vec![])
+                    );
+                }
+                let older = [(&chain[2..], false), (&chain[1..], false)];
+                assert_eq!(select(&older, &[&chain]), (None, vec![true]));
+                let twice: [&[u64]; 2] = [&chain, &[13, 12, 10]];
+                assert_eq!(select(&older[1..], &twice), (None, vec![true]));
+                assert_eq!(select(&[(&chain, false)], &[&chain]), (Some(20), vec![]));
+            }
         }
     }
 }

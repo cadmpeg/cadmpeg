@@ -55,6 +55,8 @@ const COMPONENT_REFERENCE_ENTRY: &str = "ComponentReferenceData.json";
 const OCCURRENCE_PLACEMENT_TYPE_GUID: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 /// `CommonData` component-path carriers (spec §1.4).
 pub(crate) const COMPONENT_PATH_TYPE_GUID: &str = "3B6814F4-D87B-46BD-AD9D-0BE07880F7BB";
+/// A same-segment reference without an inline type.
+const UNTYPED_REFERENCE_LEN: usize = 11;
 
 /// The parsed `RedirectionsStream.dat` table.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1032,8 +1034,7 @@ fn occurrence_records<'a>(
         (
             Some(serializer_magic),
             typed_occurrence_placement_records(bytes, &meta).map_err(in_stream)?,
-            typed_records(bytes, &meta, "CommonData", COMPONENT_PATH_TYPE_GUID)
-                .map_err(in_stream)?,
+            component_path_records(bytes, &meta).map_err(in_stream)?,
             operation_table_targets(bytes, &meta).map_err(in_stream)?,
         )
     } else {
@@ -1250,6 +1251,35 @@ fn typed_occurrence_placement_records(
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<IndexedRecord>, CodecError> {
     typed_records(bytes, meta, "Component", OCCURRENCE_PLACEMENT_TYPE_GUID)
+}
+
+/// The component-path records of one Design stream. The last primary record of
+/// a stream ends at its closing references where zero bytes alone follow them.
+fn component_path_records(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<Vec<IndexedRecord>, CodecError> {
+    let mut records = typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?;
+    for record in records
+        .iter_mut()
+        .filter(|record| record.end == bytes.len())
+    {
+        if let Some(len) = bytes.get(record.offset..).and_then(component_path_len) {
+            record.end = record.offset + len;
+        }
+    }
+    Ok(records)
+}
+
+/// The length of the component-path record that starts `body`, where zero
+/// bytes alone follow it.
+fn component_path_len(body: &[u8]) -> Option<usize> {
+    let content = body.iter().rposition(|byte| *byte != 0)? + 1;
+    let longest = body.len().min(content + UNTYPED_REFERENCE_LEN);
+    (content..=longest).find(|len| {
+        body.get(..*len)
+            .is_some_and(|record| component_path_closing_chain(record).is_some())
+    })
 }
 
 /// Return the `BulkStream` record extents registered to one type-table
@@ -3539,13 +3569,11 @@ pub(crate) fn local_component_path_poses(
     meta: &crate::metastream::MetaStream,
     serializer_magic: Option<u32>,
 ) -> Result<Vec<LocalComponentPathPose>, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .iter()
-            .filter_map(|record| bytes.get(record.offset..record.end))
-            .filter_map(|body| local_component_path_pose(body, serializer_magic))
-            .collect(),
-    )
+    Ok(component_path_records(bytes, meta)?
+        .iter()
+        .filter_map(|record| bytes.get(record.offset..record.end))
+        .filter_map(|body| local_component_path_pose(body, serializer_magic))
+        .collect())
 }
 
 /// A component-path carrier whose path elements are all local records.
@@ -3616,13 +3644,11 @@ pub(crate) fn component_path_carriers(
     meta: &crate::metastream::MetaStream,
     serializer_magic: Option<u32>,
 ) -> Result<Vec<ComponentPathCarrier>, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .iter()
-            .filter_map(|record| bytes.get(record.offset..record.end))
-            .filter_map(|body| component_path_carrier(body, serializer_magic))
-            .collect(),
-    )
+    Ok(component_path_records(bytes, meta)?
+        .iter()
+        .filter_map(|record| bytes.get(record.offset..record.end))
+        .filter_map(|body| component_path_carrier(body, serializer_magic))
+        .collect())
 }
 
 /// Count the component-path records of one Design stream whose path elements
@@ -3633,13 +3659,11 @@ pub(crate) fn unadmitted_local_component_paths(
     meta: &crate::metastream::MetaStream,
     serializer_magic: Option<u32>,
 ) -> Result<usize, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .iter()
-            .filter_map(|record| bytes.get(record.offset..record.end))
-            .filter(|body| local_component_path_unadmitted(body, serializer_magic))
-            .count(),
-    )
+    Ok(component_path_records(bytes, meta)?
+        .iter()
+        .filter_map(|record| bytes.get(record.offset..record.end))
+        .filter(|body| local_component_path_unadmitted(body, serializer_magic))
+        .count())
 }
 
 /// Count the component-path records of one Design stream, whatever their form.
@@ -3658,16 +3682,14 @@ pub(crate) fn unread_component_paths(
     meta: &crate::metastream::MetaStream,
     serializer_magic: Option<u32>,
 ) -> Result<usize, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .iter()
-            .filter_map(|record| bytes.get(record.offset..record.end))
-            .filter(|body| {
-                local_component_path_pose(body, serializer_magic).is_none()
-                    && component_path_carrier(body, serializer_magic).is_none()
-            })
-            .count(),
-    )
+    Ok(component_path_records(bytes, meta)?
+        .iter()
+        .filter_map(|record| bytes.get(record.offset..record.end))
+        .filter(|body| {
+            local_component_path_pose(body, serializer_magic).is_none()
+                && component_path_carrier(body, serializer_magic).is_none()
+        })
+        .count())
 }
 
 /// Whether a component-path record has only local path elements and matches
