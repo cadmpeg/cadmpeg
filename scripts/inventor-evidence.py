@@ -575,20 +575,8 @@ class CompoundReader:
             begin = mini_sector * self.mini_sector_size
             data.extend(self.root_mini_data[begin : begin + length])
             remaining -= length
-            for root_span in self.root_mini_spans:
-                root_begin = root_span.offset - self.header_size
-                root_end = root_begin + root_span.length
-                logical_begin = begin
-                logical_end = begin + length
-                overlap_begin = max(root_begin, logical_begin)
-                overlap_end = min(root_end, logical_end)
-                if overlap_begin < overlap_end:
-                    spans.append(
-                        Span(
-                            root_span.offset + overlap_begin - root_begin,
-                            overlap_end - overlap_begin,
-                        )
-                    )
+            sector, within = divmod(begin, self.sector_size)
+            spans.append(Span(self.root_mini_spans[sector].offset + within, length))
         if remaining:
             raise EvidenceError(f"{role} did not provide its declared size")
         return bytes(data), spans

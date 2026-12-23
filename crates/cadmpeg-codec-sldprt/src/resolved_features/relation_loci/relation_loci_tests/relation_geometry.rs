@@ -30,7 +30,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 #[test]
 fn binary_relations_require_matching_evaluated_geometry() {
@@ -1059,7 +1059,6 @@ fn axis_relation_fallback_requires_one_aligned_locus_in_the_complete_sketch() {
     )]);
     assert_eq!(
         unique_axis_aligned_linked_loci(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             &sketch,
             &[
@@ -1070,8 +1069,7 @@ fn axis_relation_fallback_requires_one_aligned_locus_in_the_complete_sketch() {
             &markers,
             &loci,
             ProfileAxis::U,
-        )
-        .unwrap(),
+        ),
         Some(vec![
             SketchLocus::Entity(first_entity.id().clone()),
             SketchLocus::Entity(second_entity.id().clone()),
@@ -1081,15 +1079,13 @@ fn axis_relation_fallback_requires_one_aligned_locus_in_the_complete_sketch() {
     let ambiguous = point("synthetic:test:id#ambiguous", 6.0, 2.0);
     assert_eq!(
         unique_axis_aligned_linked_loci(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             &sketch,
             &[first_entity, second_entity, unrelated, ambiguous],
             &markers,
             &loci,
             ProfileAxis::U,
-        )
-        .unwrap(),
+        ),
         None
     );
 }
@@ -1255,14 +1251,7 @@ fn linked_locus_disambiguates_a_coordinate_collision() {
     ]);
 
     assert_eq!(
-        resolved_marker_locus(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            ambiguous.id(),
-            &markers,
-            &loci,
-            &mut HashSet::new()
-        )
-        .unwrap(),
+        resolved_marker_locus(ambiguous.id(), &markers, &loci,),
         Some(expected)
     );
     assert_eq!(
@@ -1316,15 +1305,58 @@ fn point_handle_does_not_inherit_a_constraint_sibling_locus() {
         )],
     )]);
 
-    assert_eq!(
-        resolved_marker_locus(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            point.id(),
-            &markers,
-            &loci,
-            &mut HashSet::new()
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(resolved_marker_locus(point.id(), &markers, &loci,), None);
+}
+
+/// The locus of the first marker of 40 layers of two markers, where each
+/// marker links to both markers of the next layer, and also to the first
+/// marker when `cyclic`. The markers of the last layer have the loci `last`.
+fn layered_locus(cyclic: bool, last: [SketchLocus; 2]) -> Option<SketchLocus> {
+    const LAYERS: usize = 40;
+    let id = |layer: usize, side: usize| format!("marker-{layer}-{side}");
+    let mut layered = Vec::new();
+    for layer in 0..LAYERS {
+        for side in 0..2 {
+            let mut entry = marker(&id(layer, side), None);
+            if layer + 1 < LAYERS {
+                entry.links = crate::records::SketchInputLinks::new(
+                    0,
+                    cyclic
+                        .then(|| id(0, 0))
+                        .into_iter()
+                        .chain((0..2).map(|next| id(layer + 1, next)))
+                        .map(|entity_ref| SketchInputLink {
+                            local_id: 2,
+                            entity_ref,
+                        })
+                        .collect(),
+                );
+            }
+            layered.push(entry);
+        }
+    }
+    let markers = layered
+        .iter()
+        .map(|entry| (entry.id(), entry))
+        .collect::<HashMap<_, _>>();
+    let loci = last
+        .into_iter()
+        .enumerate()
+        .map(|(side, locus)| (id(LAYERS - 1, side), vec![locus]))
+        .collect::<HashMap<_, _>>();
+    resolved_marker_locus(&id(0, 0), &markers, &loci)
+}
+
+#[test]
+fn layered_marker_links_resolve_to_their_only_locus() {
+    let locus = |name: &str| {
+        SketchLocus::Start(SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap())
+    };
+    for cyclic in [false, true] {
+        assert_eq!(
+            layered_locus(cyclic, [locus("a"), locus("a")]),
+            Some(locus("a"))
+        );
+        assert_eq!(layered_locus(cyclic, [locus("a"), locus("b")]), None);
+    }
 }
