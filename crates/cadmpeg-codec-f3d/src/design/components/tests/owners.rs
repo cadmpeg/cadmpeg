@@ -738,3 +738,56 @@ fn a_roster_component_that_a_derived_occurrence_defines_by_its_record_owns_its_b
         F3dLossCode::ComponentBodyOwnerUnresolved
     ));
 }
+
+#[test]
+fn a_roster_body_that_the_definition_of_its_component_does_not_hold_stays_unresolved() {
+    use crate::loss::F3dLossCode;
+    const SECOND: &str = "f3d:Second/BulkStream.dat";
+    let mut components = two_component_stream(Some(276));
+    components.extend(
+        two_component_stream(Some(276))
+            .into_values()
+            .map(|stream| (SECOND.to_owned(), stream)),
+    );
+    let [first, second] = [super::COMPONENT_BODY, super::ROOT_BODY]
+        .map(|body| cadmpeg_ir::ids::BodyId::mint(body).unwrap());
+    let bodies = BTreeSet::from([first.clone(), second.clone()]);
+    let bindings = [
+        super::binding(1000, 194, super::COMPONENT_BODY),
+        through_roster(super::binding_in(SECOND, 1000, 194, super::ROOT_BODY), None),
+    ];
+    let projection = super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &[],
+        paths: &[],
+        components: &components,
+        body_bindings: &bindings,
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap();
+    let holders = |body| {
+        projection
+            .definitions
+            .iter()
+            .filter(|definition| definition.bodies.contains(body))
+            .map(|definition| definition.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let context = super::guid(super::COMPONENT_CONTEXT);
+    assert_eq!(
+        holders(&first),
+        [crate::record_ids::neutral_component_id(&context)]
+    );
+    assert_eq!(holders(&second).len(), 1);
+    assert_ne!(holders(&second), holders(&first));
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerUnresolved
+    ));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerRosterAssumed
+    ));
+}

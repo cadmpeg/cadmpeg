@@ -325,6 +325,7 @@ fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
         losses[0].code,
         F3dLossCode::ScopeOutputOwnerUnresolved.kind()
     );
+    assert!(!losses[0].message.contains("assumed"));
 }
 
 /// A membership that a roster joins to component definition 40.
@@ -382,6 +383,7 @@ fn assumed_output_membership_retains_every_output_and_releases_the_owner() {
         losses[0].code,
         F3dLossCode::ScopeOutputOwnerUnresolved.kind()
     );
+    assert!(losses[0].message.contains("unadmitted or assumed"));
 }
 
 /// A design body binding at `offset` of `body`, which no component owns.

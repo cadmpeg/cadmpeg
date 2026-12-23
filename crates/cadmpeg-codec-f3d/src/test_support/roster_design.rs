@@ -11,6 +11,11 @@ use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
 pub(crate) const COMPONENT: u32 = 40;
 pub(crate) const OTHER_COMPONENT: u32 = 41;
+/// The naming space of `COMPONENT`.
+pub(crate) const COMPONENT_CONTEXT: &str = "00000000-0000-4000-8000-000000000040";
+const OTHER_COMPONENT_CONTEXT: &str = "00000000-0000-4000-8000-000000000041";
+/// A component root entity is its component definition record plus this.
+const ROOT_OF_COMPONENT: u64 = 1000;
 pub(crate) const ROSTER: u32 = 60;
 pub(crate) const OTHER_ROSTER: u32 = 61;
 pub(crate) const UNREAD_ROSTER: u32 = 62;
@@ -68,6 +73,8 @@ pub(crate) struct RosterDesign {
     pub(crate) roster_module: &'static str,
     pub(crate) roster_base: &'static str,
     pub(crate) unread_roster: bool,
+    /// Whether each component definition stores its naming space.
+    pub(crate) naming_spaces: bool,
     /// The body selectors of the listed and the unlisted body.
     pub(crate) selectors: [u64; 2],
     pub(crate) owner_container: u32,
@@ -92,6 +99,7 @@ impl Default for RosterDesign {
             roster_module: "Fusion",
             roster_base: CONTAINER_BASE_GUID,
             unread_roster: false,
+            naming_spaces: false,
             selectors: [0, 1],
             owner_container: CONTAINER,
             owner_roster: ROSTER,
@@ -165,8 +173,20 @@ fn owner_record(bulk: &mut Vec<u8>, record: u32, container: u32, roster: u32) {
     local(bulk, roster);
 }
 
-fn component_record(bulk: &mut Vec<u8>, record: u32, roster: u32, links: usize) {
+fn component_record(
+    bulk: &mut Vec<u8>,
+    record: u32,
+    roster: u32,
+    links: usize,
+    naming_space: Option<&str>,
+) {
     indexed_header(bulk, *b"259", record);
+    if let Some(context) = naming_space {
+        bulk.push(1);
+        bulk.extend_from_slice(&(u64::from(record) + ROOT_OF_COMPONENT).to_le_bytes());
+        bulk.extend_from_slice(&[0; 2]);
+        lp_utf16(bulk, context);
+    }
     bulk.extend_from_slice(&[7; 5]);
     for _ in 0..links {
         local(bulk, roster);
@@ -224,9 +244,22 @@ impl RosterDesign {
             }
         }
         start(&bulk, COMPONENT);
-        component_record(&mut bulk, COMPONENT, ROSTER, self.component_links);
+        let naming_space = |context| self.naming_spaces.then_some(context);
+        component_record(
+            &mut bulk,
+            COMPONENT,
+            ROSTER,
+            self.component_links,
+            naming_space(COMPONENT_CONTEXT),
+        );
         start(&bulk, OTHER_COMPONENT);
-        component_record(&mut bulk, OTHER_COMPONENT, OTHER_ROSTER, 1);
+        component_record(
+            &mut bulk,
+            OTHER_COMPONENT,
+            OTHER_ROSTER,
+            1,
+            naming_space(OTHER_COMPONENT_CONTEXT),
+        );
         start(&bulk, ROSTER);
         roster_record(
             &mut bulk,
@@ -260,6 +293,7 @@ impl RosterDesign {
         rosters.extend(self.other_roster.iter().map(|_| u64::from(OTHER_ROSTER)));
         rosters.extend(self.unread_roster.then_some(u64::from(UNREAD_ROSTER)));
         let components = [u64::from(COMPONENT), u64::from(OTHER_COMPONENT)];
+        let roots = components.map(|record| record + ROOT_OF_COMPONENT);
         let types = [
             (
                 crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
@@ -303,6 +337,13 @@ impl RosterDesign {
                 self.roster_version,
                 self.roster_module,
                 &rosters[..],
+            ),
+            (
+                "00000000-0000-4000-8000-000000000011",
+                "21F379C8-CAFD-4985-B461-767673A4C502",
+                2,
+                "Component",
+                if self.naming_spaces { &roots[..] } else { &[] },
             ),
         ];
         let metadata =

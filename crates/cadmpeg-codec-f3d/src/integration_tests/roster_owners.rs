@@ -2,12 +2,13 @@
 //! Bodies whose container names an owner record of an owner roster.
 
 use super::EditableDecodeResult;
+use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::roster_design::{
-    second_container, RosterDesign, COMPONENT, LISTED, NAMES_OWNER, OTHER_COMPONENT,
-    OTHER_CONTAINER, UNLISTED,
+    second_container, RosterDesign, COMPONENT, COMPONENT_CONTEXT, LISTED, NAMES_OWNER,
+    OTHER_COMPONENT, OTHER_CONTAINER, UNLISTED,
 };
 use crate::test_support::sketch_region_fixture::{triangle_bodies_smbh, TriangleBody, MODEL_BODY};
 
@@ -40,6 +41,14 @@ fn component(binding: &DesignBodyBinding) -> Option<u64> {
         .component_owner
         .as_ref()
         .and_then(|owner| owner.component_for(binding.entity_suffix))
+}
+
+fn charges(result: &EditableDecodeResult, code: F3dLossCode) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind())
 }
 
 fn assert_valid_bindings(result: &EditableDecodeResult) {
@@ -86,6 +95,40 @@ fn a_body_of_two_pairs_takes_a_roster_owner_only_where_both_give_that_component(
         let binding = listed(&result);
         assert_eq!(component(&binding), owner, "{other:?}");
         assert_eq!(binding.component_owner_unresolved, owner.is_none());
+        assert_valid_bindings(&result);
+    }
+}
+
+#[test]
+fn a_decoded_roster_owner_is_assumed_only_where_its_product_definition_holds_the_body() {
+    let context = COMPONENT_CONTEXT.to_owned().try_into().expect("GUID");
+    let definition = crate::record_ids::neutral_component_id(&context);
+    for naming_spaces in [true, false] {
+        let design = RosterDesign {
+            containers: vec![
+                NAMES_OWNER,
+                second_container(OTHER_CONTAINER, UNLISTED, COMPONENT),
+            ],
+            naming_spaces,
+            ..Default::default()
+        };
+        let result = decode(&design, &[0, 1]);
+        let body = listed(&result).body.unwrap();
+        let held = result
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .any(|row| row.id == definition && row.bodies.contains(&body));
+        assert_eq!(held, naming_spaces);
+        assert_eq!(
+            charges(&result, F3dLossCode::ComponentBodyOwnerRosterAssumed),
+            naming_spaces
+        );
+        assert_eq!(
+            charges(&result, F3dLossCode::ComponentBodyOwnerUnresolved),
+            !naming_spaces
+        );
         assert_valid_bindings(&result);
     }
 }

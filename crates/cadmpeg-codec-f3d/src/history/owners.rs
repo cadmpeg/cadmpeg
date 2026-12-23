@@ -294,6 +294,17 @@ fn read(
         .map(|body| &body.id)
         .filter(|body| !held.contains(body))
         .collect::<BTreeSet<_>>();
+    let assumed = native
+        .design_body_bindings
+        .iter()
+        .filter(|binding| {
+            binding
+                .component_owner
+                .as_ref()
+                .is_some_and(|owner| owner.roster.is_some())
+        })
+        .filter_map(|binding| binding.body.as_ref())
+        .collect::<HashSet<_>>();
     let unadmitted = native
         .design_body_bindings
         .iter()
@@ -379,8 +390,13 @@ fn read(
                 moved.push((index, holder));
             } else if outside != 0 && unresolved {
                 losses.push(F3dLossCode::ScopeOutputOwnerUnresolved.note(format!(
-                    "Feature {} retains all output body links; its product ownership is unresolved because output body membership is unadmitted or assumed.",
-                    feature.id
+                    "Feature {} retains all output body links; its product ownership is unresolved because output body membership is {}.",
+                    feature.id,
+                    if outputs.iter().any(|body| assumed.contains(*body)) {
+                        "unadmitted or assumed"
+                    } else {
+                        "unadmitted"
+                    }
                 )));
                 feature.owner = None;
             } else if outside != 0 {

@@ -329,7 +329,7 @@ fn is_world_identity(transform: cadmpeg_ir::transform::Transform) -> bool {
 ///
 /// A body with no Body-container membership takes its entity-cluster
 /// component. The other bodies of its ASM history stream state further
-/// candidates: the components that own them. When there is at least one
+/// candidates: the components that own them, except through an owner roster. When there is at least one
 /// candidate besides the cluster component, and every instance of every
 /// candidate sits at the identity world pose, each candidate places the body
 /// at its stored frame, so the body stays in the cluster component.
@@ -2022,7 +2022,7 @@ impl<'a> Projector<'a> {
         }
         if undefined_roster_owners != 0 {
             losses.push(F3dLossCode::ComponentBodyOwnerUnresolved.note(format!(
-                "{undefined_roster_owners} solved body binding(s) keep their stored frames because no product definition represents the component definition that the owner roster names (DR-114)."
+                "{undefined_roster_owners} solved body binding(s) keep their stored frames because no product definition of the component definition that the owner roster names holds the body (DR-114)."
             )));
         }
         if roster_owners != 0 {
@@ -2839,9 +2839,13 @@ mod tests {
     }
 
     fn binding(offset: u64, entity_suffix: u64, body: &str) -> DesignBodyBinding {
+        binding_in(STREAM, offset, entity_suffix, body)
+    }
+
+    fn binding_in(stream: &str, offset: u64, entity_suffix: u64, body: &str) -> DesignBodyBinding {
         json::from_value(cadmpeg_core::json!({
-            "id": format!("{STREAM}:design-body-binding#{offset}"),
-            "stream": "Design/BulkStream.dat",
+            "id": format!("{stream}:design-body-binding#{offset}"),
+            "stream": stream.strip_prefix("f3d:").unwrap(),
             "pair_count": 1,
             "pair_ordinal": 0,
             "asm_body_key": 11,
