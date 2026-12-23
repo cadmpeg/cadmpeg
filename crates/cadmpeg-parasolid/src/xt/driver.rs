@@ -2173,9 +2173,15 @@ fn scan_intersections(
             0
         };
         for construction in &intersection_constructions[start_serial..] {
-            if let Some((xmt, support_uv)) =
-                eval_one(construction, serialized_support_uv_geometry_budget)?
-            {
+            let budget = serialized_support_uv_geometry_budget;
+            // A forked construction shares no certificate with the others.
+            let slice = budget.isolated_slice(budget.remaining());
+            let value = eval_one(construction, &slice)?;
+            budget.absorb_section_orders_assumed(&slice);
+            if budget.consume_child(&slice).is_ok() && slice.exhausted() {
+                budget.exhaust();
+            }
+            if let Some((xmt, support_uv)) = value {
                 values.insert(xmt, support_uv);
             }
         }
