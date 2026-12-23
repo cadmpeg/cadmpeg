@@ -2373,15 +2373,15 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-4207. Body group of a Hole with role 0x8
 
-**Question.** Does the role-`0x0000000800000000` construction group of a `Hole` hold the participant bodies of the hole, as the role-`0x0000000400000000` group does, and which condition selects the role?
+**Question.** Which condition selects role `0x0000000800000000` instead of role `0x0000000400000000` for the participant-body group of a `Hole`?
 
-**Known.** `f3d.md` §3.1 "The participant bodies of a `Hole`" gives the role-`0x0000000400000000` group and the type of its members. That group is the first scope reference. A `Hole` can instead store one role-`0x0000000800000000` group of one member of the same type after its parameter owners, at scope-reference ordinal four through eight. Where the member resolves, it names one body of the input state, and the Hole transition revises the record of that body. The input state can hold one body, or other bodies that the group omits. When the compared interval spans other features, an omitted body can also have a changed face.
+**Known.** `f3d.md` §3.1 "The participant bodies of a `Hole`" gives both roles, the position of each group, and its members. A `Hole` that is made with two chosen participant bodies stores role `0x0000000400000000`. When a third body is then added to the participant bodies of that `Hole`, the scope stores role `0x0000000800000000` with the three bodies. The scope record keeps its record index, and the group and its members are new records with indices above those of the parameter owners. The scope references ascend by record index in both forms. The property-block presence byte of the scope is `0` in the first form, and `1` with property count `0` in the second. A role-`0x0000000800000000` group can also hold one member, at scope-reference ordinal four through eight. Where that member resolves, it names one body of the input state, and the Hole transition revises the record of that body. The input state can hold one body, or other bodies that the group omits.
 
-**Need.** Saves of one design with two stacked bodies and one body apart from them, and a `Hole` whose group has role `0x0000000800000000`: no chosen participants, one of the stacked bodies chosen, both chosen, and all three chosen. A save before and after an edit that changes the role.
+**Need.** Saves of one design with two stacked bodies and one body apart from them, and a `Hole` without chosen participants whose group has role `0x0000000800000000`. Saves of that design before and after an edit of the `Hole` that changes the depth alone, and before and after an edit that sets the same participant bodies again. Compare the role, the record indices of the group, and the property block of the scope.
 
 **Conflict.** None.
 
-**Note.** The decoder reads the members of the role-`0x0000000800000000` group as the participant bodies and reports `feature.hole-participant-bodies-assumed`.
+**Note.** The decoder reads the members of a group of either role as the participant bodies.
 
 ### DR-470. Independent parameters of a partial Hole
 

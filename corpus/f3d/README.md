@@ -177,6 +177,16 @@ Each Extrude is New Body, one-sided, `5 mm` along the sketch normal, with a `1 m
 
 ## Body and surface operations
 
+### Hole participant bodies
+
+Built through the Fusion API in Fusion `2706.1.17` for the participant bodies of a `Hole` (DR-4207). Boxes `P1` (`z = 0..10 mm`) and `P2` (`z = −10..0 mm`) both span `x = 0..20`, `y = 0..20 mm`; box `P3` spans `x = 40..60`, `y = 0..20`, `z = 0..10 mm`. A simple hole of diameter `4 mm` and depth `15 mm` with a flat bottom goes down from `(10, 10, 10) mm`. In `hole_participants_edited.f3d` the hole was made with `participantBodies` set to `P1` and `P2`. The timeline marker was then rolled to just before the hole, `participantBodies` was set to `P1`, `P2` and `P3`, and the marker was moved to the end. The API reads back these three participants.
+
+| Body | Volume (mm³) | Faces |
+| --- | ---: | ---: |
+| `P1` | `3874.3363` | 7 |
+| `P2` | `3937.1681` | 8 |
+| `P3` | `4000` | 6 |
+
 ### Removed bodies
 
 Built through the Fusion API in Fusion `2704.1.53` for body selections of a removed body (`mirror_remove.f3d`):
