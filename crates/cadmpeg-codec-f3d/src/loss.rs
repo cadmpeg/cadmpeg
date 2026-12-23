@@ -1298,6 +1298,10 @@ pub(crate) enum F3dLossCode {
     FeatureSplitSketchNormalAssumed,
     /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
     FeatureSelectionSketchOrBodyAssumed,
+    /// The document that a `DerivedContext` record names is read as the source
+    /// of its derive, and a body element that repeats the identity of that
+    /// document as a body in it.
+    FeatureDerivedSourceAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
@@ -2507,6 +2511,7 @@ impl F3dLossCode {
             }
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
             Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
+            Self::FeatureDerivedSourceAssumed => "feature.derived-source-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionAssumed => "feature.split-tool-extension-assumed",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
@@ -3362,6 +3367,7 @@ impl F3dLossCode {
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
+            | Self::FeatureDerivedSourceAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -4050,6 +4056,7 @@ impl F3dLossCode {
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
+            | Self::FeatureDerivedSourceAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -4943,6 +4950,7 @@ mod tests {
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
+                "feature.derived-source-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",

@@ -127,7 +127,7 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
             .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
             .collect::<Option<Vec<_>>>()
     });
-    let operation = results
+    let mut operation = results
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
         .or_else(|| outputs(source))?;
@@ -139,32 +139,22 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
     let link = source
         .read
         .derived_context(source.scope)
-        .filter(|_| !snapshot)
-        .and_then(super::derived_context::origin);
-    let (operation, unread) = match (operation, link) {
-        (
-            FeatureOperation::Stored {
-                bodies,
-                tessellations,
-                origin: StoredOrigin::Base {},
-                native_options,
-                source_settings,
-            },
-            Some((origin, unread)),
-        ) => (
-            FeatureOperation::Stored {
-                bodies,
-                tessellations,
-                origin,
-                native_options,
-                source_settings,
-            },
-            unread,
-        ),
-        (operation, _) if snapshot => (operation, "the source of the derived bodies"),
-        (operation, _) => (operation, "the source and the frame of the derived bodies"),
-    };
-    source.unread.push(unread);
+        .map(super::derived_context::linked);
+    match (&mut operation, link) {
+        (FeatureOperation::Stored { origin: base, .. }, Some(link)) => {
+            *base = link.origin;
+            source.assume(F3dLossCode::FeatureDerivedSourceAssumed, link.assumed);
+            source.mark(link.field, cadmpeg_ir::Exactness::Inferred);
+            source.unread.extend(link.unread);
+            if !snapshot {
+                source.unread.push(super::derived_context::UNREAD_FRAME);
+            }
+        }
+        _ if snapshot => source.unread.push("the source of the derived bodies"),
+        _ => source
+            .unread
+            .push("the source and the frame of the derived bodies"),
+    }
     if source.read.partly_captured(source.scope) {
         source.unread.push("the bodies of the other components");
     }

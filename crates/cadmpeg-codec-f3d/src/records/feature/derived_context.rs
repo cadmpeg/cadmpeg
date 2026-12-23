@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bytes::is_guid_hyphenated;
 use crate::records::identity::NativeRecordId;
 
 cadmpeg_core::named_optional_field!(deserialize_source_asset, String, "source_asset");
@@ -100,13 +101,26 @@ impl TryFrom<Wire> for DesignDerivedContext {
         distinct.dedup();
         if wire.record_index == 0
             || wire.source_name.trim().is_empty()
-            || wire.source_asset.as_deref() == Some(ZERO_GUID)
-            || [&wire.source_asset, &wire.source_version_urn]
-                .into_iter()
-                .flatten()
-                .any(|text| text.trim().is_empty())
+            || wire
+                .source_asset
+                .as_deref()
+                .is_some_and(|asset| asset == ZERO_GUID || !is_guid_hyphenated(asset))
+            || wire
+                .source_version_urn
+                .as_deref()
+                .is_some_and(|urn| urn.trim().is_empty())
         {
             return Err("derived context names no source document".into());
+        }
+        let mut sources = wire
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.sources.iter().flatten());
+        if wire.source_version_urn.is_some()
+            && wire.source_asset.is_none()
+            && sources.any(|source| source.in_source_document.is_some())
+        {
+            return Err("derived context settles a source element without its asset".into());
         }
         if distinct.len() != wire.scopes.len()
             || distinct.contains(&0)

@@ -2,13 +2,13 @@
 //! The links of derived features to their source documents, and those that a
 //! `DerivedContext` record states (f3d.md §1.5).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, Link, StoredOrigin};
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
@@ -16,12 +16,21 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::ids::{Identity, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, Exactness};
 
+use super::exactness::Mark;
 use super::timeline::Projected;
 use crate::ids::native_stream;
+use crate::loss::F3dLossCode;
+use crate::records::feature::derived_base::derived_base_owner;
 use crate::records::feature::derived_context::{DesignDerivedContext, DesignDerivedSourceKind};
+use crate::records::feature::scope::DesignParameterScope;
+
+/// The operand that every link of a derive record leaves unread, except where
+/// a history holds the derived body.
+pub(super) const UNREAD_FRAME: &str = "the frame of the derived bodies";
 
 /// The derive records by stream and record index.
 pub(super) type Contexts<'a> = HashMap<(&'a str, u32), &'a DesignDerivedContext>;
@@ -38,6 +47,7 @@ pub(super) fn index(contexts: &[DesignDerivedContext]) -> Contexts<'_> {
 /// version share it.
 fn definition_id(context: &DesignDerivedContext) -> ProductDefinitionId {
     let asset = context.source_asset.as_deref().unwrap_or("-");
+    let asset = asset.to_ascii_lowercase();
     let version = context.source_version_urn.as_deref().unwrap_or("-");
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "derive", "document"),
@@ -162,46 +172,96 @@ pub(crate) fn source_selection(
     })
 }
 
-/// What the derive operation `context` names: the source bodies where the
-/// record names only bodies of the source document, with one or more for each
-/// scope, and the document alone where it names no source element. `None` for
-/// any other record.
-fn named(context: &DesignDerivedContext) -> Option<LinkSource> {
-    let definition = definition_id(context);
+/// The source bodies that the derive operation `context` names, where each of
+/// its scopes names one or more bodies of the source document and nothing
+/// else. In any other record, what the link leaves unread of them.
+fn bodies(context: &DesignDerivedContext) -> Result<SetSelection, &'static str> {
+    const UNREAD: &str = "the source bodies";
+    const PARTIAL: &str =
+        "the source bodies (the derive record names none for a part of its scopes)";
     let mut sources = context.scopes.iter().flat_map(|scope| &scope.sources);
     if sources.all(Option::is_none) {
-        return Some(LinkSource::Document(definition));
+        return Err(UNREAD);
     }
     let mut bodies = Vec::new();
     for scope in &context.scopes {
         if scope.sources.is_empty() {
-            return None;
+            return Err(PARTIAL);
         }
         for source in &scope.sources {
-            let body = source.filter(|source| {
-                source.in_source_document == Some(true)
-                    && source.kind == DesignDerivedSourceKind::Body
-            })?;
-            bodies.push(body.record_index);
+            let source = source.as_ref().ok_or(PARTIAL)?;
+            match (source.kind, source.in_source_document) {
+                (DesignDerivedSourceKind::Body, Some(true)) => bodies.push(source.record_index),
+                (DesignDerivedSourceKind::Sketch, _) => {
+                    return Err("the source elements (the derive record names a sketch)");
+                }
+                (_, Some(false)) => {
+                    return Err(
+                        "the source bodies (the derive record names one in another document)",
+                    );
+                }
+                (_, None) => {
+                    return Err(
+                        "the source bodies (the derive record does not settle the document of one)",
+                    );
+                }
+            }
         }
     }
-    source_selection(&bodies, &[], &definition).map(LinkSource::Elements)
+    source_selection(&bodies, &[], &definition_id(context)).ok_or(UNREAD)
 }
 
-/// The origin of the derive operation `context`, and what it leaves unread.
-pub(super) fn origin(context: &DesignDerivedContext) -> Option<(StoredOrigin, &'static str)> {
-    let source = named(context)?;
-    let unread = match source {
-        LinkSource::Elements(_) => "the frame of the derived bodies",
-        LinkSource::Document(_) => "the source bodies and the frame of the derived bodies",
+/// The link that a derive record states.
+pub(super) struct Linked {
+    pub(super) origin: StoredOrigin,
+    /// What the link leaves unread of the source.
+    pub(super) unread: Option<&'static str>,
+    /// The reading that no stored field settles.
+    pub(super) assumed: String,
+    /// The path of the field that states this reading.
+    pub(super) field: &'static str,
+}
+
+/// The link of the derive operation `context`: it names the source document
+/// alone where it states no bodies.
+pub(super) fn linked(context: &DesignDerivedContext) -> Linked {
+    let name = &context.source_name;
+    let (source, unread, assumed, field) = match bodies(context) {
+        Ok(bodies) => (
+            LinkSource::Elements(bodies),
+            None,
+            format!("the source bodies that repeat the document identity of `{name}` in the derive record are read as bodies of that document (DR-4509)"),
+            "value.origin.source",
+        ),
+        Err(unread) => (
+            LinkSource::Document(definition_id(context)),
+            Some(unread),
+            format!("the document `{name}` that the derive record names is read as the source of the derive (DR-4509)"),
+            "value.origin.document",
+        ),
     };
-    let native_ref = native_record_id(context.id.clone());
-    Some((derived_origin(source, native_ref), unread))
+    Linked {
+        origin: derived_origin(source, native_record_id(context.id.clone())),
+        unread,
+        assumed,
+        field,
+    }
 }
 
 /// State the timeline item of each derive record without a scope as a link
-/// that stores no bodies.
-pub(super) fn link_items(documents: &mut BTreeMap<String, Projected>, contexts: &Contexts<'_>) {
+/// that stores no bodies, and add it to `incomplete`. The item of a record
+/// that one of `scopes` names as its owner stays native.
+pub(super) fn link_items(
+    documents: &mut BTreeMap<String, Projected>,
+    contexts: &Contexts<'_>,
+    scopes: &[DesignParameterScope],
+    (marks, incomplete): (&mut Vec<Mark>, &mut BTreeSet<FeatureId>),
+    losses: &mut Vec<LossNote>,
+) {
+    let owners = scopes
+        .iter()
+        .filter_map(|scope| Some((native_stream(&scope.id)?, derived_base_owner(scope)?)))
+        .collect::<HashSet<_>>();
     for projected in documents.values_mut() {
         for feature in &mut projected.features {
             let FeatureOperation::Native {
@@ -212,29 +272,46 @@ pub(super) fn link_items(documents: &mut BTreeMap<String, Projected>, contexts: 
             else {
                 continue;
             };
-            let Some((origin, _)) = projected
+            let Some(context) = projected
                 .items
                 .get(&feature.id)
                 .and_then(|(stream, record)| {
-                    contexts.get(&(stream.as_str(), u32::try_from(*record).ok()?))
+                    let key = (stream.as_str(), u32::try_from(*record).ok()?);
+                    contexts.get(&key).filter(|_| !owners.contains(&key))
                 })
                 .filter(|context| context.scopes.is_empty())
-                .and_then(|context| origin(context))
             else {
                 continue;
             };
+            let link = linked(context);
             feature.definition.operation = FeatureOperation::Stored {
                 bodies: None,
                 tessellations: Vec::new(),
-                origin,
+                origin: link.origin,
                 native_options: native_options.clone(),
                 source_settings: source_settings.clone(),
             };
+            incomplete.insert(feature.id.clone());
+            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                "feature {}: the design operation does not state {}.",
+                feature.id,
+                Vec::from_iter(link.unread.into_iter().chain([UNREAD_FRAME])).join(", ")
+            )));
+            losses.push(
+                F3dLossCode::FeatureDerivedSourceAssumed
+                    .note(format!("feature {}: {}.", feature.id, link.assumed)),
+            );
+            marks.push(Mark {
+                feature: feature.id.clone(),
+                field: link.field.to_owned(),
+                exactness: Exactness::Inferred,
+            });
         }
     }
 }
 
-fn linked(feature: &Feature) -> Option<&str> {
+/// The native record of the link that `feature` states.
+fn link_record(feature: &Feature) -> Option<&str> {
     match &feature.definition.operation {
         FeatureOperation::Stored {
             origin: StoredOrigin::Linked(link),
@@ -251,14 +328,11 @@ pub(super) fn define(
     ir: &mut CadIr,
     contexts: &[DesignDerivedContext],
 ) -> Result<(), CodecError> {
-    if contexts.is_empty() {
-        return Ok(());
-    }
     let named = ir
         .design
         .features
         .iter()
-        .filter_map(linked)
+        .filter_map(link_record)
         .collect::<BTreeSet<_>>();
     let mut known = ir
         .model
@@ -273,6 +347,72 @@ pub(super) fn define(
         if known.insert(definition_id(context)) {
             ctx.charge_entities(1, "F3D derive source definition")?;
             ir.model.product_definitions.push(definition(context));
+        }
+    }
+    unite(ir)
+}
+
+/// The lineage and the version of the document of `definition`.
+fn identity(definition: &ProductDefinition) -> Option<(NonBlankString, NonBlankString)> {
+    match &definition.storage {
+        Storage::File { document, .. } | Storage::External(document) => {
+            Some((document.document_id.clone()?, document.version.clone()?))
+        }
+        Storage::Embedded => None,
+    }
+}
+
+/// Link each derive to the definition that `ir` already has of its source
+/// document at that version, first to one that the decode read
+/// (`cadir-v11.md` §8.1), and remove the definition of the derive.
+fn unite(ir: &mut CadIr) -> Result<(), CodecError> {
+    let definitions = &mut ir.model.product_definitions;
+    let (derived, others) = definitions
+        .iter()
+        .partition::<Vec<_>, _>(|definition| definition.id.as_str().contains("derive:document#"));
+    let (files, external) = others
+        .into_iter()
+        .partition::<Vec<_>, _>(|definition| matches!(definition.storage, Storage::File { .. }));
+    let mut held = BTreeMap::new();
+    for definition in files.into_iter().chain(external) {
+        if let Some(identity) = identity(definition) {
+            held.entry(identity)
+                .or_insert_with(|| definition.id.clone());
+        }
+    }
+    let united = derived
+        .into_iter()
+        .filter_map(|definition| {
+            let held = held.get(&identity(definition)?)?;
+            Some((definition.id.clone(), held.clone()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    if united.is_empty() {
+        return Ok(());
+    }
+    definitions.retain(|definition| !united.contains_key(&definition.id));
+    let name = |document: &mut DefinitionRef| {
+        if let Some(held) = united.get(&document.definition) {
+            document.definition = held.clone();
+        }
+    };
+    for feature in &mut ir.design.features {
+        let FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            ..
+        } = &mut feature.definition.operation
+        else {
+            continue;
+        };
+        link.document.iter_mut().for_each(name);
+        if let Some(Picks::Named(members)) = link.source.as_mut().map(|source| &mut source.picks) {
+            let mut picks = std::mem::take(members).into_vec();
+            for pick in &mut picks {
+                if let Some(PickContext::Definition(document)) = &mut pick.context {
+                    name(document);
+                }
+            }
+            *members = Members::new(picks).map_err(CodecError::malformed)?;
         }
     }
     Ok(())

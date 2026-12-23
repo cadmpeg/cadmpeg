@@ -521,7 +521,13 @@ fn decoded(first: (&[Row], &[u8]), second: Option<(&[Row], &[u8])>) -> Vec<Desig
         .iter()
         .flat_map(|(meta, bulk)| [(names[0].as_str(), *bulk), (names[1].as_str(), meta)])
         .collect::<Vec<_>>();
-    let archive = f3d_with_breps_design_and_assets(&[], first.1, &meta(first.0), &assets);
+    contexts(first.1, &meta(first.0), &assets)
+}
+
+/// The records of a design with the streams `bulk` and `meta` of its segment
+/// `Design1`, and the entries `assets`.
+fn contexts(bulk: &[u8], meta: &[u8], assets: &[(&str, &[u8])]) -> Vec<DesignDerivedContext> {
+    let archive = f3d_with_breps_design_and_assets(&[], bulk, meta, assets);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, root) =
@@ -584,5 +590,55 @@ fn a_record_whose_header_names_another_type_or_record_stays_unread() {
             read(&replaced(&bytes, &header(TAG, RECORD), &other, &[0])),
             0
         );
+    }
+}
+
+/// `meta`, whose secondary record index is empty, with one secondary record.
+fn with_secondary(mut meta: Vec<u8>, entity: u64, offset: u64) -> Vec<u8> {
+    let at = meta.len() - 20;
+    assert_eq!(meta[at..], [0; 20]);
+    meta.truncate(at);
+    meta.extend_from_slice(&1u32.to_le_bytes());
+    meta.extend_from_slice(&entity.to_le_bytes());
+    meta.extend_from_slice(&offset.to_le_bytes());
+    meta.extend_from_slice(&[0; 16]);
+    meta
+}
+
+#[test]
+fn a_record_ends_at_its_secondary_part_or_at_the_next_record() {
+    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let end = u64::try_from(bytes.len()).unwrap();
+    let longer = [&bytes[..], &[7; 40]].concat();
+    let record = u64::from(RECORD);
+    let meta = |records: &[(u64, u64)]| {
+        design_metastream_with_records(&[CONTEXT_ROW, base_row(2)], records)
+    };
+    let read = |meta: &[u8]| contexts(&longer, meta, &[]).len();
+    assert_eq!(read(&meta(&[(record, 0)])), 0);
+    assert_eq!(read(&meta(&[(record, 0), (record + 1, end)])), 1);
+    let secondary = with_secondary(meta(&[(record, 0)]), record, end);
+    assert_eq!(read(&secondary), 1);
+}
+
+#[test]
+fn a_text_or_a_reference_off_its_form_leaves_the_record_unread() {
+    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    assert!(parse(&bytes, RECORD, Form::Key).is_some());
+    let reference = |target: u64| [&[1], &target.to_le_bytes()[..], &[0; 2]].concat();
+    let element = |record: u64| [&[1], &record.to_le_bytes()[..], &[1]].concat();
+    for (from, to) in [
+        (text(KIND), text("ExternalDerive")),
+        (text(ASSET), text("1111abcd-2222-4333-8444-55555555555g")),
+        (
+            text(OTHER_ASSET),
+            text("9999abcd02222-4333-8444-555555555555"),
+        ),
+        (reference(482), reference(0)),
+        (reference(482), reference(482 + (1 << 32))),
+        (element(3), element(0)),
+    ] {
+        let changed = replaced(&bytes, &from, &to, &[0]);
+        assert_eq!(parse(&changed, RECORD, Form::Key), None, "{to:?}");
     }
 }

@@ -456,7 +456,9 @@ fn current_base(
         &definition.operation,
         cadmpeg_ir::design::feature::FeatureOperation::Stored {
             bodies: Some(bodies),
-            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+            origin:
+                cadmpeg_ir::design::feature::StoredOrigin::Base {}
+                | cadmpeg_ir::design::feature::StoredOrigin::Linked(_),
             ..
         } if !bodies.is_empty()
     ) || ir.is_stateless(feature, configuration).unwrap_or(true)

@@ -61,6 +61,10 @@ fn a_derived_context_off_its_rules_is_refused() {
         ("source_name", cadmpeg_core::json!(" ")),
         ("source_asset", cadmpeg_core::json!(ZERO_GUID)),
         ("source_asset", cadmpeg_core::json!("")),
+        (
+            "source_asset",
+            cadmpeg_core::json!("11111111-2222-4333-8444-55555555555g"),
+        ),
         ("source_version_urn", cadmpeg_core::json!("")),
         ("scopes", cadmpeg_core::json!([scope(0)])),
         ("scopes", cadmpeg_core::json!([scope(40)])),
@@ -72,4 +76,23 @@ fn a_derived_context_off_its_rules_is_refused() {
         changed[key] = value.clone();
         assert!(read(changed).is_err(), "{key}: {value}");
     }
+}
+
+#[test]
+fn a_record_with_a_cloud_file_and_no_asset_settles_no_source_element() {
+    let mut changed = record();
+    changed.as_object_mut().unwrap().remove("source_asset");
+    assert!(read(changed.clone()).is_err());
+    let sources = changed["scopes"][1]["sources"].as_array_mut().unwrap();
+    for source in sources
+        .iter_mut()
+        .filter_map(|source| source.as_object_mut())
+    {
+        source.remove("in_source_document");
+    }
+    assert!(read(changed.clone()).is_ok());
+    let mut key = record();
+    key.as_object_mut().unwrap().remove("source_asset");
+    key.as_object_mut().unwrap().remove("source_version_urn");
+    assert!(read(key).is_ok());
 }

@@ -3164,7 +3164,6 @@ impl F3dNative {
             design_edge_treatment_vertex_operands,
             design_edge_identity_operands,
             design_face_operands,
-            design_derived_contexts,
             design_timeline_groups,
             design_construction_operand_groups,
             design_construction_operand_identities,
@@ -3221,6 +3220,11 @@ impl F3dNative {
         merge_by_id(
             &mut self.design_new_components,
             &baseline.design_new_components,
+            |r| &r.id,
+        );
+        merge_by_id(
+            &mut self.design_derived_contexts,
+            &baseline.design_derived_contexts,
             |r| &r.id,
         );
         merge_by_id(

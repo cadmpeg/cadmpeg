@@ -1818,6 +1818,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 
 mod active_configuration;
 mod definition_incomplete;
+mod derived_contexts;
 pub(super) mod joint_origin_parameters;
 mod member_component;
 mod parameter_display;

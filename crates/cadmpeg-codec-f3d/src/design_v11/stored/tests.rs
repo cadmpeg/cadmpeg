@@ -224,48 +224,84 @@ fn derived_from(context: Option<&[(u32, serde_json::Value)]>) -> Stated {
     document.stated()
 }
 
+/// The bodies and the link of a derived base feature, whose losses and mark
+/// name the assumed source.
+fn linked(stated: &Stated) -> (&[BodyId], &cadmpeg_ir::design::feature::Link) {
+    let FeatureOperation::Stored {
+        bodies: Some(bodies),
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &stated.operation
+    else {
+        panic!("a link: {:#?}", stated.operation);
+    };
+    assert!(link.transform.is_none());
+    assert_ne!(link.source.is_some(), link.document.is_some());
+    assert!(stated.noted(F3dLossCode::FeatureDerivedSourceAssumed));
+    let [mark] = stated.marks.as_slice() else {
+        panic!("one mark: {:#?}", stated.marks);
+    };
+    let field = if link.source.is_some() {
+        "value.origin.source"
+    } else {
+        "value.origin.document"
+    };
+    assert_eq!(mark.field, field);
+    assert_eq!(mark.exactness, cadmpeg_ir::Exactness::Inferred);
+    (bodies, link)
+}
+
 #[test]
 fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
-    let inside =
-        cadmpeg_core::json!({ "kind": "body", "record_index": 855, "in_source_document": true });
-    for (body_of, has_picks) in [(serde_json::Value::Null, false), (inside, true)] {
+    let body_of = |stated: Option<bool>| {
+        let mut body = cadmpeg_core::json!({ "kind": "body", "record_index": 855 });
+        if let Some(stated) = stated {
+            body["in_source_document"] = cadmpeg_core::json!(stated);
+        }
+        body
+    };
+    for (body_of, has_picks, unread) in [
+        (
+            serde_json::Value::Null,
+            false,
+            "does not state the source bodies, the frame of the derived bodies.",
+        ),
+        (
+            body_of(Some(true)),
+            true,
+            "does not state the frame of the derived bodies.",
+        ),
+        (
+            body_of(Some(false)),
+            false,
+            "does not state the source bodies (the derive record names one in another document), the frame",
+        ),
+        (
+            body_of(None),
+            false,
+            "does not state the source bodies (the derive record does not settle the document of one), the frame",
+        ),
+    ] {
         let stated = derived_from(Some(&[(SCOPE, body_of)]));
-        assert!(stated.lost(if has_picks {
-            "does not state the frame of the derived bodies"
-        } else {
-            "does not state the source bodies and the frame of the derived bodies"
-        }));
-        let FeatureOperation::Stored {
-            bodies: Some(bodies),
-            origin: StoredOrigin::Linked(link),
-            ..
-        } = &stated.operation
-        else {
-            panic!("a link: {:#?}", stated.operation);
-        };
-        assert_eq!(bodies.as_slice(), [body("a")]);
+        assert!(stated.lost(unread), "{:#?}", stated.losses);
+        let (bodies, link) = linked(&stated);
+        assert_eq!(bodies, [body("a")]);
         assert_eq!(link.source.is_some(), has_picks);
-        assert_eq!(link.document.is_some(), !has_picks);
-        assert!(link.transform.is_none());
     }
 }
 
 #[test]
-fn a_derived_base_without_a_readable_source_keeps_its_base_origin_and_loss() {
-    let outside =
-        cadmpeg_core::json!({ "kind": "body", "record_index": 855, "in_source_document": false });
-    let unproven = cadmpeg_core::json!({ "kind": "body", "record_index": 855 });
+fn a_derived_base_whose_scopes_its_record_does_not_name_keeps_its_base_origin_and_loss() {
     let null = serde_json::Value::Null;
     for context in [
         None,
-        Some(vec![(SCOPE, outside)]),
-        Some(vec![(SCOPE, unproven)]),
         Some(vec![(SCOPE + 1, null.clone())]),
         Some(vec![(SCOPE, null.clone()), (SCOPE + 1, null.clone())]),
         Some(Vec::new()),
     ] {
         let stated = derived_from(context.as_deref());
         assert!(stated.lost("the source and the frame of the derived bodies"));
+        assert!(!stated.noted(F3dLossCode::FeatureDerivedSourceAssumed));
         assert_eq!(contributed(&stated), Some(&[body("a")][..]), "{context:?}");
     }
 }
@@ -485,14 +521,26 @@ fn a_derived_base_snapshot_still_reports_the_omitted_source() {
         result_repeat_offset: 0,
         snapshot: Some(DesignDerivedBaseSnapshot { body_slot: 1 }),
     });
-    let record = derive_record(&[cadmpeg_core::json!({ "scope_record_index": SCOPE })]);
-    for contexts in [Vec::new(), vec![record]] {
-        let mut document = bound(Document::new([scope.clone()]), &["a"], &[(7, "a")]);
-        document.records.design_derived_contexts = contexts;
+    let mut document = bound(Document::new([scope]), &["a"], &[(7, "a")]);
+    let stated = document.stated();
+    assert_eq!(contributed(&stated), Some(&[body("a")][..]));
+    assert!(stated.lost("the source of the derived bodies"));
+    assert!(!stated.lost("the frame"));
+
+    let source =
+        cadmpeg_core::json!({ "kind": "body", "record_index": 855, "in_source_document": true });
+    for (sources, picks) in [(Vec::new(), false), (vec![source], true)] {
+        let row = cadmpeg_core::json!({ "scope_record_index": SCOPE, "sources": sources });
+        document.records.design_derived_contexts = vec![derive_record(&[row])];
         let stated = document.stated();
-        assert_eq!(contributed(&stated), Some(&[body("a")][..]));
-        assert!(stated.lost("the source of the derived bodies"));
-        assert!(!stated.lost("the frame"));
+        let (bodies, link) = linked(&stated);
+        assert_eq!(bodies, [body("a")]);
+        assert_eq!(link.source.is_some(), picks);
+        assert_eq!(stated.lost("does not state the source bodies."), !picks);
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+            !picks
+        );
     }
 }
 

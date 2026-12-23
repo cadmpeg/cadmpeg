@@ -8,7 +8,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{lp_ascii_strict, lp_utf16_bounded};
+use crate::bytes::{is_guid_hyphenated, lp_ascii_strict, lp_utf16_bounded};
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
@@ -137,7 +137,7 @@ impl Fields<'_> {
     }
 
     fn guid(&mut self) -> Option<String> {
-        self.text().filter(|text| guid_text(text))
+        self.text().filter(|text| is_guid_hyphenated(text))
     }
 
     fn type_guid(&mut self) -> Option<String> {
@@ -192,14 +192,6 @@ impl Fields<'_> {
             document,
         })
     }
-}
-
-fn guid_text(text: &str) -> bool {
-    text.len() == GUID_LEN
-        && text.bytes().enumerate().all(|(at, byte)| match at {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        })
 }
 
 /// What a frame states of its source document and scopes.

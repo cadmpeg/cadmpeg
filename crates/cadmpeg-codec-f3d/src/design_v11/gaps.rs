@@ -164,6 +164,7 @@ fn definition_incomplete(
             .map_or_else(
                 || match &feature.definition.operation {
                     FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
+                    FeatureOperation::Stored { .. } => "stored".to_owned(),
                     _ => "unresolved".to_owned(),
                 },
                 |scope| scope.kind().as_str().to_owned(),
