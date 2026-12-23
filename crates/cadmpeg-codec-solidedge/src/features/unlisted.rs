@@ -8,10 +8,14 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    carrier_candidates, function_name, function_span, Kind, Listed, GROUP_CLASS, OWNER_CLASS,
-    PART_CLASS,
+    carrier_candidates, counted_names, function_name, function_span, Kind, Listed, GROUP_CLASS,
+    OWNER_CLASS, PART_CLASS,
 };
-use crate::layout::{feature_predecessor, mirror_group, part_owner_body_entry, section_view_owner};
+use crate::assembly::collection::flagged_objects;
+use crate::layout::{
+    feature_predecessor, mirror_group, part_owner_body_entry, pattern_result_group,
+    section_view_owner, smart_pattern_group,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::MIRROR_COPIES_BASE;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -22,6 +26,17 @@ const SEED_LEN: usize = 4;
 
 /// The function name that a mirror group stores, with its zero byte.
 const MIRROR_FUNCTION: &[u8] = b"JMMirrorCopyFunction\0";
+
+/// The function name that a smart pattern group stores in its own object.
+const SMART_PATTERN_FUNCTION: &[u8] = b"JMSmartPatternFunction";
+/// The bytes after the name of an occurrence in a smart pattern group (§8.3).
+const OCCURRENCE_TAIL: usize = 8;
+/// The bytes from the seed identifier of a smart pattern group to the form byte
+/// of its result list (§8.3).
+const RESULTS_AFTER_SEED: usize = 8;
+/// The bytes from the end of the name of a pattern result group to the form
+/// byte of its part list (§8.3).
+const PARTS_AFTER_NAME: usize = 4;
 
 /// The entries that one byte of the block before the entry table covers (§4.1).
 const ENTRIES_PER_BLOCK_BYTE: usize = 8;
@@ -53,24 +68,22 @@ fn mirror_operands(group: &Object<'_>) -> Option<(BTreeSet<u32>, u32)> {
     Some((seeds, result))
 }
 
-/// The objects that hold the results of the listed mirror group `group`
-/// (§8.3): its copy list, and each part that the copy list names and
-/// that follows a seed or another result in the predecessor chain.
-fn results(cluster: &Cluster<'_>, types: &TypeTable, group: &Object<'_>) -> Option<BTreeSet<u32>> {
-    let of_class = |id: u32, class: &str| {
-        cluster
-            .object(id)
-            .filter(|object| types.class_name(object.form, object.flags) == Some(class))
-    };
-    let (mut chain, result) = mirror_operands(group)?;
-    let result = of_class(result, GROUP_CLASS)?;
-    let mut named: BTreeMap<u32, u32> = (0..result.bytes.len())
-        .filter_map(|at| {
-            let part = of_class(View::u32_le_at(result.bytes, at)?, PART_CLASS)?;
-            Some((part.id, predecessor(&part)?))
-        })
-        .collect();
-    let mut found = BTreeSet::from([result.id]);
+/// The object `id` where it is of the class `class`.
+fn of_class<'a>(
+    cluster: &Cluster<'a>,
+    types: &TypeTable,
+    id: u32,
+    class: &str,
+) -> Option<Object<'a>> {
+    cluster
+        .object(id)
+        .filter(|object| types.class_name(object.form, object.flags) == Some(class))
+}
+
+/// The parts of `named` that follow an object of `chain` or another such part
+/// in the predecessor chain. `named` maps each part to its predecessor.
+fn following(mut named: BTreeMap<u32, u32>, mut chain: BTreeSet<u32>) -> BTreeSet<u32> {
+    let mut found = BTreeSet::new();
     while let Some(id) = named
         .iter()
         .find(|(_, previous)| chain.contains(previous))
@@ -80,7 +93,86 @@ fn results(cluster: &Cluster<'_>, types: &TypeTable, group: &Object<'_>) -> Opti
         chain.insert(id);
         found.insert(id);
     }
+    found
+}
+
+/// The objects that hold the results of the listed mirror group `group`
+/// (§8.3): its copy list, and each part that the copy list names and
+/// that follows a seed or another result in the predecessor chain.
+fn mirror_results(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    group: &Object<'_>,
+) -> Option<BTreeSet<u32>> {
+    let (seeds, result) = mirror_operands(group)?;
+    let result = of_class(cluster, types, result, GROUP_CLASS)?;
+    let named = (0..result.bytes.len())
+        .filter_map(|at| {
+            let id = View::u32_le_at(result.bytes, at)?;
+            let part = of_class(cluster, types, id, PART_CLASS)?;
+            Some((part.id, predecessor(&part)?))
+        })
+        .collect();
+    let mut found = following(named, seeds);
+    found.insert(result.id);
     Some(found)
+}
+
+/// The offset after the counted name whose `u32` byte count stands at `at`.
+fn after_name(bytes: &[u8], at: usize) -> Option<usize> {
+    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    let end = at.checked_add(4)?.checked_add(length)?;
+    (bytes.get(at.checked_add(4)?..end)?.last() == Some(&0)).then_some(end)
+}
+
+/// The seed identifier of the smart pattern group `group` and the identifiers
+/// of its result groups. `None` for a group of another form (§8.3).
+fn smart_pattern_operands(group: &Object<'_>) -> Option<(u32, Vec<u32>)> {
+    if !counted_names(group.bytes).any(|(name, _)| name == SMART_PATTERN_FUNCTION) {
+        return None;
+    }
+    let count = View::u32_le_at(group.bytes, smart_pattern_group::OCCURRENCE_COUNT)?;
+    let mut at = smart_pattern_group::LEN;
+    for _ in 0..count {
+        at = after_name(group.bytes, at)?.checked_add(OCCURRENCE_TAIL)?;
+    }
+    let seed = View::u32_le_at(group.bytes, at)?;
+    let results = flagged_objects(group.bytes, at.checked_add(RESULTS_AFTER_SEED)?)?;
+    Some((seed, results))
+}
+
+/// The objects that hold the results of the listed smart pattern group `group`
+/// (§8.3): its result groups and the parts that they list. `None` where one of
+/// the parts does not follow the seed or another result in the predecessor
+/// chain.
+fn smart_pattern_results(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    group: &Object<'_>,
+) -> Option<BTreeSet<u32>> {
+    let (seed, results) = smart_pattern_operands(group)?;
+    let mut named = BTreeMap::new();
+    for &id in &results {
+        let result = of_class(cluster, types, id, GROUP_CLASS)?;
+        let parts_at = after_name(result.bytes, pattern_result_group::NAME_LENGTH)?
+            .checked_add(PARTS_AFTER_NAME)?;
+        for part in flagged_objects(result.bytes, parts_at)? {
+            let part = of_class(cluster, types, part, PART_CLASS)?;
+            named.insert(part.id, predecessor(&part)?);
+        }
+    }
+    let count = named.len();
+    let mut found = following(named, BTreeSet::from([seed]));
+    if found.len() != count {
+        return None;
+    }
+    found.extend(results);
+    Some(found)
+}
+
+/// The objects that hold the results of the listed group `group` (§8.3).
+fn results(cluster: &Cluster<'_>, types: &TypeTable, group: &Object<'_>) -> Option<BTreeSet<u32>> {
+    mirror_results(cluster, types, group).or_else(|| smart_pattern_results(cluster, types, group))
 }
 
 /// The parts that a section view owner holds (§4.1). `None` where `owner` is

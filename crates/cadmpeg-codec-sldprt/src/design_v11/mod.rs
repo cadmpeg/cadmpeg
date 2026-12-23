@@ -16,6 +16,7 @@
 //! and no configuration has a stated state.
 
 mod base_flange;
+mod break_corner;
 mod configurations;
 mod convert;
 mod driven;
@@ -846,6 +847,7 @@ pub(crate) fn project(
                         names: &table,
                         evaluations: &mut states.evaluations,
                         caps: Some(&caps),
+                        corner_breaks: &typed.corner_breaks.operations,
                     },
                     &names,
                     sources,
@@ -1057,7 +1059,16 @@ pub(crate) fn project(
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
     imported::project(&mut features, histories, losses);
     mirrored::project(&mut features, histories, losses);
-    sheet_native::project(&mut features, histories, losses);
+    let mut corners_unproven = typed.corner_breaks.missing;
+    for feature in typed.corner_breaks.operations.into_keys() {
+        let reason = between
+            .corners_unproven
+            .get(&feature)
+            .copied()
+            .unwrap_or("the states of its active configuration are not read");
+        corners_unproven.insert(feature, reason);
+    }
+    sheet_native::project(&mut features, histories, &corners_unproven, losses);
     native_values::project(
         &mut features,
         &parameters,
