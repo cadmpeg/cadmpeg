@@ -54,6 +54,7 @@ use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
 };
+use crate::records::feature::derived_context::DesignDerivedContext;
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -133,6 +134,7 @@ pub(super) struct Index<'a> {
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+    derived_contexts: super::derived_context::Contexts<'a>,
     /// The owners of the derived base scopes that no group holds beside it.
     partly_captured: HashSet<(&'a str, u32)>,
     work_points: HashMap<FeatureId, FinitePoint3>,
@@ -699,6 +701,7 @@ impl<'a> Index<'a> {
                 ))
             })),
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
+            derived_contexts: super::derived_context::index(&records.design_derived_contexts),
             partly_captured: partly_captured_owners(&records.design_parameter_scopes),
             work_points:
                 records
@@ -909,6 +912,27 @@ impl<'a> Read<'a> {
                     .contains(&crate::record_ids::neutral_feature_id(other))
             }))
         .then_some(group)
+    }
+
+    /// The derive record that owns the derived base scopes which `scope` leads
+    /// as one feature, where it names exactly these scopes.
+    pub(super) fn derived_context(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignDerivedContext> {
+        let group = self.derived_bases(scope)?;
+        let key = (native_stream(&scope.id)?, derived_base_owner(scope)?);
+        let context = *self.index.derived_contexts.get(&key)?;
+        let named = context
+            .scopes
+            .iter()
+            .map(|scope| scope.scope_record_index)
+            .collect::<BTreeSet<_>>();
+        let grouped = group
+            .iter()
+            .map(|scope| scope.record_index)
+            .collect::<BTreeSet<_>>();
+        (named == grouped).then_some(context)
     }
 
     /// Whether the owner of the derived base `scope` owns another source-pair

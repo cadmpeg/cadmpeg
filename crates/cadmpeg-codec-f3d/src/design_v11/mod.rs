@@ -39,6 +39,7 @@ mod coil;
 mod combine_tools;
 pub(crate) mod configurations;
 mod datum;
+mod derived_context;
 mod draft;
 mod emboss;
 pub(crate) mod exactness;
@@ -365,7 +366,7 @@ pub(crate) fn project_with_states(
             ..Projected::default()
         });
     }
-    let documents = timeline::project(
+    let mut documents = timeline::project(
         ctx,
         &stored,
         scope_records,
@@ -374,6 +375,10 @@ pub(crate) fn project_with_states(
         &records.design_timeline_groups,
         losses,
     )?;
+    derived_context::link_items(
+        &mut documents,
+        &derived_context::index(&records.design_derived_contexts),
+    );
     let mut tails = state_tails(records, walk.map(|walk| walk.scope_histories));
     if let Some(histories) = member_scope_histories {
         for scope in &records.design_parameter_scopes {
@@ -796,6 +801,7 @@ pub(crate) fn project_with_states(
         }
     }
     ir.design.features.extend(projected_features);
+    derived_context::define(ctx, ir, &records.design_derived_contexts)?;
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())

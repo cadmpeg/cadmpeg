@@ -213,7 +213,7 @@ fn scope_ids(
 /// index in that document, and one sketch pick for each sketch of `sketches`.
 /// A source element that the derive names twice is picked once. `None` when
 /// the derive names none.
-fn source_selection(
+pub(crate) fn source_selection(
     bodies: &[u64],
     sketches: &[SketchId],
     definition: &ProductDefinitionId,

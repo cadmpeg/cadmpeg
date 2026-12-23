@@ -46,9 +46,10 @@ use crate::records::{
     },
     entity_header::{DesignEntityHeader, DesignFeatureTimeline, SegmentType},
     feature::{
-        assembly_features::DesignComponentOccurrence, new_component::DesignNewComponent,
-        scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
-        timeline_group::DesignTimelineGroup, work_geometry::DesignEdgeTreatmentVertexOperand,
+        assembly_features::DesignComponentOccurrence, derived_context::DesignDerivedContext,
+        new_component::DesignNewComponent, scope::DesignParameterScope,
+        surface_ops::DesignSurfaceTrimOperation, timeline_group::DesignTimelineGroup,
+        work_geometry::DesignEdgeTreatmentVertexOperand,
     },
     inline_mesh::DesignInlineMesh,
     mesh::DesignMeshFeature,
@@ -204,6 +205,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "design_construction_operand_groups",
     "design_construction_operand_identities",
     "design_decal_images",
+    "design_derived_contexts",
     "design_dimension_annotation_frames",
     "design_dimension_locus_groups",
     "design_dimension_locus_pairs",
@@ -1427,6 +1429,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
+        arena: "design_derived_contexts",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            store_rows(namespace, ctx, row.arena, &model.design_derived_contexts)
+        },
+        len: |model| model.design_derived_contexts.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
         arena: "design_timeline_groups",
         exactness: (),
         phase: Phase::ArenaOnly,
@@ -2157,6 +2169,9 @@ pub(crate) struct F3dNative {
     /// New-component groups joined to their occurrence steps.
     #[serde(default)]
     pub(crate) design_new_components: Vec<DesignNewComponent>,
+    /// Older derive operations with their source documents.
+    #[serde(default)]
+    pub(crate) design_derived_contexts: Vec<DesignDerivedContext>,
     /// Timeline groups with their member items.
     #[serde(default)]
     pub(crate) design_timeline_groups: Vec<DesignTimelineGroup>,
@@ -2736,6 +2751,7 @@ impl F3dNative {
             design_face_source_groups,
             design_feature_timelines,
             design_new_components,
+            design_derived_contexts,
             design_timeline_groups,
             design_construction_operand_groups,
             design_construction_operand_identities,
@@ -2840,6 +2856,7 @@ impl F3dNative {
                 }
                 "design_feature_timelines"
                 | "design_new_components"
+                | "design_derived_contexts"
                 | "design_timeline_groups"
                 | "design_parameter_owners"
                 | "design_joint_motions"
@@ -3147,6 +3164,7 @@ impl F3dNative {
             design_edge_treatment_vertex_operands,
             design_edge_identity_operands,
             design_face_operands,
+            design_derived_contexts,
             design_timeline_groups,
             design_construction_operand_groups,
             design_construction_operand_identities,

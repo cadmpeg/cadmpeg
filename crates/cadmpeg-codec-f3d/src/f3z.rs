@@ -18,7 +18,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
 mod archive;
-mod derives;
+pub(crate) mod derives;
 mod member_keys;
 pub(crate) mod merge;
 mod session;

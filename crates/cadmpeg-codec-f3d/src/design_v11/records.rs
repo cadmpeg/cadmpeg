@@ -29,6 +29,7 @@ use crate::records::dimensions::{
 };
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
+use crate::records::feature::derived_context::DesignDerivedContext;
 use crate::records::feature::joint_motion::DesignJointMotion;
 use crate::records::feature::new_component::DesignNewComponent;
 use crate::records::feature::scope::DesignParameterScope;
@@ -543,6 +544,7 @@ declare_records! {
     persistent_design_links: PersistentDesignLink, |record| &record.id;
     design_feature_timelines: DesignFeatureTimeline, |record| record.id();
     design_new_components: DesignNewComponent, |record| &record.id;
+    design_derived_contexts: DesignDerivedContext, |record| &record.id;
     design_timeline_groups: DesignTimelineGroup, |record| &record.id;
     design_types: SegmentType, |record| record.id();
     design_parameter_owners: DesignParameterOwner, |record| record.id();

@@ -131,14 +131,45 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
         .or_else(|| outputs(source))?;
+    let link = source
+        .read
+        .derived_context(source.scope)
+        .and_then(super::derived_context::link);
+    let linked = link.is_some();
+    let operation = match (operation, link) {
+        (
+            FeatureOperation::Stored {
+                bodies,
+                tessellations,
+                origin: StoredOrigin::Base {},
+                native_options,
+                source_settings,
+            },
+            Some(link),
+        ) => FeatureOperation::Stored {
+            bodies,
+            tessellations,
+            origin: StoredOrigin::Linked(Box::new(link)),
+            native_options,
+            source_settings,
+        },
+        (operation, _) => operation,
+    };
     let stored = source.scope.derived_base_source.as_ref();
-    source
-        .unread
-        .push(if stored.is_some_and(|stored| stored.snapshot.is_some()) {
-            "the source of the derived bodies"
-        } else {
-            "the source and the frame of the derived bodies"
-        });
+    if linked {
+        source.assume(
+            F3dLossCode::FeatureDerivedFrameAssumed,
+            "its derive record stores no map, and its bodies are read as the source bodies in the coordinates of the source document (DR-4509)",
+        );
+    } else {
+        source
+            .unread
+            .push(if stored.is_some_and(|stored| stored.snapshot.is_some()) {
+                "the source of the derived bodies"
+            } else {
+                "the source and the frame of the derived bodies"
+            });
+    }
     if source.read.partly_captured(source.scope) {
         source.unread.push("the bodies of the other components");
     }
