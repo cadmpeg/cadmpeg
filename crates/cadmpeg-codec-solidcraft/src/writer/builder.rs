@@ -26,12 +26,14 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, TimelineMarker};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::shared::RadialDimension;
+use cadmpeg_ir::design::ops::body::Retention;
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::export::{
@@ -424,7 +426,7 @@ fn is_omitted_timeline_marker(
                     assembly.has_grounded_occurrence || grounds_omitted_occurrence(ir, assembly)
                 }
                 TimelineMarker::PositionCapture => {
-                    !assembly.occurrences.is_empty()
+                    (!assembly.occurrences.is_empty() || assembly.has_omissions())
                         && !has_joints
                         && ir
                             .design
@@ -497,82 +499,146 @@ fn omit_suppressed_features(
     Ok(omitted)
 }
 
-fn solid_output(operation: &FeatureOperation) -> Option<&SolidOutput> {
-    match operation {
-        FeatureOperation::Extrude(op) => Some(&op.output),
-        FeatureOperation::Revolve(op) => Some(&op.output),
-        FeatureOperation::Sweep(op) => Some(&op.output),
-        FeatureOperation::HelicalSweep(op) => Some(&op.output),
-        FeatureOperation::Primitive(op) => Some(&op.output),
-        FeatureOperation::Loft(op) => Some(&op.output),
-        _ => None,
-    }
+fn makes_no_body(operation: &FeatureOperation) -> bool {
+    operation.cannot_change_state()
+        || operation.places_occurrences()
+        || matches!(
+            operation,
+            FeatureOperation::Native {
+                marker: Some(_),
+                ..
+            }
+        )
 }
 
-/// Whether a feature of an omitted component can change a body of a component
-/// that the document holds. A new body or a stored body changes none. Any
-/// other operation must name an omitted body or the feature that makes one,
-/// and no body that the document holds.
-fn can_change_written_body(
-    ir: &CadIr,
-    assembly: &AssemblyPlan,
-    omitted: &BTreeSet<FeatureId>,
-    item: &LoweredFeature,
-) -> Result<bool, CodecError> {
-    let operation = &item.feature.definition.operation;
-    let makes_no_body = |operation: &FeatureOperation| {
-        operation.cannot_change_state()
-            || operation.places_occurrences()
-            || matches!(
-                operation,
-                FeatureOperation::Native {
-                    marker: Some(_),
-                    ..
-                }
-            )
-    };
-    if item.suppressed
-        || item.rolled_back
-        || makes_no_body(operation)
-        || matches!(operation, FeatureOperation::Stored { .. })
-    {
-        return Ok(false);
-    }
-    let operands = match solid_output(operation).map(|output| &output.boolean) {
-        Some(Some(Boolean::NewBody)) => return Ok(false),
-        Some(Some(Boolean::Apply {
-            targets: Some(Targets::Selected(targets)),
-            ..
-        })) => cadmpeg_core::serde_erase::json::to_value(targets),
-        Some(_) => return Ok(true),
-        None => cadmpeg_core::serde_erase::json::to_value(&item.feature.definition),
-    }
-    .map_err(|error| refuse(error.to_string()))?;
-    let mut named = BTreeSet::new();
-    strings(&operands, &mut named);
-    let mut names_omitted = false;
-    for feature in &ir.design.features {
-        if makes_no_body(&feature.definition.operation) || !named.contains(feature.id.as_str()) {
-            continue;
-        }
-        if !omitted.contains(&feature.id) {
-            return Ok(true);
-        }
-        names_omitted = true;
-    }
-    for product in &ir.model.product_definitions {
-        if product
-            .bodies
-            .iter()
-            .any(|body| named.contains(body.as_str()))
-        {
-            if assembly.writes(product) {
-                return Ok(true);
+/// Whether `item` makes or changes a body at its place in the timeline.
+fn changes_bodies(item: &LoweredFeature) -> bool {
+    !item.suppressed && !item.rolled_back && !makes_no_body(&item.feature.definition.operation)
+}
+
+/// The features and bodies that picks can name.
+struct OmittedBodies<'a> {
+    omitted: BTreeSet<&'a str>,
+    written: BTreeSet<&'a str>,
+}
+
+impl<'a> OmittedBodies<'a> {
+    fn new(ir: &'a CadIr, assembly: &AssemblyPlan, features: &BTreeSet<FeatureId>) -> Self {
+        let mut omitted = BTreeSet::new();
+        let mut written = BTreeSet::new();
+        for feature in &ir.design.features {
+            if makes_no_body(&feature.definition.operation) {
+                continue;
             }
-            names_omitted = true;
+            if features.contains(&feature.id) {
+                omitted.insert(feature.id.as_str());
+            } else {
+                written.insert(feature.id.as_str());
+            }
+        }
+        for product in &ir.model.product_definitions {
+            let names = product.bodies.iter().map(BodyId::as_str);
+            if assembly.writes(product) {
+                written.extend(names);
+            } else {
+                omitted.extend(names);
+            }
+        }
+        Self { omitted, written }
+    }
+
+    /// Whether the selection is read and each of its picks names an omitted
+    /// body, or a feature that makes one, and nothing that the document holds.
+    fn hold<O: MemberOrder>(&self, selection: &Selection<O>) -> Result<bool, CodecError> {
+        let Picks::Named(picks) = &selection.picks else {
+            return Ok(false);
+        };
+        for pick in picks.as_slice() {
+            let target =
+                (!matches!(pick.target, PickTarget::Native { .. })).then_some(&pick.target);
+            let operand = cadmpeg_core::serde_erase::json::to_value((target, &pick.resolved))
+                .map_err(|error| refuse(error.to_string()))?;
+            let mut named = BTreeSet::new();
+            strings(&operand, &mut named);
+            if named.is_disjoint(&self.omitted) || !named.is_disjoint(&self.written) {
+                return Ok(false);
+            }
+        }
+        Ok(!picks.as_slice().is_empty())
+    }
+
+    fn hold_targets(&self, targets: Option<&Targets>) -> Result<bool, CodecError> {
+        match targets {
+            Some(Targets::Selected(selection)) => self.hold(selection),
+            Some(Targets::All) | None => Ok(false),
         }
     }
-    Ok(!names_omitted)
+
+    fn hold_boolean(&self, boolean: Option<&Boolean>) -> Result<bool, CodecError> {
+        match boolean {
+            Some(Boolean::NewBody) => Ok(true),
+            Some(Boolean::Apply { targets, .. }) => self.hold_targets(targets.as_ref()),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether every body that `operation` changes is an omitted one. An
+    /// operation without a known target operand can change any body.
+    fn confine(&self, operation: &FeatureOperation) -> Result<bool, CodecError> {
+        let kept_tools =
+            |after: Option<&ToolDisposition>| matches!(after, Some(ToolDisposition::Kept));
+        match operation {
+            FeatureOperation::Stored { .. } => Ok(true),
+            FeatureOperation::Extrude(op) => self.hold_boolean(op.output.boolean.as_ref()),
+            FeatureOperation::Revolve(op) => self.hold_boolean(op.output.boolean.as_ref()),
+            FeatureOperation::Sweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
+            FeatureOperation::HelicalSweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
+            FeatureOperation::Primitive(op) => self.hold_boolean(op.output.boolean.as_ref()),
+            FeatureOperation::Loft(op) => self.hold_boolean(op.output.boolean.as_ref()),
+            FeatureOperation::ImplicitSweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
+            FeatureOperation::Rib(op) => self.hold_boolean(op.boolean.as_ref()),
+            FeatureOperation::Thicken(op) => self.hold_boolean(op.boolean.as_ref()),
+            FeatureOperation::BoundaryFill(op) => Ok(self.hold_boolean(op.boolean.as_ref())?
+                && (kept_tools(op.tools_after.as_ref()) || self.hold(&op.tools)?)),
+            FeatureOperation::Hole(op) if op.series.is_empty() => {
+                self.hold_targets(op.targets.as_ref())
+            }
+            FeatureOperation::Emboss(op) => self.hold_targets(op.targets.as_ref()),
+            FeatureOperation::Combine(op) => {
+                let Some(target) = &op.target else {
+                    return Ok(false);
+                };
+                Ok(self.hold(target)?
+                    && (kept_tools(op.tools_after.as_ref()) || self.hold(&op.tools)?))
+            }
+            FeatureOperation::TransformBodies(op) => self.hold(&op.bodies),
+            FeatureOperation::DeleteBodies(op) => Ok(matches!(
+                op.retain,
+                Some(Retention::DeleteSelected)
+            ) && self.hold(&op.bodies)?),
+            FeatureOperation::Fillet(op) => {
+                for set in &op.sets {
+                    let FilletSet::Edges { edges, .. } = set else {
+                        return Ok(false);
+                    };
+                    if !self.hold(edges)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(!op.sets.is_empty())
+            }
+            FeatureOperation::Chamfer(op) => {
+                for set in &op.sets {
+                    if !self.hold(&set.edges)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(!op.sets.is_empty())
+            }
+            FeatureOperation::Shell(op) => self.hold(op.bodies.as_ref().unwrap_or(&op.removed)),
+            _ => Ok(false),
+        }
+    }
 }
 
 fn omit_marker(
@@ -591,6 +657,9 @@ fn omit_marker(
         FeatureOperation::Native { kind, marker: Some(marker), .. } => match marker {
             TimelineMarker::ReferenceImage => SolidcraftLossCode::WriterPresentationFeatureOmitted.note(format!(
                 "The writer omits feature {id}. The operation {kind} is a reference image."
+            )),
+            TimelineMarker::PositionCapture if assembly.occurrences.is_empty() => SolidcraftLossCode::WriterPositionHistoryBaked.note(format!(
+                "The writer omits feature {id} ({kind}). Every occurrence is left out."
             )),
             TimelineMarker::PositionCapture => SolidcraftLossCode::WriterPositionHistoryBaked.note(format!(
                 "The writer omits feature {id} ({kind}). It keeps the final occurrence transforms and discards the position history."
@@ -692,13 +761,16 @@ impl FeatureWrite<'_> {
         let mut found = BTreeSet::new();
         if self.suppressed.is_empty()
             || self.independent.is_some()
+            || !assembly.holds_bodies(ir)
             || !features.iter().any(|item| self.emits_record(item))
         {
             return Ok(found);
         }
+        let bodies = OmittedBodies::new(ir, assembly, &self.suppressed);
         for item in features {
             if self.suppressed.contains(&item.feature.id)
-                && can_change_written_body(ir, assembly, &self.suppressed, item)?
+                && changes_bodies(item)
+                && !bodies.confine(&item.feature.definition.operation)?
             {
                 found.insert(item.feature.id.clone());
             }
@@ -766,6 +838,9 @@ fn serialize_features(
                 return Some(Err(refuse(
                     "a feature of an omitted component can change a body of another component",
                 )));
+            }
+            if write.suppressed.contains(&item.feature.id) && changes_bodies(item) {
+                lowered.lineage.omits_bodies = true;
             }
             if !write.emits_record(item) {
                 return None;
@@ -930,8 +1005,6 @@ fn serialize_features(
                 return Ok(record);
             }
             if let FeatureOperation::Combine(combine) = &item.feature.definition.operation {
-                use cadmpeg_ir::design::ops::shared::ToolDisposition;
-                use cadmpeg_ir::design::selection::Picks;
                 let target = combine.target.as_ref().ok_or_else(|| refuse("combine target missing"))?;
                 let Picks::Named(targets) = &target.picks else { return Err(refuse("combine target unsupported")); };
                 let [target] = targets.as_slice() else { return Err(refuse("combine requires one target")); };
@@ -1068,7 +1141,10 @@ fn serialize_features(
                     None
                 }
             } else {
-                lowered.lineage.sole_active_body()?.cloned()
+                match explicit_body_names(&record).as_slice() {
+                    [body] if lowered.lineage.omits_bodies => Some(body.clone()),
+                    _ => lowered.lineage.sole_active_body()?.cloned(),
+                }
             };
             if let Some(body) = body {
                 lowered
@@ -1862,12 +1938,7 @@ fn build_document(
     };
     let initial_losses = lowered.lineage.losses.borrow().len();
     let serialized = serialize_features(ir, &mut lowered, &write, &assembly, &mut body_components);
-    let holds_no_body = assembly.has_omissions()
-        && !ir
-            .model
-            .product_definitions
-            .iter()
-            .any(|product| assembly.writes(product) && !product.bodies.is_empty());
+    let holds_no_body = assembly.has_omissions() && !assembly.holds_bodies(ir);
     let needs_import = !holds_no_body
         && (lowered.features.is_empty()
             || (!ir.geometry.bodies.is_empty()

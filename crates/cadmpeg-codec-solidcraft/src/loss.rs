@@ -107,7 +107,7 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedOccurrenceOmitted,
     /// A component that only suppressed occurrences reach is left out with its bodies and features.
     WriterSuppressedComponentOmitted,
-    /// A joint or placement feature that uses an omitted occurrence is left out.
+    /// A `Joint` or `Place` feature that uses an omitted occurrence is left out.
     WriterSuppressedOccurrenceFeatureOmitted,
 }
 

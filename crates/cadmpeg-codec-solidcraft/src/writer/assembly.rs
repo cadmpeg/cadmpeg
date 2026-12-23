@@ -40,6 +40,31 @@ pub(super) struct AssemblyPlan {
     pub omitted_components: BTreeSet<ProductDefinitionId>,
 }
 
+/// Refuses an occurrence whose active configuration or arrangement states
+/// another suppression than the occurrence.
+fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecError> {
+    for scope in &ir.design.scopes {
+        if scope.active_configuration.is_none() && scope.active_arrangements.is_empty() {
+            continue;
+        }
+        let states = ir
+            .configured_occurrence_states(&scope.definition, scope.active_configuration.as_ref())
+            .map_err(|error| cadmpeg_core::CodecError::NotImplemented(error.to_string()))?;
+        for occurrence in &ir.model.occurrences {
+            let Some(state) = states.get(&occurrence.id) else {
+                continue;
+            };
+            if state.suppressed.unwrap_or(false) != occurrence.suppressed.unwrap_or(false) {
+                return Err(cadmpeg_core::CodecError::NotImplemented(format!(
+                    "the active configuration changes the suppression of occurrence {}",
+                    occurrence.id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The definitions that the root and the unplaced definitions reach.
 fn reached<'a>(
     ir: &'a CadIr,
@@ -178,6 +203,7 @@ impl AssemblyPlan {
                 }
             }
         }
+        refuse_configured_suppression(ir)?;
         let omitted_components: BTreeSet<_> = reached(ir, root, |_| true)
             .difference(&reached(ir, root, |occurrence| {
                 occurrence.suppressed != Some(true)
@@ -297,6 +323,14 @@ impl AssemblyPlan {
         !self.omitted_components.contains(&product.id)
     }
 
+    /// Whether a component that the document holds owns a body.
+    pub(super) fn holds_bodies(&self, ir: &CadIr) -> bool {
+        ir.model
+            .product_definitions
+            .iter()
+            .any(|product| self.writes(product) && !product.bodies.is_empty())
+    }
+
     /// The omitted occurrence that `feature` places or connects.
     pub(super) fn omitted_operand(
         &self,
@@ -372,17 +406,13 @@ impl AssemblyPlan {
     }
 }
 
-/// Every string in `value` outside the `at` of a selection, which names the
-/// state that the picks read and no operand.
+/// Every string in `value`.
 pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
     match value {
         Value::String(value) => {
             found.insert(value);
         }
-        Value::Object(fields) => fields
-            .iter()
-            .filter(|(key, _)| key.as_str() != "at")
-            .for_each(|(_, child)| strings(child, found)),
+        Value::Object(fields) => fields.values().for_each(|child| strings(child, found)),
         Value::Array(items) => items.iter().for_each(|child| strings(child, found)),
         _ => {}
     }
@@ -581,6 +611,33 @@ mod tests {
         assert_eq!(plan.occurrence_records.len(), 1);
         assert!(plan.hidden_occurrences.is_empty());
         assert!(!plan.occurrences.contains_key(&ir.model.occurrences[0].id));
+    }
+
+    #[test]
+    fn refuses_a_suppressed_root_occurrence() {
+        let mut ir = assembly_ir();
+        let root = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|product| product.is_root())
+            .unwrap()
+            .id
+            .clone();
+        let mut occurrence = Occurrence::new(
+            "test:model:occurrence#root".try_into().unwrap(),
+            root,
+            cadmpeg_ir::transform::Transform::default(),
+        );
+        ir.model.occurrences.push(occurrence.clone());
+        assert!(AssemblyPlan::build(&ir).is_ok());
+        ir.model.occurrences.pop();
+        occurrence.suppressed = Some(true);
+        ir.model.occurrences.push(occurrence);
+        let Err(cadmpeg_core::CodecError::NotImplemented(reason)) = AssemblyPlan::build(&ir) else {
+            panic!("a suppressed root occurrence is refused");
+        };
+        assert_eq!(reason, "unsupported occurrence state");
     }
 
     #[test]
