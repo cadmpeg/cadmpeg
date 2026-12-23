@@ -1479,7 +1479,8 @@ native because the flange width fields cannot state those bounds.
 `useMinimalGapForStraight` and `useMinimalGapForTipGap` select
 `minimalClearance` as the gap.
 `hemAlignment` places the fold: `OUTER` starts the fold at the selected edge,
-and `IN_PLACE` keeps the fold tangent to the edge's side face. The decoder
+and `IN_PLACE` keeps the fold tangent to the edge's side face. The reading of
+`OUTER` is assumed and charges `sheet-metal.hem-placement-assumed`. The decoder
 refuses a hem with no `hemAlignment` or another value as a native form.
 `oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
 negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs

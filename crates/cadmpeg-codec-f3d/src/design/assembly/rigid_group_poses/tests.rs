@@ -174,6 +174,7 @@ fn local_carrier(rec: u32, with_current_pose: bool) -> DesignComponentOccurrence
             carrier_record_index: u64::from(rec) + 1000,
             frame_bytes: Vec::new().into(),
             transform: None,
+            superseded: false,
         });
     }
     co
@@ -201,6 +202,7 @@ fn xref_record(idx: u32, with_pose: bool) -> XrefReference {
             carrier_record_index: 600 + idx_u64,
             frame_bytes: Vec::new().into(),
             transform: None,
+            superseded: false,
         }),
         operation_pose: None,
         contained_poses: Vec::new(),
@@ -780,7 +782,11 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
         .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_component_occurrences", &[carrier])
         .unwrap();
-    let poses = [(50.0, None), (70.0, Some(placed))].map(|(table, record)| {
+    let overruling = crate::xref::operation_pose::PathRecord {
+        pose: placed,
+        overrules: true,
+    };
+    let poses = [(50.0, None), (70.0, Some(overruling))].map(|(table, record)| {
         BTreeMap::from([(
             key.clone(),
             crate::xref::operation_pose::OperationPose {
@@ -793,6 +799,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
                 path_ordinal: None,
                 table_version: Some(1),
                 record,
+                overruled: false,
             },
         )])
     });

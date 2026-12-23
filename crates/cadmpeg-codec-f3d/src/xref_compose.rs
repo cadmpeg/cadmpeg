@@ -295,7 +295,7 @@ pub(crate) mod operation_pose {
         DesignComponentOccurrence, F3dLossCode, LossNote, NativeToken, Occurrence, Transform,
         XrefReference,
     };
-    use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables};
+    use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables, PathRecord};
 
     type TargetPathEntry<'a> = (&'a [u64], Option<&'a OperationPose>);
 
@@ -337,6 +337,25 @@ pub(crate) mod operation_pose {
         fn is_superseded(&self, id: &str, path: &[u64]) -> bool {
             self.instance_paths.get(id).is_some_and(|chains| {
                 !chains.contains(path) && chains.iter().any(|chain| chain.ends_with(path))
+            })
+        }
+
+        /// The table of an occurrence that its component-path record places.
+        fn overruled(
+            &self,
+            id: &str,
+            stream: &str,
+            target: u64,
+            losses: &mut Vec<LossNote>,
+        ) -> Option<OperationPose> {
+            let entries = self.by_target.get(&(stream.to_owned(), target))?;
+            losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {id}: its local component-path selector takes precedence over its operation table")));
+            if entries.iter().all(|(path, _)| self.is_superseded(id, path)) {
+                return None;
+            }
+            self.select(id, entries).map(|pose| OperationPose {
+                overruled: true,
+                ..pose.clone()
             })
         }
 
@@ -425,12 +444,56 @@ pub(crate) mod operation_pose {
             self.instances.insert(key, (id.to_owned(), world));
         }
 
+        /// The world pose that the table of the instance `chain` gives it below the
+        /// `records` of its containing occurrences.
+        fn tabled_world(
+            &self,
+            (stream, chain): (&str, &[u64]),
+            table: &OperationPose,
+            tables: &BTreeMap<String, OperationPose>,
+            records: &BTreeMap<String, Transform>,
+        ) -> Result<Transform, CodecError> {
+            let pose = neutral_transform(table.matrix)?;
+            if table.record.is_some() {
+                return Ok(pose);
+            }
+            for depth in (1..chain.len()).rev() {
+                let container = (stream.to_owned(), chain[..depth].to_vec());
+                let Some((id, world)) = self.instances.get(&container) else {
+                    continue;
+                };
+                let captured = tables.get(id);
+                if !captured
+                    .and_then(|table| table.record)
+                    .map(|record| record.pose)
+                    .or_else(|| records.get(id).copied())
+                    .is_some_and(|record| agree(record, *world))
+                {
+                    continue;
+                }
+                let Some(captured) =
+                    captured.filter(|table| container.1.ends_with(&table.path_record_indices))
+                else {
+                    break;
+                };
+                let captured = neutral_transform(captured.matrix)?;
+                if agree(captured, *world) {
+                    break;
+                }
+                return world
+                    .compose(captured_local(captured, pose)?)
+                    .map_err(|_| CodecError::malformed("F3D operation pose overflow"));
+            }
+            Ok(pose)
+        }
+
         /// The number of instances that stand at a record, whose occurrence is not
-        /// `settled`, and whose nearest containing occurrence with a pose in `tables`
-        /// takes another pose from its table.
+        /// `settled`, and whose nearest containing occurrence that an entry of `tables`
+        /// places is moved by its table.
         fn moved_away(
             &self,
             tables: &BTreeMap<String, OperationPose>,
+            records: &BTreeMap<String, Transform>,
             settled: impl Fn(&str) -> bool,
         ) -> Result<usize, CodecError> {
             let mut moved = 0;
@@ -444,10 +507,15 @@ pub(crate) mod operation_pose {
                     let Some((id, world)) = self.instances.get(&container) else {
                         continue;
                     };
-                    let Some(table) = tables.get(id) else {
+                    let Some(table) = tables.get(id).filter(|table| !table.overruled) else {
                         continue;
                     };
-                    if table.record.is_none() && !agree(neutral_transform(table.matrix)?, *world) {
+                    if table.overruling_record().is_none()
+                        && !agree(
+                            self.tabled_world((stream, &container.1), table, tables, records)?,
+                            *world,
+                        )
+                    {
                         moved += 1;
                     }
                     break;
@@ -456,8 +524,9 @@ pub(crate) mod operation_pose {
             Ok(moved)
         }
 
-        /// `table`, with the pose of the record that overrules it. `None` where only
-        /// some of the `instances` of `id` can stand at a record.
+        /// `table`, with the record at which the one instance of `id` stands. `None`
+        /// where a record overrules the table and only some of the `instances` of `id`
+        /// can stand at one.
         fn decide(
             &self,
             id: &str,
@@ -468,6 +537,14 @@ pub(crate) mod operation_pose {
             let pose = neutral_transform(table.matrix)?;
             let followed = self.followed.get(id).map_or(&[][..], Vec::as_slice);
             let Some(record) = followed.iter().find(|record| !agree(**record, pose)) else {
+                table.record =
+                    followed
+                        .first()
+                        .filter(|_| instances == 1)
+                        .map(|record| PathRecord {
+                            pose: *record,
+                            overrules: false,
+                        });
                 return Ok(Some(table));
             };
             losses.push(F3dLossCode::OperationPoseNative.note(format!(
@@ -479,7 +556,10 @@ pub(crate) mod operation_pose {
                     ""
                 }
             )));
-            table.record = Some(*record);
+            table.record = Some(PathRecord {
+                pose: *record,
+                overrules: true,
+            });
             Ok((instances == 1).then_some(table))
         }
     }
@@ -564,6 +644,13 @@ pub(crate) mod operation_pose {
             .collect::<Result<Vec<_>, _>>()?;
         let superseded =
             crate::design::components::paths::superseded_paths(paths, &locals, components);
+        let records = locals
+            .iter()
+            .filter_map(|r| {
+                let current = crate::design::components::paths::current_pose(r, &superseded)?;
+                Some((r.id.clone(), record_pose(current)?))
+            })
+            .collect::<BTreeMap<_, _>>();
         let mut occ_records = BTreeMap::<&str, (&str, u64)>::new();
         for r in &xrefs {
             if let Some(source) = &r.placement_source {
@@ -670,11 +757,10 @@ pub(crate) mod operation_pose {
             };
             matched.insert((stream.to_owned(), u64::from(r.record_index)));
             if crate::design::components::paths::current_pose(&r, &superseded).is_some() {
-                if selection
-                    .by_target
-                    .contains_key(&(stream.to_owned(), u64::from(r.record_index)))
+                if let Some(pose) =
+                    selection.overruled(&r.id, stream, u64::from(r.record_index), losses)
                 {
-                    losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {}: its local component-path selector takes precedence over its operation table", r.id)));
+                    result.insert(r.id, pose);
                 }
                 continue;
             }
@@ -690,8 +776,8 @@ pub(crate) mod operation_pose {
                 }
             }
         }
-        let moved = path_records.moved_away(&result, |id| {
-            result.contains_key(id) || overruled.contains(id)
+        let moved = path_records.moved_away(&result, &records, |id| {
+            result.get(id).is_some_and(|table| !table.overruled) || overruled.contains(id)
         })?;
         if moved != 0 {
             losses.push(F3dLossCode::OperationPoseNative.note(format!(
@@ -792,13 +878,87 @@ pub(crate) mod operation_pose {
         }
 
         /// Whether the parent of the posed occurrence `i` stands away from the frame of
-        /// the pose.
-        fn parent_leaves_pose_frame(&self, i: usize) -> Result<bool, CodecError> {
+        /// the pose, that of the occurrence `boundary`.
+        fn parent_leaves_pose_frame(
+            &self,
+            i: usize,
+            boundary: Option<usize>,
+        ) -> Result<bool, CodecError> {
             let world = |at: Option<usize>| {
                 at.map_or(Ok(Transform::identity()), |at| self.world(at, false))
             };
-            let boundary = self.candidates.get(&i).and_then(|(boundary, _)| *boundary);
             Ok(!agree(world(self.parent(i)?)?, world(boundary)?))
+        }
+
+        /// `pose` in the frame of the occurrence `boundary`, as a world pose.
+        fn in_frame(
+            &self,
+            boundary: Option<usize>,
+            pose: Transform,
+        ) -> Result<Transform, CodecError> {
+            boundary
+                .map_or(Ok(Transform::identity()), |at| self.world(at, true))?
+                .compose(pose)
+                .map_err(|_| CodecError::malformed("F3D operation pose overflow"))
+        }
+
+        /// The innermost occurrence between `i` and `boundary` that stands at its
+        /// component-path record, with its native record.
+        fn recorded_container<'r>(
+            &self,
+            i: usize,
+            boundary: Option<usize>,
+            records: &'r BTreeMap<String, Transform>,
+        ) -> Result<Option<(usize, &'r str)>, CodecError> {
+            let mut at = self.parent(i)?;
+            while let Some(j) = at.filter(|_| at != boundary) {
+                let record = self
+                    .occurrence(j)?
+                    .native_ref
+                    .as_ref()
+                    .and_then(|key| records.get_key_value(key.as_str()));
+                if let Some((key, record)) = record {
+                    if agree(self.world(j, true)?, self.in_frame(boundary, *record)?) {
+                        return Ok(Some((j, key.as_str())));
+                    }
+                }
+                at = self.parent(j)?;
+            }
+            Ok(None)
+        }
+
+        /// Whether the placements that `path` names before its last one are the innermost
+        /// containing placements of the occurrence `i`.
+        fn binds(
+            &self,
+            i: usize,
+            path: &[u64],
+            stream: &str,
+            streams: &BTreeMap<String, String>,
+            carriers: &BTreeMap<String, u64>,
+        ) -> Result<bool, CodecError> {
+            let containing = path
+                .split_last()
+                .map_or(&[][..], |(_, containing)| containing);
+            let mut at = self.parent(i)?;
+            for expected in containing.iter().rev() {
+                let Some(j) = at else { return Ok(false) };
+                let Some(owner) = self
+                    .occurrence(j)?
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                else {
+                    return Ok(false);
+                };
+                if streams.get(owner).map(String::as_str) != Some(stream)
+                    || carriers.get(owner) != Some(expected)
+                {
+                    return Ok(false);
+                }
+                at = self.parent(j)?;
+            }
+            Ok(true)
         }
 
         fn placed_world(&self, mut i: usize) -> Result<Transform, CodecError> {
@@ -829,6 +989,23 @@ pub(crate) mod operation_pose {
                 .and_then(|inverse| inverse.compose(target))
                 .map_err(|_| CodecError::malformed("F3D operation pose inverse"))
         }
+    }
+
+    /// The placement of `pose` in the container whose table states `captured`.
+    fn captured_local(captured: Transform, pose: Transform) -> Result<Transform, CodecError> {
+        captured
+            .try_inverse_affine()
+            .and_then(|inverse| inverse.compose(pose))
+            .map_err(|_| CodecError::malformed("F3D operation pose inverse"))
+    }
+
+    /// The pose of a two-element component-path record, where it is finite in
+    /// millimetres.
+    fn record_pose(pose: &crate::records::xref::XrefCurrentPose) -> Option<Transform> {
+        crate::design::components::neutral_affine(pose.transform.map_or(
+            crate::xref::IDENTITY_ROWS,
+            crate::records::xref::XrefPlacementTransform::rows,
+        ))
     }
 
     fn compose_chain(chain: Vec<Transform>) -> Result<Transform, CodecError> {
@@ -889,20 +1066,38 @@ pub(crate) mod operation_pose {
         /// The instances that take the pose of their table.
         pub(crate) occurrences: BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         /// The definitions whose pose stands in an assumed frame.
-        pub(crate) assumed_frames: BTreeSet<String>,
+        pub(crate) assumed_frames: BTreeSet<(String, FrameAssumption)>,
         /// The refused definitions with an instance that still has its earlier pose.
         pub(crate) kept: BTreeSet<String>,
     }
 
+    /// What the decoder assumes about the frame of a nested table pose.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub(crate) enum FrameAssumption {
+        /// The table has an unsettled form.
+        RootComponent,
+        /// The container stands at a component-path record that no usable
+        /// direct table of the container confirms.
+        RecordedContainer,
+    }
+
     pub(crate) fn charge_assumed_frames(
-        definitions: &BTreeSet<String>,
+        definitions: &BTreeSet<(String, FrameAssumption)>,
         losses: &mut Vec<LossNote>,
     ) {
-        if !definitions.is_empty() {
-            losses.push(F3dLossCode::OperationPoseFrameAssumed.note(format!(
-                "{} nested occurrence definition(s) take the pose of an operation table whose path names the containing occurrences; the pose is assumed to stand in the root component frame, and the stored placement does not confirm it (DR-1253).",
-                definitions.len()
-            )));
+        for (assumption, reason) in [
+            (FrameAssumption::RootComponent, "take the pose of an operation table whose path names the containing occurrences; the pose is assumed to stand in the root component frame, and the stored placement does not confirm it"),
+            (FrameAssumption::RecordedContainer, "take the pose of an operation table inside an occurrence that stands at its component-path record; the tables of both are assumed to state one captured position, a containing occurrence without a usable direct table is assumed to stand at its captured pose, and the stored placement does not confirm it"),
+        ] {
+            let count = definitions
+                .iter()
+                .filter(|(_, assumed)| *assumed == assumption)
+                .count();
+            if count != 0 {
+                losses.push(F3dLossCode::OperationPoseFrameAssumed.note(format!(
+                    "{count} nested occurrence definition(s) {reason} (DR-1253)."
+                )));
+            }
         }
     }
 
@@ -935,6 +1130,7 @@ pub(crate) mod operation_pose {
         let mut streams = BTreeMap::new();
         let mut carriers = BTreeMap::new();
         let mut stored = BTreeMap::new();
+        let mut records = BTreeMap::new();
         for r in ns.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references") {
             let r = r?;
             if let Some(s) = r.placement_source {
@@ -953,6 +1149,14 @@ pub(crate) mod operation_pose {
             if let Some(s) = crate::ids::native_stream(&r.id) {
                 if let Some(transform) = r.transform() {
                     stored.insert(r.id.clone(), neutral_transform(transform.value)?);
+                }
+                let current = r.current_pose.as_ref().filter(|pose| !pose.superseded);
+                let record = poses
+                    .get(&r.id)
+                    .and_then(|pose| pose.record)
+                    .map(|record| record.pose);
+                if let Some(record) = record.or_else(|| current.and_then(record_pose)) {
+                    records.insert(r.id.clone(), record);
                 }
                 carriers.insert(r.id.clone(), u64::from(r.record_index));
                 streams.insert(r.id.clone(), s.to_owned());
@@ -978,12 +1182,16 @@ pub(crate) mod operation_pose {
         };
         let mut groups = BTreeMap::<&str, Vec<usize>>::new();
         let mut unbound = BTreeSet::new();
+        // The frame of each table pose, and the poses whose container stands at a
+        // component-path record that no usable direct table of the container states.
+        let mut frames = BTreeMap::new();
+        let mut unconfirmed = BTreeSet::new();
         for (i, o) in placement.occurrences.iter().enumerate() {
             let Some(key) = o
                 .native_ref
                 .as_ref()
                 .map(cadmpeg_ir::ids::Identity::as_str)
-                .filter(|key| poses.contains_key(*key))
+                .filter(|key| poses.get(*key).is_some_and(|pose| !pose.overruled))
             else {
                 continue;
             };
@@ -993,33 +1201,7 @@ pub(crate) mod operation_pose {
             let Some(pose) = poses.get(key) else {
                 continue;
             };
-            let containing = pose
-                .path_record_indices
-                .split_last()
-                .map_or(&[][..], |(_, containing)| containing);
-            let mut at = placement.parent(i)?;
-            let mut binds = true;
-            for &expected in containing.iter().rev() {
-                let owner_ref = match at {
-                    Some(j) => placement
-                        .occurrence(j)?
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str),
-                    None => None,
-                };
-                if owner_ref.and_then(|r| streams.get(r)) != Some(stream)
-                    || owner_ref.and_then(|r| carriers.get(r)) != Some(&expected)
-                {
-                    binds = false;
-                    break;
-                }
-                at = match at {
-                    Some(j) => placement.parent(j)?,
-                    None => None,
-                };
-            }
-            if !binds {
+            if !placement.binds(i, &pose.path_record_indices, stream, &streams, &carriers)? {
                 losses.push(F3dLossCode::OperationPoseNative.note(format!(
                     "occurrence {}: operation table outer placement is not an ancestor; the definition keeps its stored pose",
                     o.id
@@ -1050,14 +1232,46 @@ pub(crate) mod operation_pose {
                 continue;
             }
             groups.entry(key).or_default().push(i);
-            placement.candidates.insert(
-                i,
-                (
-                    boundary,
-                    pose.record
-                        .map_or_else(|| neutral_transform(pose.matrix), Ok)?,
-                ),
-            );
+            let matrix = neutral_transform(pose.matrix)?;
+            let mut candidate = (boundary, matrix);
+            if let Some(record) = pose.record {
+                if record.overrules {
+                    candidate = (boundary, record.pose);
+                }
+            } else if let Some((container, key)) =
+                placement.recorded_container(i, boundary, &records)?
+            {
+                let table = match poses.get(key) {
+                    Some(table)
+                        if placement.binds(
+                            container,
+                            &table.path_record_indices,
+                            stream,
+                            &streams,
+                            &carriers,
+                        )? =>
+                    {
+                        Some(table)
+                    }
+                    _ => None,
+                };
+                if let Some(table) = table {
+                    let captured = neutral_transform(table.matrix)?;
+                    if !agree(
+                        placement.world(container, true)?,
+                        placement.in_frame(boundary, captured)?,
+                    ) {
+                        // Both tables state the captured position. The later move of the
+                        // container carries what it contains.
+                        candidate = (Some(container), captured_local(captured, matrix)?);
+                        unconfirmed.insert(i);
+                    }
+                } else {
+                    unconfirmed.insert(i);
+                }
+            }
+            frames.insert(i, boundary);
+            placement.candidates.insert(i, candidate);
         }
         for key in &unbound {
             if let Some(instances) = groups.remove(key) {
@@ -1154,26 +1368,42 @@ pub(crate) mod operation_pose {
             };
             let local = placement.local(first)?;
             let mut assumed_frame = false;
+            let mut assumed_container = false;
             for &i in instances {
                 placed.push((i, local));
-                assumed_frame |= !agree(local, stored.get(key).copied().unwrap_or_default())
-                    && placement.parent_leaves_pose_frame(i)?;
+                if !agree(local, stored.get(key).copied().unwrap_or_default()) {
+                    assumed_container |= unconfirmed.contains(&i);
+                    assumed_frame |=
+                        placement.parent_leaves_pose_frame(i, frames.get(&i).copied().flatten())?;
+                }
+            }
+            if assumed_container {
+                projection
+                    .assumed_frames
+                    .insert((key.to_owned(), FrameAssumption::RecordedContainer));
             }
             if assumed_frame
                 && poses.get(key).is_some_and(|pose| {
-                    pose.record.is_none()
+                    pose.overruling_record().is_none()
                         && pose.outer_record_index.is_some()
                         && !pose.has_settled_form()
                 })
             {
-                projection.assumed_frames.insert(key.to_owned());
+                projection
+                    .assumed_frames
+                    .insert((key.to_owned(), FrameAssumption::RootComponent));
             }
-            if poses.get(key).is_some_and(|pose| pose.record.is_none()) {
+            if poses
+                .get(key)
+                .is_some_and(|pose| pose.overruling_record().is_none())
+            {
                 applied.insert(key.to_owned());
             }
         }
         for key in poses
-            .keys()
+            .iter()
+            .filter(|(_, pose)| !pose.overruled)
+            .map(|(key, _)| key)
             .filter(|key| !groups.contains_key(key.as_str()) && !unbound.contains(key.as_str()))
         {
             losses.push(F3dLossCode::OperationPoseNative.note(format!(
@@ -1275,6 +1505,7 @@ pub(crate) mod operation_pose {
                 path_ordinal: None,
                 table_version: Some(1),
                 record: None,
+                overruled: false,
             }
         }
 

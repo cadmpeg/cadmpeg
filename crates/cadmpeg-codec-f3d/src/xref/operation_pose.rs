@@ -32,11 +32,32 @@ pub(crate) struct OperationPose {
     pub(crate) path_ordinal: Option<u32>,
     /// The type version of the table.
     pub(crate) table_version: Option<u32>,
-    /// The world pose of the component-path record that overrules the table.
-    pub(crate) record: Option<Transform>,
+    /// The component-path record of the present containing chain, where the one
+    /// instance of the occurrence stands at it.
+    pub(crate) record: Option<PathRecord>,
+    /// Whether the two-element component-path record of the occurrence takes
+    /// precedence. The table then places nothing and states the last captured pose
+    /// alone.
+    pub(crate) overruled: bool,
+}
+
+/// A component-path record of an occurrence with an operation table.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PathRecord {
+    /// The world pose of the record.
+    pub(crate) pose: Transform,
+    /// Whether the table states another pose. The record then places the occurrence.
+    pub(crate) overrules: bool,
 }
 
 impl OperationPose {
+    /// The world pose of the record that places the occurrence in place of the table.
+    pub(crate) fn overruling_record(&self) -> Option<Transform> {
+        self.record
+            .filter(|record| record.overrules)
+            .map(|record| record.pose)
+    }
+
     /// Whether the table has a form whose final entry is settled as the pose in the root
     /// component frame (spec §1.4).
     pub(crate) fn has_settled_form(&self) -> bool {
@@ -737,6 +758,7 @@ fn register(
                 path_ordinal: pose.path_ordinal,
                 table_version: version,
                 record: None,
+                overruled: false,
             }));
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {

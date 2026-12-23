@@ -102,9 +102,11 @@ fn decide_beside_unread(
         project(carriers, components, paths).into(),
         None,
     );
+    let mut marked = carriers.to_vec();
+    crate::design::components::paths::mark_superseded(&mut marked, paths, components);
     let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
     namespace
-        .set_arena(&ctx, "design_component_occurrences", carriers)
+        .set_arena(&ctx, "design_component_occurrences", &marked)
         .unwrap();
     let poses = tables
         .iter()
@@ -122,6 +124,7 @@ fn decide_beside_unread(
                     path_ordinal: None,
                     table_version: Some(2),
                     record: None,
+                    overruled: false,
                 }),
             )
         })
@@ -135,7 +138,10 @@ fn decide_beside_unread(
     let mut losses = Vec::new();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
     let poses = select_tables(&ctx, token, tables, components, &ir, paths, &mut losses).unwrap();
-    let applied = poses.values().filter(|pose| pose.record.is_none()).count();
+    let applied = poses
+        .values()
+        .filter(|pose| !pose.overruled && pose.overruling_record().is_none())
+        .count();
     let (_, protected) =
         project_protected(&ctx, token, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
     Decided {
@@ -435,23 +441,26 @@ fn a_superseded_table_of_a_component_placed_twice_moves_no_instance() {
     assert_eq!(notes.len(), 1);
 }
 
-#[test]
-fn a_two_element_record_decides_against_the_operation_table() {
-    let (mut carriers, components) = fixture(1);
-    let path = closing_frame(
-        path(
-            900,
-            &[(MODULE, Kind::Component), (MODULE, Kind::Occurrence)],
-            recorded(),
-        ),
-        &[MODULE],
-    )
-    .0;
+/// Give the module the two-element record 900 with the pose `rows`.
+fn module_record(
+    carriers: &mut [DesignComponentOccurrence],
+    rows: [[f64; 4]; 4],
+) -> DesignComponentPath {
+    let elements = [(MODULE, Kind::Component), (MODULE, Kind::Occurrence)];
+    let path = closing_frame(path(900, &elements, rows), &[MODULE]).0;
     carriers[0].current_pose = Some(crate::records::xref::XrefCurrentPose {
         carrier_record_index: 900,
         frame_bytes: path.frame_bytes.clone(),
-        transform: Some(recorded().try_into().unwrap()),
+        transform: Some(rows.try_into().unwrap()),
+        superseded: false,
     });
+    path
+}
+
+#[test]
+fn a_two_element_record_decides_against_the_operation_table() {
+    let (mut carriers, components) = fixture(1);
+    let path = module_record(&mut carriers, recorded());
     let decided = decide(&carriers, &components, &[path], &[(&[MODULE], tabled())]);
     assert_close(
         decided.world(&instance(&carriers, &[100])),
@@ -459,4 +468,132 @@ fn a_two_element_record_decides_against_the_operation_table() {
     );
     assert_eq!(decided.notes(F3dLossCode::OperationPoseNative).len(), 1);
     assert_eq!(decided.applied, 0);
+}
+
+/// The module moved from its captured pose, that of `tabled`, to its record.
+fn moved_module() -> [[f64; 4]; 4] {
+    pose(EYE, [5.0, 6.0, 7.0])
+}
+
+#[test]
+fn a_container_at_its_record_moves_no_occurrence_away_from_a_record() {
+    let (mut carriers, components) = fixture(1);
+    let leaf = instance(&carriers, &[100, 500, 600]);
+    let paths = [
+        module_record(&mut carriers, moved_module()),
+        leaf_path(901, &LEAF_CHAIN, recorded()),
+    ];
+    // The sub-module stands at (9, 9, 9) in the module. Its table states that
+    // placement in the captured module, another one, or is absent.
+    for (sub, moves) in [
+        (None, false),
+        (Some(pose(EYE, [11.0, 12.0, 13.0])), false),
+        (Some(pose(EYE, [12.0, 12.0, 13.0])), true),
+    ] {
+        let mut tables = vec![(&LEAF_CHAIN[..1], tabled())];
+        tables.extend(sub.map(|rows| (&LEAF_CHAIN[..2], rows)));
+        let decided = decide(&carriers, &components, &paths, &tables);
+        let away = decided
+            .notes(F3dLossCode::OperationPoseNative)
+            .iter()
+            .filter(|note| note.contains("away from its record"))
+            .count();
+        assert_eq!(away, usize::from(moves));
+        assert_close(
+            decided.world(&instance(&carriers, &[100])),
+            millimetres(moved_module()),
+        );
+        let mut expected = recorded();
+        expected[0][3] += f64::from(u8::from(moves));
+        assert_close(decided.world(&leaf), millimetres(expected));
+    }
+}
+
+#[test]
+fn a_record_that_agrees_with_the_table_holds_against_a_later_move_of_the_container() {
+    let (mut carriers, components) = fixture(1);
+    let leaf = instance(&carriers, &[100, 500, 600]);
+    let module = module_record(&mut carriers, moved_module());
+    let tables = [(&LEAF_CHAIN[..1], tabled()), (&LEAF_CHAIN[..], recorded())];
+    let paths = [module.clone(), leaf_path(901, &LEAF_CHAIN, recorded())];
+    let decided = decide(&carriers, &components, &paths, &tables);
+    assert_close(decided.world(&leaf), millimetres(recorded()));
+    let carried = |decided: &Decided| {
+        decided
+            .notes(F3dLossCode::OperationPoseFrameAssumed)
+            .iter()
+            .any(|note| note.contains("stands at its component-path record"))
+    };
+    assert!(!carried(&decided));
+    // Without the record, the later move of the module carries the leaf.
+    let decided = decide(&carriers, &components, &[module], &tables);
+    let mut expected = recorded();
+    for row in &mut expected[..3] {
+        row[3] += 3.0;
+    }
+    assert_close(decided.world(&leaf), millimetres(expected));
+    assert!(carried(&decided));
+}
+
+/// Give the sub-module the two-element record 900 with the pose of `moved_module`.
+fn sub_module_record(carriers: &mut [DesignComponentOccurrence]) -> DesignComponentPath {
+    let elements = [
+        (SUB_COMPONENT, Kind::Component),
+        (SUB_MODULE, Kind::Occurrence),
+    ];
+    let record = closing_frame(path(900, &elements, moved_module()), &LEAF_CHAIN[..2]).0;
+    let sub = carriers
+        .iter_mut()
+        .find(|carrier| u64::from(carrier.record_index) == SUB_MODULE)
+        .unwrap();
+    sub.current_pose = Some(crate::records::xref::XrefCurrentPose {
+        carrier_record_index: 900,
+        frame_bytes: record.frame_bytes.clone(),
+        transform: Some(moved_module().try_into().unwrap()),
+        superseded: false,
+    });
+    record
+}
+
+#[test]
+fn a_superseded_table_of_a_container_states_no_captured_position() {
+    let (mut carriers, components) = fixture(1);
+    let leaf = instance(&carriers, &[100, 500, 600]);
+    let record = sub_module_record(&mut carriers);
+    let mut carried = recorded();
+    for row in &mut carried[..3] {
+        row[3] += 3.0;
+    }
+    for (chain, expected) in [(&LEAF_CHAIN[..2], carried), (&LEAF_CHAIN[1..2], recorded())] {
+        let tables = [(chain, tabled()), (&LEAF_CHAIN[..], recorded())];
+        let decided = decide(
+            &carriers,
+            &components,
+            std::slice::from_ref(&record),
+            &tables,
+        );
+        assert_close(
+            decided.world(&instance(&carriers, &[100, 500])),
+            millimetres(moved_module()),
+        );
+        assert_close(decided.world(&leaf), millimetres(expected));
+        assert!(decided
+            .notes(F3dLossCode::OperationPoseFrameAssumed)
+            .iter()
+            .any(|note| note.contains("stands at its component-path record")));
+    }
+}
+
+#[test]
+fn a_nested_two_element_record_below_a_moved_container_is_reported() {
+    let (mut carriers, components) = fixture(1);
+    let record = sub_module_record(&mut carriers);
+    let tables = [(&LEAF_CHAIN[..1], tabled()), (&LEAF_CHAIN[..2], recorded())];
+    let decided = decide(&carriers, &components, &[record], &tables);
+    let away = decided
+        .notes(F3dLossCode::OperationPoseNative)
+        .iter()
+        .filter(|note| note.contains("away from its record"))
+        .count();
+    assert_eq!(away, 1);
 }

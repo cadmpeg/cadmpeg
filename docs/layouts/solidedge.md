@@ -350,6 +350,28 @@ Unstated regions:
 
 - `0..10` (10 B): §5.2 states no field before the centre x.
 
+## `elliptical_arc_2d`
+
+Spec §5.2 · layout: byte offsets · size: 67 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 10 | 8 | `center_x` | `f64` | little | spec | \| 10 \| two `f64`: centre x and y \| |
+| 18 | 8 | `center_y` | `f64` | little | spec | \| 10 \| two `f64`: centre x and y \| |
+| 26 | 8 | `axis_x` | `f64` | little | spec | \| 26 \| two `f64`: x and y of the axis vector \| |
+| 34 | 8 | `axis_y` | `f64` | little | spec | \| 26 \| two `f64`: x and y of the axis vector \| |
+| 42 | 8 | `ratio` | `f64` | little | spec | \| 42 \| `f64` ratio of the other radius to the length of the axis vector \| |
+| 50 | 1 | `direction` | `u8` | little | spec | \| 50 \| `u8` direction, with the values of an arc \| |
+| 51 | 8 | `start_angle` | `f64` | little | spec | \| 51 \| `f64` start angle \| |
+| 59 | 8 | `end_angle` | `f64` | little | spec | \| 59 \| `f64` end angle \| |
+
+Unstated regions:
+
+- `0..10` (10 B): §5.2 states no field before the centre x.
+
 ## `double_value`
 
 Spec §6.1 · layout: byte offsets · size: 16 B
@@ -549,6 +571,23 @@ Unstated regions:
 
 - `0..106` (106 B): §8.1 states no field before the fast-pattern part identifier.
 - `110..337` (227 B): §8.1 states no field between the fast-pattern part identifier and the seed.
+
+## `pattern_group_older`
+
+Spec §8.1 · layout: byte offsets · size: 343 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 107 | 4 | `fast_pattern_part` | `u32` | little | spec | \| 107 \| `u32` identifier of the pattern part \| |
+| 339 | 4 | `seed` | `u32` | little | spec | \| 339 \| `u32` identifier of the seed feature \| |
+
+Unstated regions:
+
+- `0..107` (107 B): §8.1 states no field before the pattern part identifier.
+- `111..339` (228 B): §8.1 states no field between the pattern part identifier and the seed.
 
 ## `mirror_group`
 
