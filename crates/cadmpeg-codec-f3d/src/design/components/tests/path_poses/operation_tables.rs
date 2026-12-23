@@ -143,13 +143,13 @@ fn decide_beside_unread(
         .values()
         .filter(|pose| !pose.overruled && pose.overruling_record().is_none())
         .count();
-    let (_, protected) =
+    let projection =
         project_protected(&ctx, token, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
     Decided {
         ir,
         losses,
         applied,
-        protected,
+        protected: projection.occurrences,
     }
 }
 
