@@ -889,24 +889,9 @@ fn linear_merges_reconstruct_all_small_membership_and_row_changes() {
             let mut actual = old;
             transition.apply_topology(&mut actual).unwrap();
             assert_eq!(actual, new, "{old_mask} -> {new_mask}");
-            let mut actual_versions = old_versions
-                .into_iter()
-                .map(|(entity_ref, record_ref)| AsmEntityVersion {
-                    entity_ref,
-                    record_ref,
-                })
-                .collect();
-            transition.apply_versions(&mut actual_versions).unwrap();
-            assert_eq!(
-                actual_versions,
-                new_versions
-                    .into_iter()
-                    .map(|(entity_ref, record_ref)| AsmEntityVersion {
-                        entity_ref,
-                        record_ref
-                    })
-                    .collect::<Vec<_>>()
-            );
+            let mut actual_versions = old_versions.into_iter().collect();
+            transition.apply_version_map(&mut actual_versions).unwrap();
+            assert_eq!(actual_versions, new_versions.into_iter().collect());
         }
     }
 }
@@ -1112,7 +1097,7 @@ fn carrier_groups_preserve_membership_multiplicity_changes() {
         .collect();
     let mut materialized = AsmHistoricalTopology::default();
     let mut retained = AsmHistoricalTopology::default();
-    let mut materialized_versions = Vec::new();
+    let mut materialized_versions = HashMap::new();
     for index in 0usize..topologies.len() {
         let snapshot = |index: usize| AsmStateSnapshot {
             state_id: i64::try_from(index).unwrap(),
@@ -1147,7 +1132,9 @@ fn carrier_groups_preserve_membership_multiplicity_changes() {
         }
         let mut decoded: AsmHistoricalTransition =
             json::from_slice(&json::to_vec(&transition).unwrap()).unwrap();
-        decoded.apply_versions(&mut materialized_versions).unwrap();
+        decoded
+            .apply_version_map(&mut materialized_versions)
+            .unwrap();
         decoded.apply_topology(&mut materialized).unwrap();
         assert_eq!(materialized, topologies[index]);
         decoded.rows.retain_projection_rows();

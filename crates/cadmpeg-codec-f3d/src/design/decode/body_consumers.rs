@@ -7,6 +7,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
+use super::body_reference_tails::{for_each_selection, is_selection_type};
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::design::decode::text::fixed_guid_end;
@@ -166,7 +167,7 @@ fn consumed_nodes(
         crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
     let mut named = Vec::new();
-    super::body_reference_tails::for_each_selection(root, meta, &frames, |frame, selected| {
+    for_each_selection(root, meta, &frames, is_selection_type, |frame, selected| {
         let Some(scope) = owner(bytes, frame, &consumers) else {
             return;
         };

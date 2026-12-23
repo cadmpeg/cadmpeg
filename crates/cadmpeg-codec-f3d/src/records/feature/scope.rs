@@ -514,6 +514,7 @@ cadmpeg_core::named_optional_field!(
     DesignWorkPlaneConstruction,
     "work_plane_construction"
 );
+cadmpeg_core::named_optional_field!(deserialize_work_plane_entity, u32, "work_plane_entity");
 cadmpeg_core::named_optional_field!(
     deserialize_work_plane_input_selections,
     Vec<DesignWorkPlaneInput>,
@@ -1989,6 +1990,9 @@ struct WorkPlaneFrameWire {
     #[serde(default, deserialize_with = "deserialize_work_plane_input_selections")]
     #[serde(rename = "work_plane_input_selections")]
     input_selections: Option<Vec<DesignWorkPlaneInput>>,
+    #[serde(default, deserialize_with = "deserialize_work_plane_entity")]
+    #[serde(rename = "work_plane_entity")]
+    entity: Option<u32>,
 }
 
 fn deserialize_work_plane_frame<'de, D>(
@@ -2016,7 +2020,8 @@ where
         (None, None)
             if reference.is_none()
                 && wire.construction.is_none()
-                && wire.input_selections.is_none() =>
+                && wire.input_selections.is_none()
+                && wire.entity.is_none() =>
         {
             Ok(None)
         }
@@ -2027,6 +2032,7 @@ where
                 reference,
                 work_plane_construction: wire.construction,
                 input_selections: wire.input_selections,
+                work_plane_entity: wire.entity,
             }))
         }
         _ => Err(serde::de::Error::custom(
@@ -2422,6 +2428,10 @@ pub(crate) struct DesignWorkPlaneTransform {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) input_selections: Option<Vec<DesignWorkPlaneInput>>,
+    /// Record of the constructed plane entity that references the scope and
+    /// stands directly before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) work_plane_entity: Option<u32>,
 }
 
 /// One input that a `WorkPlane` scope's reference table names.
@@ -4534,6 +4544,16 @@ impl DesignParameterScope {
         }
     }
 
+    /// Mutable operation of a `SurfaceRuled` scope.
+    pub(crate) fn ruled_surface_operation_mut(
+        &mut self,
+    ) -> Option<&mut DesignRuledSurfaceOperation> {
+        match &mut self.payload {
+            DesignScopePayload::SurfaceRuled(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub(crate) fn edge_flange_operation(&self) -> Option<&DesignEdgeFlangeOperation> {
         match &self.payload {
             DesignScopePayload::EdgeFlange(DesignEdgeFlangeScope::Legacy(value)) => Some(value),
@@ -5161,12 +5181,16 @@ impl DesignParameterScope {
 impl DesignParameterScope {
     /// Build a scope carrying only its identity, kind, and record index.
     pub(crate) fn with_work_plane_transform(&mut self, transform: SketchPlacementMatrix) {
+        let work_plane_entity = self
+            .work_plane_frame()
+            .and_then(|frame| frame.work_plane_entity);
         self.payload = DesignScopePayload::WorkPlane(Some(DesignWorkPlaneTransform {
             work_plane_transform: transform,
             work_plane_transform_offset: 0,
             reference: None,
             work_plane_construction: None,
             input_selections: None,
+            work_plane_entity,
         }));
     }
 

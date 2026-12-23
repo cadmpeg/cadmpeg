@@ -7139,6 +7139,46 @@ pub(crate) mod placement_indexed_prefix {
     pub(crate) const ZERO_PREFIX: usize = 11;
 }
 
+/// Byte offsets for the `surface_ruled_scope_header` record.
+///
+/// Spec §Assembly operands. Record length 21 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header.
+/// ```
+pub(crate) mod surface_ruled_scope_header {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `zero_run` (`bytes[9]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `property_flag` (`u8`). Spec §Assembly operands.
+    pub(crate) const PROPERTY_FLAG: usize = 20;
+}
+
+/// Byte offsets for the `surface_ruled_controls` record.
+///
+/// Spec §Assembly operands. Record length 29 B.
+///
+/// ```text
+/// Offsets are relative to the end of the SurfaceRuled scope header.
+/// ```
+pub(crate) mod surface_ruled_controls {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `alternate_face` (`u8`). Spec §Assembly operands.
+    pub(crate) const ALTERNATE_FACE: usize = 0;
+    /// Offset of `mitered_corner` (`u8`). Spec §Assembly operands.
+    pub(crate) const MITERED_CORNER: usize = 1;
+    /// Offset of `zero_byte` (`u8`). Spec §Assembly operands.
+    pub(crate) const ZERO_BYTE: usize = 2;
+    /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const ANGLE_OWNER_REFERENCE: usize = 3;
+    /// Offset of `distance_owner_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_OWNER_REFERENCE: usize = 14;
+    /// Offset of `ruled_type` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const RULED_TYPE: usize = 25;
+}
+
 /// Byte offsets for the `surface_extend_scope_prologue` record.
 ///
 /// Spec §3.1. Record length 44 B.
@@ -7929,6 +7969,34 @@ pub(crate) mod body_reference_tail_prefix {
     pub(crate) const ZERO_PREFIX: usize = 11;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REFERENCE_COUNT: usize = 21;
+}
+
+/// Byte offsets for the `recipe_selection_v2_prefix` record.
+///
+/// Spec §3.1. Record length 33 B.
+///
+/// ```text
+/// The typed form of the reference is 51 bytes.
+/// ```
+pub(crate) mod recipe_selection_v2_prefix {
+    /// Offset of `zero_run` (`bytes[11]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `nested_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const NESTED_REFERENCE: usize = 22;
+}
+
+/// Byte offsets for the `recipe_selection_v3_prefix` record.
+///
+/// Spec §3.1. Record length 34 B.
+///
+/// ```text
+/// The typed form of the reference is 51 bytes.
+/// ```
+pub(crate) mod recipe_selection_v3_prefix {
+    /// Offset of `zero_run` (`bytes[12]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `nested_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const NESTED_REFERENCE: usize = 23;
 }
 
 /// Byte offsets for the `body_consumer_browser_node_prefix` record.
@@ -12051,6 +12119,20 @@ pub(crate) mod constructed_plane_entity_prefix {
 pub(crate) mod constructed_plane_entity_body {
     /// Offset of `entity_id_code_unit_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const ENTITY_ID_CODE_UNIT_COUNT: usize = 109;
+}
+
+/// Byte offsets for the `constructed_plane_entity_without_id` record.
+///
+/// Spec §3.1. Record length 114 B.
+///
+/// ```text
+/// Offsets are relative to the end of the property block that follows `constructed_plane_entity_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block. The `WorkPlane` scope reference follows.
+/// ```
+pub(crate) mod constructed_plane_entity_without_id {
+    /// Offset of `zero_byte` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_BYTE: usize = 16;
+    /// Offset of `ordinal` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORDINAL: usize = 105;
 }
 
 /// Byte offsets for the `derived_instance_prefix` record.
