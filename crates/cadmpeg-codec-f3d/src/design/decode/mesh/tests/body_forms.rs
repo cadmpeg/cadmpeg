@@ -5,17 +5,7 @@ use cadmpeg_core::serde_erase::json;
 fn compact_version_six_body_preserves_equal_affine_maps_and_source_fields() {
     for equal in [true, false] {
         let mut graph = synthetic_mesh_graph(false);
-        graph
-            .meta
-            .types
-            .iter_mut()
-            .find(|ty| {
-                ty.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(MESH_BODY_TYPE_GUID)
-            })
-            .unwrap()
-            .version = 6;
+        registered_type_mut(&mut graph.meta, MESH_BODY_TYPE_GUID).version = 6;
         let frame = sole_typed_frame(&graph, MESH_BODY_TYPE_GUID);
         let start = frame.start;
         let end = frame.end;

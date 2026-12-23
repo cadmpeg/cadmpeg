@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared helpers for design-owner unit tests.
 
+use crate::test_support::{counted_reference_record, put_reference};
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::test_support::lp_utf16;
@@ -142,27 +143,16 @@ pub(crate) fn parameter_record(
 }
 
 pub(crate) fn parameter_owner_frame() -> Vec<u8> {
-    let mut frame = vec![0; 104];
-    frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-    frame[4..7].copy_from_slice(b"292");
-    frame[7..11].copy_from_slice(&44u32.to_le_bytes());
-    frame[19] = 1;
-    frame[20..24].copy_from_slice(&1u32.to_le_bytes());
-    frame[24] = 1;
-    frame[25..29].copy_from_slice(&12u32.to_le_bytes());
+    let mut frame = counted_reference_record(104, *b"292", 44, 1, 12);
     frame[35..39].copy_from_slice(&2u32.to_le_bytes());
     frame[40..48].copy_from_slice(&6.0f64.to_le_bytes());
-    frame[48] = 1;
-    frame[49..53].copy_from_slice(&45u32.to_le_bytes());
+    put_reference(&mut frame, 48, 45);
     frame[59..63].copy_from_slice(&9u32.to_le_bytes());
-    frame[67] = 1;
-    frame[68..72].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 67, 12);
     frame[78] = 1;
     frame[79] = 1;
-    frame[81] = 1;
-    frame[82..86].copy_from_slice(&46u32.to_le_bytes());
-    frame[93] = 1;
-    frame[94..98].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 81, 46);
+    put_reference(&mut frame, 93, 12);
     frame
 }
 
@@ -471,3 +461,47 @@ pub(crate) fn annotation_frame(
 }
 
 pub(crate) mod typed_dimension_frame;
+
+/// An unnamed component naming space at `record` for the context `uuid`.
+pub(crate) fn component_naming_space(
+    record: u64,
+    uuid: &str,
+) -> crate::records::recipes::DesignComponentNamingSpace {
+    crate::records::recipes::DesignComponentNamingSpace {
+        id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
+        byte_offset: 0,
+        component_record_index: record,
+        context_uuid: uuid.to_owned().try_into().unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+    }
+}
+
+/// The head of a typed selection record: the indexed header, the record it
+/// targets, the optional type identifier, the presence word and the two context
+/// identifiers. The child records follow it.
+pub(crate) fn selection_envelope_head(
+    class_tag: [u8; 3],
+    record_index: u32,
+    target: u32,
+    type_id: Option<&str>,
+    presence: u32,
+    context: &str,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    crate::test_support::indexed_header(&mut bytes, class_tag, record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(1);
+    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
+    if let Some(type_id) = type_id {
+        crate::test_support::lp_ascii(&mut bytes, type_id);
+    }
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&presence.to_le_bytes());
+    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
+    lp_utf16(&mut bytes, context);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}

@@ -4,16 +4,7 @@ use cadmpeg_core::serde_erase::json;
 #[test]
 fn named_collection_owner_rejects_ambiguous_entries() {
     let graph = synthetic_mesh_graph(false);
-    let design_type = graph
-        .meta
-        .types
-        .iter()
-        .find(|ty| {
-            ty.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-        })
-        .unwrap();
+    let design_type = registered_type(&graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
     let mut bytes = identity_record(268, 110);
     bytes.extend_from_slice(&[0; 10]);
     for target in [100, 101] {
@@ -32,16 +23,7 @@ fn named_collection_owner_rejects_ambiguous_entries() {
 #[test]
 fn mesh_graph_accepts_alternate_body_owner_registration() {
     let mut graph = synthetic_mesh_graph(false);
-    let owner = graph
-        .meta
-        .types
-        .iter_mut()
-        .find(|ty| {
-            ty.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(MESH_BODY_OWNER_TYPE_GUID)
-        })
-        .unwrap();
+    let owner = registered_type_mut(&mut graph.meta, MESH_BODY_OWNER_TYPE_GUID);
     *owner = design_type(
         super::super::MESH_BODY_OWNER_ALTERNATE_TYPE_GUID,
         Some(super::super::MESH_BODY_OWNER_ALTERNATE_BASE_TYPE_GUID),
@@ -64,17 +46,7 @@ fn mesh_graph_accepts_alternate_body_owner_registration() {
 fn named_collection_owner_keeps_its_frame() {
     for version in [15, 17, 19, 20, 21, 22, 23] {
         let mut graph = synthetic_mesh_graph(false);
-        graph
-            .meta
-            .types
-            .iter_mut()
-            .find(|ty| {
-                ty.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-            })
-            .unwrap()
-            .version = version;
+        registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID).version = version;
         let frame = sole_typed_frame(&graph, MESH_COLLECTION_OWNER_TYPE_GUID);
         let start = frame.start;
         let old_end = frame.end;
@@ -125,29 +97,9 @@ fn named_collection_owner_keeps_its_frame() {
 fn mesh_collection_owner_accepts_legacy_version_fifteen() {
     const EXPECTED_COLLECTION: u32 = 100;
     let mut graph = synthetic_mesh_graph(false);
-    graph
-        .meta
-        .types
-        .iter_mut()
-        .find(|design_type| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-        })
-        .expect("collection-owner type")
-        .version = MESH_COLLECTION_OWNER_TYPE_VERSIONS[0];
-    let design_type = graph
-        .meta
-        .types
-        .iter()
-        .find(|design_type| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-        })
-        .expect("collection-owner type");
+    registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID).version =
+        MESH_COLLECTION_OWNER_TYPE_VERSIONS[0];
+    let design_type = registered_type(&graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
     let mut bytes = Vec::new();
     push_indexed_header(&mut bytes, 270, 110);
     bytes.resize(859, 0);
@@ -170,17 +122,7 @@ fn mesh_collection_owner_accepts_legacy_version_fifteen() {
 fn mesh_collection_owner_accepts_version_seventeen_frame() {
     const EXPECTED_COLLECTION: u32 = 100;
     let mut graph = synthetic_mesh_graph(false);
-    let design_type = graph
-        .meta
-        .types
-        .iter_mut()
-        .find(|design_type| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-        })
-        .expect("collection-owner type");
+    let design_type = registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
     design_type.version = MESH_COLLECTION_OWNER_TYPE_VERSIONS[1];
     let mut bytes = Vec::new();
     push_indexed_header(&mut bytes, 270, 110);
@@ -229,17 +171,7 @@ fn mesh_collection_owner_versions_twenty_one_and_twenty_two_locate_their_backlin
         (21, Some(""), 266, Some(0)),
         (22, None, 262, None),
     ] {
-        let design_type = graph
-            .meta
-            .types
-            .iter_mut()
-            .find(|design_type| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-            })
-            .expect("collection-owner type");
+        let design_type = registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
         design_type.version = version;
         let bytes = owner_frame_bytes(name, backlink_at);
         let frame = TypedPrimaryFrame {
@@ -259,26 +191,10 @@ fn mesh_collection_owner_versions_twenty_one_and_twenty_two_locate_their_backlin
 
 pub(super) fn version_twenty_one_owner_graph() -> SyntheticMeshGraph {
     let mut graph = synthetic_mesh_graph(false);
-    graph
-        .meta
-        .types
-        .iter_mut()
-        .find(|design_type| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-        })
-        .expect("collection-owner type")
-        .version = 21;
+    registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID).version = 21;
     let start = sole_typed_frame(&graph, MESH_COLLECTION_OWNER_TYPE_GUID).start;
     let name = [3, 0, 0, 0, b'1', 0, b'_', 0, b'3', 0];
-    graph.bytes.splice(start + 25..start + 25, name);
-    for record in &mut graph.meta.records {
-        if record.bulk_offset > u64::try_from(start).unwrap() {
-            record.bulk_offset += 10;
-        }
-    }
+    graph.splice(start + 25..start + 25, name);
     graph
 }
 

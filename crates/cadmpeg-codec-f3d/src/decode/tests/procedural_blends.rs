@@ -20,6 +20,8 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::Severity;
 
 use crate::test_support::native_fixture::TestEncode;
+use crate::test_support::procedural_support::variable_blend_construction;
+use crate::test_support::round_trip::{decode_smbh, into_source_less, write_and_decode};
 use crate::test_support::smbh_blends_fixture::{
     synthetic_full_rolling_ball_smbh, synthetic_full_rolling_ball_with_tail_smbh,
     synthetic_g2_blend_spl_sur_smbh, synthetic_variable_blend_smbh,
@@ -1093,24 +1095,13 @@ fn generated_variable_blends_decode_complete_single_radius_graphs() {
 
 #[test]
 fn generated_two_radii_variable_blend_round_trips_rounded_chamfer() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::variable_blends::{VariableBlendRadii, VariableBlendValuePayload};
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_variable_blend_smbh_with_branch(
-                "var_blend_spl_sur",
-                true,
-            ))),
-            &DecodeOptions::default(),
-        )
-        .expect("two-radii variable-blend decode");
-    let ProceduralSurfaceDefinition::VariableBlend(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected variable blend")
-    };
-    let construction = &definition_payload.construction().to_raw();
+    let decoded = decode_smbh(
+        &synthetic_variable_blend_smbh_with_branch("var_blend_spl_sur", true),
+        "two-radii variable-blend decode",
+    );
+    let construction = &variable_blend_construction(decoded.ir());
 
     assert!(matches!(
         &construction.radii,
@@ -1142,49 +1133,29 @@ fn generated_two_radii_variable_blend_round_trips_rounded_chamfer() {
     ));
 
     let expected = construction.clone();
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("two-radii variable-blend source-less encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("two-radii variable-blend round trip");
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::VariableBlend(definition_payload) if matches!((definition_payload.construction(),), (construction,) if construction.to_raw() == expected)));
+    let source_less = into_source_less(decoded);
+    let round_trip = write_and_decode(
+        &source_less,
+        "two-radii variable-blend source-less encode",
+        "two-radii variable-blend round trip",
+    );
+    assert_eq!(variable_blend_construction(round_trip.ir()), expected);
 }
 
 #[test]
 fn generated_two_radii_variable_blend_decodes_explicit_circular_cross_section() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::variable_blends::VariableBlendRadii;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_variable_blend_smbh_with_selector(
-                "srf_srf_v_bl_spl_sur",
-                true,
-                Some(0),
-                [None, None],
-            ))),
-            &DecodeOptions::default(),
-        )
-        .expect("two-radii selector-zero decode");
-    let ProceduralSurfaceDefinition::VariableBlend(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected variable blend")
-    };
-    let construction = &definition_payload.construction().to_raw();
+    let decoded = decode_smbh(
+        &synthetic_variable_blend_smbh_with_selector(
+            "srf_srf_v_bl_spl_sur",
+            true,
+            Some(0),
+            [None, None],
+        ),
+        "two-radii selector-zero decode",
+    );
+    let construction = &variable_blend_construction(decoded.ir());
 
     assert!(matches!(construction.radii, VariableBlendRadii::Two { .. }));
     assert!(matches!(
@@ -1192,23 +1163,11 @@ fn generated_two_radii_variable_blend_decodes_explicit_circular_cross_section() 
         Some(cadmpeg_ir::geometry::variable_blends::VariableBlendCrossSection::Circular {})
     ));
     let expected = construction.clone();
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("selector-zero source-less encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("selector-zero round trip");
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::VariableBlend(definition_payload) if matches!((definition_payload.construction(),), (construction,) if construction.to_raw() == expected)));
+    let source_less = into_source_less(decoded);
+    let round_trip = write_and_decode(
+        &source_less,
+        "selector-zero source-less encode",
+        "selector-zero round trip",
+    );
+    assert_eq!(variable_blend_construction(round_trip.ir()), expected);
 }
