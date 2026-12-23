@@ -5554,7 +5554,19 @@ anchor = "| 68 | the `CLSID_JProfile` open profile (§5.3) |"
 
 [[record.gap]]
 offset = 72
-size = 52
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | `Double Value Object` sheet thickness |"
+
+[[record.gap]]
+offset = 100
+size = 24
 note = "Other feature fields."
 
 [[record.field]]
