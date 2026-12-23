@@ -2820,8 +2820,9 @@ leave the edge unresolved.
 
 When both face references resolve to placed spheres that define one sphere and
 a sibling edge between the same two faces already has a solved circle through
-both solved endpoints of this edge, that circle is the edge carrier. No
-sibling circle, several disagreeing sibling circles, or an endpoint off the
+both solved endpoints of this edge, that circle is the edge carrier. The
+sibling circle is compared and returned in source units before length scaling.
+No sibling circle, several disagreeing sibling circles, or an endpoint off the
 sibling circle leave the edge unresolved.
 
 An edge between two placed cone charts has a straight generator carrier when
