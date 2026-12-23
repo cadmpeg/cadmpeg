@@ -202,6 +202,9 @@ fn select(bytes: &mut Vec<u8>, meta: &mut MetaStream, selections: &[(u32, u64, u
     for (record, node, scope) in selections {
         let mut selection = selection.to_vec();
         selection[7..11].copy_from_slice(&record.to_le_bytes());
+        // After ten zero bytes, a zero clause count, and a presence byte, the
+        // reference to the nested record, two after the selection.
+        selection[26..34].copy_from_slice(&(u64::from(*record) + 2).to_le_bytes());
         selection[node_at + 1..node_at + 9].copy_from_slice(&node.to_le_bytes());
         selection[scope_at + 1..scope_at + 9].copy_from_slice(&scope.to_le_bytes());
         meta.records

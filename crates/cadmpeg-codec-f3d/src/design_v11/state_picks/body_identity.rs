@@ -14,7 +14,16 @@ use crate::records::sketch_links::current_persistent_design_links;
 use super::super::records::{BodySlotIndex, Records};
 use super::{EntityPool, LiveState};
 
-pub(super) type Bodies = BTreeMap<(String, u32), Option<BodyId>>;
+pub(super) type Bodies = BTreeMap<(String, u32), Option<StoredBody>>;
+
+/// The body that one body-map pair names.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum StoredBody {
+    /// A body of the current model or of a history head.
+    Held(BodyId),
+    /// The body of a history-only pair that no read history head holds.
+    Unread { blob: String, key: u64 },
+}
 
 /// The bodies of a history head that the current model omits, by blob name and
 /// body key.
@@ -53,7 +62,7 @@ pub(super) fn collect(
             if candidates.is_some_and(|bodies| bodies.len() > 1) {
                 rejected.insert(key.clone());
             }
-            candidates.and_then(sole)
+            candidates.and_then(sole).cloned()
         } else {
             None
         };
@@ -83,7 +92,10 @@ pub(super) fn collect(
             continue;
         }
         let candidates = current.linked(stream, &design.id.value, i64::from(selector.value));
-        bodies.insert(key, sole(&candidates));
+        bodies.insert(
+            key,
+            sole(&candidates).copied().cloned().map(StoredBody::Held),
+        );
     }
     let mut by_scope = BTreeMap::<_, Vec<_>>::new();
     for operand in &records.design_body_recipe_operands {
@@ -198,7 +210,7 @@ pub(super) fn creators(
 /// stored identities that name them.
 struct StoredBodies<'a> {
     /// Bodies by Design stream and body-map entity.
-    by_entity: BTreeMap<(&'a str, u64), BTreeSet<&'a BodyId>>,
+    by_entity: BTreeMap<(&'a str, u64), BTreeSet<StoredBody>>,
     /// Bodies by the Design id and reference of their highest-ordinal link.
     by_link: BTreeMap<(&'a str, i64), Vec<&'a BodyId>>,
     in_stream: BTreeSet<(&'a str, &'a BodyId)>,
@@ -209,18 +221,30 @@ impl<'a> StoredBodies<'a> {
         let mut by_entity = BTreeMap::<_, BTreeSet<_>>::new();
         let mut in_stream = BTreeSet::new();
         for pair in &records.design_body_bindings {
-            let body = if pair.history_only {
-                head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key))
+            let Some(stream) = native_stream(pair.id()) else {
+                continue;
+            };
+            let key = (pair.blob_name().to_owned(), pair.asm_body_key);
+            let held = if pair.history_only {
+                head_consumed.get(&key)
             } else {
                 pair.body.as_ref()
             };
-            if let (Some(stream), Some(body)) = (native_stream(pair.id()), body) {
-                by_entity
-                    .entry((stream, pair.entity_suffix))
-                    .or_default()
-                    .insert(body);
-                in_stream.insert((stream, body));
-            }
+            let body = match held {
+                Some(body) => {
+                    in_stream.insert((stream, body));
+                    StoredBody::Held(body.clone())
+                }
+                None if pair.history_only => StoredBody::Unread {
+                    blob: key.0,
+                    key: key.1,
+                },
+                None => continue,
+            };
+            by_entity
+                .entry((stream, pair.entity_suffix))
+                .or_default()
+                .insert(body);
         }
         let mut by_link = BTreeMap::<_, Vec<_>>::new();
         for (target, link) in current_persistent_design_links(&records.persistent_design_links) {
@@ -260,10 +284,10 @@ pub(super) fn bound(body: &BodyId, pool: &EntityPool, stored: &[&LiveState]) -> 
         .then(|| body.clone())
 }
 
-fn sole(bodies: &BTreeSet<&BodyId>) -> Option<BodyId> {
+fn sole<T>(bodies: &BTreeSet<T>) -> Option<&T> {
     let mut bodies = bodies.iter();
     match (bodies.next(), bodies.next()) {
-        (Some(&body), None) => Some(body.clone()),
+        (Some(body), None) => Some(body),
         _ => None,
     }
 }

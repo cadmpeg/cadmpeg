@@ -55,7 +55,9 @@ fn browser_identity_selects_one_of_two_bodies() {
     let selected = collect(&records, &[tail(&[8])], &HeadConsumed::new());
     assert_eq!(
         selected.get(&("f3d:Design/BulkStream.dat".into(), 10)),
-        Some(&Some(BodyId::mint("f3d:brep:entity#2").unwrap()))
+        Some(&Some(StoredBody::Held(
+            BodyId::mint("f3d:brep:entity#2").unwrap()
+        )))
     );
 }
 
@@ -70,17 +72,21 @@ fn browser_identity_selects_a_body_that_a_later_item_consumes() {
         ..Records::default()
     };
     let body = BodyId::mint("f3d:brep:entity#1").unwrap();
+    let unread = StoredBody::Unread {
+        blob: "BREP.a.smbh".into(),
+        key: 1,
+    };
     for (blob, key, expected) in [
-        ("BREP.a.smbh", 1, Some(body.clone())),
-        ("BREP.a.smbh", 2, None),
-        ("BREP.b.smbh", 1, None),
+        ("BREP.a.smbh", 1, StoredBody::Held(body.clone())),
+        ("BREP.a.smbh", 2, unread.clone()),
+        ("BREP.b.smbh", 1, unread),
     ] {
         let head_consumed = HeadConsumed::from([((blob.to_owned(), key), body.clone())]);
         assert_eq!(
             collect(&records, &[tail(&[7])], &head_consumed)
                 .values()
                 .next(),
-            Some(&expected),
+            Some(&Some(expected)),
             "{blob} {key}"
         );
     }

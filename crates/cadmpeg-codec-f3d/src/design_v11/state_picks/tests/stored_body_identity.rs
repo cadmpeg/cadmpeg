@@ -4,8 +4,18 @@ use super::*;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::records::feature::combine::DesignCombineBodyNode;
 
-/// `consumed`: the body-map pair of the target is history-only.
-fn fixture(ambiguous: bool, bound: bool, consumed: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
+/// The body-map pair of the target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetPair {
+    /// The pair names a current body.
+    Current,
+    /// The pair is history-only, and the read history head holds its body.
+    Consumed,
+    /// The pair is history-only, and no history head is read.
+    Unread,
+}
+
+fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNote>, FeatureId) {
     let creator = tail_bodies::with_states(
         scope_at(DesignFeatureKind::Extrude, tail_bodies::CREATOR),
         1,
@@ -57,8 +67,8 @@ fn fixture(ambiguous: bool, bound: bool, consumed: bool) -> (CadIr, Vec<LossNote
         design_body_bindings: vec![tail_bodies::pair(
             0,
             7,
-            (!consumed).then_some(target),
-            consumed,
+            (pair == TargetPair::Current).then_some(target),
+            pair != TargetPair::Current,
         )],
         histories: vec![tail_bodies::history(&[9], &[6, 9])],
         ..Records::default()
@@ -85,7 +95,7 @@ fn fixture(ambiguous: bool, bound: bool, consumed: bool) -> (CadIr, Vec<LossNote
         );
     }
     let mut head_consumed = BTreeMap::new();
-    if consumed {
+    if pair == TargetPair::Consumed {
         head_consumed.insert(("BREP.a.smbh".to_owned(), 9), BodyId::mint(target).unwrap());
     }
     let mut losses = Vec::new();
@@ -125,8 +135,12 @@ fn target(ir: &CadIr) -> &cadmpeg_ir::design::selection::Picked {
 
 #[test]
 fn an_uncached_body_target_names_its_single_body_creator() {
-    for consumed in [false, true] {
-        let (ir, losses, creator_id) = fixture(false, false, consumed);
+    for pair in [
+        TargetPair::Current,
+        TargetPair::Consumed,
+        TargetPair::Unread,
+    ] {
+        let (ir, losses, creator_id) = fixture(false, false, pair);
         let pick = target(&ir);
         assert_eq!(
             pick.target,
@@ -151,7 +165,7 @@ fn an_uncached_body_target_names_its_single_body_creator() {
 
 #[test]
 fn shared_numeric_states_without_a_bound_history_keep_the_target_native() {
-    let (ir, losses, _) = fixture(true, false, false);
+    let (ir, losses, _) = fixture(true, false, TargetPair::Current);
     let pick = target(&ir);
     assert_eq!(
         pick.target,
@@ -167,7 +181,7 @@ fn shared_numeric_states_without_a_bound_history_keep_the_target_native() {
 
 #[test]
 fn a_bound_creator_history_disambiguates_shared_numeric_states() {
-    let (ir, _, creator) = fixture(true, true, false);
+    let (ir, _, creator) = fixture(true, true, TargetPair::Current);
     assert!(matches!(&target(&ir).target,
         cadmpeg_ir::design::selection::PickTarget::Entity(cadmpeg_ir::design::names::TopoName::Generated { feature, .. }) if *feature == creator));
     assert!(target(&ir).resolved.is_none());

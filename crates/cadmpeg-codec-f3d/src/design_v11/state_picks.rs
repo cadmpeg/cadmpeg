@@ -284,6 +284,7 @@ fn resolve_inner(
             )
             .then_some(&identities),
             identity_creators: &identity_creators,
+            head_consumed,
             assumed_identity: std::cell::Cell::new(false),
             assumed_tail: std::cell::Cell::new(false),
             assumed_body: std::cell::Cell::new(false),
@@ -3127,6 +3128,50 @@ impl<'a> ScopeStates<'a> {
             })
     }
 
+    /// Whether no state in `stored` holds `(kind, slot)`, and one body of
+    /// `consumed` of the same BREP that they omit too is in every state that
+    /// holds it.
+    fn slot_left_with_body<'c>(
+        &self,
+        stored: &[&LiveState],
+        (prefix, brep_source): (&str, Option<&str>),
+        (kind, slot): (EntityKind, i64),
+        consumed: impl Iterator<Item = &'c BodyId>,
+    ) -> bool {
+        if stored.is_empty() || self.slot_entities(stored, prefix, brep_source, kind, slot) != 0 {
+            return false;
+        }
+        let mut matching = self
+            .pool
+            .slot_candidates(kind, slot)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&idx| {
+                entity_matches_slot(self.pool.entity_str(kind, idx), prefix, brep_source, slot)
+            });
+        let (Some(entity), None) = (matching.next(), matching.next()) else {
+            return false;
+        };
+        let namespace = |id: &str| id.rsplit_once('#').map(|(space, _)| space.to_owned());
+        let space = namespace(self.pool.entity_str(kind, entity));
+        let holding: Vec<&LiveState> = self
+            .current_union
+            .iter()
+            .chain(self.extents.values())
+            .chain(self.evaluations.values().flatten())
+            .filter(|state| state.set(kind).contains(entity))
+            .collect();
+        !holding.is_empty()
+            && consumed
+                .filter(|body| namespace(body.as_str()) == space)
+                .filter_map(|body| self.pool.body_index.get(body).copied())
+                .any(|body| {
+                    stored.iter().all(|state| !state.bodies.contains(body))
+                        && holding.iter().all(|state| state.bodies.contains(body))
+                })
+    }
+
     /// Resolve `(kind, slot)` uniquely across every state in `stored`.
     fn match_slot(
         &self,
@@ -3868,6 +3913,7 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     identities: Option<&'a body_identity::Bodies>,
     identity_creators: &'a body_identity::Creators,
+    head_consumed: &'a body_identity::HeadConsumed,
     assumed_identity: std::cell::Cell<bool>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
@@ -4076,6 +4122,9 @@ impl FeatureWalker<'_, '_> {
             .identities?
             .get(&(self.stream.to_owned(), u32::try_from(value).ok()?))?
             .as_ref()?;
+        let body_identity::StoredBody::Held(body) = body else {
+            return None;
+        };
         let body = body_identity::bound(body, &self.states.pool, stored)?;
         self.assumed_identity.set(true);
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
@@ -4171,8 +4220,20 @@ impl FeatureWalker<'_, '_> {
         if self.datum_element && !datum_candidates && slots.len() != 1 {
             return None;
         }
+        let several = slots.len() > 1;
         let mut resolved = Vec::with_capacity(slots.len());
         for slot in slots {
+            if several
+                && !self.datum_element
+                && self.states.slot_left_with_body(
+                    stored,
+                    (self.prefix, source),
+                    (kind, slot),
+                    self.head_consumed.values(),
+                )
+            {
+                continue;
+            }
             if self.datum_element {
                 match self
                     .states
