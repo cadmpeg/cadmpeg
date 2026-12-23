@@ -2,10 +2,13 @@
 //! Generated designs whose one timeline item is a `Rip` or a `Corner Closure`.
 
 use super::operand_records::{append_group, append_parameter, Parameter};
-use super::push_reference_u64;
 use super::record_archive::RecordArchive;
 use super::sheet_metal_fixture::{append_settings, SCOPE, SETTINGS};
 use super::sheet_metal_rule::Rule;
+use super::{lp_utf16, push_reference_u64};
+use crate::records::presentation::{
+    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
+};
 use crate::records::sheet_metal_settings::CORNER_GUID;
 
 const RIP_GUID: &str = "DF92E94F-7F86-495F-814D-B3DD2D139C5E";
@@ -13,8 +16,9 @@ const CORNER_CLOSURE_GUID: &str = "25C0150F-1326-46F3-8F4F-BAA52D09251E";
 const SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 const BODY_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const POINT_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
-const RESULT_GUID: &str = "D26351F0-5940-4D23-AA20-2C35475A6D9E";
 const RESULT: u32 = 1590;
+/// The Design entity that the browser node at [`RESULT`] shows.
+const RESULT_BODY: u32 = 1595;
 const GAP_OWNER: u32 = 1540;
 const OFFSET_OWNERS: [u32; 2] = [1550, 1555];
 const POINTS: [u32; 2] = [1560, 1565];
@@ -84,6 +88,19 @@ fn length(source_kind: &'static str, millimetres: f64) -> Parameter {
     }
 }
 
+/// Append the browser node of the result body, which the scope creates.
+fn append_result(records: &mut RecordArchive) {
+    let mut node = vec![0; 10];
+    lp_utf16(&mut node, "11111111-2222-8333-A444-000000001590");
+    // Not hidden, and one body.
+    node.extend_from_slice(&[0, 1]);
+    push_reference_u64(&mut node, u64::from(RESULT_BODY));
+    push_reference_u64(&mut node, u64::from(SCOPE));
+    records.derive(BROWSER_NODE_TYPE_GUID, BROWSER_NODE_BASE_TYPE_GUID);
+    let class = (BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION);
+    records.append(class, RESULT, &node, &[]);
+}
+
 /// The body of the point-data record at `position`, picked by `pick`.
 fn point_body(position: [f64; 3], pick: u32, offset_owner: Option<u32>) -> Vec<u8> {
     let mut body = vec![0; 30];
@@ -135,7 +152,6 @@ pub(crate) fn f3d_with_rip(smbh: &[u8], frame: RipFrame) -> Vec<u8> {
     if frame.points.is_some() {
         references.extend(POINTS.into_iter().chain(PICKS));
     }
-    records.class(RESULT_GUID, 2, &[RESULT]);
     records.append_scope((RIP_GUID, 1), SCOPE, &body, &references, "Rip");
     append_group(&mut records, SCOPE, GROUPS[0], 0x08, MEMBERS[0]);
     records.append((SELECTION_GUID, 3), MEMBERS[0], &[0; 10], &[]);
@@ -156,6 +172,7 @@ pub(crate) fn f3d_with_rip(smbh: &[u8], frame: RipFrame) -> Vec<u8> {
             records.append((SELECTION_GUID, 3), PICKS[at], &[0; 10], &[]);
         }
     }
+    append_result(&mut records);
     records.finish(smbh, SCOPE)
 }
 
@@ -187,7 +204,6 @@ pub(crate) fn f3d_with_corner_closure(smbh: &[u8], frame: CornerFrame) -> Vec<u8
     if let Some((_, size)) = frame.relief {
         references.extend(size.map(|_| SIZE_OWNER).into_iter().chain([RELIEF]));
     }
-    records.class(RESULT_GUID, 2, &[RESULT]);
     let class = (CORNER_CLOSURE_GUID, 1);
     records.append_scope(class, SCOPE, &body, &references, "Corner Closure");
     append_settings(&mut records, Rule::new(1));
@@ -210,5 +226,6 @@ pub(crate) fn f3d_with_corner_closure(smbh: &[u8], frame: CornerFrame) -> Vec<u8
             append_parameter(&mut records, SCOPE, SIZE_OWNER, 1, size);
         }
     }
+    append_result(&mut records);
     records.finish(smbh, SCOPE)
 }
