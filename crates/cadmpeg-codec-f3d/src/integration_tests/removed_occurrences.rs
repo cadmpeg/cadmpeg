@@ -6,13 +6,16 @@ use cadmpeg_ir::CadIr;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
-use crate::test_support::component_design::removed_component_design;
+use crate::test_support::component_design::{removed_component_design, ExtraRecord};
 use crate::test_support::configuration_table::{
     bool_cell, object_target, root_record, table_document, with_root_segment, ROOT_RECORD,
 };
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::occurrence_appearance_fixture::Record;
+use crate::test_support::protein_fixture::generated_instance_properties_for;
 use crate::test_support::remove_instance::{State, APPLIED, REMOVE};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::protein_asset;
 
 /// Serializer magic of a stream that names no carrier in an operation table.
 const MODERN: u32 = 1234;
@@ -21,8 +24,17 @@ const MODULE: u32 = 401;
 /// The carrier of a part inside the module, which the root places two times.
 const PART: u32 = 402;
 
-fn archive(carrier: u32, state: State, magic: u32, assets: &[(&str, &[u8])]) -> Vec<u8> {
-    let (bulk, meta) = removed_component_design(u64::from(carrier), state, magic, &[]);
+/// The state of a Remove that is suppressed.
+const SUPPRESSED: State = ([0, 1, 0], 1, 0);
+
+fn archive(
+    carrier: u32,
+    state: State,
+    magic: u32,
+    extra: &[ExtraRecord],
+    assets: &[(&str, &[u8])],
+) -> Vec<u8> {
+    let (bulk, meta) = removed_component_design(u64::from(carrier), state, magic, extra);
     f3d_with_breps_design_and_assets(
         &[("BREP.module.smbh", &synthetic_geometry_smbh())],
         &bulk,
@@ -61,7 +73,7 @@ fn a_remove_suppresses_the_decoded_occurrence_of_its_carrier() {
         (MODULE, MODERN - 1, false),
         (PART, MODERN - 1, true),
     ] {
-        let decoded = super::decode(archive(carrier, APPLIED, magic, &[]));
+        let decoded = super::decode(archive(carrier, APPLIED, magic, &[], &[]));
         assert_eq!(suppressed(decoded.ir()), [carrier], "{magic}");
         let notes = decoded
             .report()
@@ -79,7 +91,7 @@ fn a_remove_suppresses_the_decoded_occurrence_of_its_carrier() {
 
 #[test]
 fn a_suppressed_remove_leaves_every_occurrence() {
-    let decoded = super::decode(archive(MODULE, ([0, 1, 0], 1, 0), MODERN, &[]));
+    let decoded = super::decode(archive(MODULE, SUPPRESSED, MODERN, &[], &[]));
     assert!(suppressed(decoded.ir()).is_empty());
     for code in [
         F3dLossCode::RemovedOccurrenceSuppressed,
@@ -110,6 +122,7 @@ fn a_configuration_cell_that_sets_a_remove_is_reported() {
         MODULE,
         APPLIED,
         MODERN,
+        &[],
         &[(
             "FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.synthetic.dsgcfg",
             table.as_bytes(),
@@ -121,10 +134,43 @@ fn a_configuration_cell_that_sets_a_remove_is_reported() {
     ));
     assert_eq!(suppressed(decoded.ir()), [MODULE]);
     let losses = &decoded.report().losses;
-    let message = losses
+    let cells = losses
         .iter()
-        .find(|loss| loss.code == F3dLossCode::ConfigurationOverrideUnstated.kind())
-        .map(|loss| loss.message.as_str())
-        .unwrap_or_else(|| panic!("the cells of the Remove: {losses:#?}"));
-    assert!(message.starts_with("2 "), "{message}");
+        .find(|loss| loss.code == F3dLossCode::ConfigurationOverrideUnstated.kind());
+    assert!(
+        cells.is_some_and(|loss| loss.message.starts_with("2 ")),
+        "the cells of the Remove: {losses:#?}"
+    );
+}
+
+/// The appearance set on an occurrence holds for it, removed or not.
+#[test]
+fn a_remove_keeps_the_appearances_of_the_occurrences() {
+    const VISUAL: &str = "11111111-2222-3333-4444-555555555555";
+    let asset = protein_asset(&generated_instance_properties_for(VISUAL));
+    for path in [&[MODULE][..], &[MODULE, PART]] {
+        let path = path.iter().copied().map(u64::from).collect::<Vec<_>>();
+        for carrier in [MODULE, PART] {
+            let read = |state| {
+                super::decode(archive(
+                    carrier,
+                    state,
+                    MODERN,
+                    &[Record::set(&path, VISUAL).at(600)],
+                    &[(
+                        "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+                        &asset,
+                    )],
+                ))
+            };
+            let (removed, present) = (read(APPLIED), read(SUPPRESSED));
+            assert_eq!(suppressed(removed.ir()), [carrier]);
+            assert!(suppressed(present.ir()).is_empty());
+            let bindings = &removed.ir().model.appearance_bindings;
+            assert!(bindings.iter().any(|binding| binding.target.path.is_some()));
+            assert_eq!(bindings, &present.ir().model.appearance_bindings);
+            let validation = cadmpeg_ir::validate_neutral(removed.ir()).expect("validate");
+            assert!(validation.is_ok(), "{validation:#?}");
+        }
+    }
 }

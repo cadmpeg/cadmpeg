@@ -59,6 +59,16 @@ impl Record {
         Self { stored, ..self }
     }
 
+    /// The record at the record index `entity` of a component design.
+    pub(crate) fn at(&self, entity: u32) -> ExtraRecord {
+        ExtraRecord {
+            type_guid: TYPE_GUID,
+            version: self.version,
+            entity,
+            payload: self.payload(),
+        }
+    }
+
     /// The bytes after the indexed header.
     pub(crate) fn payload(&self) -> Vec<u8> {
         // The indexed header ends with eight zero bytes.
@@ -178,12 +188,7 @@ pub(crate) fn f3d_with_occurrence_appearances(
     }
     let extra = (600_u32..)
         .zip(appearances)
-        .map(|(entity, record)| ExtraRecord {
-            type_guid: TYPE_GUID,
-            version: record.version,
-            entity,
-            payload: record.payload(),
-        })
+        .map(|(entity, record)| record.at(entity))
         .collect::<Vec<_>>();
     let (bulk, meta) = nested_local_component_design_with(&[300], &body, &extra);
     let mut visuals = appearances
