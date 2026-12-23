@@ -2,7 +2,8 @@
 //! face (its face reference block).
 
 use super::super::reader::{
-    bad, ForeignEntity, Reader, Res, WalkedEndSpec, WalkedEndTarget, WalkedStart, V,
+    bad, ForeignEntity, ForeignVertex, Reader, Res, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
+    WalkedStart, V,
 };
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
@@ -13,7 +14,7 @@ use super::refs::refblock;
 use super::sketch;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
-use crate::resolved_features::extrusion_start::START_SURFACE;
+use crate::resolved_features::extrusion_start::{START_SURFACE, START_VERTEX};
 
 /// An up-to-body end's handle block after its body selector: eight zero
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32
@@ -315,23 +316,46 @@ fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
 
 /// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
-    let (objects, faces, contexts) = (r.trace.len(), r.face_refs.len(), r.contexts.len());
-    let mut place = [r.p; 2];
+    let mut place = Place::at(r);
     let value = endspec_body(r, &mut place)?;
-    let [header, kind_at] = place;
-    let target = end_target(r, [objects, faces, contexts], &value);
+    let Place {
+        header,
+        kind_at,
+        marks,
+    } = place;
+    let target = end_target(r, marks, &value);
     let end = r.p;
     r.end_specs.push(WalkedEndSpec {
         header,
         kind_at,
         end,
         target,
+        marks,
+        references: None,
     });
     Ok(value)
 }
 
+/// Where the fields of an end spec stand, after the reference of its direction.
+struct Place {
+    header: usize,
+    kind_at: usize,
+    /// The objects, the face references and the context components read before its target.
+    marks: [usize; 3],
+}
+
+impl Place {
+    fn at(r: &Reader<'_>) -> Self {
+        Self {
+            header: r.p,
+            kind_at: r.p + 16,
+            marks: [r.trace.len(), r.face_refs.len(), r.contexts.len()],
+        }
+    }
+}
+
 /// What the end that `value` summarises ends at: the objects read from `objects` on and the face
-/// references from `faces` and the context components from `contexts` on are its own. A direction's reference stands before the target's.
+/// references from `faces` and the context components from `contexts` on are its own.
 fn end_target(
     r: &Reader<'_>,
     [objects, faces, contexts]: [usize; 3],
@@ -355,8 +379,10 @@ fn end_target(
 
 /// The class of a reference to one face.
 const FACE_REFERENCE: &str = "moSingleFaceRef_w";
+/// The class of a reference to a point.
+const POINT_REFERENCE: &str = "moPointRef_w";
 
-/// The target that the last object of the class `class` refers to, among the objects read from
+/// The target that the first object of the class `class` refers to, among the objects read from
 /// `objects` on, with the face references from `faces` and the context components from `contexts`
 /// on.
 fn target_of(
@@ -365,9 +391,14 @@ fn target_of(
     class: &str,
 ) -> Option<WalkedEndTarget> {
     let objects = r.trace.get(objects..)?;
-    let first = objects.iter().rposition(|object| &*object.class == class)?;
+    let first = objects.iter().position(|object| &*object.class == class)?;
     let at = objects[first].at;
-    let foreign = objects[first..]
+    let next = objects[first + 1..]
+        .iter()
+        .position(|object| END_REFERENCES.contains(&&*object.class))
+        .map_or(objects.len(), |next| first + 1 + next);
+    let end = objects.get(next).map_or(r.p, |object| object.at);
+    let foreign = objects[first..next]
         .iter()
         .any(|object| &*object.class == "moContextChainComponent_c")
         .then(|| {
@@ -382,14 +413,51 @@ fn target_of(
                 own: place(true),
             }
         });
+    if class == "moPlaneRef_w" {
+        return match r.entity_in(at..end)? {
+            WalkedEntity::Datum(feature) if foreign.is_none() => {
+                Some(WalkedEndTarget::Plane(feature))
+            }
+            _ => None,
+        };
+    }
+    if class == "moSolidRef_w" {
+        return None;
+    }
     if class != FACE_REFERENCE {
-        return Some(WalkedEndTarget::Vertex { at });
+        let entity = foreign
+            .is_none()
+            .then(|| r.entity_in(at..end))
+            .flatten()
+            .and_then(|entity| match entity {
+                WalkedEntity::Vertex(_) => Some(entity),
+                WalkedEntity::SketchPoint { sketch, .. } => Some(WalkedEntity::SketchPoint {
+                    sketch,
+                    held: held_point(r, at..end),
+                }),
+                _ => None,
+            });
+        let foreign = foreign.and_then(|place| {
+            Some(ForeignVertex {
+                class: class.to_owned(),
+                lists: r
+                    .edge_ref_in(at..end)
+                    .or_else(|| r.lists_in(at..end))
+                    .filter(|lists| !lists.is_empty())?,
+                place,
+            })
+        });
+        return Some(WalkedEndTarget::Vertex {
+            at,
+            entity,
+            foreign,
+        });
     }
     let mut faces = r
         .face_refs
         .get(faces..)?
         .iter()
-        .filter(|face| face.start > at);
+        .filter(|face| (at..end).contains(&face.start));
     let face = faces.next()?;
     if faces.next().is_some() {
         return None;
@@ -405,8 +473,32 @@ fn target_of(
     })
 }
 
+/// The three f64 that a point reference in `span` stores after the handle block of its sketch
+/// entity: three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the values.
+fn held_point(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<[f64; 3]> {
+    let run = r.find(&M12345, span.start, span.end)?;
+    let tail = run + M12345.len();
+    let values = tail + HELD_POINT_LEAD;
+    if !r.zeros(tail, 4)
+        || !r.zeros(tail + 8, 12)
+        || !r.eq(values - 4, &[0xff; 4])
+        || values + POINT_BYTES > span.end
+    {
+        return None;
+    }
+    let value = |at: usize| {
+        r.pf64(values + 8 * at)
+            .ok()
+            .filter(|value| value.is_finite())
+    };
+    Some([value(0)?, value(1)?, value(2)?])
+}
+
+/// The bytes from the run of i32 `-12345` to those three f64.
+const HELD_POINT_LEAD: usize = 24;
+
 /// The body; `place` takes where the header and the end type stand.
-fn endspec_body(r: &mut Reader<'_>, place: &mut [usize; 2]) -> Res<V> {
+fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
     if directed {
         r.st.sk.set_end_direction(true);
@@ -426,7 +518,7 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut [usize; 2]) -> Res<V> {
             r.expect_zeros(DIRECTION_PLANE_TAIL, "direction plane zero bytes")?;
         }
     }
-    *place = [r.p, r.p + 16];
+    *place = Place::at(r);
     r.skip(16);
     let mut typ = r.u32()?;
     let _v = r.u32()?;
@@ -438,7 +530,7 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut [usize; 2]) -> Res<V> {
     {
         // A second end, up to a surface, follows the direction's end.
         r.skip(DIRECTED_SURFACE_GAP);
-        place[1] = r.p;
+        place.kind_at = r.p;
         typ = r.u32()?;
         r.u32()?;
     }
@@ -626,6 +718,12 @@ const FROMEND_OFFSET_SHORT: usize = 24;
 
 /// `moFromEndSpec_c`.
 pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
+    if let Some(marks) = r.end_specs.last().map(|spec| spec.marks) {
+        let references = end_references(r, marks);
+        if let Some(spec) = r.end_specs.last_mut() {
+            spec.references = references;
+        }
+    }
     let kind_at = r.p;
     let marks = [r.trace.len(), r.face_refs.len(), r.contexts.len()];
     let value = fromendspec_body(r)?;
@@ -633,13 +731,64 @@ pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
     Ok(value)
 }
 
-/// Keeps the start whose type word stands at `kind_at` where it starts at one face; `marks` are
+/// The classes of the references that an end names its target with.
+const END_REFERENCES: &[&str] = &[
+    FACE_REFERENCE,
+    POINT_REFERENCE,
+    "moEndPointRef_w",
+    "moPlaneRef_w",
+    "moSolidRef_w",
+];
+
+/// What each reference of the end whose targets start at `marks` names, up to the reader's
+/// position. `None` where a sketch stands between them, which another feature owns.
+fn end_references(
+    r: &Reader<'_>,
+    [objects, faces, contexts]: [usize; 3],
+) -> Option<Vec<Option<WalkedEndTarget>>> {
+    let read = r.trace.get(objects..)?;
+    if read.iter().any(|object| &*object.class == "sgSketch") {
+        return None;
+    }
+    let references = read
+        .iter()
+        .enumerate()
+        .filter(|(_, object)| END_REFERENCES.contains(&&*object.class));
+    Some(
+        references
+            .map(|(index, object)| target_of(r, [objects + index, faces, contexts], &object.class))
+            .collect(),
+    )
+}
+
+/// Keeps the start whose type word stands at `kind_at` where it names one face, plane or vertex; `marks` are
 /// those of [`target_of`].
 fn keep_start(r: &mut Reader<'_>, kind_at: usize, marks: [usize; 3]) -> Res<()> {
-    if r.pu32(kind_at)? == START_SURFACE {
-        if let Some(target) = target_of(r, marks, FACE_REFERENCE) {
-            r.starts.push(WalkedStart { kind_at, target });
+    let target = match r.pu32(kind_at)? {
+        START_SURFACE => {
+            target_of(r, marks, FACE_REFERENCE).or_else(|| match r.entity_from(kind_at)? {
+                WalkedEntity::Datum(feature) => Some(WalkedEndTarget::Plane(feature)),
+                _ => None,
+            })
         }
+        START_VERTEX => target_of(r, marks, POINT_REFERENCE).filter(|target| {
+            matches!(
+                target,
+                WalkedEndTarget::Vertex {
+                    entity: Some(_),
+                    ..
+                }
+            )
+        }),
+        _ => None,
+    };
+    if let Some(target) = target {
+        let end = r.p;
+        r.starts.push(WalkedStart {
+            kind_at,
+            end,
+            target,
+        });
     }
     Ok(())
 }

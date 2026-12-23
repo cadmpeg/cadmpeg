@@ -9,7 +9,9 @@ use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::feature::sheet_metal::{DesignBaseFlangeOperation, DesignHemParameterOwners};
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
+use crate::records::sheet_metal_settings::{
+    DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
+};
 use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::Picks;
@@ -17,6 +19,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::Exactness;
 
 mod bend;
+mod bend_radius;
 mod contour;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
@@ -860,6 +863,50 @@ fn a_flange_without_its_own_bend_radius_takes_that_of_its_rule() {
         flange(&named).bend.radius,
         Some(Dimension::Parameter(_))
     ));
+}
+
+#[test]
+fn a_flange_whose_own_bend_radius_is_unread_leaves_it_unstated() {
+    let bundle = [None, Some(170), None, None, None, None, None];
+    for (mask, slots) in [(4, bundle), (0xf4, [None; 7]), (0, bundle)] {
+        for (rule_radius, resolved) in [(true, false), (false, false), (true, true)] {
+            let mut settings = settings_with_rule_values();
+            if !rule_radius {
+                settings.rule_bend_radius = None;
+            }
+            settings.mask = mask;
+            settings.inputs = DesignSheetMetalSettingsInputs::V2 { slots };
+            let mut operation = flange_operation("full_edge", 1, &[]);
+            if resolved {
+                operation["resolved_bend_radius"] = cadmpeg_core::json!(1.75);
+            }
+            let mut document = flange_document(flange_scope(operation));
+            document.records.design_sheet_metal_settings = vec![settings];
+            let stated = document.stated();
+            assert!(!stated.complete());
+            assert_eq!(flange(&stated).bend.radius, None);
+            assert_eq!(flange(&stated).rule, Some(rule_id()));
+            assert!(!stated.noted(F3dLossCode::EdgeStoredRadiusInsideAssumed));
+
+            let named = document
+                .parameter(
+                    "BendRadius",
+                    ValueKind::Quantity(Quantity::LENGTH),
+                    ParameterValue::Number(real(4.0)),
+                )
+                .stated();
+            assert!(named.complete());
+            assert!(matches!(
+                flange(&named).bend.radius,
+                Some(Dimension::Parameter(_))
+            ));
+        }
+    }
+    let mut relief = settings_with_rule_values();
+    relief.mask = 0xf0;
+    let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
+    document.records.design_sheet_metal_settings = vec![relief];
+    assert!(document.stated().complete());
 }
 
 #[test]

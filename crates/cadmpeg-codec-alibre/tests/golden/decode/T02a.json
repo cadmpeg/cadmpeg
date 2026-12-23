@@ -415,7 +415,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#202",
-                                        "index": 2,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#164"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -426,7 +429,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#202",
-                                        "index": 3,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#165"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -457,7 +463,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#202",
-                                        "index": 1,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#163"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -468,7 +477,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#202",
-                                        "index": 2,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#164"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -499,7 +511,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#202",
-                                        "index": 1,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#163"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -510,7 +525,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#202",
-                                        "index": 4,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#166"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -560,7 +578,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#202",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#166"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -586,7 +607,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#202",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#163"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -612,7 +636,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#202",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#165"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -688,7 +715,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#202",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#164"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -7872,7 +7902,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "280730743397844ebddf1b30e56628c5db62f9941618c74aad8499e803467281",
+    "content_digest": "9968674c2aac561144c34443e317a550b6a75f1491a80a502b509f7602e446d7",
     "decode_digest": "d10487368c55365573865e910194860b1534b9db1adb2c9415162ccd7e8ae09f",
     "file_digests": {},
     "retained_records": {},

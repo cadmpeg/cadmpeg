@@ -3,10 +3,15 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::exact_component_insert_construction;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::component_insert_frames::{
+    compact_carrier, header, typed_reference, typed_relation, COMPANION_TYPE_GUID,
+    COMPONENT_INSERT_TYPE_GUID, NULL_GUID, ROLE, TRANSFORM,
+};
 use crate::test_support::lp_utf16;
 
 mod compact_legacy_insert;
 mod partial_placement;
+mod tail_form_insert;
 mod typed_insert;
 
 fn tested_component_insert_construction(

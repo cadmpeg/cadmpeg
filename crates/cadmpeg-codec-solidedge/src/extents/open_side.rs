@@ -166,8 +166,8 @@ fn open_chain(
         let clockwise = curves
             .iter()
             .filter(|(key, curve)| {
-                matches!(curve, PlanarCurve::Arc { .. })
-                    && crate::sketches::clockwise_member(cluster, *key)
+                matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
+                    && crate::sketches::clockwise_member(cluster, types, *key)
             })
             .map(|(key, _)| *key)
             .collect();

@@ -82,18 +82,38 @@ pub(crate) fn schema(
         })
 }
 
-pub(crate) fn is_primary(path: &str) -> bool {
-    let Some((storage, name)) = path.split_once('/') else {
-        return false;
-    };
-    storage.eq_ignore_ascii_case("PARASOLID")
-        && name
-            .to_ascii_uppercase()
-            .strip_prefix("STREAM")
-            .and_then(|name| name.strip_suffix(".P_B"))
-            .is_some_and(|index| {
-                !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
-            })
+/// What the bodies of a saved partition are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Content {
+    /// `STREAM<n>`: the body state of the document.
+    Primary,
+    /// `CNSTRCT<n>`: construction bodies only.
+    Construction,
+}
+
+/// The content of the saved partition at `path`, or `None` for another stream.
+pub(crate) fn content(path: &str) -> Option<Content> {
+    let (storage, name) = path.split_once('/')?;
+    if !storage.eq_ignore_ascii_case("PARASOLID") {
+        return None;
+    }
+    let name = name.to_ascii_uppercase();
+    let stem = name.strip_suffix(".P_B")?;
+    [
+        ("STREAM", Content::Primary),
+        ("CNSTRCT", Content::Construction),
+    ]
+    .into_iter()
+    .find_map(|(prefix, content)| {
+        let index = stem.strip_prefix(prefix)?;
+        (!index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())).then_some(content)
+    })
+}
+
+/// Whether `path` names a partition stream of another role than [`Content`].
+pub(crate) fn is_other(path: &str) -> bool {
+    let path = path.to_ascii_uppercase();
+    path.starts_with("PARASOLID/") && path.ends_with(".P_B") && content(&path).is_none()
 }
 
 #[cfg(test)]
@@ -140,9 +160,33 @@ mod tests {
     }
 
     #[test]
-    fn primary_paths_have_a_numeric_stream_index() {
-        assert!(is_primary("PARASOLID/STREAM0.P_B"));
-        assert!(is_primary("parasolid/stream12.p_b"));
+    fn other_partitions_are_kernel_partitions_without_a_stream_index() {
+        for path in [
+            "PARASOLID/SKETCH.P_B",
+            "parasolid/stream0flat1.p_b",
+            "PARASOLID/sub/STREAM0.P_B",
+        ] {
+            assert!(is_other(path), "{path}");
+        }
+        for path in [
+            "PARASOLID/STREAM0.P_B",
+            "PARASOLID/CNSTRCT0.P_B",
+            "PARASOLID/STREAM0.D_B",
+            "PARASOLID/SKETCH.D_B",
+            "other/SKETCH.P_B",
+        ] {
+            assert!(!is_other(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn partition_paths_have_a_numeric_stream_index() {
+        for path in ["PARASOLID/STREAM0.P_B", "parasolid/stream12.p_b"] {
+            assert_eq!(content(path), Some(Content::Primary));
+        }
+        for path in ["PARASOLID/CNSTRCT0.P_B", "parasolid/cnstrct12.p_b"] {
+            assert_eq!(content(path), Some(Content::Construction));
+        }
         for path in [
             "STREAM0.P_B",
             "PARASOLID/STREAM.P_B",
@@ -151,8 +195,11 @@ mod tests {
             "PARASOLID/STREAM0.P_B.bak",
             "PARASOLID/sub/STREAM0.P_B",
             "other/STREAM0.P_B",
+            "PARASOLID/CNSTRCT.P_B",
+            "PARASOLID/CNSTRCT0.D_B",
+            "PARASOLID/SKETCH.P_B",
         ] {
-            assert!(!is_primary(path));
+            assert_eq!(content(path), None, "{path}");
         }
     }
 }

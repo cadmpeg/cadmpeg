@@ -347,3 +347,60 @@ fn a_joint_origin_reads_its_carrier_with_either_flip_byte() {
         }
     }
 }
+
+const IDENTITY: [[f64; 4]; 4] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// `counted_carrier` with the identity marker in place of the matrix.
+fn identity_carrier(inputs: u32) -> Vec<u8> {
+    let mut bytes = counted_carrier(285, inputs);
+    bytes.drain(CARRIER_START + 69..CARRIER_START + 197);
+    bytes[CARRIER_START + 68] = 1;
+    bytes
+}
+
+#[test]
+fn a_joint_origin_carrier_with_the_identity_marker_reads_the_identity_frame() {
+    let scope = placed_scope(DesignFeatureKind::JointOrigin);
+    for (inputs, length) in [(1, 260), (2, 271), (3, 282), (4, 293)] {
+        let bytes = identity_carrier(inputs);
+        let expected = Some((IDENTITY, length));
+        assert_eq!(read(&bytes, &scope, JOINT_ORIGIN, 16), expected);
+        for (at, value, expected) in [
+            (67, 1, expected),
+            (67, 2, None),
+            (68, 0, None),
+            (68, 2, None),
+            (48, 0, None),
+            (60, 1, None),
+            (157, u8::try_from(inputs + 1).unwrap(), None),
+            (161, 0, None),
+            (161 + 11 * (usize::try_from(inputs).unwrap() - 1), 0, None),
+        ] {
+            let mut other = bytes.clone();
+            other[CARRIER_START + at] = value;
+            assert_eq!(
+                read(&other, &scope, JOINT_ORIGIN, 16),
+                expected,
+                "{inputs} inputs, {value} at {at}"
+            );
+        }
+        for (scope_type, version) in [
+            (COORDINATE_SYSTEM, 16),
+            ((JOINT_ORIGIN.0, 1), 16),
+            (JOINT_ORIGIN, 8),
+        ] {
+            assert_eq!(read(&bytes, &scope, scope_type, version), None);
+        }
+    }
+    for inputs in [0, 5] {
+        assert_eq!(
+            read(&identity_carrier(inputs), &scope, JOINT_ORIGIN, 16),
+            None
+        );
+    }
+}

@@ -1548,6 +1548,7 @@ fn pattern_seeds_name_map_indices_through_positions() {
         body_sources: None,
         axis_line: false,
         axis_reference: None,
+        axis_entity: None,
         body_carrier: None,
         mirror_plane: None,
         reverse: None,
