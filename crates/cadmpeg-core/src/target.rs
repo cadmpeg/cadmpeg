@@ -519,14 +519,16 @@ mod tests {
         );
     }
 
+    #[track_caller]
+    fn assert_catalog_rejects(rows: &'static [TargetDescriptor], error: TargetCatalogError) {
+        assert_eq!(TargetCatalog::try_new(rows, None), Err(error));
+    }
+
     #[test]
     fn target_catalog_rejects_mixed_namespaces() {
         static MIXED: &[TargetDescriptor] =
             &[target("fcstd:schema-4", &[]), target("step:ap242-e3", &[])];
-        assert_eq!(
-            TargetCatalog::try_new(MIXED, None),
-            Err(TargetCatalogError::MixedNamespaces)
-        );
+        assert_catalog_rejects(MIXED, TargetCatalogError::MixedNamespaces);
     }
 
     #[test]
@@ -591,10 +593,7 @@ mod tests {
             target("test:same", NO_ALIASES),
             target("test:same", NO_ALIASES),
         ];
-        assert_eq!(
-            TargetCatalog::try_new(DUPLICATES, None),
-            Err(TargetCatalogError::DuplicateSpelling)
-        );
+        assert_catalog_rejects(DUPLICATES, TargetCatalogError::DuplicateSpelling);
     }
 
     #[test]
@@ -603,10 +602,7 @@ mod tests {
             target("test:first", &["same"]),
             target("test:second", &["same"]),
         ];
-        assert_eq!(
-            TargetCatalog::try_new(DUPLICATES, None),
-            Err(TargetCatalogError::DuplicateSpelling)
-        );
+        assert_catalog_rejects(DUPLICATES, TargetCatalogError::DuplicateSpelling);
     }
 
     #[test]
@@ -615,10 +611,7 @@ mod tests {
             target("test:first", &["test:second"]),
             target("test:second", NO_ALIASES),
         ];
-        assert_eq!(
-            TargetCatalog::try_new(DUPLICATES, None),
-            Err(TargetCatalogError::DuplicateSpelling)
-        );
+        assert_catalog_rejects(DUPLICATES, TargetCatalogError::DuplicateSpelling);
     }
 
     #[test]
@@ -627,10 +620,7 @@ mod tests {
             target("test:first", &["second"]),
             target("test:second", NO_ALIASES),
         ];
-        assert_eq!(
-            TargetCatalog::try_new(DUPLICATES, None),
-            Err(TargetCatalogError::DuplicateSpelling)
-        );
+        assert_catalog_rejects(DUPLICATES, TargetCatalogError::DuplicateSpelling);
     }
 
     #[test]

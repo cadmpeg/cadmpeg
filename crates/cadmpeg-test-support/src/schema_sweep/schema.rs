@@ -208,75 +208,52 @@ impl<'a> Schema<'a> {
         reference(node).is_some_and(|name| self.nullable(self.node(&definition(name))))
     }
 
-    /// Every struct position, and every reachable definition, split by
-    /// whether a value can reach it.
-    pub(super) fn targets(&self) -> (BTreeSet<String>, BTreeSet<String>) {
-        let mut inhabited = BTreeSet::new();
-        let mut uninhabited = BTreeSet::new();
+    /// Every location that structural edges reach from the root.
+    fn locations(&self) -> BTreeSet<String> {
         let mut seen = BTreeSet::new();
         let mut pending = vec![String::new()];
         while let Some(location) = pending.pop() {
             if !seen.insert(location.clone()) {
                 continue;
             }
-            if self.is_target(&location) {
-                if self.inhabited(&location) {
-                    inhabited.insert(location.clone());
-                } else {
-                    uninhabited.insert(location.clone());
-                }
-            }
             for (_, child) in self.children(&location) {
                 pending.push(child);
             }
         }
-        (inhabited, uninhabited)
+        seen
+    }
+
+    /// Every struct position, and every reachable definition, split by
+    /// whether a value can reach it.
+    pub(super) fn targets(&self) -> (BTreeSet<String>, BTreeSet<String>) {
+        self.locations()
+            .into_iter()
+            .filter(|location| self.is_target(location))
+            .partition(|location| self.inhabited(location))
     }
 
     /// Every location a value can reach whose array states each member
     /// once (`uniqueItems`): a set, a pair-map, or a member list.
     pub(super) fn distinct_arrays(&self) -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![String::new()];
-        while let Some(location) = pending.pop() {
-            if !seen.insert(location.clone()) {
-                continue;
-            }
-            let node = self.node(&location);
-            if !under_constraint(&location)
+        let mut found = self.locations();
+        found.retain(|location| {
+            let node = self.node(location);
+            !under_constraint(location)
                 && types(node).contains(&"array")
                 && node.get("uniqueItems") == Some(&Value::Bool(true))
-                && self.inhabited(&location)
-            {
-                found.insert(location.clone());
-            }
-            for (_, child) in self.children(&location) {
-                pending.push(child);
-            }
-        }
+                && self.inhabited(location)
+        });
         found
     }
 
     /// Every reachable object whose keys are typed map entries.
     pub(super) fn maps(&self) -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![String::new()];
-        while let Some(location) = pending.pop() {
-            if !seen.insert(location.clone()) {
-                continue;
-            }
-            if !under_constraint(&location)
-                && shape(self.node(&location)) == Shape::Map
-                && self.inhabited(&location)
-            {
-                found.insert(location.clone());
-            }
-            for (_, child) in self.children(&location) {
-                pending.push(child);
-            }
-        }
+        let mut found = self.locations();
+        found.retain(|location| {
+            !under_constraint(location)
+                && shape(self.node(location)) == Shape::Map
+                && self.inhabited(location)
+        });
         found
     }
 

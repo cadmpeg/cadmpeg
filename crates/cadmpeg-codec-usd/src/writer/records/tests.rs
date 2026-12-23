@@ -108,17 +108,19 @@ fn a_circle_edge_on_one_vertex_is_a_full_turn_from_that_vertex() {
     assert!(on_unit_circle(&points));
 }
 
+/// The samples of the unbounded-end NURBS of `geometry` over `range`.
+fn arc_samples(geometry: &SolvedCurveGeometry, range: [f64; 2]) -> Vec<[f64; 3]> {
+    let (curve, range) = wire_nurbs(geometry, Some(range), WireEnds::Unbounded, TOLERANCE).unwrap();
+    samples(&curve, range)
+}
+
 #[test]
 fn an_ellipse_arc_lies_on_its_ellipse() {
     let ellipse = EllipseCurve::try_new(origin(), z(), x(), 4.0, 2.0).unwrap();
-    let (curve, range) = wire_nurbs(
+    let points = arc_samples(
         &SolvedCurveGeometry::Ellipse(ellipse),
-        Some([0.0, std::f64::consts::PI]),
-        WireEnds::Unbounded,
-        TOLERANCE,
-    )
-    .unwrap();
-    let points = samples(&curve, range);
+        [0.0, std::f64::consts::PI],
+    );
     assert!(near(points[0], [4.0, 0.0, 0.0]) && near(points[16], [-4.0, 0.0, 0.0]));
     for [x, y, _] in points {
         assert!((x * x / 16.0 + y * y / 4.0 - 1.0).abs() < EXACT);
@@ -128,14 +130,7 @@ fn an_ellipse_arc_lies_on_its_ellipse() {
 #[test]
 fn a_parabola_arc_lies_on_its_parabola() {
     let parabola = ParabolaCurve::try_new(origin(), z(), x(), 0.5).unwrap();
-    let (curve, range) = wire_nurbs(
-        &SolvedCurveGeometry::Parabola(parabola),
-        Some([-1.0, 1.0]),
-        WireEnds::Unbounded,
-        TOLERANCE,
-    )
-    .unwrap();
-    let points = samples(&curve, range);
+    let points = arc_samples(&SolvedCurveGeometry::Parabola(parabola), [-1.0, 1.0]);
     assert!(near(points[0], [0.5, -1.0, 0.0]) && near(points[16], [0.5, 1.0, 0.0]));
     for [x, y, _] in points {
         assert!((y * y - 2.0 * x).abs() < EXACT);
@@ -145,14 +140,7 @@ fn a_parabola_arc_lies_on_its_parabola() {
 #[test]
 fn a_hyperbola_arc_lies_on_its_branch() {
     let hyperbola = HyperbolaCurve::try_new(origin(), z(), x(), 2.0, 1.0).unwrap();
-    let (curve, range) = wire_nurbs(
-        &SolvedCurveGeometry::Hyperbola(hyperbola),
-        Some([-1.0, 1.0]),
-        WireEnds::Unbounded,
-        TOLERANCE,
-    )
-    .unwrap();
-    let points = samples(&curve, range);
+    let points = arc_samples(&SolvedCurveGeometry::Hyperbola(hyperbola), [-1.0, 1.0]);
     let at = |t: f64| [2.0 * t.cosh(), t.sinh(), 0.0];
     assert!(near(points[0], at(-1.0)) && near(points[16], at(1.0)));
     for [x, y, _] in points {

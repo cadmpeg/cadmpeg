@@ -2,10 +2,7 @@
 //! The pole cap of a sphere face that one circle about the axis bounds.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
-use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -20,20 +17,14 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
-use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
+use cadmpeg_ir::CadIr;
 
-use crate::UsdCodec;
+use crate::test_support::assert_written_on;
 
 /// Sphere radius.
 const RADIUS: f64 = 5.0;
 /// Latitude of the circle of a cap.
 const LATITUDE: f64 = -0.7;
-/// Relative agreement of a source area with its closed form.
-const RATIO: f64 = 1e-6;
-/// Agreement of a written angle knot with the cap end it covers, over the
-/// slack the writer adds to a parameter box.
-const KNOT_SLACK: f64 = 1e-5;
 
 fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
     mint(format!("test:model:sphere-cap#{key}")).unwrap()
@@ -174,107 +165,11 @@ fn zone_area(v0: f64, v1: f64) -> f64 {
     TAU * RADIUS * RADIUS * (v1.sin() - v0.sin())
 }
 
-/// The export loss codes and messages of the USD write of `ir`.
-fn losses(ir: &CadIr) -> Vec<(String, String)> {
-    UsdCodec
-        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
-        .unwrap()
-        .report()
-        .losses
-        .iter()
-        .map(|loss| (loss.code.to_string(), loss.message.clone()))
-        .collect()
-}
-
-fn has(losses: &[(String, String)], code: &str) -> bool {
-    losses.iter().any(|(found, _)| found.ends_with(code))
-}
-
-/// The area of the body of `ir`.
-fn area(ir: &CadIr) -> f64 {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let report = Measurer::new(
-        MeasureInput {
-            ir,
-            fidelity: None,
-            geometry_transferred: true,
-        },
-        MeasureOptions::default(),
-    )
-    .measure(&ctx, &Selection::default())
-    .unwrap();
-    let [body] = report.bodies().as_slice() else {
-        panic!("one body")
-    };
-    let area = body.area().as_ref().unwrap();
-    area.measured()
-        .unwrap_or_else(|| panic!("{area:?}"))
-        .value()
-        .value
-        .get()
-}
-
-/// `ir` written to USD and read back.
-fn round_trip(ir: &CadIr) -> CadIr {
-    let plan = UsdCodec
-        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
-        .unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    UsdCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone()
-}
-
-/// The domain of `v` of the one NURBS surface of `ir`. The knots of an angle
-/// are angles (spec §17.3), so this is the latitude interval the face was
-/// written on.
-fn latitude_domain(ir: &CadIr) -> [f64; 2] {
-    let [surface] = ir.geometry.surfaces.as_slice() else {
-        panic!("one surface")
-    };
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &surface.geometry else {
-        panic!("a NURBS surface")
-    };
-    let knots = nurbs.v_knots().as_slice();
-    let degree = usize::try_from(nurbs.v_degree()).unwrap();
-    [knots[degree], knots[knots.len() - 1 - degree]]
-}
-
 /// The face is written, the source face is the zone from `v0` to `v1`, and
 /// read back the written surface spans that zone in `v`, with each trim
 /// curve inside it.
 fn assert_zone_written(ir: &CadIr, v0: f64, v1: f64) {
-    let losses = losses(ir);
-    assert!(!has(&losses, "export.brep-not-written"), "{losses:?}");
-    assert!(!has(&losses, "export.face-not-written"), "{losses:?}");
-    let area = area(ir);
-    let expected = zone_area(v0, v1);
-    assert!((area - expected).abs() <= RATIO * area, "{area} {expected}");
-    let read = round_trip(ir);
-    let domain = latitude_domain(&read);
-    for (got, want) in domain.into_iter().zip([v0, v1]) {
-        assert!((got - want).abs() <= KNOT_SLACK, "{domain:?} {v0} {v1}");
-    }
-    let mut trims = 0;
-    for pcurve in &read.geometry.pcurves {
-        let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
-            continue;
-        };
-        trims += 1;
-        for point in nurbs.control_points() {
-            let v = point.get().v;
-            assert!(
-                v >= domain[0] - KNOT_SLACK && v <= domain[1] + KNOT_SLACK,
-                "{v} {domain:?}"
-            );
-        }
-    }
-    assert!(trims > 0);
+    assert_written_on(ir, zone_area(v0, v1), 1, [v0, v1]);
 }
 
 fn parallel(key: &'static str, v: f64, sense: Sense) -> Parallel {

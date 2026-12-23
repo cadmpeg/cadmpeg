@@ -191,15 +191,22 @@ mod tests {
         assert_eq!(f32_from_f64(f64::NEG_INFINITY), None);
     }
 
+    #[track_caller]
+    fn assert_non_finite_is_refused<T: PartialEq + std::fmt::Debug>(
+        truncate: fn(f64) -> Option<T>,
+    ) {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(truncate(value), None, "{value}");
+        }
+    }
+
     #[test]
     fn truncate_f64_to_i32_checks_bounds_and_finiteness() {
         assert_eq!(truncate_f64_to_i32(-2_147_483_648.9), Some(i32::MIN));
         assert_eq!(truncate_f64_to_i32(-2_147_483_649.0), None);
         assert_eq!(truncate_f64_to_i32(2_147_483_647.9), Some(i32::MAX));
         assert_eq!(truncate_f64_to_i32(2_147_483_648.0), None);
-        assert_eq!(truncate_f64_to_i32(f64::NAN), None);
-        assert_eq!(truncate_f64_to_i32(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_i32(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_i32);
     }
 
     #[test]
@@ -214,9 +221,7 @@ mod tests {
             truncate_f64_to_i64(9_223_372_036_854_774_784.0),
             Some(9_223_372_036_854_774_784)
         );
-        assert_eq!(truncate_f64_to_i64(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_i64(f64::NAN), None);
-        assert_eq!(truncate_f64_to_i64(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_i64);
     }
 
     #[test]
@@ -228,9 +233,7 @@ mod tests {
             truncate_f64_to_i128(f64::from_bits(upper.to_bits() - 1)),
             Some(i128::MAX - (1_i128 << 74) + 1)
         );
-        assert_eq!(truncate_f64_to_i128(f64::NAN), None);
-        assert_eq!(truncate_f64_to_i128(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_i128(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_i128);
     }
 
     #[test]
@@ -239,9 +242,7 @@ mod tests {
         assert_eq!(truncate_f64_to_u8(-1.0), None);
         assert_eq!(truncate_f64_to_u8(255.9), Some(u8::MAX));
         assert_eq!(truncate_f64_to_u8(256.0), None);
-        assert_eq!(truncate_f64_to_u8(f64::NAN), None);
-        assert_eq!(truncate_f64_to_u8(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_u8(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_u8);
     }
 
     #[test]
@@ -249,9 +250,7 @@ mod tests {
         assert_eq!(truncate_f64_to_u16(-1.0), None);
         assert_eq!(truncate_f64_to_u16(65_535.9), Some(u16::MAX));
         assert_eq!(truncate_f64_to_u16(65_536.0), None);
-        assert_eq!(truncate_f64_to_u16(f64::NAN), None);
-        assert_eq!(truncate_f64_to_u16(f64::NEG_INFINITY), None);
-        assert_eq!(truncate_f64_to_u16(f64::INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_u16);
     }
 
     #[test]
@@ -259,9 +258,7 @@ mod tests {
         assert_eq!(truncate_f64_to_u32(-1.0), None);
         assert_eq!(truncate_f64_to_u32(4_294_967_295.9), Some(u32::MAX));
         assert_eq!(truncate_f64_to_u32(4_294_967_296.0), None);
-        assert_eq!(truncate_f64_to_u32(f64::NAN), None);
-        assert_eq!(truncate_f64_to_u32(f64::INFINITY), None);
-        assert_eq!(truncate_f64_to_u32(f64::NEG_INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_u32);
     }
 
     #[test]
@@ -276,9 +273,7 @@ mod tests {
             truncate_f64_to_u64(18_446_744_073_709_549_568.0),
             Some(18_446_744_073_709_549_568)
         );
-        assert_eq!(truncate_f64_to_u64(f64::NAN), None);
-        assert_eq!(truncate_f64_to_u64(f64::NEG_INFINITY), None);
-        assert_eq!(truncate_f64_to_u64(f64::INFINITY), None);
+        assert_non_finite_is_refused(truncate_f64_to_u64);
     }
 
     #[test]

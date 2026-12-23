@@ -2,10 +2,7 @@
 //! The tube band of a torus face that two whole-turn circles bound.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
@@ -20,20 +17,14 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
-use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
+use cadmpeg_ir::CadIr;
 
-use crate::UsdCodec;
+use crate::test_support::{assert_written_on, losses};
 
 /// Distance from the torus center to the tube center.
 const MAJOR: f64 = 10.0;
 /// Tube radius.
 const MINOR: f64 = 2.0;
-/// Relative agreement of a source area with its closed form.
-const RATIO: f64 = 1e-6;
-/// Agreement of a written angle knot with the band end it covers, over the
-/// slack the writer adds to a parameter box.
-const KNOT_SLACK: f64 = 1e-5;
 
 fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
     mint(format!("test:model:torus-band#{key}")).unwrap()
@@ -207,119 +198,6 @@ fn band(sense: Sense, circles: &[Circle]) -> CadIr {
 /// `u`: `∫∫ r (R + r cos v) du dv`.
 fn band_area(v0: f64, v1: f64) -> f64 {
     TAU * MINOR * (MAJOR * (v1 - v0) + MINOR * (v1.sin() - v0.sin()))
-}
-
-/// The export loss codes and messages of the USD write of `ir`.
-fn losses(ir: &CadIr) -> Vec<(String, String)> {
-    UsdCodec
-        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
-        .unwrap()
-        .report()
-        .losses
-        .iter()
-        .map(|loss| (loss.code.to_string(), loss.message.clone()))
-        .collect()
-}
-
-fn has(losses: &[(String, String)], code: &str) -> bool {
-    losses.iter().any(|(found, _)| found.ends_with(code))
-}
-
-/// The area of the body of `ir`.
-fn area(ir: &CadIr) -> f64 {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let report = Measurer::new(
-        MeasureInput {
-            ir,
-            fidelity: None,
-            geometry_transferred: true,
-        },
-        MeasureOptions::default(),
-    )
-    .measure(&ctx, &Selection::default())
-    .unwrap();
-    let [body] = report.bodies().as_slice() else {
-        panic!("one body")
-    };
-    let area = body.area().as_ref().unwrap();
-    area.measured()
-        .unwrap_or_else(|| panic!("{area:?}"))
-        .value()
-        .value
-        .get()
-}
-
-/// `ir` written to USD and read back.
-fn round_trip(ir: &CadIr) -> CadIr {
-    let plan = UsdCodec
-        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
-        .unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    UsdCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone()
-}
-
-/// The domain of parameter `axis` (`0` for `u`, `1` for `v`) of the one
-/// NURBS surface of `ir`. The knots of an angle are angles (spec §17.3), so
-/// this is the interval of that angle the face was written on.
-fn angle_domain(ir: &CadIr, axis: usize) -> [f64; 2] {
-    let [surface] = ir.geometry.surfaces.as_slice() else {
-        panic!("one surface")
-    };
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &surface.geometry else {
-        panic!("a NURBS surface")
-    };
-    let (knots, degree) = if axis == 0 {
-        (nurbs.u_knots().as_slice(), nurbs.u_degree())
-    } else {
-        (nurbs.v_knots().as_slice(), nurbs.v_degree())
-    };
-    let degree = usize::try_from(degree).unwrap();
-    [knots[degree], knots[knots.len() - 1 - degree]]
-}
-
-/// The face is written, the source face has area `expected_area`, and read
-/// back the written surface spans `range` of parameter `axis`, with each
-/// trim curve inside it.
-fn assert_written_on(ir: &CadIr, expected_area: f64, axis: usize, range: [f64; 2]) {
-    let losses = losses(ir);
-    assert!(!has(&losses, "export.brep-not-written"), "{losses:?}");
-    assert!(!has(&losses, "export.face-not-written"), "{losses:?}");
-    let area = area(ir);
-    assert!(
-        (area - expected_area).abs() <= RATIO * area,
-        "{area} {expected_area}"
-    );
-    let read = round_trip(ir);
-    let domain = angle_domain(&read, axis);
-    for (got, want) in domain.into_iter().zip(range) {
-        assert!((got - want).abs() <= KNOT_SLACK, "{domain:?} {range:?}");
-    }
-    let mut trims = 0;
-    for pcurve in &read.geometry.pcurves {
-        let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
-            continue;
-        };
-        trims += 1;
-        for point in nurbs.control_points() {
-            let at = if axis == 0 {
-                point.get().u
-            } else {
-                point.get().v
-            };
-            assert!(
-                at >= domain[0] - KNOT_SLACK && at <= domain[1] + KNOT_SLACK,
-                "{at} {domain:?}"
-            );
-        }
-    }
-    assert!(trims > 0);
 }
 
 /// The face is written on the tube band from `v0` to `v1`.

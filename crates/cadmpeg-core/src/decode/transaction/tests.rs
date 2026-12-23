@@ -4,6 +4,17 @@ use crate::decode::{
     DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, Product, ResourceLimits,
 };
 
+/// Runs `run` with a design-depth context under `limits` and a task resumed
+/// from its checkpoint.
+fn with_task(limits: ResourceLimits, run: impl FnOnce(&DecodeContext<'_>, &DecodeContext<'_>)) {
+    let policy = DecodePolicy { limits };
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let task_arena = DecodeArena::new();
+    let task = ctx.checkpoint().resume(&task_arena);
+    run(&ctx, &task);
+}
+
 #[test]
 fn a_task_and_a_scratch_session_keep_the_demand_of_their_parent() {
     let policy = DecodePolicy::default();
@@ -23,69 +34,63 @@ fn a_task_and_a_scratch_session_keep_the_demand_of_their_parent() {
 
 #[test]
 fn decode_trace_replays_charges_in_order_without_partial_commit() {
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
+    with_task(
+        ResourceLimits {
             max_entities: 13,
             ..ResourceLimits::default()
         },
-    };
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    task.charge_entities(5, "first").unwrap();
-    task.charge_entities(7, "second").unwrap();
-    let trace = task.take_trace();
-    ctx.charge_entities(2, "prior work").unwrap();
-    assert!(!ctx.accept_trace(&trace));
-    assert!(ctx.resource_refusal().is_none());
-    ctx.charge_entities(11, "unchanged remainder").unwrap();
+        |ctx, task| {
+            task.charge_entities(5, "first").unwrap();
+            task.charge_entities(7, "second").unwrap();
+            let trace = task.take_trace();
+            ctx.charge_entities(2, "prior work").unwrap();
+            assert!(!ctx.accept_trace(&trace));
+            assert!(ctx.resource_refusal().is_none());
+            ctx.charge_entities(11, "unchanged remainder").unwrap();
+        },
+    );
 }
 
 #[test]
 fn decode_trace_applies_nested_depth_relative_to_its_composition_site() {
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
+    with_task(
+        ResourceLimits {
             max_recursion_depth: 2,
             ..ResourceLimits::default()
         },
-    };
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    {
-        let _first = task.enter_nested("first").unwrap();
-        let _second = task.enter_nested("second").unwrap();
-    }
-    let trace = task.take_trace();
-    assert!(ctx.accept_trace(&trace));
-    let _outer = ctx.enter_nested("outer").unwrap();
-    assert!(!ctx.accept_trace(&trace));
-    let _remaining = ctx.enter_nested("remaining").unwrap();
+        |ctx, task| {
+            {
+                let _first = task.enter_nested("first").unwrap();
+                let _second = task.enter_nested("second").unwrap();
+            }
+            let trace = task.take_trace();
+            assert!(ctx.accept_trace(&trace));
+            let _outer = ctx.enter_nested("outer").unwrap();
+            assert!(!ctx.accept_trace(&trace));
+            let _remaining = ctx.enter_nested("remaining").unwrap();
+        },
+    );
 }
 
 #[test]
 fn decode_trace_accepts_changed_allowance_only_when_decisions_match() {
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
+    with_task(
+        ResourceLimits {
             max_retained_bytes: 100,
             ..ResourceLimits::default()
         },
-    };
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    let available = task.retained_allowance();
-    task.observe_retained_allowance(available, 40);
-    task.observe_retained_allowance(available - 40, 30);
-    let trace = task.take_trace();
-    ctx.retain_bytes(20, "earlier output").unwrap();
-    assert!(ctx.accept_trace(&trace));
-    ctx.retain_bytes(20, "more output").unwrap();
-    assert!(!ctx.accept_trace(&trace));
-    assert_eq!(ctx.retained_bytes_available(), 60);
+        |ctx, task| {
+            let available = task.retained_allowance();
+            task.observe_retained_allowance(available, 40);
+            task.observe_retained_allowance(available - 40, 30);
+            let trace = task.take_trace();
+            ctx.retain_bytes(20, "earlier output").unwrap();
+            assert!(ctx.accept_trace(&trace));
+            ctx.retain_bytes(20, "more output").unwrap();
+            assert!(!ctx.accept_trace(&trace));
+            assert_eq!(ctx.retained_bytes_available(), 60);
+        },
+    );
 }
 
 #[test]
@@ -111,44 +116,40 @@ fn decode_checkpoint_is_send_sync_and_tasks_use_independent_counters() {
 
 #[test]
 fn decode_trace_compacts_charges_and_balanced_nesting_between_observations() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    for _ in 0..3 {
-        let _depth = task.enter_nested("nested item").unwrap();
-        task.charge_entities(1, "item").unwrap();
-        task.retain_bytes(3, "item bytes").unwrap();
-    }
-    let trace = task.take_trace();
-    assert_eq!(trace.events.len(), 1);
-    assert!(ctx.accept_trace(&trace));
-    assert_eq!(ctx.checkpoint().state.entities, 3);
-    assert_eq!(ctx.checkpoint().state.retained, 9);
-    assert_eq!(ctx.checkpoint().state.depth, 0);
+    with_task(ResourceLimits::default(), |ctx, task| {
+        for _ in 0..3 {
+            let _depth = task.enter_nested("nested item").unwrap();
+            task.charge_entities(1, "item").unwrap();
+            task.retain_bytes(3, "item bytes").unwrap();
+        }
+        let trace = task.take_trace();
+        assert_eq!(trace.events.len(), 1);
+        assert!(ctx.accept_trace(&trace));
+        assert_eq!(ctx.checkpoint().state.entities, 3);
+        assert_eq!(ctx.checkpoint().state.retained, 9);
+        assert_eq!(ctx.checkpoint().state.depth, 0);
+    });
 }
 
 #[test]
 fn decode_trace_compaction_keeps_retained_observations_in_order() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    task.retain_bytes(13, "before observation").unwrap();
-    assert_eq!(
-        task.retained_bytes_available(),
-        DecodePolicy::default()
-            .limits
-            .max_retained_bytes
-            .min(crate::decode::policy::RETAINED_BASE)
-            - 13
-    );
-    task.retain_bytes(17, "after observation").unwrap();
-    let trace = task.take_trace();
-    assert_eq!(trace.events.len(), 3);
-    assert!(ctx.accept_trace(&trace));
-    ctx.retain_bytes(1, "prior output").unwrap();
-    assert!(!ctx.accept_trace(&trace));
+    with_task(ResourceLimits::default(), |ctx, task| {
+        task.retain_bytes(13, "before observation").unwrap();
+        assert_eq!(
+            task.retained_bytes_available(),
+            DecodePolicy::default()
+                .limits
+                .max_retained_bytes
+                .min(crate::decode::policy::RETAINED_BASE)
+                - 13
+        );
+        task.retain_bytes(17, "after observation").unwrap();
+        let trace = task.take_trace();
+        assert_eq!(trace.events.len(), 3);
+        assert!(ctx.accept_trace(&trace));
+        ctx.retain_bytes(1, "prior output").unwrap();
+        assert!(!ctx.accept_trace(&trace));
+    });
 }
 
 #[test]
@@ -179,91 +180,83 @@ fn decode_context_temporary_arena_commits_charges_and_refusal() {
 #[test]
 fn decode_context_temporary_arena_commits_trace_and_space_ids() {
     use crate::decode::{ByteRange, View};
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    let temporary = DecodeArena::new();
-    let space = task.with_arena(&temporary, |local| {
-        local.charge_entities(11, "temporary entities").unwrap();
-        local
-            .register_slice(View::over_retained(b"abc"), ByteRange { start: 0, end: 2 })
-            .unwrap()
-            .space()
+    with_task(ResourceLimits::default(), |ctx, task| {
+        let temporary = DecodeArena::new();
+        let space = task.with_arena(&temporary, |local| {
+            local.charge_entities(11, "temporary entities").unwrap();
+            local
+                .register_slice(View::over_retained(b"abc"), ByteRange { start: 0, end: 2 })
+                .unwrap()
+                .space()
+        });
+        assert_eq!(space.index(), 1);
+        let trace = task.take_trace();
+        assert!(ctx.accept_trace(&trace));
+        assert_eq!(ctx.checkpoint().state.entities, 11);
+        assert_eq!(ctx.checkpoint().spaces, 1);
     });
-    assert_eq!(space.index(), 1);
-    let trace = task.take_trace();
-    assert!(ctx.accept_trace(&trace));
-    assert_eq!(ctx.checkpoint().state.entities, 11);
-    assert_eq!(ctx.checkpoint().spaces, 1);
 }
 
 #[test]
 fn decode_trace_refused_task_releases_its_recording() {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
+    with_task(
+        ResourceLimits {
             max_entities: 13,
             ..ResourceLimits::default()
         },
-    };
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    task.charge_entities(11, "before refusal").unwrap();
-    assert!(task.charge_entities(3, "refused charge").is_err());
-    let trace = task.take_trace();
-    assert_eq!(trace.retained_bytes_estimate(), 0);
-    assert!(!ctx.accept_trace(&trace));
-    assert!(ctx.resource_refusal().is_none());
+        |ctx, task| {
+            task.charge_entities(11, "before refusal").unwrap();
+            assert!(task.charge_entities(3, "refused charge").is_err());
+            let trace = task.take_trace();
+            assert_eq!(trace.retained_bytes_estimate(), 0);
+            assert!(!ctx.accept_trace(&trace));
+            assert!(ctx.resource_refusal().is_none());
+        },
+    );
 }
 
 #[test]
 fn decode_trace_rebinds_member_spaces_after_prior_expansion() {
     use crate::decode::{ExpandSpec, View};
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    let expand = |ctx: &DecodeContext<'_>| {
-        let mut stream = ctx.begin_expand(ExpandSpec::Exact(3)).unwrap();
-        stream.write(b"abc").unwrap();
-        stream.finalize().unwrap().space()
-    };
-    let mut first = expand(&task);
-    let mut second = expand(&task);
-    let mut inherited = View::over_retained(b"abc").space();
-    let trace = task.take_trace();
-    expand(&ctx);
-    assert!(!ctx.accept_trace(&trace));
-    assert!(ctx.accept_trace_rebinding(&trace, |spaces| {
-        assert!(!spaces.is_identity());
-        spaces.rebind(&mut first);
-        spaces.rebind(&mut second);
-        spaces.rebind(&mut inherited);
-        true
-    }));
-    assert_eq!(first.index(), 2);
-    assert_eq!(second.index(), 3);
-    assert_eq!(inherited.index(), 0);
-    assert_eq!(ctx.checkpoint().spaces, 3);
-    assert_eq!(ctx.checkpoint().state.decompressed, 9);
+    with_task(ResourceLimits::default(), |ctx, task| {
+        let expand = |ctx: &DecodeContext<'_>| {
+            let mut stream = ctx.begin_expand(ExpandSpec::Exact(3)).unwrap();
+            stream.write(b"abc").unwrap();
+            stream.finalize().unwrap().space()
+        };
+        let mut first = expand(task);
+        let mut second = expand(task);
+        let mut inherited = View::over_retained(b"abc").space();
+        let trace = task.take_trace();
+        expand(ctx);
+        assert!(!ctx.accept_trace(&trace));
+        assert!(ctx.accept_trace_rebinding(&trace, |spaces| {
+            assert!(!spaces.is_identity());
+            spaces.rebind(&mut first);
+            spaces.rebind(&mut second);
+            spaces.rebind(&mut inherited);
+            true
+        }));
+        assert_eq!(first.index(), 2);
+        assert_eq!(second.index(), 3);
+        assert_eq!(inherited.index(), 0);
+        assert_eq!(ctx.checkpoint().spaces, 3);
+        assert_eq!(ctx.checkpoint().state.decompressed, 9);
+    });
 }
 
 #[test]
 fn decode_trace_rebinding_refusal_preserves_counters_and_space_ids() {
     use crate::decode::{ByteRange, View};
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    task.charge_entities(5, "member entities").unwrap();
-    task.register_slice(View::over_retained(b"x"), ByteRange { start: 0, end: 1 })
-        .unwrap();
-    let trace = task.take_trace();
-    assert!(!ctx.accept_trace_rebinding(&trace, |_| false));
-    assert_eq!(ctx.checkpoint().spaces, 0);
-    assert_eq!(ctx.checkpoint().state.entities, 0);
+    with_task(ResourceLimits::default(), |ctx, task| {
+        task.charge_entities(5, "member entities").unwrap();
+        task.register_slice(View::over_retained(b"x"), ByteRange { start: 0, end: 1 })
+            .unwrap();
+        let trace = task.take_trace();
+        assert!(!ctx.accept_trace_rebinding(&trace, |_| false));
+        assert_eq!(ctx.checkpoint().spaces, 0);
+        assert_eq!(ctx.checkpoint().state.entities, 0);
+    });
 }
 
 #[test]
@@ -287,47 +280,43 @@ fn decode_trace_rebinding_records_composed_space_ids_for_outer_transactions() {
 
 #[test]
 fn decode_trace_available_observations_accept_equal_threshold_decisions() {
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
+    with_task(
+        ResourceLimits {
             max_retained_bytes: 100,
             ..ResourceLimits::default()
         },
-    };
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    let available = task.retained_bytes_available();
-    task.observe_retained_allowance(available, 40);
-    task.observe_retained_allowance(available - 40, 30);
-    let trace = task.take_trace();
-    ctx.retain_bytes(20, "earlier output").unwrap();
-    assert!(ctx.accept_trace(&trace));
-    ctx.retain_bytes(20, "more output").unwrap();
-    assert!(!ctx.accept_trace(&trace));
-    assert_eq!(ctx.retained_bytes_available(), 60);
+        |ctx, task| {
+            let available = task.retained_bytes_available();
+            task.observe_retained_allowance(available, 40);
+            task.observe_retained_allowance(available - 40, 30);
+            let trace = task.take_trace();
+            ctx.retain_bytes(20, "earlier output").unwrap();
+            assert!(ctx.accept_trace(&trace));
+            ctx.retain_bytes(20, "more output").unwrap();
+            assert!(!ctx.accept_trace(&trace));
+            assert_eq!(ctx.retained_bytes_available(), 60);
+        },
+    );
 }
 
 #[test]
 fn decode_trace_rejects_a_refused_optional_decision_that_would_now_fit() {
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
+    with_task(
+        ResourceLimits {
             max_retained_bytes: 100,
             ..ResourceLimits::default()
         },
-    };
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let task_arena = DecodeArena::new();
-    let task = ctx.checkpoint().resume(&task_arena);
-    task.retain_bytes(80, "task prefix").unwrap();
-    let checkpoint = task.checkpoint();
-    let member_arena = DecodeArena::new();
-    let member = checkpoint.resume(&member_arena);
-    let available = member.retained_allowance();
-    member.observe_retained_allowance(available, 30);
-    assert!(!ctx.accept_trace(&member.take_trace()));
-    assert_eq!(ctx.retained_bytes_available(), 100);
+        |ctx, task| {
+            task.retain_bytes(80, "task prefix").unwrap();
+            let checkpoint = task.checkpoint();
+            let member_arena = DecodeArena::new();
+            let member = checkpoint.resume(&member_arena);
+            let available = member.retained_allowance();
+            member.observe_retained_allowance(available, 30);
+            assert!(!ctx.accept_trace(&member.take_trace()));
+            assert_eq!(ctx.retained_bytes_available(), 100);
+        },
+    );
 }
 
 #[test]

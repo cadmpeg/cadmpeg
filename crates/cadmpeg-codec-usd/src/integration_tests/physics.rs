@@ -11,7 +11,7 @@ use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
 use cadmpeg_ir::physics::PhysicsTarget;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use crate::test_support::{decode, encode};
+use crate::test_support::{decode, encode, solver_value};
 
 /// Relative agreement of a binary32 attribute with its scaled value.
 const FLOAT_TOLERANCE: f64 = 1e-6;
@@ -673,19 +673,6 @@ fn physx_fixture() -> String {
         env!("CARGO_MANIFEST_DIR")
     ))
     .expect("fixture")
-}
-
-/// The value of property `name` of the settings of schema `schema`.
-fn solver_value(
-    ir: &cadmpeg_ir::CadIr,
-    schema: &str,
-    name: &str,
-) -> Option<cadmpeg_ir::physics::solver::SolverValue> {
-    ir.model
-        .solver_settings
-        .iter()
-        .filter(|settings| settings.schema == schema)
-        .find_map(|settings| settings.values.get(name).cloned())
 }
 
 fn real(value: Option<cadmpeg_ir::physics::solver::SolverValue>) -> f64 {
