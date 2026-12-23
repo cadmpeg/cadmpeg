@@ -245,6 +245,24 @@ Unstated regions:
 - `98..148` (50 B): §5.1 states no field between the local x axis and the profile-2d identifier.
 - `152..300` (148 B): §5.1 states no field between the profile-2d identifier and the plane reference.
 
+## `pattern_profile`
+
+Spec §5.4 · layout: byte offsets · size: 20 B
+
+The fixed part of a pattern profile with inline members. The repeated count, the curve entries and the frame follow the members.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/pattern_profile.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `member_count` | `u32` | little | spec | \| 12 \| `u32` member count `n` \| |
+| 16 | 4 | `first_member` | `u32` | little | spec | \| 16 \| `n` `u32` member identifiers \| |
+
+Unstated regions:
+
+- `0..12` (12 B): §5.4 states no field before the member count.
+
 ## `profile_2d`
 
 Spec §5.1 · layout: byte offsets · size: 16 B

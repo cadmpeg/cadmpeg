@@ -34,7 +34,7 @@ use crate::history::literals::{parse_vector3, valid_direction};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
-    EndSpec, FaceCondition, SecondDirection, Termination,
+    EndSpec, FaceCondition, SecondDirection, Termination, WalkedFace,
 };
 
 /// What the extrudes of a part state with a loss.
@@ -826,7 +826,7 @@ impl Reader<'_> {
                 condition,
                 reference,
                 selection,
-                list,
+                walked,
                 ..
             }) => {
                 if *condition == FaceCondition::OffsetFromFace {
@@ -843,7 +843,7 @@ impl Reader<'_> {
                     }
                 }
                 Some(Limit::ToGeometry {
-                    target: self.face(selection.as_deref(), list.as_ref(), reference.as_str()),
+                    target: self.face(selection.as_deref(), walked.as_ref(), reference.as_str()),
                     offset: None,
                     extend: None,
                     far: None,
@@ -1011,20 +1011,30 @@ impl Reader<'_> {
         Some(Limit::ToPoint(vertex))
     }
 
-    /// The face that the surface selection `selection` holds, else the face of the stored
-    /// identity `list`, whose reference in the lanes is `reference`.
+    /// The face that the surface selection `selection` holds, else the face `walked`,
+    /// whose reference in the lanes is `reference`.
     fn face(
         &mut self,
         selection: Option<&str>,
-        list: Option<&Vec<u32>>,
+        walked: Option<&WalkedFace>,
         reference: Option<&str>,
     ) -> SetSelection {
+        if let Some(WalkedFace {
+            list,
+            foreign: Some(foreign),
+        }) = walked
+        {
+            if let Some(picks) = named(std::iter::once(self.foreign(list, foreign))) {
+                return self.selection(picks);
+            }
+        }
         let read = self.context.read;
+        let own = walked.filter(|walked| walked.foreign.is_none());
         let stored = selection
             .and_then(|selection| read.face(selection))
             .or_else(|| {
                 Some(Stored {
-                    hops: std::slice::from_ref(list?),
+                    hops: std::slice::from_ref(&own?.list),
                     path: String::new(),
                     owner: None,
                     producers: &[],
