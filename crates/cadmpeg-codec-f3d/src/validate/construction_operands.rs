@@ -434,6 +434,12 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 Some(design::DesignFeatureFamily::SheetMetalConvert) => {
                     group.role() == DesignOperandRole::ROLE_0X10 && group.extrude_role().is_none()
                 }
+                Some(design::DesignFeatureFamily::SheetMetalRip) => {
+                    matches!(group.role(), DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B) && group.extrude_role().is_none()
+                }
+                Some(design::DesignFeatureFamily::SheetMetalCornerClosure) => {
+                    group.role() == DesignOperandRole::BODIES_B && group.extrude_role().is_none()
+                }
                 Some(design::DesignFeatureFamily::SheetMetalHem) => {
                     matches!(
                         group.role(),

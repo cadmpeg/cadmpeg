@@ -22,6 +22,7 @@ mod bend;
 mod bend_radius;
 mod contour;
 mod convert;
+mod seams;
 mod width;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;

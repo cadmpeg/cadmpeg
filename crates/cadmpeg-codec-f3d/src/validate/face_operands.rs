@@ -392,6 +392,8 @@ pub(super) fn validate_face_operands<'a>(
                                     group.role() == DesignOperandRole::ROLE_0X10
                                 })
                             }
+                            Some(design::DesignFeatureFamily::SheetMetalRip) => group
+                                .is_some_and(|group| group.role() == DesignOperandRole::BODIES_B),
                             Some(design::DesignFeatureFamily::SurfaceTrim) => {
                                 group.is_some_and(|group| {
                                     group.role() == DesignOperandRole::ROLE_0X9

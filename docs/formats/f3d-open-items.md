@@ -2037,6 +2037,16 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** The decoder keeps the second face in the source setting `f3d:convert_second_face` and leaves the body unread. It takes the face of the first group as the face that stays in place, and reports `feature.convert-face-order-assumed` when the point pick does not repeat its recipe. It takes the one rule whose name ends in `(Convert)` as the rule of the one conversion, states the thickness of that rule as the thickness of the conversion, and reports `feature.convert-rule-assumed`. Where the design holds several conversions or several such rules, the name of a rule does not read, or a settings record that names the conversion names another rule, it leaves the rule and the thickness unstated and reports `feature.design-operand-omitted`.
 
+### DR-4609. Rip along an edge, and the closure types and alignments of a Corner Closure
+
+**Question.** Which frame does a `Rip` scope of mode `2` store? Which closure types beside `1` does a `Corner Closure` scope store, where does it name the owner of an overlap, and what do the first word of its operation and the two bytes after its settings reference select? Which corner reliefs do shapes `0` and above `3` select, and what does the u32 before the shape state?
+
+**Known.** `f3d.md` §3.1 "A `Rip` scope has type GUID" and "A `Corner Closure` scope closes the corner" define both frames for modes `1` and `3` and for closure type `1` with the default alignment. The word before the shape of a corner relief is `0`.
+
+**Need.** One rip along an edge. Corner closures that differ from one another in the closure type, the overlap, the flip of the overlap, the alignment or the width alignment alone. Corner reliefs of a round shape and of no relief, and two that differ in their placement alone.
+
+**Note.** A frame outside the two definitions stays a native feature. Other alignment controls report `feature.design-operand-omitted`. Another relief shape is the native relief `f3d:corner_relief` with its shape word and its size as native options.
+
 ### DR-160. EdgeFlange corner controls
 
 **Question.** Which fields select corner relief and the corner gap for adjacent flange edges, and which field selects the miter in a scope before version 7?
