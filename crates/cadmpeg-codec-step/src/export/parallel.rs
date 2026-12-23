@@ -4,6 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::BTreeSet;
+use std::hash::BuildHasher;
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -28,7 +29,8 @@ use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::writer::{
-    push_ref, ChunkPiece, CoordinateKey, DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
+    checked_ref_u32, checked_span_u32, push_ref, usize_from_u32, ChunkPiece, CoordinateKey,
+    DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
 };
 
 const WAVE_REGIONS: usize = 256;
@@ -44,10 +46,12 @@ impl<'a> Builder<'a> {
     /// resource refusal).
     pub(super) fn emit_shape_items_parallel(&mut self, context: Ref, workers: usize) -> Vec<Ref> {
         let ir = self.tables.ir;
-        self.emitter.reserve_for_document(&ir.geometry);
         let regions = self.region_items();
         let regions = regions.as_slice();
-        if workers <= 1 || regions.len() < 2 {
+        let deferred_parallel = workers > 1 && regions.len() >= 2;
+        self.emitter
+            .reserve_for_document(&ir.geometry, deferred_parallel);
+        if !deferred_parallel {
             return self.emit_shape_items_serial(regions, context);
         }
 
@@ -344,13 +348,14 @@ impl<'a> Builder<'a> {
                 }
                 ChunkOp::Coord {
                     key,
+                    hash,
                     finite,
                     start,
                     end,
                 } => {
                     let (global_ref, line_opt) = self
                         .emitter
-                        .emit_coord_deferred(*key, *finite, chunk_idx, *start, *end);
+                        .emit_coord_deferred(*key, *hash, *finite, chunk_idx, *start, *end);
                     local_to_global.push(global_ref);
                     op_to_global_line.push(line_opt);
                 }
@@ -363,10 +368,12 @@ impl<'a> Builder<'a> {
                     for piece in &chunk.emitter.pieces[*piece_start..*piece_end] {
                         match *piece {
                             ChunkPiece::Lit(s, e) => {
-                                scratch_params.push_str(&chunk.emitter.text[s..e]);
+                                scratch_params.push_str(
+                                    &chunk.emitter.text[usize_from_u32(s)..usize_from_u32(e)],
+                                );
                             }
                             ChunkPiece::LocalRef(idx) => {
-                                push_ref(scratch_params, local_to_global[idx]);
+                                push_ref(scratch_params, local_to_global[usize_from_u32(idx)]);
                             }
                         }
                     }
@@ -426,6 +433,12 @@ impl<'a> Builder<'a> {
                     code,
                     message,
                 } => self.topology_relation_loss(identity, code, message),
+                ChunkLoss::RegionRelation {
+                    region,
+                    identity,
+                    code,
+                    message,
+                } => self.region_relation_loss(&region, identity, code, message),
             }
         }
         if let Some(error) = chunk.edge_split_error {
@@ -444,13 +457,17 @@ impl<'a> Builder<'a> {
         for (id, r) in chunk.curve_refs {
             self.curve_refs.insert(id, map_ref(r));
         }
-        for (id, refs) in chunk.edge_refs {
-            self.edge_refs
-                .insert(id, refs.into_iter().map(map_ref).collect());
+        for (id, mut refs) in chunk.edge_refs {
+            for r in &mut refs {
+                *r = map_ref(*r);
+            }
+            self.edge_refs.insert(id, refs);
         }
-        for (key, refs) in chunk.edge_occurrence_refs {
-            self.edge_occurrence_refs
-                .insert(key, refs.into_iter().map(map_ref).collect());
+        for (key, mut refs) in chunk.edge_occurrence_refs {
+            for r in &mut refs {
+                *r = map_ref(*r);
+            }
+            self.edge_occurrence_refs.insert(key, refs);
         }
         for (id, r) in chunk.edge_midpoints {
             self.edge_midpoints.insert(id, map_ref(r));
@@ -526,10 +543,21 @@ impl<'a> Builder<'a> {
         for (r, c) in chunk.voids.into_iter().flatten() {
             voids.push((map_ref(r), c));
         }
+        if chunk.emitter.span_overflow {
+            self.emitter.mark_span_overflow();
+        }
+        let mut ref_overflow = false;
+        let local_to_global_u32: Vec<u32> = local_to_global
+            .into_iter()
+            .map(|r| checked_ref_u32(r.0, &mut ref_overflow))
+            .collect();
+        if ref_overflow {
+            self.emitter.mark_span_overflow();
+        }
         self.emitter.push_deferred_chunk(DeferredChunk {
             text: chunk.emitter.text,
             pieces: chunk.emitter.pieces,
-            local_to_global,
+            local_to_global: local_to_global_u32,
         });
 
         let partial = meta.complete.is_none();
@@ -546,7 +574,8 @@ impl<'a> Builder<'a> {
             return;
         };
         if closed && !solid && !partial {
-            self.loss(
+            self.region_loss(
+                region.id.as_str(),
                 StepLossCode::RegionSolidReducedToSheet,
                 format!(
                     "region {} was written as a surface model because its solid shells are incomplete or open",
@@ -1097,20 +1126,17 @@ fn classify_single_region<'a>(
     (plan, touches, need_surface_set_check)
 }
 
-fn mark_dense_owner(owners: &mut [usize], idx: u32, reg_idx: usize, self_contained: &mut [bool]) {
-    let Ok(pos) = usize::try_from(idx) else {
-        return;
-    };
-    let slot = &mut owners[pos];
+fn mark_dense_owner(owners: &mut [u32], idx: u32, reg_idx: u32, self_contained: &mut [bool]) {
+    let slot = &mut owners[usize_from_u32(idx)];
     let prev = *slot;
-    if prev == usize::MAX - 1 {
+    if prev == u32::MAX - 1 {
         *slot = reg_idx;
     } else if prev != reg_idx {
-        if prev != usize::MAX {
-            self_contained[prev] = false;
+        if prev != u32::MAX {
+            self_contained[usize_from_u32(prev)] = false;
         }
-        self_contained[reg_idx] = false;
-        *slot = usize::MAX;
+        self_contained[usize_from_u32(reg_idx)] = false;
+        *slot = u32::MAX;
     }
 }
 
@@ -1159,7 +1185,7 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Ve
                 .collect()
         };
 
-    let empty_owner = usize::MAX - 1;
+    let empty_owner = u32::MAX - 1;
     let mut shell_owners = vec![empty_owner; tables.shells.len()];
     let mut face_owners = vec![empty_owner; tables.faces.len()];
     let mut loop_owners = vec![empty_owner; tables.loops.len()];
@@ -1170,11 +1196,12 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Ve
     let mut surface_owners = vec![empty_owner; tables.surfaces.len()];
     let mut curve_owners = vec![empty_owner; tables.curves.len()];
     let mut pcurve_owners = vec![empty_owner; tables.pcurves.len()];
-    let mut dangling_owners: FastMap<(u8, &'a str), usize> = FastMap::default();
+    let mut dangling_owners: FastMap<(u8, &'a str), u32> = FastMap::default();
     let mut self_contained = vec![true; regions.len()];
     let mut plans = Vec::with_capacity(regions.len());
 
     for (reg_idx, (mut plan, touches, need_surface_set_check)) in entries.into_iter().enumerate() {
+        let reg_u32 = u32::try_from(reg_idx).unwrap_or(u32::MAX - 2);
         if need_surface_set_check
             && builder
                 .qualifying_surface_set_faces(plan.shells())
@@ -1185,48 +1212,48 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Ve
         }
         plans.push(plan);
         for idx in touches.shells {
-            mark_dense_owner(&mut shell_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut shell_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.faces {
-            mark_dense_owner(&mut face_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut face_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.loops {
-            mark_dense_owner(&mut loop_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut loop_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.coedges {
-            mark_dense_owner(&mut coedge_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut coedge_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.edges {
-            mark_dense_owner(&mut edge_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut edge_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.vertices {
-            mark_dense_owner(&mut vertex_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut vertex_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.points {
-            mark_dense_owner(&mut point_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut point_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.surfaces {
-            mark_dense_owner(&mut surface_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut surface_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.curves {
-            mark_dense_owner(&mut curve_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut curve_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.pcurves {
-            mark_dense_owner(&mut pcurve_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut pcurve_owners, idx, reg_u32, &mut self_contained);
         }
         for key in touches.dangling {
             match dangling_owners.entry(key) {
                 Entry::Vacant(e) => {
-                    e.insert(reg_idx);
+                    e.insert(reg_u32);
                 }
                 Entry::Occupied(mut e) => {
                     let prev = *e.get();
-                    if prev != reg_idx {
-                        if prev != usize::MAX {
-                            self_contained[prev] = false;
+                    if prev != reg_u32 {
+                        if prev != u32::MAX {
+                            self_contained[usize_from_u32(prev)] = false;
                         }
                         self_contained[reg_idx] = false;
-                        *e.get_mut() = usize::MAX;
+                        *e.get_mut() = u32::MAX;
                     }
                 }
             }
@@ -1253,12 +1280,19 @@ enum ChunkLoss {
         code: StepLossCode,
         message: String,
     },
+    RegionRelation {
+        region: String,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    },
 }
 
 enum ChunkOp {
     PcurveContext,
     Coord {
         key: CoordinateKey,
+        hash: u64,
         finite: bool,
         start: usize,
         end: usize,
@@ -1288,6 +1322,7 @@ struct ChunkEmitter {
     local_pcurve_context: Option<Ref>,
     non_finite_ops: Vec<(usize, bool)>,
     discarded_op_ranges: Vec<Range<usize>>,
+    span_overflow: bool,
 }
 
 impl ChunkEmitter {
@@ -1304,6 +1339,7 @@ impl ChunkEmitter {
             local_pcurve_context: None,
             non_finite_ops: Vec::new(),
             discarded_op_ranges: Vec::new(),
+            span_overflow: false,
         }
     }
 
@@ -1321,33 +1357,37 @@ impl ChunkEmitter {
                 continue;
             }
             if bytes[i] == b'#' && !quoted {
-                let digits = bytes[i + 1..]
-                    .iter()
-                    .take_while(|b| b.is_ascii_digit())
-                    .count();
-                if digits > 0 {
-                    if let Ok(val) = input[i + 1..i + 1 + digits].parse::<usize>() {
-                        if val >= 1 && val <= op_count {
-                            if i > lit_start {
-                                let t_start = self.text.len();
-                                self.text.push_str(&input[lit_start..i]);
-                                let t_end = self.text.len();
-                                self.pieces.push(ChunkPiece::Lit(t_start, t_end));
-                            }
-                            self.pieces.push(ChunkPiece::LocalRef(val - 1));
-                            i += 1 + digits;
-                            lit_start = i;
-                            continue;
-                        }
+                let mut pos = i + 1;
+                let mut val = 0_usize;
+                let mut overflow = false;
+                while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+                    let digit = usize::from(bytes[pos] - b'0');
+                    match val.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+                        Some(next) => val = next,
+                        None => overflow = true,
                     }
+                    pos += 1;
+                }
+                if pos > i + 1 && !overflow && val >= 1 && val <= op_count {
+                    if i > lit_start {
+                        let t_start = checked_span_u32(self.text.len(), &mut self.span_overflow);
+                        self.text.push_str(&input[lit_start..i]);
+                        let t_end = checked_span_u32(self.text.len(), &mut self.span_overflow);
+                        self.pieces.push(ChunkPiece::Lit(t_start, t_end));
+                    }
+                    let local_ref = checked_span_u32(val - 1, &mut self.span_overflow);
+                    self.pieces.push(ChunkPiece::LocalRef(local_ref));
+                    i = pos;
+                    lit_start = i;
+                    continue;
                 }
             }
             i += 1;
         }
         if lit_start < bytes.len() {
-            let t_start = self.text.len();
+            let t_start = checked_span_u32(self.text.len(), &mut self.span_overflow);
             self.text.push_str(&input[lit_start..]);
-            let t_end = self.text.len();
+            let t_end = checked_span_u32(self.text.len(), &mut self.span_overflow);
             self.pieces.push(ChunkPiece::Lit(t_start, t_end));
         }
         (piece_start, self.pieces.len())
@@ -1433,8 +1473,10 @@ impl StepEmit for ChunkEmitter {
         self.text.push_str("))");
         let end = self.text.len();
         let op_idx = self.ops.len();
+        let hash = FastBuildHasher::default().hash_one(key);
         self.ops.push(ChunkOp::Coord {
             key,
+            hash,
             finite,
             start,
             end,
@@ -2014,6 +2056,25 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
     }
 }
 
+impl RegionChunkRunner<'_, '_, '_> {
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    ) {
+        if self.local_topology_relation_losses.insert(identity.clone()) {
+            self.chunk.losses.push(ChunkLoss::RegionRelation {
+                region: region.to_owned(),
+                identity,
+                code,
+                message,
+            });
+        }
+    }
+}
+
 struct ChunkSources<'t, 'a> {
     tables: &'t ModelTables<'a>,
     approximations: ApproximatorView<'t, 'a>,
@@ -2043,7 +2104,8 @@ fn emit_brep_region_chunk<'a>(
         return ChunkOutcome::NeedsSerial;
     }
     if runner.chunk.outer.is_none() && !runner.tables.is_zero_area_shell(outer_id.as_str()) {
-        runner.topology_relation_loss(
+        runner.region_relation_loss(
+            region_id,
             format!("region:{region_id}:outer-shell:{outer_id}"),
             StepLossCode::RegionNoWritableOuterShell,
             format!("region {region_id} has no writable outer shell"),
@@ -2057,7 +2119,8 @@ fn emit_brep_region_chunk<'a>(
             return ChunkOutcome::NeedsSerial;
         }
         if void.is_none() && !runner.tables.is_zero_area_shell(sid.as_str()) {
-            runner.topology_relation_loss(
+            runner.region_relation_loss(
+                region_id,
                 format!("region:{region_id}:void-shell:{sid}"),
                 StepLossCode::RegionOmittedVoidShell,
                 format!(

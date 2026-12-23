@@ -113,7 +113,7 @@ mod tests {
     fn an_unregistered_namespace_reaches_no_codec_validator() {
         let inputs = InputCatalog::with_builtins();
         let mut ir = CadIr::empty();
-        let _ = ir.native.namespace_mut(cadmpeg_ir::codec_id!("absent"));
+        let _ = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("absent"));
         assert!(findings(&inputs, &ir).is_empty());
     }
 
@@ -142,7 +142,7 @@ mod tests {
         );
         let skipped = validate(ir.clone(), NativeDemand::None);
         assert!(skipped.coverage.skipped_native.contains("fcstd"));
-        let _ = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
+        let _ = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"));
         let other = NativeDemand::Format(cadmpeg_ir::format_id!("step").static_codec_id());
         let skipped = validate(ir.clone(), other);
         assert!(skipped.coverage.skipped_native.contains("fcstd"));
@@ -157,7 +157,7 @@ mod tests {
     fn a_registered_namespace_reaches_its_own_codec_validator() {
         let inputs = InputCatalog::with_builtins();
         let mut ir = CadIr::empty();
-        let _ = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
+        let _ = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"));
         let findings = findings(&inputs, &ir);
         assert!(!findings.is_empty());
         assert!(

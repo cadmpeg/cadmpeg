@@ -55,6 +55,7 @@ fn thread_scope_decodes_standard_size_and_face_group() {
         )
         .unwrap(),
         modeled: true,
+        full_length: None,
         extended: None,
     };
     assert_thread_construction(
@@ -231,6 +232,7 @@ fn thread_scope_decodes_the_legacy_standard_tail_under_any_class_pair() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     assert_thread_construction(
@@ -350,6 +352,7 @@ fn thread_scope_decodes_standard_prefix_compact_marker_form() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     for zero_run in [2, 3] {
@@ -626,6 +629,7 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     assert_thread_construction(
@@ -774,6 +778,7 @@ fn thread_scope_decodes_the_legacy_compact_tail_under_any_class_pair() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     assert_thread_construction(

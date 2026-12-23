@@ -68,6 +68,7 @@ fn record(version: u32, slots: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
         &[0; 4]
     });
     slots(&mut out);
+    out.extend_from_slice(&[0, 7, 0, 0, 0, 1]);
     out
 }
 
@@ -108,7 +109,16 @@ fn a_limited_rotation_and_a_driven_slide_are_both_read() {
         assert_eq!(slide.code.value, 6);
         assert_eq!(slide.word.maximum, None);
         assert_eq!((slide.word.word, slide.word.value), (2, Some(0.6)));
-        assert!(!rotation.locked && !slide.locked);
+        let expression = |entry: &crate::design::decode::joint_motion::FreedomEntry| {
+            entry
+                .word
+                .expression
+                .as_ref()
+                .map(|text| text.as_str().to_owned())
+        };
+        assert_eq!(expression(rotation), None);
+        assert_eq!(expression(slide).as_deref(), Some("6 mm"));
+        assert!(!rotation.locked.value && !slide.locked.value);
     }
 }
 
@@ -125,5 +135,84 @@ fn a_code_outside_its_slot_is_no_motion_record() {
 #[test]
 fn a_truncated_slot_run_is_no_motion_record() {
     let bytes = record(3, limited_and_driven);
-    assert!(read(&bytes[..bytes.len() - 1], 3).is_none());
+    assert!(read(&bytes[..bytes.len() - 7], 3).is_none());
+}
+
+/// The bytes after the slots: suppression, the u32 ordinal, light bulb.
+fn state(bytes: &mut [u8], suppressed: u8, ordinal: u32, light_bulb: u8) {
+    let at = bytes.len() - 6;
+    bytes[at] = suppressed;
+    bytes[at + 1..at + 5].copy_from_slice(&ordinal.to_le_bytes());
+    bytes[at + 5] = light_bulb;
+}
+
+#[test]
+fn the_state_after_the_slots_does_not_depend_on_the_joint_ordinal() {
+    let revolute = |out: &mut Vec<u8>| {
+        out.extend_from_slice(&[0; 8]);
+        entry(out, "", std::f64::consts::PI, 3, 2, 0.0);
+        out.extend_from_slice(&[0; 12]);
+    };
+    for ordinal in [0, 1, 3, 7, 300] {
+        let mut bytes = record(3, revolute);
+        state(&mut bytes, 1, ordinal, 0);
+        let stated = read(&bytes, 3).unwrap().activation.expect("a state");
+        let suffix = u64::try_from(bytes.len() - 6).unwrap();
+        assert_eq!(
+            (stated.suppressed.value, stated.suppressed.offset),
+            (true, suffix)
+        );
+        assert_eq!(
+            (stated.light_bulb.value, stated.light_bulb.offset),
+            (false, suffix + 5)
+        );
+        assert!(!stated.locked.expect("a lock byte").value);
+    }
+    let mut unread = record(3, revolute);
+    state(&mut unread, 2, 1, 1);
+    assert!(read(&unread, 3).unwrap().activation.is_none());
+    // Version 2 stores another layout before its slots.
+    assert!(read(&record(2, revolute), 2).unwrap().activation.is_none());
+}
+
+#[test]
+fn a_driven_and_a_rigid_joint_state_their_suppression() {
+    let mut driven = record(3, limited_and_driven);
+    state(&mut driven, 1, 2, 1);
+    assert!(
+        read(&driven, 3)
+            .unwrap()
+            .activation
+            .expect("a state")
+            .suppressed
+            .value
+    );
+    let mut rigid = record(3, |out| out.extend_from_slice(&[0; 24]));
+    state(&mut rigid, 1, 2, 1);
+    let motion = read(&rigid, 3).unwrap();
+    assert!(motion.entries.is_empty());
+    let stated = motion.activation.expect("a state");
+    assert!(stated.suppressed.value && stated.locked.is_none());
+}
+
+#[test]
+fn a_locked_joint_keeps_its_freedoms() {
+    let mut bytes = record(3, |out| {
+        out.extend_from_slice(&[0; 8]);
+        let start = out.len();
+        entry(out, "", std::f64::consts::PI, 3, 2, 0.0);
+        out[start + 4] = 1;
+        out.extend_from_slice(&[0; 12]);
+    });
+    state(&mut bytes, 0, 2, 1);
+    let motion = read(&bytes, 3).unwrap();
+    assert_eq!(motion.entries.len(), 1);
+    assert!(
+        motion
+            .activation
+            .expect("a state")
+            .locked
+            .expect("a lock byte")
+            .value
+    );
 }

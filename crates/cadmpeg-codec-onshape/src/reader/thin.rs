@@ -293,14 +293,14 @@ pub(super) fn feature(
             return Err("two-sided open thin offsets are unresolved".into());
         }
     };
-    let symmetric = features::enabled(source, "symmetric")?;
+    let symmetric = features::symmetric_extrude(source)?;
     let depth = || -> Reading<_> {
         let value = features::length(source, "depth", history)?;
         dimension(source, "depth", Length::new(value))
     };
     usage.account(&["depth"]);
     let span = match features::value(source, "endBound") {
-        Some("BLIND") if symmetric => Span::Symmetric {
+        Some("BLIND" | "SYMMETRIC") if symmetric => Span::Symmetric {
             amount: Some(depth()?),
             measure: Some(SymmetricMeasure::Total),
             limit: None,

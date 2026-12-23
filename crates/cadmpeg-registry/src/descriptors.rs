@@ -523,11 +523,9 @@ reader!(
     cadmpeg_ir::format_id!("onshape"),
     &["onshape-bundle"],
     || Box::new(cadmpeg_codec_onshape::OnshapeCodec::new(|ctx, view| {
-        cadmpeg_ir::codec::CodecBackend::decode_impl(
-            &cadmpeg_codec_step::StepCodec::default(),
-            ctx,
-            view,
-        )
+        let step = cadmpeg_codec_step::StepCodec::default();
+        let token = cadmpeg_ir::codec::Codec::native_token(&step);
+        cadmpeg_ir::codec::CodecBackend::decode_impl(&step, ctx, token, view)
     }))
 );
 #[cfg(feature = "usd")]

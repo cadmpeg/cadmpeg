@@ -73,11 +73,11 @@ parameters fixed.
 
 ### DR-1097. Body role values and the position of body records
 
-**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, and what is the layout of a body record whose byte 3 is not `0x84`?
+**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose byte 3 is not `0x84`, and does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies?
 
-**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`.
+**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`. In documents with one design body, the record lists the Boolean features of the body. No document read with two design bodies relates a cutout or a hole to one record.
 
-**Need.** A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion.
+**Need.** A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
 
@@ -122,6 +122,11 @@ Save a document with one feature suppressed, move the rollback position, then sa
 **Question.** What do the blend shape and the setback of a round set store?
 
 **Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
+
+The short dimension forms in §7.1 supply constant radii and finite
+extrusion depths. A radius slot
+that names another value class is not covered by those forms. The meaning
+of that slot requires an independent check before the decoder can read it.
 
 **Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
 
@@ -370,7 +375,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which absent profile member identifiers state an empty entry, and what do the spline fields outside the poles and knots state?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`.
 
 **Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
 
@@ -402,7 +407,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Does a null profile-side slot always mean no profile-side selection?
 
-**Known.** The side and extent operands remain present when the profile-side slot is null. The profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+**Known.** The side and extent operands remain present when the profile-side slot is null. For a closed profile, the profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
 
 **Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.
 
@@ -419,6 +424,8 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Question.** Which navigator entry layout fails the fixed `features.rs` parser and drops the entire feature order?
 
 **Known.** `solidedge.md` §4.1 states the navigator entry-pair layout and the optional 0-, 4-, or 32-byte tail. Saved parts carry a navigator object whose entry region fails `entries()` at the counted entry boundary, leaving the entire feature timeline undecoded with `feature.storage-unread` ("unsupported entry form").
+
+**Note.** Section 4.2 defines a predecessor chain for documents without a readable navigator. The decoder rejects branches, cycles, missing targets and multiple roots. Older operand classes use the corresponding layouts under `feature.legacy-operands-assumed`. The same code covers the suppressed-state bit of older objects.
 
 **Need.** Save a part with a minimal feature tree, then add one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy. Compare the bytes at the navigator entry boundary to locate the alternate entry record size or tag.
 
@@ -453,3 +460,28 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** The Solid Edge decoder reads the primary unit settings and reports the six secondary/tertiary distance and angle unit/precision settings as `settings.not-transferred`.
 
 **Need.** Save a part template and change only one of the six settings per copy. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
+
+### DR-4247. Material side of an open profile
+
+**Question.** Which direction do left and right refer to for an open profile?
+Does the member with the lowest object key set the walk, and does a member that
+joins its stored start reverse the walk? Does the same walk apply to arcs and
+splines? Is the selected side the removed material of a cutout and the added
+material of a protrusion? With separate chains in one profile, which material
+region does the side select? What does an empty profile-side reference select
+for an open protrusion?
+
+**Known.** The slot, its class and its values are in section 6.2. A closed
+profile needs no material side. The decoder assumes the walk rules of section
+6.2, expresses the side along the first written member and charges
+`feature.open-profile-side-assumed`. For several chains that agree it charges
+the code a second time. It states no side for chains that disagree.
+
+**Need.** Save a body with an open line cutout and a copy with only the
+material side changed. Repeat with an arc, a connected line and arc, a spline,
+reversed member direction, reversed member order, reversed profile normal and
+an open protrusion. Compare the trimmed walls with the walk. Repeat with two
+separate open chains in matching and in opposing directions, and compare the
+selected material regions. Save an open protrusion with an empty side reference
+and a copy with an explicit side. Compare the side reference, dependent records
+and trimmed walls.

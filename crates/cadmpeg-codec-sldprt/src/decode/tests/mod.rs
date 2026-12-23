@@ -485,6 +485,7 @@ fn overlapped_prefix_matches_serial_on_normal_and_refusal_budgets() {
         let mut scan = crate::container::scan(&ctx, root).map_err(|e| e.to_string())?;
         let (decoded, _) = super::decode_scan_with_workers(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
             super::ScannedPart::Owned(&mut scan),
             &BTreeSet::new(),
             true,

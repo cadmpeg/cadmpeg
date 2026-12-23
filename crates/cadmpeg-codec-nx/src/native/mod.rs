@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
@@ -43,9 +44,9 @@ pub(crate) enum TypedNative {
 /// and semantic islands. Build the model with [`crate::native::model::NativeModel::extract`].
 pub(crate) fn attach_annotations(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
-    model: &crate::native::model::NativeModel,
-    scan: &Scan,
+    (model, scan): (&crate::native::model::NativeModel, &Scan),
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
@@ -56,7 +57,7 @@ pub(crate) fn attach_annotations(
     ),
     CodecError,
 > {
-    attach::attach(ctx, ir, model, scan, annotations, unknowns, losses)
+    attach::attach(ctx, token, ir, (model, scan), annotations, unknowns, losses)
 }
 
 /// Preserve container-layer records without extracting typed native entities.

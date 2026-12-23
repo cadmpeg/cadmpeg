@@ -21,6 +21,7 @@ mod reader;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 type StepDecoder = for<'a> fn(&DecodeContext<'a>, View<'a>) -> Result<Decoded, CodecError>;
@@ -70,9 +71,14 @@ impl CodecBackend for OnshapeCodec {
             Vec::new(),
         ))
     }
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let mut report = reader::Report::default();
-        let mut model = reader::read(ctx, root, self.step_decoder, &mut report)?;
+        let mut model = reader::read(ctx, token, root, self.step_decoder, &mut report)?;
         let mut layers = dialect::layers(report.schema.as_deref());
         if let Some(nested) = model.ir.source.as_ref().and_then(|s| s.dialects()) {
             for matched in nested.iter() {

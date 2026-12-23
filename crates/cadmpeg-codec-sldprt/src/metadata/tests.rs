@@ -758,7 +758,12 @@ fn assert_carrier_given_up(decoded: &cadmpeg_ir::codec::DecodeResult, unsupporte
     let [charge] = carrier_charges(decoded)[..] else {
         panic!("one charge names the carrier part");
     };
-    assert!(decoded.ir().native.0["sldprt"].arenas()["unknowns"]
+    assert!(decoded
+        .ir()
+        .native
+        .namespace_any("sldprt")
+        .unwrap()
+        .arenas()["unknowns"]
         .iter()
         .any(|stub| charge.message.contains(&format!(" record={}: ", stub.id()))));
     assert!(decoded

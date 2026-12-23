@@ -41,6 +41,7 @@ mod split_compact_selection;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
+mod sweep_rails;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -78,6 +79,7 @@ pub(in crate::design_v11) fn work_plane(record: u32) -> DesignParameterScope {
         .try_into()
         .unwrap(),
     );
+    plane.work_plane_frame_mut().unwrap().work_plane_entity = record.checked_sub(1);
     plane
 }
 
@@ -1488,6 +1490,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         };
         *slot = Some(DesignSweepScope {
             construction: Some(DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 0,
                 values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.5, 0.0]).to_vec(),
@@ -1611,6 +1614,7 @@ fn face_at(slot: i64, z: f64) -> DesignInputEntity {
             ..Witness::default()
         },
         reversed: false,
+        plain_edge: false,
     }
 }
 
@@ -1677,7 +1681,7 @@ fn sweep_states_its_stored_section_orientation() {
     for (stored, expected) in [
         (Some(1), Some(SweepOrientation::Fixed)),
         (Some(2), Some(SweepOrientation::FollowPath)),
-        (Some(3), None),
+        (Some(5), None),
         (None, None),
     ] {
         let mut scope = scope(DesignFeatureKind::Sweep);
@@ -1686,6 +1690,7 @@ fn sweep_states_its_stored_section_orientation() {
         };
         *slot = Some(DesignSweepScope {
             construction: Some(DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 0,
                 values: crate::test_support::reals([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
@@ -1729,6 +1734,7 @@ pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> Desig
             ..Witness::default()
         },
         reversed: false,
+        plain_edge: false,
     }
 }
 

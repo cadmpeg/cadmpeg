@@ -191,6 +191,23 @@ fn a_prim_composing_a_prim_left_out_is_left_out() {
     assert_eq!(cut.links, ["/Binder.material:binding </Occurrence/Child>"]);
 }
 
+/// A cut prim is named once, at its outermost cut ancestor, in text order.
+#[test]
+fn needing_prims_are_named_at_their_outermost_cut_prim() {
+    let text = "def Xform \"A\" (\n    inherits = </B>\n)\n{\n}\n\
+                def Xform \"B\" (\n    inherits = </C/Child>\n)\n{\n}\n\
+                def Xform \"C\" (\n    inherits = </Gone>\n)\n{\n    \
+                def Xform \"Child\" (\n        inherits = </Gone>\n    )\n    {\n    }\n}\n\
+                def Xform \"D\" (\n    inherits = </C>\n)\n{\n}\n\
+                def Xform \"E\" (\n    inherits = </Gone-by>\n)\n{\n}\n";
+    let cut = cut_links(text.to_owned(), &["/Gone".to_owned()]);
+    assert_eq!(cut.needing, ["/A", "/B", "/C", "/D"]);
+    assert_eq!(
+        cut.text,
+        "def Xform \"E\" (\n    inherits = </Gone-by>\n)\n{\n}\n"
+    );
+}
+
 /// With no prim left out, every link, joint and composition arc stays.
 #[test]
 fn with_no_prim_left_out_the_text_stays() {

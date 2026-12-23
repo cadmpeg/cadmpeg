@@ -164,12 +164,57 @@ fn remesh_scope_stores_its_shape_preservation_owner_before_the_edge_length() {
     assert_eq!(
         read.fields,
         MeshOperationFields::Remesh {
+            density_owner: None,
+            preserve_sharp_edges: false,
             distribution: 0,
             shape_preservation_owner: Some(11),
-            edge_length_owner: 12,
+            preserve_boundaries: false,
+            edge_length_owner: Some(12),
+            target: 1,
         }
     );
     assert!(read.deviations.is_empty());
+    assert_eq!(read.source_group, 8);
+}
+
+#[test]
+fn density_remesh_scope_stores_its_density_owner_first() {
+    let mut scope = record(7, 128);
+    put(&mut scope, 21, &reference(11));
+    put(&mut scope, 32, &[1]);
+    put(&mut scope, 37, &reference(12));
+    put(&mut scope, 48, &[1]);
+    tail(&mut scope, 54, 30, 20, 8);
+    let read = read_scope(MeshOperationKind::Remesh, &scope).unwrap();
+    assert_eq!(
+        read.fields,
+        MeshOperationFields::Remesh {
+            density_owner: Some(11),
+            preserve_sharp_edges: true,
+            distribution: 0,
+            shape_preservation_owner: Some(12),
+            preserve_boundaries: true,
+            edge_length_owner: None,
+            target: 0,
+        }
+    );
+    assert!(read.deviations.is_empty());
+    assert_eq!(read.source_group, 8);
+}
+
+#[test]
+fn a_remesh_flag_other_than_zero_or_one_is_a_deviation() {
+    let mut scope = record(7, 128);
+    put(&mut scope, 21, &reference(11));
+    put(&mut scope, 32, &[2]);
+    put(&mut scope, 37, &reference(12));
+    put(&mut scope, 48, &[3]);
+    tail(&mut scope, 54, 30, 20, 8);
+    let read = read_scope(MeshOperationKind::Remesh, &scope).unwrap();
+    assert_eq!(
+        read.deviations,
+        [("sharp-edges flag", 2), ("preserve-boundaries flag", 3)]
+    );
     assert_eq!(read.source_group, 8);
 }
 
@@ -178,18 +223,22 @@ fn uniform_remesh_scope_stores_a_null_shape_preservation_reference() {
     let mut scope = record(7, 128);
     put(&mut scope, 23, &1u32.to_le_bytes());
     put(&mut scope, 29, &reference(12));
-    put(&mut scope, 40, &2u32.to_le_bytes());
+    put(&mut scope, 40, &1u32.to_le_bytes());
     tail(&mut scope, 44, 30, 20, 8);
     let read = read_scope(MeshOperationKind::Remesh, &scope).unwrap();
     assert_eq!(
         read.fields,
         MeshOperationFields::Remesh {
+            density_owner: None,
+            preserve_sharp_edges: false,
             distribution: 1,
             shape_preservation_owner: None,
-            edge_length_owner: 12,
+            preserve_boundaries: false,
+            edge_length_owner: Some(12),
+            target: 1,
         }
     );
-    assert_eq!(read.deviations, [("remesh-word-after-edge-length", 2)]);
+    assert!(read.deviations.is_empty());
 }
 
 #[test]
@@ -244,6 +293,42 @@ fn scope_framing_failures_name_the_field() {
     );
 }
 
+/// The tail of a source member after its body reference.
+fn selection_tail(words: [u32; 2]) -> Vec<u8> {
+    let mut bytes = reference(395).to_vec();
+    bytes.extend_from_slice(&words[0].to_le_bytes());
+    for guid in [
+        "11111111-2222-4333-8444-555555555555",
+        "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    ] {
+        crate::test_support::lp_utf16(&mut bytes, guid);
+    }
+    bytes.extend_from_slice(&words[1].to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_source_member_tail_gives_its_two_selection_words() {
+    let words = |bytes: &[u8]| {
+        selection_words(&mut Cursor {
+            bytes,
+            at: 0,
+            deviations: Vec::new(),
+        })
+    };
+    for stored in [[1, 2], [3, 0]] {
+        assert_eq!(words(&selection_tail(stored)), Some(stored));
+    }
+    let tail = selection_tail([1, 2]);
+    assert_eq!(words(&tail[..tail.len() - 1]), None);
+    let mut no_reference = tail.clone();
+    no_reference[0] = 0;
+    assert_eq!(words(&no_reference), None);
+    let mut no_guid = tail;
+    no_guid[19] = b'x';
+    assert_eq!(words(&no_guid), None);
+}
+
 fn source_stream(
     count: u32,
     members: &[(u32, u32)],
@@ -263,9 +348,10 @@ fn source_stream(
         put(&mut stream, 25 + 11 * ordinal, &reference(*member));
     }
     for (member, body) in members {
-        let mut bytes = record(*member, 40);
+        let mut bytes = record(*member, 32);
         bytes[4..7].copy_from_slice(b"257");
         put(&mut bytes, 21, &reference(*body));
+        bytes.extend_from_slice(&selection_tail([1, 2]));
         records.push(RecordIndexEntry {
             entity_id: u64::from(*member),
             bulk_offset: u64::try_from(stream.len()).unwrap(),

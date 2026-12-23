@@ -16,6 +16,44 @@ use crate::history::selection::bind_edge_identity_bounded_face_rules;
 use crate::history_records::AsmHistoricalTopology;
 
 #[test]
+fn the_deleted_faces_of_an_interval_are_absent_after_all_its_transitions() {
+    let state = |state_id, previous, faces: &[i64]| {
+        let mut state = crate::test_support::history::linked_state(state_id, previous);
+        state.1 = Some(AsmHistoricalTopology {
+            faces: faces.to_vec(),
+            ..AsmHistoricalTopology::default()
+        });
+        state
+    };
+    // State 2 deletes faces 1 and 2. State 3 holds face 2 again and deletes 3.
+    let history = crate::test_support::history::history(
+        "history".into(),
+        0,
+        None,
+        false,
+        vec![
+            state(3, Some(2), &[2, 4]),
+            state(2, Some(1), &[3, 4]),
+            state(1, None, &[1, 2, 3, 4]),
+        ],
+    );
+    let deleted = |previous| {
+        let mut faces = crate::history::face_boundaries::face_deletions_across_state_chain(
+            &history,
+            &history.states()[0],
+            previous,
+        )
+        .unwrap()
+        .into_iter()
+        .collect::<Vec<_>>();
+        faces.sort_unstable();
+        faces
+    };
+    assert_eq!(deleted(1), [1, 3]);
+    assert_eq!(deleted(2), [3]);
+}
+
+#[test]
 fn direct_face_recipe_clauses_resolve_ordered_changed_intersections() {
     use cadmpeg_ir::ids::FaceId;
 

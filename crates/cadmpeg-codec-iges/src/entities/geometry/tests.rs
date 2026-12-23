@@ -105,6 +105,66 @@ fn composite_coplanarity_refuses_recursion_depth() {
     .unwrap());
 }
 
+#[test]
+fn composite_coplanarity_reads_a_repeated_member_once() {
+    use cadmpeg_ir::geometry::{
+        CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve,
+        CurveGeometry,
+    };
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::CadIr;
+
+    let id = |level: u32| CurveId::mint(format!("iges:model:curve#D{}", 2 * level + 1)).unwrap();
+    let mut ir = CadIr::empty();
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: id(0),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    for level in 1..=60 {
+        let segment = CompositeCurveSegment {
+            curve: id(level - 1),
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        };
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: id(level),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments: CompositeCurveSegments::try_from(vec![segment.clone(), segment]).unwrap(),
+                self_intersect: None,
+            }),
+            source_object: None,
+        });
+    }
+    let index = ModelIndex::build(&ir);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let coplanar = |height: f64| {
+        super::curve_geometry_coplanar(
+            ir.geometry.curves[60].geometry.solved().unwrap(),
+            &index,
+            Transform::identity(),
+            (Point3::new(0.0, 0.0, height), Vector3::new(0.0, 0.0, 1.0)),
+            0.001,
+            &mut BTreeSet::new(),
+            &ctx,
+        )
+        .unwrap()
+    };
+    assert!(coplanar(0.0));
+    assert!(!coplanar(1.0));
+}
+
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::{
@@ -556,7 +616,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
             cadmpeg_ir::math::Point3::new(x, y, 0.0)
         );
     }
-    let flashes = &result.ir().native.namespace("iges").unwrap().arenas()["flashes"];
+    let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
     assert_eq!(flashes.len(), 5);
     assert_eq!(flashes[0].fields().unwrap()["form"], 0);
     assert_eq!(
@@ -597,7 +657,7 @@ fn type125_flash_is_admitted_in_v4_and_v5() {
             .unwrap();
         assert_eq!(result.ir().geometry.points.len(), 1);
         assert_eq!(
-            result.ir().native.namespace("iges").unwrap().arenas()["flashes"].len(),
+            result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"].len(),
             1
         );
         assert!(!result.report().losses.iter().any(|loss| {
@@ -673,7 +733,7 @@ fn flash_form0_display_losses(targets: &[(i64, i64, &str)]) -> (usize, bool, boo
         .points
         .iter()
         .any(|point| point.id.as_str() == "iges:model:point#D1");
-    let flashes = &result.ir().native.namespace("iges").unwrap().arenas()["flashes"];
+    let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
     let reference_kept =
         flashes[0].fields().unwrap()["reference_entity"] == "iges:entity:directory#3";
     (losses, point_kept, reference_kept)
@@ -913,7 +973,7 @@ fn type_123_accepts_a_finite_non_unit_direction() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let direction = &result.ir().native.namespace("iges").unwrap().arenas()["directions"][0];
+    let direction = &result.ir().native.namespace_any("iges").unwrap().arenas()["directions"][0];
     assert_eq!(
         direction.fields().unwrap()["components"],
         cadmpeg_core::json!([2.0, -3.0, 4.0])
@@ -1392,7 +1452,7 @@ fn decode_preserves_semi_bounded_and_unbounded_line_domains_natively() {
             "D1"
         );
         assert!(result.report().losses.is_empty());
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         assert_eq!(
             native.arenas()["entities"][0].fields().unwrap()["form"],
             form
@@ -1417,7 +1477,7 @@ fn decode_applies_nested_transforms_reflection_units_and_model_scale_once() {
     assert_eq!(result.ir().geometry.points[0].position().get().y, 80.0);
     assert_eq!(result.ir().geometry.points[0].position().get().z, 60.0);
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()["transformations"].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()["transformations"].len(),
         2
     );
     assert!(result.report().losses.is_empty());

@@ -18,6 +18,7 @@ fn surface_extrusion(
             solid_input: SolidInput::None,
             plane_side_assumed: false,
             slot_count: 30,
+            closed_spline: false,
         },
         slots,
         extra,
@@ -52,6 +53,7 @@ fn surface_extrusion_with_input(
             solid_input,
             plane_side_assumed: false,
             slot_count: 30,
+            closed_spline: false,
         },
         slots,
         extra,
@@ -109,6 +111,7 @@ fn surface_extrusion_without_a_neutral_sketch_keeps_its_profile_native() {
             solid_input: SolidInput::None,
             plane_side_assumed: false,
             slot_count: 30,
+            closed_spline: false,
         },
         &[],
         Vec::new(),
@@ -194,6 +197,7 @@ fn surface_extrusion_slots(
             solid_input: SolidInput::None,
             plane_side_assumed: false,
             slot_count,
+            closed_spline: false,
         },
         slots,
         extra,
@@ -570,6 +574,7 @@ fn from_to_over_sketch(
             solid_input: SolidInput::None,
             plane_side_assumed: false,
             slot_count: 30,
+            closed_spline: false,
         },
         &FROM_TO_SLOTS,
         from_to_properties(1, start, end),
@@ -1014,6 +1019,7 @@ fn from_to_surface_extrusion_requires_the_operands_of_its_form() {
             solid_input: SolidInput::None,
             plane_side_assumed: false,
             slot_count: 30,
+            closed_spline: false,
         },
         &FROM_TO_SLOTS,
         faces(1),
@@ -1080,6 +1086,7 @@ fn the_solid_decoder_refuses_the_surface_operation() {
             solid_input: SolidInput::None,
             plane_side_assumed: false,
             slot_count: 30,
+            closed_spline: false,
         },
         &[],
         Vec::new(),
@@ -1152,4 +1159,31 @@ fn surface_extrusion_over_a_solid_body_refuses_other_slot_14_forms() {
         )],
     )
     .is_none());
+}
+
+#[test]
+fn symmetric_distance_surface_extrusion_preserves_extent_and_sheet_output() {
+    let operation = build_extent_extrusion(
+        ExtentCase {
+            output: Output::Surface,
+            operation: 5,
+            extent: 2,
+            symmetric: true,
+            solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 31,
+            closed_spline: false,
+        },
+        &[],
+        Vec::new(),
+        IDENTITY_MATRIX,
+        |_| {},
+        |_, _, _, _| {},
+    )
+    .expect("symmetric sheet extrusion");
+    let Operation::Extrude { solid, extent, .. } = operation else {
+        panic!("extrusion");
+    };
+    assert!(!solid);
+    assert!(matches!(extent.as_ref(), Extent::Symmetric(_)));
 }

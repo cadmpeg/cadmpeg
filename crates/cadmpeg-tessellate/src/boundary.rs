@@ -531,6 +531,10 @@ impl Sampler<'_, '_> {
         depth: u32,
         output: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
     ) -> Result<(), Refusal> {
+        // The caller refuses an edge with more samples than the cap.
+        if output.0.len() > MAX_EDGE_SAMPLES {
+            return Ok(());
+        }
         let middle = f64::midpoint(a.0, b.0);
         let on = point(middle)?;
         let chord_mid = mid3(a.1, b.1);

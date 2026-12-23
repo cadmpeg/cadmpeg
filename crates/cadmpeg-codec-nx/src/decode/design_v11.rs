@@ -22,7 +22,7 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
@@ -50,6 +50,7 @@ const TIMELINE: &str = "nx:feature-history:timeline#root";
 /// keeps the design it holds, and one loss names the layer.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     definition: &ProductDefinitionId,
     history: &History,
@@ -57,7 +58,7 @@ pub(super) fn project(
 ) -> Result<(), CodecError> {
     let mut design = ir.design.clone();
     let mut raised = Vec::new();
-    match ctx.run_part(|| state(ir, definition, history, &mut design, &mut raised))? {
+    match ctx.run_part(|| state(token, ir, definition, history, &mut design, &mut raised))? {
         Ok(()) => {
             ir.design = design;
             losses.append(&mut raised);
@@ -69,6 +70,7 @@ pub(super) fn project(
 }
 
 fn state(
+    token: NativeToken,
     ir: &CadIr,
     definition: &ProductDefinitionId,
     history: &History,
@@ -81,7 +83,7 @@ fn state(
         .iter()
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
-    let parameters = parameters::state(ir, &history.operations, definition, losses)?;
+    let parameters = parameters::state(token, ir, &history.operations, definition, losses)?;
     let lengths = parameters
         .stated
         .iter()
@@ -143,7 +145,7 @@ fn state(
     }
     unread.charge(history, &parameters, losses);
     let parameters = parameters.stated;
-    let initial = initial_unproduced(ir, history)?;
+    let initial = initial_unproduced(token, ir, history)?;
     if features.is_empty() && history.arrangements.is_empty() && parameters.is_empty() {
         return Ok(());
     }
@@ -218,10 +220,11 @@ fn state(
 /// Segment-backed bodies with no retained operation that names them as a
 /// result or a resolved operand. Such bodies stand outside the timeline.
 fn initial_unproduced(
+    token: NativeToken,
     ir: &CadIr,
     history: &History,
 ) -> Result<BTreeSet<BodyId>, cadmpeg_ir::native::NativeConvertError> {
-    let (bindings, written) = match ir.native.namespace("nx") {
+    let (bindings, written) = match ir.native.own(token) {
         Some(namespace) => {
             let bindings = namespace
                 .arena_as::<crate::native::segments::SegmentBodyBinding>("segment_body_bindings")?;

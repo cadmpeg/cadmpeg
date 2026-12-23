@@ -91,6 +91,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
             curr.dirty.as_ref().map(|dirty| Dirty {
                 arenas: &dirty.arenas,
                 after_here: true,
+                revised_included: dirty.revised_included,
             })
         });
         let (revision_charge, revisions) = match revisions {
@@ -706,7 +707,12 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 .as_ref()
                 .unwrap_or_else(|| self.records(&self.previous.1));
             let mut delta = StateDelta::default();
-            let dirty = self.dirty(&self.previous.1, &next);
+            let mut dirty = self.dirty(&self.previous.1, &next);
+            if direct_revisions.is_none() {
+                if let Some(dirty) = &mut dirty {
+                    dirty.revised_included = false;
+                }
+            }
             let computed_revisions;
             let revisions = match direct_revisions {
                 Some(revs) => Ok(revs),
@@ -885,6 +891,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                     return Some(Dirty {
                         arenas: &dirty.arenas,
                         after_here: true,
+                        revised_included: dirty.revised_included,
                     });
                 }
             }
@@ -895,6 +902,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                     return Some(Dirty {
                         arenas: &dirty.arenas,
                         after_here: false,
+                        revised_included: false,
                     });
                 }
             }
@@ -1080,6 +1088,9 @@ pub(super) struct Dirty<'d> {
     pub(super) arenas: &'d DirtyArenas,
     /// Whether the candidates `here` are those of the state stepped into.
     pub(super) after_here: bool,
+    /// Whether `arenas.*.here` already covers every live position matching
+    /// `revisions.changed()`.
+    pub(super) revised_included: bool,
 }
 
 /// The geometry whose records a delta takes: the records of the history's
@@ -1166,10 +1177,12 @@ pub(super) fn step_with_revisions(
             let (from, into) = match dirty {
                 Some(dirty) => {
                     let (from, into) = sides(&dirty.arenas.$field, dirty.after_here);
-                    (
-                        Some(Cow::Borrowed(from)),
-                        Some(revised(&after.$field, into, revisions.changed())),
-                    )
+                    let into = if dirty.after_here && dirty.revised_included {
+                        Cow::Borrowed(into)
+                    } else {
+                        revised(&after.$field, into, revisions.changed())
+                    };
+                    (Some(Cow::Borrowed(from)), Some(into))
                 }
                 None => (None, None),
             };
