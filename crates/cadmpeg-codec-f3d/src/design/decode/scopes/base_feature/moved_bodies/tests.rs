@@ -26,10 +26,11 @@ fn locator(bytes: &mut Vec<u8>, path: &[u32]) {
     for step in path {
         bytes.extend(step.to_le_bytes());
     }
-    // A reference to record 2 of another segment.
+    // A reference to record 2 of segment 1, which is another segment.
     bytes.push(1);
     bytes.extend(2_u64.to_le_bytes());
-    bytes.extend([1, 1, 0, 0, 0, 1]);
+    bytes.extend([0, 1]);
+    bytes.extend(1_u32.to_le_bytes());
     push_marked_reference(bytes, 3);
 }
 
