@@ -205,8 +205,8 @@ Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib`
 
 | File | Profile curves | Thickness (mm) | Volume (mm³) | Faces |
 | --- | --- | ---: | ---: | ---: |
-| `rib_two_lines.f3d` | two connected lines, one chain | `4` | `11250` | 12 |
-| `web_two_chains.f3d` | two separate chains of two connected lines | `2` | `11040` | 23 |
+| `rib_two_lines.f3d` | two connected lines, one chain; `isFlipped = True` | `4` | `11250` | 12 |
+| `web_two_chains.f3d` | two separate chains of two connected lines; `isFlipped = False`, `isExtended = True` | `2` | `11040` | 23 |
 
 ### Folds
 
