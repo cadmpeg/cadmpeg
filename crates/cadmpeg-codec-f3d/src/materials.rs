@@ -1249,6 +1249,24 @@ pub(crate) fn bind_with_body_bindings<'a>(
         overrides.extend(record_binding(over)?);
     }
     bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
+    let ambiguous_tokens = assignments
+        .iter()
+        .map(|assignment| &assignment.visual_guid)
+        .chain(
+            material_appearances
+                .iter()
+                .chain(&body_overrides)
+                .map(|given| &given.visual_guid),
+        )
+        .filter(|token| index.token_is_ambiguous(token))
+        .map(|token| token.to_ascii_lowercase())
+        .collect::<BTreeSet<_>>();
+    if !ambiguous_tokens.is_empty() {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
+            "{} visual token(s) of bodies match several appearance records; no record is selected, and the bodies do not state the appearance or the physical material token that comes with it.",
+            ambiguous_tokens.len()
+        )));
+    }
     let mut versions = 0_usize;
     let mut owners = 0_usize;
     for binding in &bindings {

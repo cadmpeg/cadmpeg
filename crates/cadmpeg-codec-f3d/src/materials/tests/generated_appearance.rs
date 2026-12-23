@@ -1106,11 +1106,18 @@ fn a_token_of_two_records_that_differ_in_case_selects_neither() {
         ],
         &[],
     );
-    for visual in [lower, upper, mixed] {
+    // The token is reported for an owner without a body also, and the body
+    // that states no appearance is reported beside it.
+    for (visual, body, unread) in [
+        (lower, 42, 2),
+        (upper, 42, 2),
+        (mixed, 42, 2),
+        (lower, 44, 1),
+    ] {
         let archive = synthetic_rgba_f3d_with_maps(
             &RgbaBodyMaps {
                 modern: None,
-                snapshot: Some(&[(42, 985)]),
+                snapshot: Some(&[(body, 985)]),
                 edited_base_feature: None,
                 hidden: None,
             },
@@ -1135,7 +1142,7 @@ fn a_token_of_two_records_that_differ_in_case_selects_neither() {
                 .all(|appearance| appearance.physical_token.is_none()),
             "{visual}"
         );
-        assert_eq!(unread_losses(&result.report().losses), 1, "{visual}");
+        assert_eq!(unread_losses(&result.report().losses), unread, "{visual}");
     }
 }
 

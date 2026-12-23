@@ -704,7 +704,7 @@ pub(crate) enum F3dLossCode {
     FaceAppearanceAmbiguous,
     /// Face assignments name visual tokens that select no decoded appearance.
     FaceAppearanceUnresolved,
-    /// Bodies whose records store a visual token state no appearance, or a preset name of several different records leaves the appearance of a material assignment without content.
+    /// Bodies whose records store a visual token state no appearance, a visual token matches several records, or a preset name of several different records leaves the appearance of a material assignment without content.
     BodyAppearanceUnread,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
