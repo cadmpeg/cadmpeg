@@ -78,8 +78,8 @@ fn point_pick_repeats_first_face(
 }
 
 /// The one rule whose name says that a conversion made it, where the design
-/// holds one conversion and no settings record binds that conversion to
-/// another rule.
+/// holds one conversion, the name of every rule reads, and no settings record
+/// binds that conversion to another rule.
 fn rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -96,19 +96,17 @@ fn rule(
     if of_type(CONVERT_GUID).count() != 1 {
         return None;
     }
-    let mut made = of_type(RULE_GUID).filter_map(|index| {
+    let mut made = None;
+    for index in of_type(RULE_GUID) {
         let index = u32::try_from(index).ok()?;
         let values = rule_values(bytes, records, types, index)?;
-        values
-            .name
-            .as_deref()?
-            .ends_with(RULE_NAME_END)
-            .then_some((index, values))
-    });
-    let (index, values) = made.next()?;
-    if made.next().is_some() {
-        return None;
+        if values.name.as_deref()?.ends_with(RULE_NAME_END)
+            && made.replace((index, values)).is_some()
+        {
+            return None;
+        }
     }
+    let (index, values) = made?;
     let stream = crate::ids::native_stream(&scope.id)?;
     let conversion = Some(u64::from(scope.record_index));
     if sources.sheet_metal_settings.iter().any(|settings| {

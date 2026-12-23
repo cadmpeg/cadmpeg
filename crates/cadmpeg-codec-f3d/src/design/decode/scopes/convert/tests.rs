@@ -116,6 +116,16 @@ fn the_one_rule_that_a_conversion_made_is_the_rule_of_the_one_conversion() {
     assert_eq!(rule(&one, &[own, made(70, MADE)], &[]), None);
     assert_eq!(rule(&one, &[other], &[]), None);
     assert_eq!(rule(&[CONVERSION, 11], &[own], &[]), None);
+    let unnamed = Rule {
+        name: None,
+        ..other
+    };
+    let unread = Rule {
+        version: 2,
+        ..other
+    };
+    assert_eq!(rule(&one, &[own, unnamed], &[]), None);
+    assert_eq!(rule(&one, &[own, unread], &[]), None);
 }
 
 #[test]

@@ -25,6 +25,11 @@ fn a_converted_plate_states_its_rule_and_the_face_that_stays_in_place() {
     let second = picks(&sheet["source_settings"]["f3d:convert_second_face"]["value"]);
     assert_eq!((fixed.len(), second.len()), (1, 1), "{sheet}");
     assert_ne!(fixed[0], second[0]);
+    // The conversion keeps the top face of the plate in place.
+    let plane = &fixed[0]["witness"]["surface"];
+    assert_eq!(plane["kind"], "plane", "{sheet}");
+    let height = plane["origin"]["z"].as_f64().expect("origin z");
+    assert!((height - 2.0).abs() < 1e-9, "{plane}");
     let rule = rows(&ir["design"]["sheet_metal_rules"])
         .iter()
         .find(|rule| rule["id"] == convert["rule"])
