@@ -1314,7 +1314,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if unread_assignments != 0 {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{unread_assignments} body or bodies of a snapshot body map have a material assignment whose visual token no decoded appearance has; each keeps an appearance that states the token only."
+            "{unread_assignments} body or bodies of a snapshot body map have a material assignment whose visual token and preset no decoded appearance has; each keeps an appearance that states the identifiers of the record and no colour."
         )));
     }
     if assumed_tokens != 0 {
