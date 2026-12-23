@@ -574,7 +574,8 @@ pub(crate) mod operation_pose {
             )
             .collect::<Result<Vec<_>, _>>()?;
         let superseded =
-            crate::design::components::paths::superseded_paths(paths, &locals, components);
+            crate::design::components::paths::superseded_paths(paths, &locals, components)
+                .superseded;
         let mut occ_records = BTreeMap::<&str, (&str, u64)>::new();
         for r in &xrefs {
             if let Some(source) = &r.placement_source {
