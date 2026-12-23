@@ -27,7 +27,7 @@ use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances, PatternSee
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::shared::{InstanceOrientation, PatternLayout, RunSides, Spacing};
 use cadmpeg_ir::design::ops::swept::{PathExtent, SectionShape, SweepOrientation, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, Thickness, WallSide};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SymmetricMeasure, Thickness, WallSide};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::ids::OccurrenceId;
@@ -1142,7 +1142,7 @@ pub(super) fn circular_with(
         count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
         count_offset: 0,
-        angle: cadmpeg_ir::scalar::PositiveAngle::new(angle).unwrap(),
+        angle: cadmpeg_ir::scalar::NonZeroAngle::new(angle).unwrap(),
         angle_record_index: 12,
         angle_offset: 0,
         axis: DesignCircularPatternAxis::Inline {
@@ -1192,8 +1192,12 @@ fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
     assert_eq!(names(bodies), [101, 102]);
 
     let symmetric = Document::new([circular(true)]).groups(seeds()).stated();
-    assert!(symmetric.marked && symmetric.lost("a suppressed instance"));
-    assert!(symmetric.lost("the count and angle on each side of the angular run"));
+    assert!(symmetric.complete());
+    assert!(noted_with(
+        &symmetric,
+        F3dLossCode::FeatureCircularPatternControlsAssumed,
+        "alternate between the two sides"
+    ));
     let FeatureOperation::Pattern(pattern) = symmetric.operation else {
         panic!("expected a pattern")
     };
@@ -1203,10 +1207,14 @@ fn circular_pattern_states_its_axis_count_span_and_skipped_instances() {
     assert_eq!(
         layout.angular.sides,
         Some(RunSides::Symmetric {
-            count: None,
-            extent: None
+            count: Some(SymmetricMeasure::Total),
+            extent: Some(SymmetricMeasure::Total),
         })
     );
+    let PatternInstances::Implicit(changes) = &pattern.instances else {
+        panic!("expected implicit instances")
+    };
+    assert_eq!(changes[0].index.0, [-1]);
 }
 
 #[test]

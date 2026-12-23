@@ -11,7 +11,7 @@ use crate::records::feature::{
 };
 use crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::scalar::{PositiveAngle, PositiveReal};
+use cadmpeg_ir::scalar::{NonZeroAngle, PositiveReal};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -145,7 +145,7 @@ fn surface_offset_boundary_carrier_refuses_a_nonpositive_tolerance() {
 }
 
 #[test]
-fn circular_pattern_construction_refuses_a_nonpositive_angle() {
+fn circular_pattern_construction_refuses_a_zero_angle() {
     refuses_zero(
         &DesignCircularPatternConstruction {
             axis_separator_flag_offset: None,
@@ -154,7 +154,7 @@ fn circular_pattern_construction_refuses_a_nonpositive_angle() {
             count: std::num::NonZeroU32::new(25).unwrap(),
             count_record_index: 11,
             count_offset: 40,
-            angle: PositiveAngle::new(std::f64::consts::TAU).expect("positive angle"),
+            angle: NonZeroAngle::new(std::f64::consts::TAU).expect("nonzero angle"),
             angle_record_index: 12,
             angle_offset: 80,
             axis: DesignCircularPatternAxis::Inline {
@@ -170,7 +170,7 @@ fn circular_pattern_construction_refuses_a_nonpositive_angle() {
             selection_record_index: 14,
         },
         "angle",
-        "PositiveAngle",
+        "NonZeroAngle",
     );
 }
 

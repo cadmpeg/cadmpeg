@@ -82,6 +82,30 @@ fn circular_pattern_axis_reads_the_spacing_direction_frame() {
     assert!(parse(&extent, 220).is_none());
 }
 
+/// Entity kind 6 is a face and 9 a circular edge.
+#[test]
+fn a_face_or_a_circular_edge_states_the_axis_of_the_spacing_frame() {
+    let mut bytes = spacing_direction_frame();
+    let parse = |bytes: &[u8]| {
+        super::super::exact_extended_circular_pattern_axis(bytes, 0, 221, 20, 23, 10)
+    };
+    let expected = parse(&bytes);
+    assert!(expected.is_some());
+    for (kind, admitted) in [(6, true), (9, true), (5, false), (11, false)] {
+        bytes[89] = kind;
+        assert_eq!(
+            parse(&bytes),
+            expected.as_ref().filter(|_| admitted).cloned()
+        );
+        assert!(
+            super::super::exact_rectangular_pattern_direction(&bytes, 0, 221, 20, 23, 10).is_none()
+        );
+    }
+    bytes[89] = 9;
+    bytes[93] = 1;
+    assert!(parse(&bytes).is_none());
+}
+
 #[test]
 fn circular_axis_control_seven_reads_the_unpadded_direction_frame() {
     let mut bytes = rectangular_pattern_direction_frame(8, [0.0, 2.0, 0.0]);

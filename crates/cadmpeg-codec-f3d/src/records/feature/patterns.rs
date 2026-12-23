@@ -46,8 +46,8 @@ pub(crate) struct DesignCircularPatternConstruction {
     pub(crate) count_record_index: u32,
     /// Byte offset of the evaluated count scalar.
     pub(crate) count_offset: u64,
-    /// Angular span.
-    pub(crate) angle: cadmpeg_ir::scalar::PositiveAngle,
+    /// Total angle. A negative angle turns against the axis direction.
+    pub(crate) angle: cadmpeg_ir::scalar::NonZeroAngle,
     /// Referenced total-angle scalar.
     pub(crate) angle_record_index: u32,
     /// Byte offset of the total-angle scalar.

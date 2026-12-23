@@ -277,6 +277,11 @@ fn exact_rectangular_pattern_direction(
 /// Length of a plain local reference with its zero tail.
 const PLAIN_REFERENCE_LEN: usize = 11;
 
+/// Entity kind of a circular-pattern axis that a face of revolution supplies.
+const AXIS_OF_FACE: u32 = 6;
+/// Entity kind of a circular-pattern axis that a circular edge supplies.
+const AXIS_OF_CIRCULAR_EDGE: u32 = 9;
+
 fn exact_pattern_direction_frame(
     bytes: &[u8],
     start: usize,
@@ -309,6 +314,11 @@ fn exact_pattern_direction_frame(
             1
         }
         (spacing::LEN, 7 | 8 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
+        (spacing::LEN, AXIS_OF_FACE | AXIS_OF_CIRCULAR_EDGE)
+            if circular_axis && bytes.get(start + spacing::SPACING_FLAG) == Some(&0) =>
+        {
+            1
+        }
         (compact::LEN, 7 | 8)
         | (compact_extent::LEN, 8 | 10)
         | (linked::LEN, 7)
@@ -1235,7 +1245,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
                 && owner.local_ordinal() == 1)
                 .then_some(())?;
             Some((
-                cadmpeg_ir::scalar::PositiveAngle::new(owner.evaluated_value().get())?,
+                cadmpeg_ir::scalar::NonZeroAngle::new(owner.evaluated_value().get())?,
                 owner.record_index(),
                 owner.evaluated_value_offset(),
             ))
@@ -1252,7 +1262,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
                 if scalar.owner_record_index != Some(scope.record_index) || scalar.ordinal != 1 {
                     continue;
                 }
-                let Some(angle) = cadmpeg_ir::scalar::PositiveAngle::new(scalar.value.get()) else {
+                let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(scalar.value.get()) else {
                     continue;
                 };
 
