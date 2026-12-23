@@ -9001,7 +9001,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
-| 11 | 11 | `zero_run` | `bytes[11]` | little | spec | 11 bytes in type version `2` and 12 bytes in type version `3` |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | ten bytes in type version `2` and 11 bytes in type version `3` |
+| 21 | 1 | `flag_byte` | `u8` | little | spec | A flag byte `0` or `1` follows the run |
 | 22 | 11 | `nested_reference` | `bytes[11]` | little | spec | A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3` |
 
 ## `recipe_selection_v3_prefix`
@@ -9016,7 +9017,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
-| 11 | 12 | `zero_run` | `bytes[12]` | little | spec | 11 bytes in type version `2` and 12 bytes in type version `3` |
+| 11 | 11 | `zero_run` | `bytes[11]` | little | spec | ten bytes in type version `2` and 11 bytes in type version `3` |
+| 22 | 1 | `flag_byte` | `u8` | little | spec | A flag byte `0` or `1` follows the run |
 | 23 | 11 | `nested_reference` | `bytes[11]` | little | spec | A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3` |
 
 ## `body_consumer_browser_node_prefix`

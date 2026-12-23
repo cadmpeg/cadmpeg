@@ -91,15 +91,23 @@ fn a_context_uuid_without_its_closing_brace_leaves_the_tail_untyped() {
 
 #[test]
 fn a_recipe_selection_names_its_body_node_in_the_versions_whose_layout_is_known() {
-    for (version, zeros, expected) in [
-        (1, 10, None),
-        (2, 11, Some(u64::MAX)),
-        (2, 12, None),
-        (3, 12, Some(u64::MAX)),
-        (3, 11, None),
-        (4, 12, None),
+    let node = Some(u64::MAX);
+    for (version, zeros, flag, nested, expected) in [
+        (1, 9, 0, 20, None),
+        (2, 10, 0, 20, node),
+        (2, 10, 1, 20, node),
+        (2, 10, 2, 20, None),
+        (2, 11, 0, 20, None),
+        (2, 10, 0, 19, None),
+        (3, 11, 0, 20, node),
+        (3, 11, 1, 20, node),
+        (3, 11, 2, 20, None),
+        (3, 10, 0, 20, None),
+        (3, 11, 0, 19, None),
+        (3, 11, 0, 21, None),
+        (4, 11, 0, 20, None),
     ] {
-        let (bytes, frame) = recipe_frame(zeros);
+        let (bytes, frame) = recipe_frame(zeros, flag, nested);
         let source = archive(&bytes, &metadata_of(RECIPE_SELECTION_GUID, frame, version));
         crate::test_support::zip_fixture::with_scan(&source, |scan| {
             let meta = scan
@@ -117,7 +125,7 @@ fn a_recipe_selection_names_its_body_node_in_the_versions_whose_layout_is_known(
             assert_eq!(
                 visited(is_recipe_selection_type).first().copied(),
                 expected,
-                "version {version}, {zeros} zero bytes"
+                "version {version}, {zeros} zero bytes, flag {flag}, nested {nested}"
             );
             assert!(visited(is_selection_type).is_empty());
         });
