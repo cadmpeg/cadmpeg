@@ -8,6 +8,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::Picks;
@@ -1162,7 +1163,7 @@ fn open_side_of(result: &DecodeResult) -> Option<String> {
 }
 
 #[test]
-fn the_member_created_first_sets_the_side_of_an_open_chain() {
+fn the_first_listed_member_sets_the_side_of_an_open_chain() {
     // The members are 999 and 1000, which sort the other way as text.
     let first = Member2d::Line([0., 0., 0.01, 0.]);
     let second = Member2d::Line([0.01, 0., 0.01, 0.01]);
@@ -1173,6 +1174,52 @@ fn the_member_created_first_sets_the_side_of_an_open_chain() {
     assert_eq!(open_side_of(&reordered).as_deref(), Some("right"));
     for result in [ordered, reordered] {
         assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+    }
+}
+
+#[test]
+fn object_identifiers_do_not_change_the_removed_side_of_an_open_chain() {
+    // Two lines from (0, 0) to (0.01, 0) and on to (0.01, 0.01). The second
+    // line is listed first and is joined at its start, so the walk ends at
+    // (0, 0) and its left is the right of both stored lines.
+    let lines = [[0.01, 0., 0.01, 0.01], [0., 0., 0.01, 0.]];
+    for [first, second] in [[201, 202], [202, 201], [999, 1000], [1000, 999]] {
+        let members = [
+            Member2d::KeyedLine(first, lines[0]),
+            Member2d::KeyedLine(second, lines[1]),
+        ];
+        for (value, side) in [(1., "right"), (2., "left")] {
+            let result = open_cut(200, &members, Slot::Double(value));
+            assert_eq!(open_side_of(&result).as_deref(), Some(side));
+            assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+        }
+    }
+}
+
+#[test]
+fn an_open_side_is_relative_to_the_first_curve_of_the_written_sketch() {
+    // The two lines run towards each other. The first listed one sets the
+    // walk, and the identifiers select the one that the sketch states first.
+    let lines = [[0., 0., 0.01, 0.], [0.02, 0., 0.01, 0.]];
+    for ([first, second], side) in [
+        ([201, 202], "left"),
+        ([202, 201], "right"),
+        ([999, 1000], "right"),
+        ([1000, 999], "left"),
+    ] {
+        let members = [
+            Member2d::KeyedLine(first, lines[0]),
+            Member2d::KeyedLine(second, lines[1]),
+        ];
+        let result = open_cut(200, &members, Slot::Double(1.));
+        let entities = &result.ir().design.sketch_entities;
+        let EntityDefinition::Free(PlanarCurve::Line { start, .. }) = &entities[0].definition
+        else {
+            panic!("expected a line");
+        };
+        let starts_the_walk = start.get().u.abs() <= EPS_VALUE;
+        assert_eq!(starts_the_walk, side == "left");
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
     }
 }
 

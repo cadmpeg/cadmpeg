@@ -279,6 +279,22 @@ Unstated regions:
 
 - `0..8` (8 B): §5.1 states no field before the member count.
 
+## `profile_2d_current_members`
+
+Spec §5.1 · layout: byte offsets · size: 25 B
+
+Offsets are relative to the end of the first member table.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/current_members.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | \| 0 \| `u8` `1` \| · value `1` |
+| 1 | 16 | `class` | `bytes[16]` | little | spec | \| 1 \| the class identifier `{44F66D50-4DD1-11CE-BF4E-08003601C72A}` \| · value `[80, 109, 246, 68, 209, 77, 206, 17, 191, 78, 8, 0, 54, 1, 199, 42]` |
+| 17 | 4 | `count` | `u32` | little | spec | \| 17 \| `u32` entry count `c` \| |
+| 21 | 4 | `first_member` | `u32` | little | spec | \| 21 \| `c` `u32` member identifiers \| |
+
 ## `line_2d`
 
 Spec §5.2 · layout: byte offsets · size: 42 B

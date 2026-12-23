@@ -1528,6 +1528,9 @@ struct DeferredBodylessInputs {
     model_body_maps_empty: bool,
     model_body_maps_explicitly_empty: bool,
     has_appearance: bool,
+    /// The losses of the occurrence appearances, which the report takes after
+    /// [`reconcile_appearance_loss`].
+    occurrence_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     mesh_projection: MeshProjection,
 }
 
@@ -2331,7 +2334,8 @@ impl<'a> F3dDecodeSession<'a> {
         self.native.act_component_links = act.component_links;
         self.native.act_table_references = act.table_references;
 
-        let finalize_path = match path {
+        let occurrence_appearances;
+        let mut finalize_path = match path {
             SessionPath::Geometry(geometry_path) => {
                 let GeometrySessionPath { index } = *geometry_path;
                 let material_assets = match self.prefetched_material_assets.take() {
@@ -2353,6 +2357,7 @@ impl<'a> F3dDecodeSession<'a> {
                     materials.untyped_distance_properties,
                 );
                 self.given_up.extend(materials.given_up);
+                occurrence_appearances = materials.occurrence_appearances;
                 self.ir.model.appearances = materials.appearances;
                 self.ir.model.appearance_bindings = materials.bindings;
                 self.ir.model.physical_materials = materials.physical_materials;
@@ -2411,6 +2416,7 @@ impl<'a> F3dDecodeSession<'a> {
                     decoded_materials.untyped_distance_properties,
                 );
                 self.given_up.extend(decoded_materials.given_up);
+                occurrence_appearances = decoded_materials.occurrence_appearances;
                 self.ir.model.appearances = decoded_materials.appearances;
                 self.ir.model.appearance_bindings = decoded_materials.bindings;
                 self.ir.model.physical_materials = decoded_materials.physical_materials;
@@ -2425,6 +2431,7 @@ impl<'a> F3dDecodeSession<'a> {
                     model_body_maps_empty,
                     model_body_maps_explicitly_empty,
                     has_appearance: decoded_materials.has_topology_assignments,
+                    occurrence_losses: Vec::new(),
                     mesh_projection,
                 })
             }
@@ -2569,6 +2576,22 @@ impl<'a> F3dDecodeSession<'a> {
             self.report.losses.push(F3dLossCode::OccurrenceVisibilityNative.note(format!(
                 "{native_visibility} hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected."
             )));
+        }
+        let unstated = materials::occurrences::bind(
+            &mut self.ir,
+            &parents,
+            &crate::design::decode::hidden_occurrences::carrier_records(
+                &prereqs.design_component_occurrences,
+                prereqs
+                    .xref_table()
+                    .map_or(&[], |table| table.references.as_slice()),
+            ),
+            &occurrence_appearances,
+            materials::occurrences::MAX_BOUND_INSTANCES,
+        );
+        match &mut finalize_path {
+            FinalizePath::Geometry(_) => self.report.losses.extend(unstated.losses()),
+            FinalizePath::Bodyless(inputs) => inputs.occurrence_losses = unstated.losses(),
         }
         self.report.losses.extend(local.losses);
         // The opacity of a body fades its final colour.
@@ -2749,6 +2772,7 @@ impl<'a> F3dDecodeSession<'a> {
                     DesignState::Absent => false,
                 };
                 reconcile_appearance_loss(&mut self.report, &self.ir, inputs.has_appearance);
+                self.report.losses.extend(inputs.occurrence_losses);
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
                     report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
@@ -5691,7 +5715,7 @@ fn decode_beside<'a>(
 ) -> Result<BesidePrereqs, CodecError> {
     let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
     let material_assets = materials::decode_assets(ctx, scan)?;
-    prereqs.design_material_assignments = material_assets.design_assignments()?;
+    prereqs.design_material_assignments = material_assets.design_assignments();
     Ok(BesidePrereqs {
         prereqs,
         material_assets,
@@ -7074,6 +7098,7 @@ pub(crate) fn resolve_face_appearance_bindings(
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+    use materials::appearance_index::Selection;
     use std::collections::btree_map::Entry;
 
     struct Assignment<'a> {
@@ -7085,6 +7110,13 @@ pub(crate) fn resolve_face_appearance_bindings(
         return Ok(Vec::new());
     }
 
+    let appearance_index = materials::appearance_index::AppearanceIndex::new(&ir.model.appearances);
+    let selected = |token: &crate::records::references::DesignVisualToken| {
+        appearance_index
+            .token(&ir.model.appearances, token)
+            .appearance()
+            .map(|appearance| &appearance.id)
+    };
     let mut assignments_by_guid = std::collections::BTreeMap::new();
     for assignment in face_assignments {
         match assignments_by_guid.entry(assignment.face_guid.as_str()) {
@@ -7096,10 +7128,10 @@ pub(crate) fn resolve_face_appearance_bindings(
             }
             Entry::Occupied(mut entry) => {
                 let existing = entry.get_mut();
-                if existing
-                    .visual_guid
-                    .is_some_and(|token| !token.matches(&assignment.visual_guid))
-                {
+                if existing.visual_guid.is_some_and(|token| {
+                    !token.matches(&assignment.visual_guid)
+                        || selected(token) != selected(&assignment.visual_guid)
+                }) {
                     existing.visual_guid = None;
                 }
                 match (existing.color, assignment.color) {
@@ -7190,23 +7222,24 @@ pub(crate) fn resolve_face_appearance_bindings(
         let id = face.id.as_str().to_owned();
         face_indices.insert(id, index);
     }
-    let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
     let mut new_bindings = Vec::new();
     let mut losses = Vec::new();
     let mut unresolved = 0_usize;
+    let mut several = 0_usize;
+    let mut assumed_tokens = 0_usize;
     for (face_guid, assignment) in assignments_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
             continue;
         };
-        let appearance = if let Some(token) = assignment.visual_guid {
-            appearance_index.visual_token(&ir.model.appearances, token, None)?
+        let selection = if let Some(token) = assignment.visual_guid {
+            appearance_index.token(&ir.model.appearances, token)
         } else {
             losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
                 "{} face(s) share a material GUID with distinct visual tokens; \
                  the face appearance was not selected. Assignment records remain in the source image.",
                 faces.len()
             )));
-            None
+            Selection::Absent
         };
         for face in faces {
             if let Some(color) = assignment.color {
@@ -7217,12 +7250,23 @@ pub(crate) fn resolve_face_appearance_bindings(
                     }
                 }
             }
-            let Some(appearance) = appearance.as_ref() else {
-                unresolved += usize::from(assignment.visual_guid.is_some());
-                continue;
-            };
             let Some(visual_guid) = assignment.visual_guid else {
                 continue;
+            };
+            let appearance = match selection {
+                Selection::One(appearance) => appearance,
+                Selection::Assumed(appearance) => {
+                    assumed_tokens += 1;
+                    appearance
+                }
+                Selection::Several => {
+                    several += 1;
+                    continue;
+                }
+                Selection::Absent => {
+                    unresolved += 1;
+                    continue;
+                }
             };
             if let Some(existing) = bound_faces.get(*face) {
                 if *existing != &appearance.id {
@@ -7263,6 +7307,16 @@ pub(crate) fn resolve_face_appearance_bindings(
     if unresolved != 0 {
         losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
             "{unresolved} face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image."
+        )));
+    }
+    if several != 0 {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
+            "{several} face(s) name a visual token that several decoded appearances have, which differ (DR-4246A); the assignment records remain in the source image."
+        )));
+    }
+    if assumed_tokens != 0 {
+        losses.push(F3dLossCode::VisualTokenAssumed.note(format!(
+            "{assumed_tokens} face(s) name a visual token that several decoded appearances have, and take the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A)."
         )));
     }
     Ok(losses)

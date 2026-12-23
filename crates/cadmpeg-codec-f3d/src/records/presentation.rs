@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable Design identities and library markers for body presentation records.
 
-use crate::bytes::is_guid_prefix;
+use crate::bytes::{is_guid_prefix, lp_utf16_bounded};
 
 /// Width of the GUID prefix in a serialized visual token.
 pub(crate) const GUID_LEN: usize = 36;
@@ -20,6 +20,16 @@ pub(crate) fn visual_token(value: &str) -> Option<usize> {
         post_2015_revisions += 1;
     }
     suffix.is_empty().then_some(post_2015_revisions)
+}
+
+/// The most code units of a visual token that the decoder reads.
+// resource-cap: MAX_VISUAL_TOKEN_UNITS = 2
+const MAX_VISUAL_TOKEN_UNITS: usize = 4096;
+
+/// Read the LP-UTF16 visual token at `at`, and return the offset after it.
+pub(crate) fn lp_visual_token(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    lp_utf16_bounded(bytes, at, GUID_LEN..=MAX_VISUAL_TOKEN_UNITS)
+        .filter(|(value, _)| visual_token(value).is_some())
 }
 
 /// Stable Design type of a body record that owns its presentation envelope.
@@ -90,5 +100,21 @@ mod tests {
         assert_eq!(revised, 2);
         assert!(revised_case_variant.is_none());
         assert!(super::visual_token("11111111-2222-3333-4444-555555555555_unrecognized").is_none());
+    }
+
+    #[test]
+    fn a_visual_token_reads_to_its_largest_length() {
+        let read = |value: &str| {
+            let mut bytes = Vec::new();
+            crate::test_support::lp_utf16(&mut bytes, value);
+            super::lp_visual_token(&bytes, 0).map(|(value, end)| (value, end == bytes.len()))
+        };
+        let guid = "11111111-2222-3333-4444-555555555555";
+        for (suffixes, expected) in [(0, true), (24, true), (25, true), (451, true), (452, false)] {
+            let token = format!("{guid}{}", "_Post2015".repeat(suffixes));
+            let stated = expected.then(|| (token.clone(), true));
+            assert_eq!(read(&token), stated, "{suffixes} suffixes");
+        }
+        assert_eq!(read(&format!("{guid}{}", "_Pre2015".repeat(30))), None);
     }
 }
