@@ -31,6 +31,11 @@ const GEOMETRY_LINE: u8 = 3;
 const LINE_START: usize = 1;
 const LINE_DIRECTION: usize = 25;
 const LINE_LENGTH: usize = 57;
+/// The bytes of a geometry class identifier.
+const GEOMETRY_CLASS_BYTES: usize = 16;
+/// Bytes from the record count of a proxy to its first geometry class
+/// identifier (§7.6).
+const RECORD_COUNT_BEFORE_CLASS: usize = 9;
 /// A stored edge direction has unit length within this distance.
 const EPS_DIRECTION_UNIT: f64 = 1e-6;
 
@@ -66,6 +71,14 @@ fn geometry_records(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
 /// The offset of the first geometry record of a proxy.
 fn geometry_at(bytes: &[u8]) -> Option<usize> {
     geometry_records(bytes).next()
+}
+
+/// The number of geometry records that a proxy states (§7.6).
+fn stated_records(bytes: &[u8]) -> Option<usize> {
+    let at = geometry_at(bytes)?
+        .checked_sub(GEOMETRY_CLASS_BYTES)?
+        .checked_sub(RECORD_COUNT_BEFORE_CLASS)?;
+    usize::try_from(View::u32_le_at(bytes, at)?).ok()
 }
 
 /// Whether an edge proxy selects more than one edge. A repeated record selects
@@ -214,8 +227,13 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     })
 }
 
+/// The geometry of the first face a proxy selects.
 pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
-    let at = geometry_at(bytes)?;
+    face_witness_at(bytes, geometry_at(bytes)?)
+}
+
+/// The surface of the face record whose kind byte is at `at`.
+fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
     let kind = *bytes.get(at)?;
     if kind != 14 && kind != 23 {
         return None;
@@ -253,14 +271,34 @@ pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
     })
 }
 
+/// The faces a proxy selects, one pick for each geometry record, and whether
+/// each record reads and their number is the stated one. Two faces can lie on
+/// one surface, so each pick is named by its object and its index in the
+/// proxy. A selection is unread when no record reads.
 pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
-    selection(
-        face_witness(proxy.bytes)
-            .map(|witness| native_pick(None, Some(witness)))
-            .into_iter()
-            .collect(),
-        true,
-    )
+    let mut picks: Vec<Picked> = (0_i64..)
+        .zip(geometry_records(proxy.bytes))
+        .map(|(index, at)| {
+            native_pick(
+                Some(record_name(proxy, index)),
+                face_witness_at(proxy.bytes, at),
+            )
+        })
+        .collect();
+    let complete = stated_records(proxy.bytes) == Some(picks.len())
+        && picks.iter().all(|pick| pick.witness.is_some());
+    if picks.iter().all(|pick| pick.witness.is_none()) {
+        picks.clear();
+    }
+    selection(picks, complete)
+}
+
+/// The native name of the geometry record `index` of a proxy.
+fn record_name(proxy: &Object<'_>, index: i64) -> NativeName {
+    NativeName {
+        codec: cadmpeg_ir::codec_id!("solidedge"),
+        value: NativeNameValue::Integers(vec![i64::from(proxy.id), index]),
+    }
 }
 
 /// The edges a proxy selects, and whether each of them reads. A selection is
@@ -305,13 +343,7 @@ fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
                     picks.push(pick);
                 }
             }
-            None => unread.push(native_pick(
-                Some(NativeName {
-                    codec: cadmpeg_ir::codec_id!("solidedge"),
-                    value: NativeNameValue::Integers(vec![i64::from(proxy.id), index]),
-                }),
-                None,
-            )),
+            None => unread.push(native_pick(Some(record_name(proxy, index)), None)),
         }
     }
     (picks, unread)

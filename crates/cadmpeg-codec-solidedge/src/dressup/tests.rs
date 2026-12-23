@@ -830,7 +830,7 @@ fn thin_wall_of_another_type_stays_unresolved() {
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
 
-/// The surfaces of the open faces, each with its native target.
+/// The surfaces of the open faces, each of a pick with a native name.
 fn open_surfaces(shell: &ShellFeature) -> Vec<Option<&InlineSurface>> {
     let Picks::Named(members) = &shell.removed.picks else {
         panic!("expected named faces, found {:?}", shell.removed.picks);
@@ -854,6 +854,12 @@ fn two_open_faces() -> Vec<u8> {
     let plane = face_record(14, [0.0, 0.0, 0.02], 1.0);
     let cylinder = face_record(23, [0.01, 0.0, 0.0], 0.005);
     topology_proxy(10, 0, 2, &[plane, cylinder].concat())
+}
+
+fn a_plane_and_an_unread_face() -> Vec<u8> {
+    let plane = face_record(14, [0.0, 0.0, 0.02], 1.0);
+    let unread = face_record(9, [0.01, 0.0, 0.0], 0.005);
+    topology_proxy(10, 0, 2, &[plane, unread].concat())
 }
 
 fn one_record_of_two() -> Vec<u8> {
@@ -895,6 +901,21 @@ fn thin_wall_keeps_the_faces_that_read_beside_an_unread_record() {
         .features
         .iter()
         .any(|feature| feature.unstated.is_some()));
+    assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_names_an_open_face_whose_record_does_not_read() {
+    let result = thinwall_with(
+        4.0,
+        Slot::Dim(0.002),
+        Dress::Proxied(a_plane_and_an_unread_face),
+    );
+    let surfaces = open_surfaces(shell(&result));
+    assert!(matches!(
+        surfaces.as_slice(),
+        [Some(InlineSurface::Plane(_)), None]
+    ));
     assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
 }
 

@@ -1122,9 +1122,11 @@ removed.
 
 The proxy of the open faces holds one face record (§7.6) for each open face.
 Its stated record count is the number of open faces. A thin wall reads each
-record as one face pick with the stored surface. The selection is not complete
-if a record does not read or the number of records differs from the stated
-count.
+record as one face pick with the stored surface, named by the object
+identifier of the proxy and the zero-based index of the record. A record that
+does not read is a pick without a surface. The selection is not complete if a
+record does not read or the number of records differs from the stated count. It
+is unread if no record reads.
 
 ### 7.6 Topology proxies
 
@@ -1142,6 +1144,9 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+The `u32` 9 bytes before the first geometry class identifier is the number of
+geometry records.
 
 A proxy that selects several edges holds one geometry class identifier and one
 geometry record for each edge, one after the other. Each record is one selected
