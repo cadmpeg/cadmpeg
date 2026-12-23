@@ -424,33 +424,7 @@ pub(crate) fn state_unproduced(ir: &mut CadIr) {
         &ir.model.occurrences,
         &scope.definition,
     );
-    let current = scope
-        .current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<BTreeSet<_>>();
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<BTreeSet<_>>();
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(&definition.id))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| bodies.contains(body) && !current.contains(body))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let unproduced = ir.unproduced_bodies(scope, |definition| spanned.contains(definition));
     ir.design.scopes[0].unproduced = unproduced;
 }
 
@@ -973,13 +947,10 @@ fn feature(
 }
 
 fn native(kind: &str) -> FeatureOperation {
-    FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
+    FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
             .unwrap_or_else(|| cadmpeg_ir::codec_name!("fcstd:feature")),
-        marker: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }
+    )
 }
 
 /// The feature's operation before its operands are stated: its family where

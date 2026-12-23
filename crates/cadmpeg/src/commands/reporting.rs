@@ -837,42 +837,13 @@ mod tests {
         }
     }
 
-    /// A root definition that places a part stored in a file of its own.
-    fn assembly() -> cadmpeg_ir::CadIr {
-        use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-        use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
-        let id = |key: &str| {
-            ProductDefinitionId::try_from(format!("test:model:definition#{key}")).unwrap()
-        };
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        let mut root = ProductDefinition::root(id("root"), ExternalDocument::default());
-        let occurrence = OccurrenceId::try_from("test:model:occurrence#part".to_owned()).unwrap();
-        root.occurrences.push(occurrence.clone());
-        let part = ProductDefinition::new(
-            id("part"),
-            Storage::File {
-                document: ExternalDocument::path("part.source"),
-                source: json::from_value(cadmpeg_core::json!({
-                    "identity": {"kind": "unclassified", "format": "step"},
-                    "attributes": {},
-                }))
-                .unwrap(),
-            },
-        );
-        ir.model.product_definitions = vec![root, part];
-        ir.model
-            .occurrences
-            .push(Occurrence::new(occurrence, id("part"), None));
-        ir
-    }
-
     #[test]
     fn an_output_that_is_not_written_is_not_reported_as_written() {
         use cadmpeg_ir::codec::write::{EncodeInput, Encoder, OutputNames, Outputs};
         use cadmpeg_ir::hash::digest::Sha256Digest;
         use sha2::Digest;
 
-        let ir = assembly();
+        let ir = crate::test_support::two_file_assembly();
         let dir = tempfile::tempdir().unwrap();
         let name = |name: &str| cadmpeg_core::text::NonBlankString::new(name).unwrap();
         let definitions = &ir.model.product_definitions;

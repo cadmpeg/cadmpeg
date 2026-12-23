@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{core_for_decode, OperationCore};
 use crate::om::operation_record::OperationPayload;
+use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -115,20 +116,12 @@ fn object_motion_null_terminal_bounds_the_following_lane_and_checks_registry() {
         assert_eq!(core.as_bytes(), bytes);
         assert_eq!(core.boolean_property(), None);
         assert_eq!(json::to_value(core).unwrap(), value);
-        let mut classes: Vec<_> = [
+        let mut classes: Vec<_> = type_definitions([
             "UGS::ModlFeature::MoveObjectParms",
             "UGS::Modl::MotionOptions",
             "UGS::CM_BREF_DATA",
             "UGS::OM::MethodicObject",
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, name)| crate::om::TypeDefinition {
-            offset,
-            name,
-            registry_tail: &[],
-        })
-        .collect();
+        ]);
         let mut following = bytes.clone();
         following.extend([4, 48, 222]);
         crate::test_support::with_decode_context(|_ctx| {

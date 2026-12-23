@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registered native CHECK validates body-write selector and frame boundaries.
 
+use crate::test_support::decode_prt;
+use crate::test_support::native_findings;
+use crate::test_support::{assert_native_link_error, set_nx_arena};
 use cadmpeg_ir::codec::CodecBackend;
 
 #[test]
@@ -23,46 +26,18 @@ fn body_write_native_check_rejects_zero_class_indices() {
         });
         crate::test_support::with_decode_context(|ctx| {
             let mut ir = cadmpeg_ir::CadIr::empty();
-            ir.native
-                .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-                .set_arena(ctx, arena, &[&wire])
-                .unwrap();
-            assert!(crate::NxCodec::validate_native(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-                &ir,
-                None
-            )
-            .unwrap()
-            .is_empty());
+            set_nx_arena(ctx, &mut ir, arena, &[&wire]);
+            assert!(native_findings(ctx, &ir).is_empty());
             wire["endpoint_class_index"] = cadmpeg_core::json!(0);
-            ir.native
-                .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-                .set_arena(ctx, arena, &[&wire])
-                .unwrap();
-            let findings = crate::NxCodec::validate_native(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-                &ir,
-                None,
-            )
-            .unwrap();
-            assert_eq!(findings.len(), 1);
-            assert_eq!(
-                findings[0].check,
-                cadmpeg_ir::report::check::Check::NativeLinks
-            );
-            assert_eq!(findings[0].severity, cadmpeg_ir::report::Severity::Error);
-            assert!(findings[0]
-                .message
-                .contains("endpoint_class_index must be nonzero"));
+            set_nx_arena(ctx, &mut ir, arena, &[&wire]);
+            let findings = native_findings(ctx, &ir);
+            assert_native_link_error(&findings, "endpoint_class_index must be nonzero");
         });
     }
 }
 
 #[test]
 fn multiple_body_writes_form_one_checked_feature_result() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let payload = crate::test_support::test_om::composed_feature_history_payload(
         &[(
             &[0xff; 4],
@@ -78,9 +53,7 @@ fn multiple_body_writes_form_one_checked_feature_result() {
         "/Root/UG_PART/UG_PART",
         payload,
     )]);
-    let result = crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .expect("two-body write fixture");
+    let result = decode_prt(file);
     let namespace = result.ir().native.namespace_any("nx").unwrap();
     let writes = &namespace.arenas()["feature_operation_body_writes"];
     assert_eq!(writes.len(), 2);

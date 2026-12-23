@@ -8,16 +8,12 @@ use std::path::Path;
 #[cfg(feature = "step")]
 use std::path::PathBuf;
 
-use assert_cmd::Command;
 use cadmpeg_ir::examples::unit_cube;
 use serde_json::Value;
 use tempfile::tempdir;
 
-use crate::support::fixture;
-
-fn cadmpeg() -> Command {
-    Command::cargo_bin("cadmpeg").unwrap()
-}
+use crate::binary_support::{cadmpeg, success_json};
+use crate::support::{cube_fixture, fixture};
 
 /// Run `diff A B --geometry --json` and return the exit code and report.
 #[cfg(any(feature = "step", feature = "fcstd"))]
@@ -292,11 +288,7 @@ fn geometry_diff_self_comparison() {
 #[test]
 fn geometry_diff_tsv() {
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.cadir.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cube = cube_fixture(dir.path(), "cube.cadir.json");
     let output = cadmpeg()
         .args(["diff"])
         .arg(&cube)
@@ -399,11 +391,7 @@ fn geometry_diff_marks_signature_pairs() {
 #[test]
 fn geometry_diff_rejects_container_only() {
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.cadir.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cube = cube_fixture(dir.path(), "cube.cadir.json");
     cadmpeg()
         .args(["diff"])
         .arg(&cube)
@@ -423,20 +411,8 @@ fn geometry_diff_rejects_container_only() {
 #[test]
 fn id_diff_report_has_no_geometry_member() {
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.cadir.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
-    let output = cadmpeg()
-        .args(["diff"])
-        .arg(&cube)
-        .arg(&cube)
-        .arg("--json")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0));
-    let report: Value = json::from_slice(&output.stdout).unwrap();
+    let cube = cube_fixture(dir.path(), "cube.cadir.json");
+    let report = success_json(cadmpeg().args(["diff"]).arg(&cube).arg(&cube).arg("--json"));
     let mut keys: Vec<&str> = report
         .as_object()
         .unwrap()

@@ -17,6 +17,25 @@ fn handles(values: &[u32]) -> HashSet<u32> {
     values.iter().copied().collect()
 }
 
+/// Face candidates of one repeated-handle row whose owning faces are complete.
+#[track_caller]
+fn single_row_face_candidates(row_handles: &[u32], face_handles: &[&[u32]]) -> Vec<Vec<usize>> {
+    catia_test_context!(ctx);
+    let faces = face_handles
+        .iter()
+        .map(|face| handles(face))
+        .collect::<Vec<_>>();
+    repeated_edge_face_handle_candidates_from_sets(
+        &ctx,
+        &[row(row_handles)],
+        &faces,
+        &[[0, 0]],
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
+    .expect("compute the repeated edge face handle candidates from sets")
+    .expect("complete owning-face containment")
+}
+
 fn raw_visualization_table(mode: u8, triples: &[[f32; 3]]) -> Vec<u8> {
     let mut bytes = INDEXED_VISUALIZATION_POINT_MARKER.to_vec();
     let count = u32::try_from(triples.len()).expect("synthetic table count");
@@ -167,70 +186,30 @@ fn visualization_points_abstain_for_other_modes_or_incomplete_coverage() {
 
 #[test]
 fn repeated_long_row_selects_one_majority_sharing_face() {
-    catia_test_context!(ctx);
-    let rows = vec![row(&[10, 11, 12, 13, 14])];
-    let faces = vec![
-        handles(&[10, 11, 12, 13, 14, 90]),
-        handles(&[10, 11, 12, 80]),
-        handles(&[10, 14, 70]),
-    ];
-
-    let candidates = repeated_edge_face_handle_candidates_from_sets(
-        &ctx,
-        &rows,
-        &faces,
-        &[[0, 0]],
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("compute the repeated edge face handle candidates from sets")
-    .expect("complete owning-face containment");
+    let candidates = single_row_face_candidates(
+        &[10, 11, 12, 13, 14],
+        &[&[10, 11, 12, 13, 14, 90], &[10, 11, 12, 80], &[10, 14, 70]],
+    );
 
     assert_eq!(candidates, vec![vec![1]]);
 }
 
 #[test]
 fn repeated_long_row_abstains_when_majority_sharing_is_not_unique() {
-    catia_test_context!(ctx);
-    let rows = vec![row(&[10, 11, 12, 13])];
-    let faces = vec![
-        handles(&[10, 11, 12, 13]),
-        handles(&[10, 11, 12]),
-        handles(&[11, 12, 13]),
-    ];
-
-    let candidates = repeated_edge_face_handle_candidates_from_sets(
-        &ctx,
-        &rows,
-        &faces,
-        &[[0, 0]],
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("compute the repeated edge face handle candidates from sets")
-    .expect("complete owning-face containment");
+    let candidates = single_row_face_candidates(
+        &[10, 11, 12, 13],
+        &[&[10, 11, 12, 13], &[10, 11, 12], &[11, 12, 13]],
+    );
 
     assert_eq!(candidates, vec![Vec::<usize>::new()]);
 }
 
 #[test]
 fn repeated_short_row_retains_every_complete_handle_sharing_face() {
-    catia_test_context!(ctx);
-    let rows = vec![row(&[10, 11])];
-    let faces = vec![
-        handles(&[10, 11, 90]),
-        handles(&[10, 11, 80]),
-        handles(&[10, 11, 70]),
-        handles(&[10, 60]),
-    ];
-
-    let candidates = repeated_edge_face_handle_candidates_from_sets(
-        &ctx,
-        &rows,
-        &faces,
-        &[[0, 0]],
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("compute the repeated edge face handle candidates from sets")
-    .expect("complete owning-face containment");
+    let candidates = single_row_face_candidates(
+        &[10, 11],
+        &[&[10, 11, 90], &[10, 11, 80], &[10, 11, 70], &[10, 60]],
+    );
 
     assert_eq!(candidates, vec![vec![1, 2]]);
 }

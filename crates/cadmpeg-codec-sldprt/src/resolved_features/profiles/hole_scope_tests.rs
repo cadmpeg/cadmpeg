@@ -94,3 +94,13 @@ fn a_span_gives_the_first_run_of_its_bodies() {
         Some(2)
     );
 }
+
+#[test]
+fn a_span_gives_the_wall_type_of_its_one_thin_wall_spec() {
+    let mut exact = ExactProfiles::default();
+    exact.insert_thin_walls("lane", vec![(20, 1), (60, 0), (90, 2)]);
+    assert_eq!(exact.thin_wall("lane", &(10..50)), Some(1));
+    assert_eq!(exact.thin_wall("lane", &(50..80)), Some(0));
+    assert_eq!(exact.thin_wall("lane", &(50..100)), None);
+    assert_eq!(exact.thin_wall("lane", &(21..50)), None);
+}

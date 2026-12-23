@@ -18,6 +18,7 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
+use super::history::position_text;
 use super::semantic::{self, Cell, Table};
 use crate::application::refusal::ApplicationError;
 use crate::design_projection::{select_feature, select_parameter, select_scope, DesignIndex};
@@ -272,19 +273,5 @@ fn edge_label(kind: DependencyEdgeKind) -> &'static str {
         DependencyEdgeKind::OverrideRef => "override_ref",
         DependencyEdgeKind::ProgramRef => "program_ref",
         _ => "transitive",
-    }
-}
-
-fn position_text(position: &Position) -> String {
-    match position {
-        Position::Start(id) => format!("start:{}", id.as_str()),
-        Position::After(member) => format!("after:{}", member_text(member)),
-    }
-}
-
-fn member_text(member: &Member) -> &str {
-    match member {
-        Member::Feature(id) => id.as_str(),
-        Member::Container(id) => id.as_str(),
     }
 }

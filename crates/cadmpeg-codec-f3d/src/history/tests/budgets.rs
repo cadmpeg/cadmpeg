@@ -184,9 +184,29 @@ pub(crate) fn geometry_history(split: bool) -> Vec<u8> {
     bytes
 }
 
+/// The decode of [`geometry_history`] as the stream `stream`, under the
+/// default binding work.
+#[track_caller]
+fn decode_geometry_history(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    split: bool,
+    stream: &str,
+    remaining: &mut u64,
+) -> crate::history_records::AsmHistory {
+    super::super::decode(
+        ctx,
+        &geometry_history(split),
+        stream,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+        remaining,
+        &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
+    )
+    .unwrap()
+    .unwrap()
+}
+
 #[test]
 fn skipped_history_does_not_charge_retained_bytes() {
-    use cadmpeg_asm::kernel_header::RefWidth;
     use cadmpeg_core::decode::DecodePolicy;
     let mut policy = DecodePolicy::desktop();
     // One state retains 19 tail slots plus 18 changes.
@@ -196,16 +216,7 @@ fn skipped_history_does_not_charge_retained_bytes() {
         ctx.retain_bytes(1, "earlier native text").unwrap();
         let mut remaining = ctx.retained_bytes_available();
         let available = remaining;
-        let large = super::super::decode(
-            ctx,
-            &geometry_history(false),
-            "large",
-            RefWidth::Eight,
-            &mut remaining,
-            &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
-        )
-        .unwrap()
-        .unwrap();
+        let large = decode_geometry_history(ctx, false, "large", &mut remaining);
         assert!(large.binding_budget_exceeded);
         assert!(large.states().iter().all(|state| state.transition.is_none()
             && state.bulletin_boards.is_empty()
@@ -217,7 +228,6 @@ fn skipped_history_does_not_charge_retained_bytes() {
 
 #[test]
 fn skipped_history_leaves_room_for_the_next_smaller_stream() {
-    use cadmpeg_asm::kernel_header::RefWidth;
     use cadmpeg_core::decode::DecodePolicy;
     let mut policy = DecodePolicy::desktop();
     // Moving the 18 changes to a newer state leaves one slot in the tail.
@@ -225,27 +235,9 @@ fn skipped_history_leaves_room_for_the_next_smaller_stream() {
     crate::test_support::with_decode_policy(&policy, |ctx| {
         ctx.retain_bytes(1, "earlier native text").unwrap();
         let mut remaining = ctx.retained_bytes_available();
-        let large = super::super::decode(
-            ctx,
-            &geometry_history(false),
-            "large",
-            RefWidth::Eight,
-            &mut remaining,
-            &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
-        )
-        .unwrap()
-        .unwrap();
+        let large = decode_geometry_history(ctx, false, "large", &mut remaining);
         assert!(large.binding_budget_exceeded);
-        let small = super::super::decode(
-            ctx,
-            &geometry_history(true),
-            "small",
-            RefWidth::Eight,
-            &mut remaining,
-            &WorkBudget::new(MAX_HISTORY_BINDING_WORK),
-        )
-        .unwrap()
-        .unwrap();
+        let small = decode_geometry_history(ctx, true, "small", &mut remaining);
         assert!(!small.binding_budget_exceeded);
         assert!(small
             .states()

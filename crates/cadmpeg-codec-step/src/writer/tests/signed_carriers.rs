@@ -2,9 +2,7 @@
 //! Written pcurves on a carrier the writer normalizes to a positive radius.
 
 use std::f64::consts::{FRAC_PI_2, PI};
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -13,9 +11,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::PcurveUse;
 use cadmpeg_ir::CadIr;
 
+use crate::test_support::exchange::decode_source;
 use crate::test_support::exchange::export;
 use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
-use crate::StepCodec;
 
 const EPS_PCURVE_VERTEX: f64 = 1.0e-9;
 const ANGLES: [f64; 2] = [0.3, 1.5];
@@ -65,14 +63,7 @@ fn with_line_pcurves(mut ir: CadIr, arc: usize, swept: [Line; 2], meridian: [Lin
 /// Each written pcurve lifts through the written surface to its edge's vertices
 /// at both ends of the edge's range.
 fn assert_pcurves_reach_their_vertices(source: &CadIr) {
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(export(source).into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the written wedge")
-        .into_parts()
-        .0;
+    let decoded = decode_source(export(source).into_bytes()).into_parts().0;
     let geometry = &decoded.geometry;
     let position = |vertex: &VertexId| {
         let vertex = geometry.vertices.iter().find(|v| &v.id == vertex).unwrap();

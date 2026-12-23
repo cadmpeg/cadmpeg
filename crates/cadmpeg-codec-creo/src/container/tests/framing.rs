@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::container::{Layout, SectionRole};
-use crate::test_support::{assert_annotation, build_prt, jpeg_payload, visibgeom_payload};
+use crate::test_support::{
+    assert_annotation, build_prt, jpeg_payload, loop_array_frame, visibgeom_payload,
+};
 use crate::{container, CreoCodec};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::Exactness;
@@ -82,11 +84,7 @@ fn scan_decodes_length_prefixed_native_model_name() {
         scan.framing.model_name.as_ref().map(|model| model.offset),
         Some(model_name_offset)
     );
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     assert_eq!(
         result
             .ir()
@@ -151,9 +149,7 @@ fn scan_decodes_binary_model_name_field_without_cmnm_header() {
         Some(model_name_offset)
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     assert_eq!(
         result
             .ir()
@@ -200,11 +196,7 @@ fn binary_model_name_precedes_the_cmnm_common_name() {
         Some("WIDGET BRACKET 40 MM")
     );
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let attributes = &result.ir().source.as_ref().expect("source").attributes;
     assert_eq!(
         attributes.get("model_name").map(String::as_str),
@@ -599,12 +591,7 @@ fn visible_geometry_namespace_excludes_invisible_and_depdb_rows() {
     );
     assert_eq!(scan.topology.half_edges.len(), 2);
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(scan.framing.data.clone()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&scan.framing.data);
     let rows =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["nonvisible_surface_rows"];
     assert_eq!(rows.len(), 1);
@@ -690,9 +677,7 @@ fn a_section_extent_the_file_does_not_hold_is_not_a_section() {
 #[test]
 fn a_section_that_ends_on_the_last_byte_is_admitted() {
     let data = b"#Geomlists\n0123";
-    let section = container::Section::scan("Geomlists".to_string(), 0, data.len(), None, data)
-        .expect("section extent")
-        .section;
+    let section = super::whole_section("Geomlists", data).section;
 
     assert_eq!(section.offset(), 0);
     assert_eq!(section.length(), data.len());
@@ -710,8 +695,7 @@ fn a_section_that_ends_on_the_last_byte_is_admitted() {
 #[test]
 fn an_in_scan_reader_reads_the_region_its_section_was_admitted_against() {
     let data = b"#VisibGeom\nsrf_array\0";
-    let scanned = container::Section::scan("VisibGeom".to_string(), 0, data.len(), None, data)
-        .expect("section extent");
+    let scanned = super::whole_section("VisibGeom", data);
     assert_eq!(scanned.region, data.as_slice());
 
     let mut unowned = std::collections::BTreeSet::new();
@@ -726,8 +710,7 @@ fn an_in_scan_reader_reads_the_region_its_section_was_admitted_against() {
 #[test]
 fn nonvisible_geometry_sections_select_novis_sections() {
     let data = b"nonvisible";
-    let scanned = container::Section::scan("NovisGeom".to_string(), 0, data.len(), None, data)
-        .expect("section extent");
+    let scanned = super::whole_section("NovisGeom", data);
     let sections = super::super::nonvisible_geometry_sections(std::slice::from_ref(&scanned));
     assert_eq!(sections.len(), 1);
 }
@@ -752,34 +735,10 @@ fn loop_array_sections_take_each_section_source() {
     }
 }
 
-fn loop_array_aggregate_fixture() -> Vec<u8> {
-    let mut payload = b"lo_array\0\xf3\xf8\x01\xf7\x2a\xfb\xe3".to_vec();
-    for (name, value) in [
-        (b"lo_id".as_slice(), 1),
-        (b"lo_type".as_slice(), 2),
-        (b"lo_subtype".as_slice(), 3),
-        (b"feat_id".as_slice(), 4),
-        (b"attributes".as_slice(), 5),
-        (b"direction".as_slice(), 6),
-        (b"next_lo_ptr".as_slice(), 7),
-        (b"object_data".as_slice(), 8),
-    ] {
-        payload.extend_from_slice(&[0xe0, 0x01]);
-        payload.extend_from_slice(name);
-        payload.extend_from_slice(&[0, value]);
-    }
-    payload.extend_from_slice(&[0xf1, 0xf7, 0x2a, 0xe3]);
-    payload.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 0xe2, 0x10, 0xe3]);
-    payload.extend_from_slice(b"srf_array\0");
-    payload
-}
-
 #[test]
 fn loop_array_scan_collects_one_aggregate_record() {
-    let payload = loop_array_aggregate_fixture();
-    let scanned =
-        container::Section::scan("VisibGeom".to_string(), 0, payload.len(), None, &payload)
-            .expect("loop array section extent");
+    let payload = loop_array_frame(1, &[1, 2, 3, 4, 5, 6, 7, 0xe2, 0x10, 0xe3]);
+    let scanned = super::whole_section("VisibGeom", &payload);
     let scan = super::super::loop_array_scan(std::slice::from_ref(&scanned));
     assert_eq!(scan.records.len(), 1);
 }

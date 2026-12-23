@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::feature::node::Node;
 use crate::feature::operation::Operation;
 use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::CadIr;
 
@@ -312,10 +312,11 @@ fn project_records(
 }
 
 pub(crate) fn with_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        run,
+    )
 }
 
 #[test]

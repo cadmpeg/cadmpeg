@@ -542,7 +542,7 @@ const BARE_FACE_CONTEXT_ZEROS: usize = 12;
 const BARE_FACE_PLANE_VALUES: usize = 10;
 
 /// Whether u16 `0`, u16 `1` and a context component stand at `at`.
-pub(super) fn bare_face_context_at(r: &Reader<'_>, at: usize) -> bool {
+pub(crate) fn bare_face_context_at(r: &Reader<'_>, at: usize) -> bool {
     r.zeros(at, 2)
         && r.eq(at + 2, &[1, 0])
         && r.tagged_class_at(at + 4)

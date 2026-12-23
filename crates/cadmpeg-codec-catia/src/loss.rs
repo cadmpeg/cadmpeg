@@ -571,12 +571,7 @@ impl CatiaLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(
-            const {
-                match cadmpeg_ir::report::loss::LossNamespace::new("catia") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("catia"),
             self.code(),
             self.shared_taxonomy(),
         )
@@ -595,7 +590,6 @@ impl CatiaLossCode {
 #[cfg(test)]
 mod tests {
     use super::CatiaLossCode;
-    use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
     #[test]
@@ -716,20 +710,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in CatiaLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes().all(|b| b.is_ascii_lowercase()
-                    || b.is_ascii_digit()
-                    || b == b'.'
-                    || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            CatiaLossCode::ALL.iter().map(|code| code.code()),
+            |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit(),
+        );
     }
 
     /// The note builder fixes severity from the codec-specific code.

@@ -13,8 +13,11 @@ use cadmpeg_core::container::ContainerRole;
 
 use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::lp_u32_bytes_at;
 use crate::bytes::{f64s_at, take_reference, Reference};
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::design_record_id;
 
 use crate::design::{design_feature_family, DesignFeatureFamily};
@@ -1422,13 +1425,8 @@ pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<
 }
 
 fn lp_ascii_matches(bytes: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if count != expected.len() {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(count)?;
-    (bytes.get(start..end) == Some(expected)).then_some(end)
+    let (value, end) = lp_u32_bytes_at(bytes, at)?;
+    (value == expected).then_some(end)
 }
 
 /// Parse the counted member-record run of the Geometry member paired with an
@@ -2438,11 +2436,7 @@ fn decode_pattern_definition(
 }
 
 fn trailing_sketch_owner_reference(record: &[u8]) -> Option<u32> {
-    let tail = record.len().checked_sub(11)?;
-    if record.get(tail) != Some(&1) || record.get(tail + 5..tail + 11) != Some(&[0u8; 6][..]) {
-        return None;
-    }
-    View::u32_le_at(record, tail + 1)
+    marked_record_reference(record, record.len().checked_sub(MARKED_REFERENCE_LEN)?)
 }
 
 #[cfg(test)]
@@ -3184,15 +3178,19 @@ fn textex_class_tail(
     Some((placement, mirrored, reference_index(&owner)?))
 }
 
+/// Reads the class tail that closes a sketch text record.
+type ReadClassTail = fn(&[u8], usize) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)>;
+
 /// Read the alignment fields, text content, and class tail under one pair of
 /// slot forms, requiring the walk to end exactly on the owning-sketch
-/// reference.
+/// reference. `class_tail` reads the tail of the record class.
 fn decode_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
     first_slot: TextReferenceSlot,
     second_slot: TextReferenceSlot,
     width_factor: NonNegativeReal,
+    class_tail: ReadClassTail,
 ) -> Result<Option<SketchTextTail>, CodecError> {
     (|| {
         let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
@@ -3212,7 +3210,7 @@ fn decode_sketch_text_tail(
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        let (placement, mirrored, owner) = textex_class_tail(payload, cursor)?;
+        let (placement, mirrored, owner) = class_tail(payload, cursor)?;
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
                 width_factor,
@@ -3375,63 +3373,24 @@ fn decode_txt_tag_sketch_text_tail(
     .transpose()
 }
 
-/// Read the indexed `textex_tag` tail. The member and alignment fields match
-/// the common text body. The indexed class then writes a text-type u32, the
-/// frame (`0`) or path (`1`) discriminator of the legacy class tail, and closes
-/// the record with the fixed suffix of [`indexed_text_suffix`]. Frame text can
-/// instead close with the rest of the legacy class tail ([`textex_class_tail`]).
-/// A record that closes with the fixed suffix carries no neutral anchor or
-/// rotation.
-fn decode_indexed_sketch_text_tail(
+/// Read the indexed `textex_tag` class tail: a text-type u32, the frame (`0`)
+/// or path (`1`) discriminator of the legacy class tail, and then the fixed
+/// suffix of [`indexed_text_suffix`]. Frame text can instead close with the rest
+/// of the legacy class tail ([`textex_class_tail`]). A record that closes with
+/// the fixed suffix carries no neutral anchor or rotation.
+fn indexed_textex_class_tail(
     payload: &[u8],
-    mut cursor: usize,
-    first_slot: TextReferenceSlot,
-    second_slot: TextReferenceSlot,
-    width_factor: NonNegativeReal,
-) -> Result<Option<SketchTextTail>, CodecError> {
-    (|| {
-        let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
-        let horizontal_alignment = View::u32_le_at(payload, cursor)?;
-        let horizontal_neutral = payload.get(cursor + 4..cursor + 7)? == [0; 3];
-        cursor = cursor.checked_add(7)?;
-        let text_count = usize::try_from(View::u32_le_at(payload, cursor)?).ok()?;
-        if text_count == 0 || text_count > 1_048_576 {
-            return None;
-        }
-        let (text, after_text) = lp_utf16_bounded(payload, cursor, text_count..=text_count)?;
-        cursor = after_text;
-        let second_reference = read_text_reference(payload, &mut cursor, second_slot)?;
-        let vertical_alignment = View::u32_le_at(payload, cursor)?;
-        let vertical_neutral = payload.get(cursor + 4)? == &0;
-        let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
-        cursor = cursor.checked_add(9)?;
-        let text_type = View::u32_le_at(payload, cursor)?;
-        let suffix = matches!(text_type, 0 | 1)
-            .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
-            .flatten();
-        let (placement, mirrored, owner) = match (suffix, text_type) {
-            (Some(owner), _) => (None, false, owner),
-            (None, 0) => textex_class_tail(payload, cursor)?,
-            (None, _) => return None,
-        };
-        Some(Ok(SketchTextTail {
-            layout: SketchTextLayout::TextexTag {
-                width_factor,
-                alignment: Some(SketchTextAlignment {
-                    horizontal: horizontal_alignment,
-                    vertical: vertical_alignment,
-                }),
-                first_reference: reference_index(&first_reference),
-                second_reference: reference_index(&second_reference),
-                placement,
-            },
-            text,
-            font_weight,
-            owner_reference: owner,
-            neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
-        }))
-    })()
-    .transpose()
+    cursor: usize,
+) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+    let text_type = View::u32_le_at(payload, cursor)?;
+    let suffix = matches!(text_type, 0 | 1)
+        .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
+        .flatten();
+    match (suffix, text_type) {
+        (Some(owner), _) => Some((None, false, owner)),
+        (None, 0) => textex_class_tail(payload, cursor),
+        (None, _) => None,
+    }
 }
 
 /// Read the suffix of an indexed `textex_tag` record at `at`: u32 values `1,
@@ -3467,20 +3426,24 @@ fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
     reference_index(&owner)
 }
 
-fn decode_indexed_sketch_text_record_tail(
+/// Reads the tail under each pair of slot forms. Returns it only when exactly
+/// one pair closes the record.
+fn decode_closed_sketch_text_tail(
     payload: &[u8],
     cursor: usize,
     width_factor: NonNegativeReal,
+    class_tail: ReadClassTail,
 ) -> Result<Option<SketchTextTail>, CodecError> {
     let mut closed = None;
     for first_slot in TEXT_REFERENCE_SLOTS {
         for second_slot in TEXT_REFERENCE_SLOTS {
-            let Some(tail) = decode_indexed_sketch_text_tail(
+            let Some(tail) = decode_sketch_text_tail(
                 payload,
                 cursor,
                 first_slot,
                 second_slot,
                 width_factor,
+                class_tail,
             )?
             else {
                 continue;
@@ -3504,23 +3467,7 @@ fn decode_legacy_sketch_text_record_tail(
             decode_txt_tag_sketch_text_tail(payload, cursor, class_version, rotation)
         }
         SketchTextIdentity::TextexTag { width_factor } => {
-            let mut closed = None;
-            for first_slot in TEXT_REFERENCE_SLOTS {
-                for second_slot in TEXT_REFERENCE_SLOTS {
-                    if let Some(tail) = decode_sketch_text_tail(
-                        payload,
-                        cursor,
-                        first_slot,
-                        second_slot,
-                        width_factor,
-                    )? {
-                        if closed.replace(tail).is_some() {
-                            return Ok(None);
-                        }
-                    }
-                }
-            }
-            Ok(closed)
+            decode_closed_sketch_text_tail(payload, cursor, width_factor, textex_class_tail)
         }
     }
 }
@@ -3544,8 +3491,13 @@ pub(crate) fn sketch_text_neutral_state(text: &SketchText) -> Option<bool> {
         }
     }
     let (head, width_factor) = decode_indexed_sketch_text_head(payload).ok()??;
-    let tail =
-        decode_indexed_sketch_text_record_tail(payload, head.cursor, width_factor).ok()??;
+    let tail = decode_closed_sketch_text_tail(
+        payload,
+        head.cursor,
+        width_factor,
+        indexed_textex_class_tail,
+    )
+    .ok()??;
     Some(tail.neutral_orientation)
 }
 
@@ -3641,8 +3593,12 @@ pub(crate) fn decode_sketch_text_record(
             Ok(head) => head?,
             Err(error) => return Some(Err(error)),
         };
-        let tail = match decode_indexed_sketch_text_record_tail(payload, head.cursor, width_factor)
-        {
+        let tail = match decode_closed_sketch_text_tail(
+            payload,
+            head.cursor,
+            width_factor,
+            indexed_textex_class_tail,
+        ) {
             Ok(tail) => tail?,
             Err(error) => return Some(Err(error)),
         };
@@ -4102,17 +4058,8 @@ const SKETCH_GEOMETRY_GROUP_TYPE: (&str, u32, &str) =
 const SKETCH_GEOMETRY_GROUP_BASE_TYPE: (&str, u32, &str) =
     ("0F551F3B-B195-4486-93D0-711CB83482CE", 0, "Geometry");
 
-fn matches_sketch_type(
-    data: &crate::records::entity_header::SegmentTypeData,
-    expected: (&str, u32, &str),
-) -> bool {
-    data.type_guid.as_str().eq_ignore_ascii_case(expected.0)
-        && data.version == expected.1
-        && data.module == expected.2
-}
-
 fn is_sketch_geometry_group_type(data: &crate::records::entity_header::SegmentTypeData) -> bool {
-    matches_sketch_type(data, SKETCH_GEOMETRY_GROUP_TYPE)
+    data.is_registered_as(SKETCH_GEOMETRY_GROUP_TYPE)
 }
 
 #[derive(Debug)]
@@ -4257,7 +4204,7 @@ fn collect_sketch_geometry_groups(
             )?;
             let (_, base) = super::meta::dynamic_type(meta, &nested.class_tag)?;
             if nested.record_index != index
-                || !matches_sketch_type(base, SKETCH_GEOMETRY_GROUP_BASE_TYPE)
+                || !base.is_registered_as(SKETCH_GEOMETRY_GROUP_BASE_TYPE)
                 || !containers.contains(&u64::from(group.sketch))
             {
                 return None;
@@ -4655,9 +4602,8 @@ fn decode_sketch_curve_identities_with_frames(
             Some(SketchCurveGeometry::Ellipse { .. } | SketchCurveGeometry::Nurbs { .. })
             | None => false,
         };
-        let unit_line = analytic && matches!(geometry, Some(SketchCurveGeometry::Line { .. }));
         let fixed = members.map(|members| members.fixed);
-        if !unit_line && fixed == Some(true) {
+        if !analytic && fixed == Some(true) {
             unread_fixed += 1;
         }
         let Some(geometry_offset) = super::record::recover_frame(
@@ -4695,14 +4641,14 @@ fn decode_sketch_curve_identities_with_frames(
             planar_z_noise,
             tail_marker: None,
             construction,
-            fixed: fixed.filter(|_| unit_line),
+            fixed: fixed.filter(|_| analytic),
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
     if unread_fixed != 0 {
         let scope = ids::native_scope(stream);
         losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
-            "{unread_fixed} sketch curve(s) in {scope} store the fixed byte `1` but are not lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
+            "{unread_fixed} sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
         )));
     }
     if open_construction != 0 {
@@ -5503,13 +5449,9 @@ fn decode_circular_arc(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let mut values = [0.0; 12];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let Some(parsed) = View::f64_le_at(payload, 133 + ordinal * 8) else {
-            return Ok(None);
-        };
-        *value = parsed;
-    }
+    let Some(values) = f64s_at::<12>(payload, 133) else {
+        return Ok(None);
+    };
     let (Some(center_cm), Some(normal), Some(reference_direction), Some(radius_cm)) = (
         FinitePoint3::new(Point3::new(values[0], values[1], values[2])),
         UnitVector3::new(Vector3::new(values[3], values[4], values[5])),
@@ -5546,13 +5488,9 @@ fn decode_elliptical_arc(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let mut values = [0.0; 13];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let Some(parsed) = View::f64_le_at(payload, 133 + ordinal * 8) else {
-            return Ok(None);
-        };
-        *value = parsed;
-    }
+    let Some(values) = f64s_at::<13>(payload, 133) else {
+        return Ok(None);
+    };
     let (
         Some(center_cm),
         Some(major_direction),

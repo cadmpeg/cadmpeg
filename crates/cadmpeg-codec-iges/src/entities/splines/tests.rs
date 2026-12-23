@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
+use crate::test_support::{
+    assert_valid_model, code_count, decode, first_nurbs_curve, first_nurbs_surface, nurbs_curve_at,
+    nurbs_surface_at, reports_text,
+};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 
@@ -15,7 +17,6 @@ use crate::test_support::test_curves_and_surfaces::{
     parametric_spline_curve_file_with_parameters_and_resolution, parametric_spline_surface_file,
 };
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
 
 fn type_112_parameters(
     continuity: i64,
@@ -41,46 +42,57 @@ fn type_112_parameters(
     format!("{};", values.join(","))
 }
 
+/// Decodes two Type 112 segments on [0, 1] and [1, 2] and asserts that the
+/// decoder recovers the continuity claim exactly when the claim does not hold.
+#[track_caller]
+fn assert_continuity_claim(
+    continuity: i64,
+    segments: [[f64; 12]; 2],
+    terminal: [f64; 12],
+    holds: bool,
+) {
+    let parameters = type_112_parameters(continuity, &[0.0, 1.0, 2.0], &segments, terminal);
+    let result = decode(parametric_spline_curve_file_with_parameters(
+        parameters.as_bytes(),
+    ));
+
+    assert_eq!(result.ir().geometry.curves.len(), 1);
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::SplineClaimRecovered),
+        usize::from(!holds)
+    );
+}
+
 #[test]
 fn decode_skips_a_parametric_spline_segment_count_over_its_projection_limit() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                b"112,3,1,3,100001;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(parametric_spline_curve_file_with_parameters(
+        b"112,3,1,3,100001;",
+    ));
 
     assert!(decoded.ir().geometry.curves.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss.message.contains("segment count is outside 1..=100000")
-    }));
+    assert!(reports_text(
+        decoded.report(),
+        IgesLossCode::GeometryNotProjected,
+        "segment count is outside 1..=100000"
+    ));
 }
 
 #[test]
 fn decode_skips_a_parametric_spline_surface_over_its_pole_limit() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 114,
-                form: 0,
-                label: "SPLSURF".into(),
-                status: "00000000",
-                parameters: "114,3,1,1000,1000;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(owned_test_file(&[OwnedTestEntity::new(
+        114,
+        0,
+        "SPLSURF",
+        "00000000",
+        "114,3,1,1000,1000;",
+    )]));
 
     assert!(decoded.ir().geometry.surfaces.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss
-                .message
-                .contains("spline-surface pole count exceeds 1000000")
-    }));
+    assert!(reports_text(
+        decoded.report(),
+        IgesLossCode::GeometryNotProjected,
+        "spline-surface pole count exceeds 1000000"
+    ));
 }
 
 #[test]
@@ -130,54 +142,25 @@ fn spline_surface_patch_projects_a_bicubic_nurbs_carrier() {
 
 #[test]
 fn decode_converts_bicubic_power_patches_to_an_exact_nurbs_surface() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parametric_spline_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(parametric_spline_surface_file());
 
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected a bicubic NURBS carrier");
-    };
+    let surface = first_nurbs_surface(&result);
     assert_eq!((surface.u_degree(), surface.v_degree()), (3, 3));
     assert_eq!((surface.u_count(), surface.v_count()), (4, 4));
-    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        surface,
-        0.25,
-        0.75,
-    )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
-    .expect("evaluate the patch interior");
+    let point = nurbs_surface_at(surface, 0.25, 0.75).expect("evaluate the patch interior");
     assert!(
         point.distance(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
         "{point:?}"
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::SplineHeaderNotTransferred.kind()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred) > 0);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_converts_piecewise_power_splines_to_exact_cubic_nurbs() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parametric_spline_curve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(parametric_spline_curve_file());
 
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a cubic NURBS carrier");
-    };
+    let nurbs = first_nurbs_curve(&result);
     assert_eq!(nurbs.degree(), 3);
     assert_eq!(
         nurbs.knots().as_slice(),
@@ -185,13 +168,7 @@ fn decode_converts_piecewise_power_splines_to_exact_cubic_nurbs() {
     );
     assert_eq!(nurbs.control_points().len(), 7);
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            nurbs,
-            1.5
-        )
-        .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_curve_at(nurbs, 1.5).ok(),
         Some(cadmpeg_ir::math::Point3::new(1.5, 0.0, 0.0))
     );
     assert_eq!(
@@ -200,70 +177,29 @@ fn decode_converts_piecewise_power_splines_to_exact_cubic_nurbs() {
             .map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.0, 2.0])
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::SplineHeaderNotTransferred.kind()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred) > 0);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_converts_nonzero_cubic_power_terms_on_a_nonunit_interval() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(nonlinear_parametric_spline_curve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a cubic NURBS carrier");
-    };
-    let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        nurbs,
-        3.25,
-    )
-    .expect("converted curve evaluates");
+    let result = decode(nonlinear_parametric_spline_curve_file());
+    let nurbs = first_nurbs_curve(&result);
+    let point = nurbs_curve_at(nurbs, 3.25).expect("converted curve evaluates");
     let expected = Point3::new(16.0, -1.546_875, 0.164_062_5);
     assert!(point.distance(expected) < 1.0e-12, "{point:?}");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::SplineHeaderNotTransferred.kind()));
+    assert!(code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred) > 0);
 }
 
 #[test]
 fn decode_converts_nonzero_bicubic_cross_terms_on_nonunit_intervals() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(nonlinear_parametric_spline_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
-        result.ir().geometry.surfaces[0].geometry.solved()
-    else {
-        panic!("expected a bicubic NURBS carrier");
-    };
+    let result = decode(nonlinear_parametric_spline_surface_file());
+    let surface = first_nurbs_surface(&result);
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            surface,
-            1.5,
-            -0.75
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_surface_at(surface, 1.5, -0.75),
         Ok(Point3::new(95.496_093_75, 268.464_843_75, -95.496_093_75,))
     );
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::SplineHeaderNotTransferred.kind()));
+    assert!(code_count(result.report(), IgesLossCode::SplineHeaderNotTransferred) > 0);
 }
 
 #[test]
@@ -299,15 +235,10 @@ fn decode_uses_global_resolution_for_spline_position_continuity() {
                 terminal_x, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
             ],
         );
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(parametric_spline_curve_file_with_parameters_and_resolution(
-                    parameters.as_bytes(),
-                    resolution,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(parametric_spline_curve_file_with_parameters_and_resolution(
+            parameters.as_bytes(),
+            resolution,
+        ));
 
         assert_eq!(result.ir().geometry.curves.len(), usize::from(decoded));
         assert_eq!(
@@ -343,10 +274,9 @@ fn decode_type_112_h1_compares_unit_tangent_not_parameter_speed() {
             0.0,
             0.0,
         ];
-        let parameters = type_112_parameters(
+        assert_continuity_claim(
             1,
-            &[0.0, 1.0, 2.0],
-            &[first, second],
+            [first, second],
             [
                 1.0 + second_slope,
                 second_slope,
@@ -361,25 +291,7 @@ fn decode_type_112_h1_compares_unit_tangent_not_parameter_speed() {
                 0.0,
                 0.0,
             ],
-        );
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                    parameters.as_bytes(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-
-        assert_eq!(result.ir().geometry.curves.len(), 1);
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code == IgesLossCode::SplineClaimRecovered.kind())
-                .count(),
-            usize::from(!decoded)
+            decoded,
         );
     }
 }
@@ -402,10 +314,9 @@ fn decode_type_112_h2_compares_curvature_with_arc_length_parameterization() {
             0.0,
             0.0,
         ];
-        let parameters = type_112_parameters(
+        assert_continuity_claim(
             2,
-            &[0.0, 1.0, 2.0],
-            &[first, second],
+            [first, second],
             [
                 3.0,
                 2.0,
@@ -420,25 +331,7 @@ fn decode_type_112_h2_compares_curvature_with_arc_length_parameterization() {
                 0.0,
                 0.0,
             ],
-        );
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                    parameters.as_bytes(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-
-        assert_eq!(result.ir().geometry.curves.len(), 1);
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code == IgesLossCode::SplineClaimRecovered.kind())
-                .count(),
-            usize::from(!decoded)
+            decoded,
         );
     }
 }
@@ -451,14 +344,9 @@ fn decode_keeps_type_112_curve_when_redundant_terminal_block_disagrees() {
         &[[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]],
         [99.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     );
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                parameters.as_bytes(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(parametric_spline_curve_file_with_parameters(
+        parameters.as_bytes(),
+    ));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
@@ -472,14 +360,9 @@ fn decode_keeps_type_112_curve_when_redundant_terminal_block_disagrees() {
 #[test]
 fn decode_rejects_a_degenerate_type_112_segment() {
     let parameters = type_112_parameters(0, &[0.0, 1.0], &[[0.0; 12]], [0.0; 12]);
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                parameters.as_bytes(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(parametric_spline_curve_file_with_parameters(
+        parameters.as_bytes(),
+    ));
 
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(
@@ -498,14 +381,9 @@ fn coefficient_curve_survives_missing_terminal_and_invalid_claims() {
     let coefficients = "0,1,0,0,0,0,0,0,0,0,1,0";
     for header in ["3,1,3", "2,2,2", "bad,,1", "1E999,7,2"] {
         let parameters = format!("112,{header},1,0,1,{coefficients};");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                    parameters.as_bytes(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(parametric_spline_curve_file_with_parameters(
+            parameters.as_bytes(),
+        ));
         assert_eq!(result.ir().geometry.curves.len(), 1, "{header}");
         let Some(SolvedCurveGeometry::Nurbs(curve)) =
             result.ir().geometry.curves[0].geometry.solved()
@@ -542,30 +420,21 @@ fn coefficient_surface_survives_only_missing_unused_trailing_placeholders() {
         let mut fields = vec!["114", "3", "1", "1", "1", "0", "1", "0", "1"];
         fields.extend(&patch);
         fields.extend(std::iter::repeat_n("0", padding));
-        let bytes = owned_test_file(&[OwnedTestEntity {
-            entity_type: 114,
-            form: 0,
-            label: "PATCH".into(),
-            status: "00000000",
-            parameters: format!("{};", fields.join(",")),
-        }]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let bytes = owned_test_file(&[OwnedTestEntity::new(
+            114,
+            0,
+            "PATCH",
+            "00000000",
+            format!("{};", fields.join(",")),
+        )]);
+        let result = decode(bytes);
         assert_eq!(result.ir().geometry.surfaces.len(), 1, "padding {padding}");
         let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
             result.ir().geometry.surfaces[0].geometry.solved()
         else {
             panic!("exact patch")
         };
-        let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            surface,
-            0.25,
-            0.75,
-        )
-        .map(cadmpeg_ir::units::FinitePoint3::get)
-        .expect("evaluate the patch interior");
+        let point = nurbs_surface_at(surface, 0.25, 0.75).expect("evaluate the patch interior");
         assert!(
             point.distance(Point3::new(0.25, 0.75, 0.0)) < 1.0e-12,
             "{point:?}"
@@ -588,16 +457,14 @@ fn coefficient_surface_requires_actual_patches_at_their_declared_grid_positions(
         fields.extend(&first);
         fields.extend(std::iter::repeat_n("0", interior_padding));
         fields.extend(&second[..last_coefficients]);
-        let bytes = owned_test_file(&[OwnedTestEntity {
-            entity_type: 114,
-            form: 0,
-            label: "GRID".into(),
-            status: "00000000",
-            parameters: format!("{};", fields.join(",")),
-        }]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let bytes = owned_test_file(&[OwnedTestEntity::new(
+            114,
+            0,
+            "GRID",
+            "00000000",
+            format!("{};", fields.join(",")),
+        )]);
+        let result = decode(bytes);
         assert_eq!(
             result.ir().geometry.surfaces.len(),
             usize::from(recoverable)
@@ -609,13 +476,7 @@ fn coefficient_surface_requires_actual_patches_at_their_declared_grid_positions(
                 panic!("exact grid")
             };
             assert_eq!(
-                cadmpeg_ir::eval::decode::nurbs_surface_point(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                    surface,
-                    1.5,
-                    0.75
-                )
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                nurbs_surface_at(surface, 1.5, 0.75),
                 Ok(Point3::new(1.5, 0.75, 0.0))
             );
         } else {

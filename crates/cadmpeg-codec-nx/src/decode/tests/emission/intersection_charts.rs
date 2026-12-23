@@ -1,7 +1,7 @@
 use crate::decode::tests::emission::EPS_TOPOLOGY_TOLERANCE;
 use crate::decode::tests::emission::TOLERANT_INTERSECTION_FIT;
-use crate::test_support::test_bytes::put_ref;
 use crate::test_support::test_deltas::partnered_trimmed_topology_partition_stream;
+use cadmpeg_core::bytes::find;
 use cadmpeg_ir::geometry::blends::BlendCrossSection;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
 use cadmpeg_parasolid::xt::carrier::pcurves::attach_tolerant_edge_intersections;
 use cadmpeg_parasolid::xt::identity::XtIdScope;
 
@@ -62,15 +63,9 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
         incident_coedges[1].id =
             cadmpeg_ir::ids::CoedgeId::mint("nx:s0:fin#22").expect("identity grammar");
         let mut stream = partnered_trimmed_topology_partition_stream();
-        let edge = stream
-            .windows(2)
-            .position(|window| window == [0, 16])
-            .expect("edge record");
+        let edge = find(&stream, &[0, 16]).expect("edge record");
         put_ref(&mut stream, edge + 24, 1);
-        let fin = stream
-            .windows(2)
-            .position(|window| window == [0, 17])
-            .expect("fin record");
+        let fin = find(&stream, &[0, 17]).expect("fin record");
         put_ref(&mut stream, fin + 18, 1);
         let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
             &stream,
@@ -210,10 +205,7 @@ fn tolerant_edge_does_not_replace_a_serialized_fin_curve() {
             Some(cadmpeg_ir::scalar::PositiveLength::new(0.01).expect("positive finite tolerance"));
         let edges = std::collections::BTreeMap::from([(8, edge_id.clone())]);
         let mut stream = partnered_trimmed_topology_partition_stream();
-        let edge = stream
-            .windows(2)
-            .position(|window| window == [0, 16])
-            .expect("edge record");
+        let edge = find(&stream, &[0, 16]).expect("edge record");
         put_ref(&mut stream, edge + 24, 1);
         let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
             &stream,
@@ -313,9 +305,9 @@ fn opposite_intersection_chart_transfer_fails_closed_at_sample_budget() {
     });
 }
 
-#[test]
-fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget() {
-    const CONTACT_FIT_TOLERANCE: f64 = 1.0e-8;
+/// Transfers 300 candidates and expects each to gain its opposite pcurve.
+#[track_caller]
+fn assert_all_candidates_transfer(fit_tolerance: f64, contact_chart: bool) {
     const CANDIDATE_COUNT: usize = 300;
 
     crate::test_support::with_decode_context(|geometry_ctx| {
@@ -329,13 +321,14 @@ fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget()
         let mut ir = blend_contact_transfer_fixture(
             CANDIDATE_COUNT,
             &source_pcurve,
-            CONTACT_FIT_TOLERANCE,
-            true,
+            fit_tolerance,
+            contact_chart,
         );
 
         cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
-            &mut ir,)
+            &mut ir,
+        )
         .unwrap();
 
         assert!(ir.geometry.procedural_curves[1..].iter().all(|procedural| {
@@ -346,6 +339,13 @@ fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget()
             context.sides()[1].pcurve.is_some()
         }));
     });
+}
+
+#[test]
+fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget() {
+    const CONTACT_FIT_TOLERANCE: f64 = 1.0e-8;
+
+    assert_all_candidates_transfer(CONTACT_FIT_TOLERANCE, true);
 }
 
 #[test]
@@ -412,36 +412,8 @@ fn opposite_intersection_blend_contact_keeps_adaptive_fit_certification() {
 #[test]
 fn opposite_intersection_complete_blend_boundary_transfers_many_candidates_without_contact_chart() {
     const BLEND_BOUNDARY_FIT_TOLERANCE: f64 = 1.0e-8;
-    const CANDIDATE_COUNT: usize = 300;
 
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        let source_pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .unwrap(),
-        );
-        let mut ir = blend_contact_transfer_fixture(
-            CANDIDATE_COUNT,
-            &source_pcurve,
-            BLEND_BOUNDARY_FIT_TOLERANCE,
-            false,
-        );
-
-        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
-            geometry_ctx,
-            &mut ir,)
-        .unwrap();
-
-        assert!(ir.geometry.procedural_curves[1..].iter().all(|procedural| {
-            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
-            else {
-                return false;
-            };
-            context.sides()[1].pcurve.is_some()
-        }));
-    });
+    assert_all_candidates_transfer(BLEND_BOUNDARY_FIT_TOLERANCE, false);
 }
 
 #[test]

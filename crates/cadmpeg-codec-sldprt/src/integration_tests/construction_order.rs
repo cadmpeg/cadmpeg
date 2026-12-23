@@ -34,12 +34,7 @@ fn resolved_roster_reorders_siblings_and_retains_absorbed_sketch() {
         )
         .unwrap();
     let ir = decoded.ir();
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(ir);
     let features = &native.feature_histories[0].features;
     let source_ordered = crate::history::project::source_ordered(&native.feature_histories[0]);
     assert_eq!(
@@ -106,12 +101,7 @@ fn construction_roster_round_trip_keeps_native_history_digest() {
         )
         .unwrap();
     let history_digest = |ir: &cadmpeg_ir::CadIr| {
-        let native = crate::test_support::native::load_under(
-            ir.native.namespace_any("sldprt").unwrap(),
-            cadmpeg_core::decode::ResourceLimits::default(),
-            ir.tolerances.linear,
-        )
-        .unwrap();
+        let native = crate::test_support::native::sldprt_native(ir);
         cadmpeg_ir::hash::sha256_hex(&serde_json::to_vec(&native.feature_histories).unwrap())
     };
     let digest = history_digest(decoded.ir());
@@ -130,7 +120,7 @@ fn construction_roster_round_trip_keeps_native_history_digest() {
 
 #[test]
 fn written_parts_have_known_construction_order() {
-    let ir = crate::test_support::ir::source_less_cube();
+    let ir = cadmpeg_test_support::solids::source_less_cube();
     let plan = SldprtCodec.plan(EncodeInput::new(&ir, None)).unwrap();
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();
@@ -151,12 +141,7 @@ fn names_and_order_losses(source: &[u8]) -> (Vec<String>, usize) {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = crate::test_support::native::load_under(
-        decoded.ir().native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        decoded.ir().tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(decoded.ir());
     let names = native.feature_histories[0]
         .features
         .iter()

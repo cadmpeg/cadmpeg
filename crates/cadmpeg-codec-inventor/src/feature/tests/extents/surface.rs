@@ -3,28 +3,41 @@
 
 use super::*;
 
+/// A through-all surface extrusion without an earlier solid input.
+const SURFACE_CASE: ExtentCase = ExtentCase {
+    output: Output::Surface,
+    operation: 5,
+    extent: 5,
+    symmetric: false,
+    solid_input: SolidInput::None,
+    plane_side_assumed: false,
+    slot_count: 30,
+    closed_spline: false,
+};
+
+/// The operation that the surface fixture `case` projects.
+fn surface_case(
+    case: ExtentCase,
+    slots: &[(usize, u32)],
+    extra: Vec<PmDcFeatureProperty>,
+) -> Option<Operation> {
+    build_extent_extrusion(case, slots, extra, IDENTITY_MATRIX, |_| {}, |_, _, _, _| {})
+}
+
 fn surface_extrusion(
     operation: u16,
     extent: u16,
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
             operation,
             extent,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -44,22 +57,14 @@ fn surface_extrusion_with_input(
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
-            operation: 5,
             extent,
-            symmetric: false,
             solid_input,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -103,16 +108,7 @@ fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
 #[test]
 fn surface_extrusion_without_a_neutral_sketch_keeps_its_profile_native() {
     let feature = build_extent_extrusion(
-        ExtentCase {
-            output: Output::Surface,
-            operation: 5,
-            extent: 5,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
-        },
+        SURFACE_CASE,
         &[],
         Vec::new(),
         IDENTITY_MATRIX,
@@ -156,6 +152,22 @@ fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
     assert!(matches!(profile, ProfileRead::Selection { .. }));
 }
 
+/// The one side of `feature` ends on the plane of the face that property 21
+/// stores.
+#[track_caller]
+fn assert_ends_at_stored_face(feature: &Operation) {
+    let Extent::One(side) = extrude_definition(feature).0 else {
+        panic!("to-face surface extrusion is one-sided");
+    };
+    assert_to_plane(
+        &side.termination,
+        [0.0, 0.0, 40.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        &plane_surface(21).id(),
+    );
+}
+
 #[test]
 fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
     let feature = surface_extrusion(
@@ -168,16 +180,7 @@ fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
         ],
     )
     .expect("to-face surface");
-    let Extent::One(side) = extrude_definition(&feature).0 else {
-        panic!("to-face surface extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_surface(21).id(),
-    );
+    assert_ends_at_stored_face(&feature);
 }
 
 /// A surface extrusion fixture whose feature record stores `slot_count`
@@ -188,22 +191,14 @@ fn surface_extrusion_slots(
     extra: Vec<PmDcFeatureProperty>,
     slot_count: usize,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
-            operation: 5,
             extent,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
             slot_count,
-            closed_spline: false,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -263,16 +258,7 @@ fn to_face_surface_extrusion_projects_in_the_31_slot_form() {
         31,
     )
     .expect("to-face surface extrusion in the 31-slot form");
-    let Extent::One(side) = extrude_definition(&feature).0 else {
-        panic!("to-face surface extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_surface(21).id(),
-    );
+    assert_ends_at_stored_face(&feature);
 }
 
 #[test]
@@ -302,21 +288,7 @@ fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
 
 /// A plane face perpendicular to the +z travel direction at `z` centimetres.
 fn plane_face_at(ordinal: u32, z: f64) -> PmDcFeatureProperty {
-    let mut surface = test_property(
-        ordinal,
-        PmDcFeaturePropertyKind::PlaneSurface {
-            references: [reference(0); 3],
-            extension: None,
-            state: 1,
-            surface_form: PLANE_SURFACE_FORM,
-            value: 0,
-            origin: reals([0.0, 0.0, z]),
-            u_axis: reals([1.0, 0.0, 0.0]),
-            v_axis: reals([0.0, 1.0, 0.0]),
-        },
-    );
-    surface.edit(|payload| payload.save_version_major = 19);
-    surface
+    plane_surface_with(ordinal, None, z)
 }
 
 /// A plane face tilted about the x axis, with unit normal (0, -0.8, 0.6),
@@ -1080,13 +1052,7 @@ fn the_solid_decoder_refuses_the_surface_operation() {
     let solid = build_extent_extrusion(
         ExtentCase {
             output: Output::Solid,
-            operation: 5,
-            extent: 5,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
+            ..SURFACE_CASE
         },
         &[],
         Vec::new(),
@@ -1224,16 +1190,7 @@ fn surface_extrusion_over_wire(
         .collect();
     let mut profile = None;
     build_extent_extrusion(
-        ExtentCase {
-            output: Output::Surface,
-            operation: 5,
-            extent: 5,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-            closed_spline: false,
-        },
+        SURFACE_CASE,
         &[],
         Vec::new(),
         IDENTITY_MATRIX,

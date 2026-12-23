@@ -54,29 +54,18 @@ fn cached_void_roots_preserve_the_outer_shell_role() {
     });
 }
 
-#[test]
-fn pcurves_resolve_on_every_shell_of_one_root() {
-    let mut shells = String::new();
-    let mut records = String::new();
-    for id in 1_000..1_100 {
-        if !shells.is_empty() {
-            shells.push(',');
-        }
-        write!(shells, "#{id}").expect("write fixture shell");
-        writeln!(records, "#{id}=OPEN_SHELL('',(#54));").expect("write fixture shell");
-    }
+/// Adds `records` and unused points to `source`, decodes its geometry and then
+/// its topology, and checks that one hundred faces on the shared shell resolve
+/// their pcurves.
+#[track_caller]
+fn assert_every_pcurve_resolves(source: &str, mut records: String) {
     for id in 10_000..11_000 {
         writeln!(records, "#{id}=CARTESIAN_POINT('',(0.,0.,0.));").expect("write fixture point");
     }
-    let source = include_str!("data/tp12_two_admissions.p21")
-        .replace(
-            "#56=SHELL_BASED_SURFACE_MODEL('',(#55));",
-            &format!("#56=SHELL_BASED_SURFACE_MODEL('',({shells}));"),
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            &format!("{records}ENDSEC;\nEND-ISO-10303-21;"),
-        );
+    let source = source.replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        &format!("{records}ENDSEC;\nEND-ISO-10303-21;"),
+    );
     let mut ir = CadIr::empty();
     let (exchange, _) =
         crate::test_support::with_service_context(source.as_bytes(), |bytes, ctx| {
@@ -106,6 +95,24 @@ fn pcurves_resolve_on_every_shell_of_one_root() {
 }
 
 #[test]
+fn pcurves_resolve_on_every_shell_of_one_root() {
+    let mut shells = String::new();
+    let mut records = String::new();
+    for id in 1_000..1_100 {
+        if !shells.is_empty() {
+            shells.push(',');
+        }
+        write!(shells, "#{id}").expect("write fixture shell");
+        writeln!(records, "#{id}=OPEN_SHELL('',(#54));").expect("write fixture shell");
+    }
+    let source = include_str!("data/tp12_two_admissions.p21").replace(
+        "#56=SHELL_BASED_SURFACE_MODEL('',(#55));",
+        &format!("#56=SHELL_BASED_SURFACE_MODEL('',({shells}));"),
+    );
+    assert_every_pcurve_resolves(&source, records);
+}
+
+#[test]
 fn pcurves_resolve_on_every_independent_root() {
     let mut records = String::new();
     for id in 1_000..1_100 {
@@ -117,43 +124,10 @@ fn pcurves_resolve_on_every_independent_root() {
         )
         .expect("write fixture root");
     }
-    for id in 10_000..11_000 {
-        writeln!(records, "#{id}=CARTESIAN_POINT('',(0.,0.,0.));").expect("write fixture point");
-    }
     let source = include_str!("data/tp12_two_admissions.p21")
         .replace("#56=SHELL_BASED_SURFACE_MODEL('',(#55));", "")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            &format!("{records}ENDSEC;\nEND-ISO-10303-21;"),
-        )
         .replace("(#56)", "(#2000)");
-    let mut ir = CadIr::empty();
-    let (exchange, _) =
-        crate::test_support::with_service_context(source.as_bytes(), |bytes, ctx| {
-            let (exchange, diagnostics) =
-                crate::parse::parse_inner(bytes, ctx).expect("authored exchange parses");
-            crate::reader::geometry::decode(&exchange, &mut ir, ctx)
-                .expect("authored geometry fits the preparation policy");
-            (exchange, diagnostics)
-        });
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(source.as_bytes(), &arena, &policy)
-        .expect("source fits policy");
-    let carriers = crate::reader::index::CarrierIndex::from_ir(&ir);
-    super::super::decode(&exchange, &mut ir, &carriers, &ctx)
-        .expect("all independent roots decode");
-    assert_eq!(ir.geometry.bodies.len(), 100);
-    assert_eq!(ir.geometry.faces.len(), 100);
-    assert_eq!(ir.geometry.coedges.len(), 400);
-    assert_eq!(
-        ir.geometry
-            .coedges
-            .iter()
-            .filter(|coedge| !coedge.pcurves.is_empty())
-            .count(),
-        200
-    );
+    assert_every_pcurve_resolves(&source, records);
 }
 
 #[test]

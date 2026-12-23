@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::{assert_lossless, assert_valid_model, decode};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
-
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::conic_arc_file;
 use crate::test_support::test_owned::{
     owned_test_file_with_global_and_line_fonts, OwnedTestEntity,
 };
-use crate::IgesCodec;
 
 #[test]
 fn decode_form_zero_classifies_from_coefficients_in_v4_and_v5_profiles() {
@@ -28,22 +24,13 @@ fn decode_form_zero_classifies_from_coefficients_in_v4_and_v5_profiles() {
 
     for (version, global) in [("4.0", &global_v4[..]), ("5.0", &global_v5[..])] {
         for (family, parameters, family_number) in families {
-            let result = IgesCodec
-                .decode(
-                    &mut Cursor::new(owned_test_file_with_global_and_line_fonts(
-                        &[OwnedTestEntity {
-                            entity_type: 104,
-                            form: 0,
-                            label: "CONIC".into(),
-                            status: "00000000",
-                            parameters: parameters.into(),
-                        }],
-                        global,
-                        &[(1, 1)],
-                    )),
-                    &DecodeOptions::default(),
-                )
-                .unwrap();
+            let result = decode(owned_test_file_with_global_and_line_fonts(
+                &[OwnedTestEntity::new(
+                    104, 0, "CONIC", "00000000", parameters,
+                )],
+                global,
+                &[(1, 1)],
+            ));
 
             assert_eq!(
                 result.report().dialects().unwrap().primary().declared()["effective_version"],
@@ -109,12 +96,7 @@ fn decode_classifies_and_bounds_all_standard_conic_arc_families() {
         (3, b"104,0,0,1,-4,0,0,0,1,2,1,-2;"),
     ];
     for (form, parameters) in fixtures {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(conic_arc_file(form, parameters)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(conic_arc_file(form, parameters));
 
         assert_eq!(result.ir().geometry.curves.len(), 1, "form {form}");
         assert_eq!(result.ir().geometry.edges.len(), 1, "form {form}");
@@ -173,12 +155,7 @@ fn decode_brackets_conic_endpoint_agreement_at_the_global_resolution() {
             false,
         ),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(conic_arc_file(1, parameters)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(conic_arc_file(1, parameters));
 
         assert_eq!(
             result.ir().geometry.curves.len(),
@@ -208,12 +185,7 @@ fn decode_brackets_conic_endpoint_agreement_at_the_global_resolution() {
 
 #[test]
 fn decode_rejects_a_conic_endpoint_at_exact_global_resolution() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(conic_arc_file(3, b"104,1,0,0,0,4,0,0,0.001,1,-0.25;")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(conic_arc_file(3, b"104,1,0,0,0,4,0,0,0.001,1,-0.25;"));
 
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(result.report().losses.len(), 1);
@@ -233,9 +205,7 @@ fn a_given_up_conic_is_the_part_of_its_directory_entry_pair() {
         .expect("Directory card")
         * 81;
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     let loss = &result.report().losses[0];
     crate::test_support::assert_given_up(loss, ("entity", 1));
@@ -273,15 +243,10 @@ fn a_given_up_conic_is_the_part_of_its_directory_entry_pair() {
 fn decode_retains_declared_conic_endpoints_after_carrier_validation() {
     const EPS_ENDPOINT_STORAGE: f64 = 1.0e-12;
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(conic_arc_file(
-                1,
-                b"104,0.25,0,1,0,0,-1,0,2.0005,0,0,1.0005;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(conic_arc_file(
+        1,
+        b"104,0.25,0,1,0,0,-1,0,2.0005,0,0,1.0005;",
+    ));
 
     assert!(result.report().losses.is_empty());
     assert_eq!(result.ir().geometry.points.len(), 2);
@@ -333,12 +298,7 @@ fn decode_applies_the_scale_relative_standard_position_gate() {
         ),
     ] {
         let parameters = format!("104,0.25,{cross_term},1,0,0,-1,0,2,0,0,1;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(conic_arc_file(1, parameters.as_bytes())),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(conic_arc_file(1, parameters.as_bytes()));
 
         assert_eq!(result.ir().geometry.curves.len(), usize::from(decoded));
         if decoded {
@@ -359,15 +319,10 @@ fn decode_applies_the_scale_relative_standard_position_gate() {
 
 #[test]
 fn decode_canonicalizes_ellipse_arc_seam_noise() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(conic_arc_file(
-                0,
-                b"104,0.25,0,1,0,0,-1,0,2,-0.0000000000001,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(conic_arc_file(
+        0,
+        b"104,0.25,0,1,0,0,-1,0,2,-0.0000000000001,0,1;",
+    ));
 
     assert_eq!(
         result.ir().geometry.edges[0]
@@ -375,21 +330,15 @@ fn decode_canonicalizes_ellipse_arc_seam_noise() {
             .map(|range| range[0]),
         Some(0.0)
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn conic_classification_preserves_common_coefficient_scale() {
     for coefficient in ["1D-200", "1", "1D200"] {
         let parameters = format!("104,{coefficient},0,{coefficient},0,0,-{coefficient},0,1,0,0,1;");
-        let decoded = IgesCodec
-            .decode(
-                &mut Cursor::new(conic_arc_file(1, parameters.as_bytes())),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let decoded = decode(conic_arc_file(1, parameters.as_bytes()));
         assert_eq!(
             decoded.ir().geometry.curves.len(),
             1,
@@ -412,12 +361,7 @@ fn parabola_projection_preserves_common_large_coefficient_scale() {
         b"104,1D308,0,0,0,-1D308,0,0,1,1,-1,1;".as_slice(),
         b"104,0,0,1D308,-1D308,0,0,0,1,1,1,-1;".as_slice(),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(conic_arc_file(3, parameters)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(conic_arc_file(3, parameters));
         assert_eq!(
             result.ir().geometry.curves.len(),
             1,
@@ -430,7 +374,7 @@ fn parabola_projection_preserves_common_large_coefficient_scale() {
             panic!("expected parabola")
         };
         assert_eq!(parabola.focal_distance().get(), 0.25);
-        assert!(result.report().losses.is_empty());
+        assert_lossless(&result);
         assert!(cadmpeg_ir::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());

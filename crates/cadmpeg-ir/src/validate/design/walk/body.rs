@@ -13,150 +13,30 @@ use crate::design::ops::body::{
 
 use super::{Collect, Walk};
 
-impl Walk for BodyMate {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            connectors,
-            kind,
-            alignment: _,
-        } = self;
-        connectors.walk(into)?;
-        kind.walk(into)?;
-        Ok(())
+collect_fields! {
+    struct BodyMate { connectors, kind, alignment: _ }
+    struct Combine {
+        new_component,
+        target,
+        tools,
+        native_options,
+        source_settings,
+        op: _,
+        tools_after: _,
     }
-}
-
-impl Walk for Combine {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            target,
-            tools,
-            op: _,
-            tools_after: _,
-            new_component,
-            native_options,
-            source_settings,
-        } = self;
-        new_component.walk(into)?;
-        target.walk(into)?;
-        tools.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+    struct DeleteBodies { bodies, retain: _, native_options, source_settings }
+    struct DeleteFaces { heal, faces, native_options, source_settings }
+    struct Extract { source, reversed: _, native_options, source_settings }
+    struct Flex { trims, kind, bodies, frame, native_options, source_settings }
+    enum FlexKind {
+        Bend { angle => "FlexKind::Bend.angle", radius },
+        Twist { angle => "FlexKind::Twist.angle" },
+        Taper { factor => "FlexKind::Taper.factor" },
+        Stretch { distance => "FlexKind::Stretch.distance" },
+        Native(_),
     }
-}
-
-impl Walk for DeleteBodies {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            bodies,
-            retain: _,
-            native_options,
-            source_settings,
-        } = self;
-        bodies.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for DeleteFaces {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            heal,
-            native_options,
-            source_settings,
-        } = self;
-        heal.walk(into)?;
-        faces.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Extract {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            source,
-            reversed: _,
-            native_options,
-            source_settings,
-        } = self;
-        source.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Flex {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            bodies,
-            frame,
-            trims,
-            kind,
-            native_options,
-            source_settings,
-        } = self;
-        trims.walk(into)?;
-        kind.walk(into)?;
-        bodies.walk(into)?;
-        frame.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for FlexKind {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Bend { angle, radius } => {
-                into.operand(angle.as_ref(), "FlexKind::Bend.angle")?;
-                radius.walk(into)?;
-                Ok(())
-            }
-            Self::Twist { angle } => into.operand(angle.as_ref(), "FlexKind::Twist.angle"),
-            Self::Taper { factor } => into.operand(factor.as_ref(), "FlexKind::Taper.factor"),
-            Self::Stretch { distance } => {
-                into.operand(distance.as_ref(), "FlexKind::Stretch.distance")
-            }
-            Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for Graft {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            body,
-            sheet,
-            flip,
-            simplify,
-            native_options,
-            source_settings,
-        } = self;
-        flip.walk(into)?;
-        simplify.walk(into)?;
-        body.walk(into)?;
-        sheet.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Heal {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Fill { tangent } => tangent.walk(into),
-            Self::Open | Self::Extend | Self::Native(_) => Ok(()),
-        }
-    }
+    struct Graft { flip, simplify, body, sheet, native_options, source_settings }
+    enum Heal { Fill { tangent }, Open, Extend, Native(_) }
 }
 
 impl Walk for InstanceChange {
@@ -178,97 +58,14 @@ impl Walk for InstanceChange {
     }
 }
 
-impl Walk for InstanceOverride {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { index: _, change } = self;
-        change.walk(into)?;
-        Ok(())
-    }
-}
-
-impl<S> Walk for Kept<S> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Pieces { keep, remove } => {
-                keep.walk(into)?;
-                remove.walk(into)?;
-                Ok(())
-            }
-            Self::All { form: _ } | Self::Side { side: _ } | Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for MoveFaces {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            transformation,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        transformation.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Pattern {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            seeds,
-            layout,
-            instances,
-            native_options,
-            source_settings,
-        } = self;
-        seeds.walk(into)?;
-        layout.walk(into)?;
-        instances.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for PatternInstances {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Implicit(f0) => f0.walk(into),
-            Self::Members(f0) => f0.walk(into),
-        }
-    }
-}
-
-impl Walk for PatternSeeds {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Features {
-                features,
-                method: _,
-            } => features.walk(into),
-            Self::Faces(f0) => f0.walk(into),
-            Self::Bodies { bodies, join: _ } => bodies.walk(into),
-        }
-    }
-}
-
-impl Walk for ReplaceFaces {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            replacement,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        replacement.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct InstanceOverride { index: _, change }
+    enum Kept<S> where S { Pieces { keep, remove }, All { form: _ }, Side { side: _ }, Native(_) }
+    struct MoveFaces { faces, transformation, native_options, source_settings }
+    struct Pattern { seeds, layout, instances, native_options, source_settings }
+    enum PatternInstances { Implicit(f0), Members(f0) }
+    enum PatternSeeds { Features { features, method: _ }, Faces(f0), Bodies { bodies, join: _ } }
+    struct ReplaceFaces { faces, replacement, native_options, source_settings }
 }
 
 impl Walk for ScaleFactors {
@@ -285,119 +82,22 @@ impl Walk for ScaleFactors {
     }
 }
 
-impl Walk for Split {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            mode,
-            native_options,
-            source_settings,
-        } = self;
-        mode.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+collect_fields! {
+    struct Split { mode, native_options, source_settings }
+    enum SplitMethod { Project(f0), Intersect }
+    enum SplitMode { ByTools { targets, tools, method, kept }, Mutual { elements, kept } }
+    enum SplitTool { Plane(f0), Geometry { tools, extend: _ }, Silhouette(f0) }
+    struct TemplateInput { role: _, reference }
+    struct TemplateInstance {
+        parameters,
+        members,
+        inputs,
+        native_options,
+        source_settings,
+        template: _,
     }
-}
-
-impl Walk for SplitMethod {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Project(f0) => f0.walk(into),
-            Self::Intersect => Ok(()),
-        }
-    }
-}
-
-impl Walk for SplitMode {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::ByTools {
-                targets,
-                tools,
-                method,
-                kept,
-            } => {
-                targets.walk(into)?;
-                tools.walk(into)?;
-                method.walk(into)?;
-                kept.walk(into)?;
-                Ok(())
-            }
-            Self::Mutual { elements, kept } => {
-                elements.walk(into)?;
-                kept.walk(into)?;
-                Ok(())
-            }
-        }
-    }
-}
-
-impl Walk for SplitTool {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Plane(f0) => f0.walk(into),
-            Self::Geometry { tools, extend: _ } => tools.walk(into),
-            Self::Silhouette(f0) => f0.walk(into),
-        }
-    }
-}
-
-impl Walk for TemplateInput {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { role: _, reference } = self;
-        reference.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for TemplateInstance {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            template: _,
-            inputs,
-            parameters,
-            members,
-            native_options,
-            source_settings,
-        } = self;
-        parameters.walk(into)?;
-        members.walk(into)?;
-        inputs.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for TransformBodies {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            bodies,
-            transformation,
-            mode,
-            native_options,
-            source_settings,
-        } = self;
-        mode.walk(into)?;
-        bodies.walk(into)?;
-        transformation.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for TransformMode {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Copy { count, divisions } => {
-                into.operand(count.as_ref(), "TransformMode::Copy.count")?;
-                divisions.walk(into)?;
-                Ok(())
-            }
-            Self::Move => Ok(()),
-        }
-    }
+    struct TransformBodies { mode, bodies, transformation, native_options, source_settings }
+    enum TransformMode { Copy { count => "TransformMode::Copy.count", divisions }, Move }
 }
 
 impl Walk for TransformStep {
@@ -441,31 +141,9 @@ impl Walk for TransformStep {
     }
 }
 
-impl Walk for Transformation {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { steps, resolved: _ } = self;
-        steps.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for NewComponent {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { occurrence } = self;
-        occurrence.walk(into)
-    }
-}
-
-impl Walk for PatternMember {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { index: _, features } = self;
-        features.walk(into)
-    }
-}
-
-impl Walk for TemplateParameter {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { role: _, parameter } = self;
-        parameter.walk(into)
-    }
+collect_fields! {
+    struct Transformation { steps, resolved: _ }
+    struct NewComponent { occurrence }
+    struct PatternMember { index: _, features }
+    struct TemplateParameter { role: _, parameter }
 }

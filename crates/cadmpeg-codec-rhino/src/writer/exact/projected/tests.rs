@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::quadratic_arc;
 use std::f64::consts::{FRAC_PI_4, TAU};
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -38,25 +39,15 @@ fn cone(slope: f64) -> Support {
 /// unit arc `(C, S, W)`, its lanes are `c C`, `c S`,
 /// `height (W - e C) + tilt c C` and `W - e C`.
 fn cone_cut(slope: f64, height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> Spline {
-    let half = (hi - lo) / (2.0 * f64::from(spans));
     let (scale, eccentricity) = (RADIUS + slope * height, slope * tilt);
     let point = |angle: f64, weight: f64| {
         let (cos, sin) = (angle.cos(), angle.sin());
         let w = weight - eccentricity * cos;
         [scale * cos, scale * sin, height * w + tilt * scale * cos, w]
     };
-    let mut knots = vec![lo; 3];
-    let mut poles = Vec::new();
-    for span in 0..spans {
-        let start = lo + 2.0 * half * f64::from(span);
-        poles.push(point(start, 1.0));
-        poles.push(point(start + half, half.cos()));
-        if span + 1 < spans {
-            knots.extend([start + 2.0 * half; 2]);
-        }
-    }
-    poles.push(point(hi, 1.0));
-    knots.extend([hi; 3]);
+    let (knots, poles) = quadratic_arc(spans, [lo, hi], |angle, middle| {
+        point(angle, middle.unwrap_or(1.0))
+    });
     Spline {
         degree: 2,
         knots,
@@ -126,24 +117,14 @@ fn tilted_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> Spline 
 /// from the axis by the factor `bulge`, which keeps the arc ends on the
 /// cylinder and moves its middle off it.
 fn bulged_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2], bulge: f64) -> Spline {
-    let half = (hi - lo) / (2.0 * f64::from(spans));
-    let weight = half.cos();
     let point = |angle: f64, scale: f64, weight: f64| {
         let (x, y) = (RADIUS * angle.cos() * scale, RADIUS * angle.sin() * scale);
         [x * weight, y * weight, (height + tilt * x) * weight, weight]
     };
-    let mut knots = vec![lo; 3];
-    let mut poles = Vec::new();
-    for span in 0..spans {
-        let start = lo + 2.0 * half * f64::from(span);
-        poles.push(point(start, 1.0, 1.0));
-        poles.push(point(start + half, bulge / weight, weight));
-        if span + 1 < spans {
-            knots.extend([start + 2.0 * half; 2]);
-        }
-    }
-    poles.push(point(hi, 1.0, 1.0));
-    knots.extend([hi; 3]);
+    let (knots, poles) = quadratic_arc(spans, [lo, hi], |angle, middle| match middle {
+        Some(weight) => point(angle, bulge / weight, weight),
+        None => point(angle, 1.0, 1.0),
+    });
     Spline {
         degree: 2,
         knots,
