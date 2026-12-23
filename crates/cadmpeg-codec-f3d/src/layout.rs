@@ -12077,6 +12077,20 @@ pub(crate) mod constructed_plane_entity_body {
     pub(crate) const ENTITY_ID_CODE_UNIT_COUNT: usize = 109;
 }
 
+/// Byte offsets for the `constructed_plane_entity_without_id` record.
+///
+/// Spec §3.1. Record length 114 B.
+///
+/// ```text
+/// Offsets are relative to the end of the property block that follows `constructed_plane_entity_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block. The `WorkPlane` scope reference follows.
+/// ```
+pub(crate) mod constructed_plane_entity_without_id {
+    /// Offset of `zero_byte` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_BYTE: usize = 16;
+    /// Offset of `ordinal` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORDINAL: usize = 105;
+}
+
 /// Byte offsets for the `derived_instance_prefix` record.
 ///
 /// Spec §3.1. Record length 36 B.
@@ -12555,6 +12569,18 @@ pub(crate) mod sheet_metal_fold_scope_prefix {
     pub(crate) const ZERO_RUN: usize = 11;
     /// Offset of `extension` (`u8`). Spec §3.1.
     pub(crate) const EXTENSION: usize = 20;
+}
+
+/// Byte offsets for the `sheet_metal_bend_line` record.
+///
+/// Spec §3.1.
+pub(crate) mod sheet_metal_bend_line {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `control_bytes` (`bytes[2]`). Spec §3.1.
+    pub(crate) const CONTROL_BYTES: usize = 21;
+    /// Offset of `line_position` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const LINE_POSITION: usize = 23;
 }
 
 /// Byte offsets for the `sheet_metal_unfold_refold_group` record.

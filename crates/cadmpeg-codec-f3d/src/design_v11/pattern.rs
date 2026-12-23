@@ -27,6 +27,7 @@ use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::mesh_operation::DesignMeshSettings;
 use crate::records::feature::patterns::{
     suppressed_instance_position, DesignRectangularPatternConstruction,
     DesignRectangularPatternDirection, DesignRectangularPatternInstances,
@@ -35,8 +36,8 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 const EPS_DIRECTION_AGREEMENT: f64 = 1e-9;
 
-/// Give the parameters that state an instance count of a pattern an integer
-/// value.
+/// Give the parameters that state an instance count of a pattern or the face
+/// count of a mesh reduction an integer value.
 pub(crate) fn type_counts<'a>(
     features: impl IntoIterator<Item = &'a Feature>,
     scopes: &[DesignParameterScope],
@@ -72,6 +73,15 @@ pub(crate) fn type_counts<'a>(
             (Some([u, v, ..]), _, _) => vec![(0, Some(u)), (1, Some(v))],
             (None, Some(count), _) => vec![(0, Some(count))],
             (None, None, DesignScopePayload::PathPattern(_)) => vec![(0, None)],
+            (None, None, DesignScopePayload::Native(_)) => {
+                match scope.mesh_operation.as_ref().map(|stored| stored.settings) {
+                    Some(DesignMeshSettings::Reduce {
+                        face_count_owner: Some(count),
+                        ..
+                    }) => vec![(0, Some(count))],
+                    _ => continue,
+                }
+            }
             _ => continue,
         };
         for (ordinal, record) in counts {
