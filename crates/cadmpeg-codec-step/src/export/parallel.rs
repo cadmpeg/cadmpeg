@@ -28,7 +28,8 @@ use crate::geometry;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::writer::{
-    push_ref, ChunkPiece, CoordinateKey, DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
+    checked_ref_u32, checked_span_u32, push_ref, usize_from_u32, ChunkPiece, CoordinateKey,
+    DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
 };
 
 const WAVE_REGIONS: usize = 256;
@@ -44,9 +45,11 @@ impl<'a> Builder<'a> {
     /// resource refusal).
     pub(super) fn emit_shape_items_parallel(&mut self, context: Ref, workers: usize) -> Vec<Ref> {
         let ir = self.tables.ir;
-        self.emitter.reserve_for_document(&ir.geometry);
         let regions = ir.geometry.regions.as_slice();
-        if workers <= 1 || regions.len() < 2 {
+        let deferred_parallel = workers > 1 && regions.len() >= 2;
+        self.emitter
+            .reserve_for_document(&ir.geometry, deferred_parallel);
+        if !deferred_parallel {
             return self.emit_shape_items_serial(context);
         }
 
@@ -351,10 +354,12 @@ impl<'a> Builder<'a> {
                     for piece in &chunk.emitter.pieces[*piece_start..*piece_end] {
                         match *piece {
                             ChunkPiece::Lit(s, e) => {
-                                scratch_params.push_str(&chunk.emitter.text[s..e]);
+                                scratch_params.push_str(
+                                    &chunk.emitter.text[usize_from_u32(s)..usize_from_u32(e)],
+                                );
                             }
                             ChunkPiece::LocalRef(idx) => {
-                                push_ref(scratch_params, local_to_global[idx]);
+                                push_ref(scratch_params, local_to_global[usize_from_u32(idx)]);
                             }
                         }
                     }
@@ -520,10 +525,21 @@ impl<'a> Builder<'a> {
         for (r, c) in chunk.voids.into_iter().flatten() {
             voids.push((map_ref(r), c));
         }
+        if chunk.emitter.span_overflow {
+            self.emitter.mark_span_overflow();
+        }
+        let mut ref_overflow = false;
+        let local_to_global_u32: Vec<u32> = local_to_global
+            .into_iter()
+            .map(|r| checked_ref_u32(r.0, &mut ref_overflow))
+            .collect();
+        if ref_overflow {
+            self.emitter.mark_span_overflow();
+        }
         self.emitter.push_deferred_chunk(DeferredChunk {
             text: chunk.emitter.text,
             pieces: chunk.emitter.pieces,
-            local_to_global,
+            local_to_global: local_to_global_u32,
         });
 
         let partial = meta.complete.is_none();
@@ -1288,6 +1304,7 @@ struct ChunkEmitter {
     local_pcurve_context: Option<Ref>,
     non_finite_ops: Vec<(usize, bool)>,
     discarded_op_ranges: Vec<Range<usize>>,
+    span_overflow: bool,
 }
 
 impl ChunkEmitter {
@@ -1304,6 +1321,7 @@ impl ChunkEmitter {
             local_pcurve_context: None,
             non_finite_ops: Vec::new(),
             discarded_op_ranges: Vec::new(),
+            span_overflow: false,
         }
     }
 
@@ -1329,12 +1347,15 @@ impl ChunkEmitter {
                     if let Ok(val) = input[i + 1..i + 1 + digits].parse::<usize>() {
                         if val >= 1 && val <= op_count {
                             if i > lit_start {
-                                let t_start = self.text.len();
+                                let t_start =
+                                    checked_span_u32(self.text.len(), &mut self.span_overflow);
                                 self.text.push_str(&input[lit_start..i]);
-                                let t_end = self.text.len();
+                                let t_end =
+                                    checked_span_u32(self.text.len(), &mut self.span_overflow);
                                 self.pieces.push(ChunkPiece::Lit(t_start, t_end));
                             }
-                            self.pieces.push(ChunkPiece::LocalRef(val - 1));
+                            let local_ref = checked_span_u32(val - 1, &mut self.span_overflow);
+                            self.pieces.push(ChunkPiece::LocalRef(local_ref));
                             i += 1 + digits;
                             lit_start = i;
                             continue;
@@ -1345,9 +1366,9 @@ impl ChunkEmitter {
             i += 1;
         }
         if lit_start < bytes.len() {
-            let t_start = self.text.len();
+            let t_start = checked_span_u32(self.text.len(), &mut self.span_overflow);
             self.text.push_str(&input[lit_start..]);
-            let t_end = self.text.len();
+            let t_end = checked_span_u32(self.text.len(), &mut self.span_overflow);
             self.pieces.push(ChunkPiece::Lit(t_start, t_end));
         }
         (piece_start, self.pieces.len())

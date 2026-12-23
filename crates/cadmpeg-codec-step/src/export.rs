@@ -101,7 +101,7 @@ pub(crate) struct StepWriteOutcome {
 #[cfg(test)]
 pub(crate) fn write_step_outcome_with_workers(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     recovered_edges: HashSet<EdgeId>,
@@ -110,7 +110,7 @@ pub(crate) fn write_step_outcome_with_workers(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -127,7 +127,7 @@ pub(crate) fn write_step_outcome_with_workers(
 #[cfg(test)]
 pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     context: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -136,7 +136,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -187,7 +187,7 @@ struct OverlayInput<'a> {
 #[cfg(test)]
 pub(crate) fn write_step_outcome(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    mut w: &mut (impl Write + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     recovered_edges: HashSet<EdgeId>,
@@ -195,7 +195,7 @@ pub(crate) fn write_step_outcome(
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
     write_step_outcome_inner(
         ir,
-        w,
+        &mut w,
         schema,
         opts,
         OverlayInput {
@@ -211,7 +211,7 @@ pub(crate) fn write_step_outcome(
 
 pub(crate) fn write_step_outcome_overlay(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    w: &mut Vec<u8>,
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: EdgeRecoveryOverlay,
@@ -241,7 +241,7 @@ pub(crate) fn write_step_outcome_overlay(
 
 fn write_step_outcome_inner(
     ir: &CadIr,
-    w: &mut (impl Write + ?Sized),
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
     schema: StepSchema,
     opts: &StepWriteOptions,
     overlay: OverlayInput<'_>,
@@ -286,10 +286,16 @@ fn write_step_outcome_inner(
     if let Some(limit) = b.approximations.resource_limit() {
         return Err(limit.into());
     }
+    if b.emitter.has_span_overflow() {
+        return Err(cadmpeg_core::CodecError::InvalidInput(
+            "STEP emitter offset or entity identifier exceeded u32::MAX".to_owned(),
+        ));
+    }
     b.drop_non_finite();
     b.note_written();
     let (outcome, emitter) = b.finish();
 
+    w.reserve_hint(emitter.estimated_output_bytes().saturating_add(4096));
     write_header(w, schema, opts)?;
     writeln!(w, "DATA;")?;
     emitter.write_data_with_workers(run.workers, w)?;
