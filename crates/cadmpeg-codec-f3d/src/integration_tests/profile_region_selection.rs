@@ -20,6 +20,9 @@ use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
 use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::sketch_placement::{
+    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+};
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -96,6 +99,21 @@ fn fixture_with_flags(
     fixture_with_pieces(geometry, profile_entities, &members)
 }
 
+/// The placement of the Sketch of the fixtures.
+fn sketch_placement() -> DesignSketchPlacement {
+    DesignSketchPlacement {
+        id: "f3d:Design/BulkStream.dat:placement#20".into(),
+        scope_record_index: Some(7),
+        entity_id: crate::records::identity::DesignEntityId::from_parts("0", 42),
+        display_name: None,
+        visibility: None,
+        class_tag: "277".to_owned().try_into().unwrap(),
+        record_index: 20,
+        paired_class_tag: "277".to_owned().try_into().unwrap(),
+        frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+    }
+}
+
 /// The fixture whose counted members carry a primary curve identity, traversal
 /// direction flag, and `[ordinal, count]` piece words.
 fn fixture_with_pieces(
@@ -108,7 +126,7 @@ fn fixture_with_pieces(
     Vec<SketchCurveIdentity>,
     DesignParameterScope,
 ) {
-    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
+    let sketch_id = crate::record_ids::neutral_sketch_id(&sketch_placement());
     let mut entities = Vec::new();
     let mut curves = Vec::new();
     for (index, geometry) in geometry.into_iter().enumerate() {
@@ -211,24 +229,63 @@ fn bound_fixture(
     bound_fixture_with_losses(fixture).0
 }
 
-/// `bound_fixture` with the losses of its profile geometry work.
+/// `bound_fixture` with the losses of its profile geometry work and of the
+/// binding.
 fn bound_fixture_with_losses(
-    (sketch, entities, curves, scope): (
+    fixture: (
         Sketch,
         Vec<SketchEntity>,
         Vec<SketchCurveIdentity>,
         DesignParameterScope,
     ),
 ) -> (ProfileRef, Vec<LossNote>) {
+    bound_placed_fixture(fixture, &[])
+}
+
+/// `bound_fixture_with_losses` with the Sketch placements of the design.
+fn bound_placed_fixture(
+    (sketch, entities, curves, scope): (
+        Sketch,
+        Vec<SketchEntity>,
+        Vec<SketchCurveIdentity>,
+        DesignParameterScope,
+    ),
+    placements: &[DesignSketchPlacement],
+) -> (ProfileRef, Vec<LossNote>) {
     let work = ProfileGeometryWork::new();
-    let scopes = [scope];
-    let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
-    let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
-    extrusion.travel.operation = DesignExtrudeOperation::Cut;
-    crate::test_support::with_decode_context(|ctx| {
+    let mut bound = bound_scopes((sketch, &entities, &curves, &[scope]), placements, &work);
+    let (profile, inferred) = bound.0.remove(0);
+    assert_eq!(inferred, work.assumptions() != 0);
+    let mut losses = work.losses();
+    losses.extend(bound.1);
+    (profile, losses)
+}
+
+/// Bind the Extrudes of `scopes` in one design with the budget of `work`. The
+/// profile of each comes with whether it is inferred.
+fn bound_scopes(
+    (sketch, entities, curves, scopes): (
+        Sketch,
+        &[SketchEntity],
+        &[SketchCurveIdentity],
+        &[DesignParameterScope],
+    ),
+    placements: &[DesignSketchPlacement],
+    work: &ProfileGeometryWork,
+) -> (Vec<(ProfileRef, bool)>, Vec<LossNote>) {
+    let mut extrusions = scopes
+        .iter()
+        .map(|scope| {
+            let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+            let mut extrusion = crate::test_support::extrusion::new_body(scope, profile);
+            extrusion.travel.operation = DesignExtrudeOperation::Cut;
+            extrusion
+        })
+        .collect::<Vec<_>>();
+    let losses = crate::test_support::with_decode_context(|ctx| {
         let sketches = [sketch];
         bind_extrude_profile_selections(
-            std::slice::from_mut(&mut extrusion),
+            &mut extrusions,
             &crate::design::profile_select::ExtrudeBindInputs {
                 groups: &[],
                 members: &[],
@@ -237,30 +294,33 @@ fn bound_fixture_with_losses(
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &curves,
+                    placements,
+                    curve_identities: curves,
                     sketches: &sketches,
-                    sketch_entities: &entities,
+                    sketch_entities: entities,
                     spatial_sketches: &[],
                     spatial_sketch_entities: &[],
                 },
                 resolution: ExtrudeProfileResolution {
-                    entities: &entities,
+                    entities,
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
                     scope_histories: &HashMap::new(),
                     linear_tolerance: REGION_TOLERANCE,
                     angular_tolerance: ANGULAR_TOLERANCE,
-                    profile_work: &work,
+                    profile_work: work,
                     ctx,
                 },
             },
         )
     })
     .unwrap();
-    assert_eq!(extrusion.inferred, work.assumptions() != 0);
-    (extrusion.profile, work.losses())
+    let profiles = extrusions
+        .into_iter()
+        .map(|extrusion| (extrusion.profile, extrusion.inferred))
+        .collect();
+    (profiles, losses)
 }
 
 #[test]
@@ -797,6 +857,122 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
     assert!(losses
         .iter()
         .any(|note| note.code == F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()));
+}
+
+#[test]
+fn a_divided_whole_loop_charges_unless_its_list_names_the_loop_with_its_pieces() {
+    for (members, charged) in [
+        (vec![[1, 1], [1, 1], [1, 1], [1, 1]], false),
+        (vec![[1, 2], [1, 1], [1, 1], [1, 1]], true),
+        (vec![[1, 1], [1, 1], [1, 1]], true),
+    ] {
+        let members = (1..)
+            .zip(members)
+            .map(|(primary, pieces)| (primary, false, pieces))
+            .collect::<Vec<_>>();
+        let fixture = fixture_with_pieces(
+            vec![
+                line((0.0, 0.0), (20.0, 0.0)),
+                line((20.0, 0.0), (20.0, 10.0)),
+                line((20.0, 10.0), (0.0, 10.0)),
+                line((0.0, 10.0), (0.0, 0.0)),
+                circle((10.0, 5.0), 2.0),
+            ],
+            &[&[0, 1, 2, 3], &[4]],
+            &members,
+        );
+        let sketch = fixture.0.id.clone();
+        let (profile, losses) = bound_placed_fixture(fixture, &[sketch_placement()]);
+        assert_eq!(
+            profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::sketch_regions(
+                    sketch,
+                    vec![
+                        SketchProfileRegion::loops(0, vec![1]).unwrap(),
+                        SketchProfileRegion::loops(1, vec![]).unwrap(),
+                    ]
+                )
+                .unwrap()
+            ),
+            "{members:?}"
+        );
+        assert_eq!(
+            losses
+                .iter()
+                .any(|note| note.code == F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()),
+            charged,
+            "{members:?}: {losses:?}"
+        );
+    }
+}
+
+/// A whole loop that holds an unlisted loop comes first, and its own rings are
+/// read. The part of a divided rectangle comes next, and its reading needs work
+/// of the budget that the profiles of the design share.
+#[test]
+fn the_own_rings_of_a_profile_leave_the_shared_budget_to_the_next_one() {
+    let whole = [1, 2, 3, 4].map(|primary| (primary, false, [1, 1]));
+    let part = [
+        (6, false, [1, 2]),
+        (10, false, [1, 1]),
+        (8, false, [2, 2]),
+        (9, false, [1, 1]),
+    ];
+    let read = |limit: usize, placements: &[DesignSketchPlacement]| {
+        let fixture = |members: &[(u32, bool, [u32; 2])]| {
+            fixture_with_pieces(
+                vec![
+                    line((0.0, 0.0), (20.0, 0.0)),
+                    line((20.0, 0.0), (20.0, 10.0)),
+                    line((20.0, 10.0), (0.0, 10.0)),
+                    line((0.0, 10.0), (0.0, 0.0)),
+                    circle((10.0, 5.0), 2.0),
+                    line((40.0, 0.0), (60.0, 0.0)),
+                    line((60.0, 0.0), (60.0, 10.0)),
+                    line((60.0, 10.0), (40.0, 10.0)),
+                    line((40.0, 10.0), (40.0, 0.0)),
+                    line((50.0, 0.0), (50.0, 10.0)),
+                ],
+                &[&[0, 1, 2, 3], &[4], &[5, 6, 7, 8]],
+                members,
+            )
+        };
+        let (sketch, entities, curves, first) = fixture(&whole);
+        let mut second = fixture(&part).3;
+        second.id = "f3d:Design/BulkStream.dat:scope#11".into();
+        second.record_index = 11;
+        let work = ProfileGeometryWork::with_arrangement_work(limit);
+        let (profiles, _) = bound_scopes(
+            (sketch, &entities, &curves, &[first, second]),
+            placements,
+            &work,
+        );
+        profiles
+            .into_iter()
+            .map(|(profile, _)| match profile {
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) => {
+                    regions.len()
+                }
+                _ => 0,
+            })
+            .collect::<Vec<_>>()
+    };
+    // Without a placement no Sketch belongs to the rings, and they are not
+    // read. The least budget that reads both profiles is then the need of the
+    // other readings.
+    let (mut short, mut enough) = (0, 1_000_000);
+    assert_ne!(read(short, &[]), [2, 1]);
+    assert_eq!(read(enough, &[]), [2, 1]);
+    while enough - short > 1 {
+        let limit = usize::midpoint(short, enough);
+        if read(limit, &[]) == [2, 1] {
+            enough = limit;
+        } else {
+            short = limit;
+        }
+    }
+    assert_eq!(read(enough, &[sketch_placement()]), [2, 1]);
 }
 
 #[test]

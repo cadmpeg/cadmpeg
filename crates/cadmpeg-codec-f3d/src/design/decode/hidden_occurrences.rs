@@ -265,23 +265,24 @@ pub(crate) fn apply_hidden_occurrences(
             ancestors: &entry.ancestors,
         })
         .collect::<Vec<_>>();
-    let named = occurrences_of_paths(
+    let mut bound = BTreeSet::new();
+    let mut named = BTreeSet::new();
+    occurrences_of_paths(
         occurrences,
         parents_of,
         carriers,
         references,
         &paths,
         components,
+        |position, path| {
+            bound.insert(path);
+            named.insert(position);
+        },
     );
-    let bound = named
-        .iter()
-        .map(|&(_, path)| path)
-        .collect::<BTreeSet<_>>()
-        .len();
-    for (position, _) in named {
+    for position in named {
         occurrences[position].visible = Some(false);
     }
-    hidden.len() - bound
+    hidden.len() - bound.len()
 }
 
 /// An occurrence path of a Design stream by its carrier records.
@@ -323,7 +324,7 @@ pub(super) fn stream_roots<'a>(
         .collect()
 }
 
-/// The occurrences that `paths` name, each with the position of its path. An
+/// Give `name` each occurrence that `paths` name and the position of its path. An
 /// occurrence is named when it instantiates the path's target carrier, a
 /// local occurrence carrier or the placement carrier of an external
 /// reference, and, for each ancestor of the path, one of its containing
@@ -340,9 +341,10 @@ pub(super) fn occurrences_of_paths(
     references: &[XrefReference],
     paths: &[CarrierPath<'_>],
     components: &std::collections::BTreeMap<String, super::components::StreamComponents>,
-) -> Vec<(usize, usize)> {
+    mut name: impl FnMut(usize, usize),
+) {
     if paths.is_empty() {
-        return Vec::new();
+        return;
     }
     let by_id = carrier_records(carriers, references);
     let roots = stream_roots(occurrences, components);
@@ -368,7 +370,6 @@ pub(super) fn occurrences_of_paths(
             .or_default()
             .push(index);
     }
-    let mut named = Vec::new();
     for (position, occurrence) in occurrences.iter().enumerate() {
         let candidates = carrier_of(occurrence)
             .into_iter()
@@ -398,11 +399,10 @@ pub(super) fn occurrences_of_paths(
                 .iter()
                 .all(|ancestor| ancestors.contains(&(path.stream, *ancestor)))
             {
-                named.push((position, index));
+                name(position, index);
             }
         }
     }
-    named
 }
 
 #[cfg(test)]

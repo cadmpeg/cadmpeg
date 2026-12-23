@@ -47,16 +47,23 @@ fn zero_field(view: &mut View<'_>, count: usize) -> Option<bool> {
 
 /// The owner collection that the paired header at `paired` of record `index`
 /// names.
-pub(in crate::design::decode) fn owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
+fn owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
+    Some(owner_reference(bytes, paired, index)?.0)
+}
+
+/// The owner collection that the paired header at `paired` of record `index`
+/// names, with the type that an inline-typed reference states.
+pub(in crate::design::decode) fn owner_reference(
+    bytes: &[u8],
+    paired: usize,
+    index: u32,
+) -> Option<(u64, Option<&str>)> {
     (View::u32_le_at(bytes, paired + 7)? == index).then_some(())?;
     let mut view = View::over_retained(bytes);
     view.seek(paired + 11)?;
     zeros(&mut view, 8)?;
     let mut cursor = 0;
-    let value = crate::bytes::take_reference(view.unread(), &mut cursor)?
-        .into_local()?
-        .0;
-    Some(value)
+    crate::bytes::take_reference(bytes.get(view.position()..)?, &mut cursor)?.into_local()
 }
 
 /// Read an occurrence relation. A `CopyPaste` relation can also take the

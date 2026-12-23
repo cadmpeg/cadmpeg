@@ -364,9 +364,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** How does a protrusion or cutout combine consecutive profiles and the loops within each profile?
 
-**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. CADIR v11 states the profiles as distinct sketch picks in one extrusion operation. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
+**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. It assumes that a profile completely inside another profile bounds holes in it and that chains can close across profiles, and states these profiles as one sketch (§5.3). CADIR v11 states all other profiles as distinct sketch picks in one extrusion operation. The decoder does not decide the nesting of a profile with a spline, of profiles that cross or touch, of a profile that is partly inside another, or of profiles on different planes. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
 
-**Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
+**Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Save two nested profiles, two profiles whose chains close only together, and two profiles that cross. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
 
 ### DR-3806. Reference-plane parent constraints
 
@@ -378,11 +378,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-3807. Absent sketch members and the remaining spline fields
 
-**Question.** Which absent profile member identifiers state an empty entry, and what do the spline fields outside the poles and knots state?
+**Question.** Which absent profile member identifiers state an empty entry, what do the spline fields outside the poles and knots state, and does the start angle of an elliptical arc follow the rule of its end angle?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`. The second member table (§5.1) names a curve at some of these entries. The curve replaces an entry that names no profile item, with `sketch.current-member-assumed`; at an entry `0xFFFFFFFF` it does so only when it closes the profile. At an entry `0xFFFFFFFD` it is not a boundary curve and is not stated. The state that the two identifiers record, and the role that they give to the curve of the second table, are not proven.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`. The second member table (§5.1) names a curve at some of these entries. The curve replaces an entry that names no profile item, with `sketch.current-member-assumed`; at an entry `0xFFFFFFFF` it does so only when it closes the profile. At an entry `0xFFFFFFFD` it is not a boundary curve and is not stated. The state that the two identifiers record, and the role that they give to the curve of the second table, are not proven.
 
-**Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
+**Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save a sketch with a line that joins both ends of an elliptical arc, and a copy with the arc in the opposite direction. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
 
 ### DR-3808. Construction offset direction and face membership
 
@@ -407,6 +407,14 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** Mirror seed slots can name `CLSID_JMPart`, `JDocStore` or `NameServer` objects. An unlisted part that the copy list of an earlier mirror names is a copy that this mirror made (§8.2). The decoder states the earlier mirror as the seed when all of its copies are seeds. CADIR has no pick for one copy of an implicit mirror with several seeds, so a seed list with only some of the copies stays unresolved. Another unlisted part can reference more than one part. These links do not establish a unique feature result. The decoder keeps such a mirror unresolved and names the seed class in its loss. It does not search arbitrary links for a substitute seed.
 
 **Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to the body. Repeat with fast mirror. Compare the seed class, direct links and feature-list membership after each edit.
+
+### DR-4389. Lists of pattern and mirror groups without a carrier
+
+**Question.** Where do a pattern group and a mirror group with no carrier store the positions of their result lists, and what do the fields between their member and seed identifiers hold?
+
+**Known.** Section 4.2 states the member, seed and predecessor slots relative to the function name. A result list has one of two forms and no fixed position. The decoder searches the object for each list whose identifiers are all parts, or all members of one group, and accepts one run of the chain.
+
+**Need.** Save an older document with a user-defined pattern of two features, then a copy with a third feature in the pattern. Save a mirror of one feature, then a copy that mirrors two features, and a copy with only the mirror plane changed. Compare the group objects.
 
 ### DR-3811. Empty profile-side selection with several profiles
 
@@ -460,11 +468,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4065E. Unread secondary and tertiary unit settings
 
-**Question.** Where are `DefaultDistanceSecondary`, `DefaultDistanceTertiary`, `DefaultDistancePrecision`, `DefaultAngleSecondary`, `DefaultAngleTertiary`, and `DefaultAnglePrecision` projected, and which values encode each precision/unit selection?
+**Question.** Which values of `DefaultDistancePrecision` and `DefaultAnglePrecision` encode each precision selection? Which neutral fields can state the secondary, tertiary, and precision settings?
 
-**Known.** The Solid Edge decoder reads the primary unit settings and reports the six secondary/tertiary distance and angle unit/precision settings as `settings.not-transferred`.
+**Known.** The property set with index `2` stores all six settings by name beside the primary unit codes (section 2.2 of [solidedge.md](solidedge.md)). The secondary and tertiary settings use the codes of the primary settings, and code `345` selects no unit. They add smaller units to a compound display. The decoder transfers the primary units and reports the six other settings as `settings.not-transferred`. Where no complete set with index `2` stores the length unit code, the decoder states no unit system and `units.unread` names what is absent. When only sets with other indexes store the code, the loss names those indexes; whether such a code is the document unit is open.
 
-**Need.** Save a part template and change only one of the six settings per copy. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
+**Need.** Save a part template and change only one of the six settings per copy. Save the template again in an earlier program version. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
 
 ### DR-4247. Material side of an open profile
 

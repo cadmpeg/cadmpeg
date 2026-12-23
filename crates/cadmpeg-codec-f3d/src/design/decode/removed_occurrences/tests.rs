@@ -55,6 +55,8 @@ type Row<'a> = (&'a str, &'a str, u32, &'a str, u32);
 struct Design<'a> {
     remove: Vec<u8>,
     remove_owner: Vec<u8>,
+    /// The record index of a copy of the Remove.
+    second_remove: Option<u32>,
     relation: Vec<u8>,
     relation_owner: Vec<u8>,
     remove_row: Row<'a>,
@@ -75,6 +77,7 @@ impl Default for Design<'_> {
         Self {
             remove: plain_removal(APPLIED),
             remove_owner: local_reference(OWNER),
+            second_remove: None,
             relation: relation_record(RelationForm::Plain58, u64::from(CARRIER)),
             relation_owner: local_reference(OWNER),
             remove_row: (
@@ -109,8 +112,18 @@ impl Design<'_> {
         let remove_end = bytes.len();
         bytes.extend(paired(REMOVE_TAG, REMOVE, &self.remove_owner));
         let offset = |at: usize| u64::try_from(at).unwrap();
+        let second = self.second_remove.map(|index| {
+            let at = bytes.len();
+            let mut copy = self.remove.clone();
+            copy[7..11].copy_from_slice(&index.to_le_bytes());
+            bytes.extend(copy);
+            let end = bytes.len();
+            bytes.extend(paired(REMOVE_TAG, index, &self.remove_owner));
+            (u64::from(index), offset(at), offset(end))
+        });
         let rows = [self.remove_row, self.relation_row];
-        let entities = rows.map(|row| [u64::from(row.4)]);
+        let mut entities = rows.map(|row| vec![u64::from(row.4)]);
+        entities[0].extend(second.map(|(index, ..)| index));
         let mut types = rows
             .iter()
             .zip(&entities)
@@ -122,6 +135,7 @@ impl Design<'_> {
             (u64::from(RELATION), 0),
             (u64::from(REMOVE), offset(remove_at)),
         ];
+        records.extend(second.map(|(index, at, _)| (index, at)));
         append_timeline_of(
             &mut bytes,
             &mut records,
@@ -141,13 +155,12 @@ impl Design<'_> {
                 .map(|&(guid, version, add_in)| (guid, "", version, add_in, no_entities)),
         );
         let meta = design_metastream_with_magic(&types, &records, magic);
-        let meta = with_secondary_records(
-            meta,
-            &[
-                (u64::from(RELATION), offset(self.relation.len())),
-                (u64::from(REMOVE), offset(remove_end)),
-            ],
-        );
+        let mut ends = vec![
+            (u64::from(RELATION), offset(self.relation.len())),
+            (u64::from(REMOVE), offset(remove_end)),
+        ];
+        ends.extend(second.map(|(index, _, end)| (index, end)));
+        let meta = with_secondary_records(meta, &ends);
         (bytes, meta)
     }
 
@@ -504,11 +517,17 @@ fn a_nonnull_key_that_no_cut_paste_states_is_unread() {
         note.message
     );
     assert_ne!(*note, record(&moved()).unread());
-    let partial = StreamScopes {
-        partial: true,
+    let partial = |partial| StreamScopes {
+        partial,
         ..StreamScopes::default()
     };
-    assert_eq!(moved().read_beside(partial), Removals::default());
+    assert_eq!(moved().read_beside(partial(1)), Removals::default());
+    let two = Design {
+        second_remove: Some(REMOVE + 20),
+        ..moved()
+    };
+    assert_eq!(two.read_beside(partial(1)).native.named.len(), 2);
+    assert_eq!(two.read_beside(partial(2)), Removals::default());
 }
 
 #[test]
@@ -521,7 +540,7 @@ fn the_cut_paste_scopes_of_a_stream_name_their_removals() {
     let mut scope = cut_paste::scope(false, 0);
     let cuts = StreamScopes::by_stream(std::slice::from_ref(&scope), &[]);
     assert!(cuts[STREAM].cut.is_empty());
-    assert!(cuts[STREAM].partial);
+    assert_eq!(cuts[STREAM].partial, 1);
     scope.occurrence_transfer = Some(DesignOccurrenceTransfer {
         relation_record_index: 14,
         occurrence_record_index: 10,
@@ -540,7 +559,7 @@ fn the_cut_paste_scopes_of_a_stream_name_their_removals() {
     let cuts = StreamScopes::by_stream(&scopes, &[]);
     assert_eq!(cuts.len(), 1);
     assert_eq!(cuts[STREAM].cut, BTreeSet::from([u64::from(REMOVE)]));
-    assert!(!cuts[STREAM].partial);
+    assert_eq!(cuts[STREAM].partial, 0);
     let [mut scope] = scopes;
     for (stream, stated) in [
         (crate::ids::native_scope(ARCHIVE_ENTRY), true),
@@ -580,7 +599,7 @@ fn a_remove_that_no_timeline_lists_is_unread() {
     };
     assert_eq!(inactive.read(), Removals::default());
     let suppressed = Design {
-        remove: plain_removal(([0, 1, 0], 0, 0)),
+        remove: plain_removal(([0, 1, 0], 1, 0)),
         ..inactive
     };
     assert_eq!(suppressed.read(), Removals::default());
@@ -796,6 +815,16 @@ fn a_typed_owner_reference_names_the_owner_collection() {
     }
     .read();
     assert_eq!(outcome(&found), applied(&[CARRIER]));
+    for (remove_owner, relation_owner) in [
+        (COMPANION_TYPE_GUID, OWNER_TYPE),
+        (OWNER_TYPE, COMPANION_TYPE_GUID),
+    ] {
+        assert_unread(&Design {
+            remove_owner: typed_reference(OWNER, remove_owner),
+            relation_owner: typed_reference(OWNER, relation_owner),
+            ..Design::default()
+        });
+    }
 }
 
 #[test]
@@ -808,6 +837,12 @@ fn a_relation_without_the_specified_form_is_unread() {
     let mut carrier_type = relation_record(RelationForm::Typed177, u64::from(CARRIER));
     let at = 21 + 9 + 4;
     carrier_type[at..at + 36].copy_from_slice(NEW_COMPONENT_GROUP_TYPE_GUID.as_bytes());
+    let companion_type = |at: usize| {
+        let mut relation = relation_record(RelationForm::Typed177, u64::from(CARRIER));
+        assert_eq!(relation[at..at + 36], COMPANION_TYPE_GUID.as_bytes()[..]);
+        relation[at] = b'z';
+        relation
+    };
     let mut typed_carrier = plain();
     typed_carrier.splice(
         21..32,
@@ -822,7 +857,14 @@ fn a_relation_without_the_specified_form_is_unread() {
         KIND,
         &item_tail(Tail::Plain76, APPLIED),
     );
-    for relation in [zero_run, short, carrier_type, typed_carrier, flagged] {
+    for relation in [
+        zero_run,
+        short,
+        carrier_type,
+        companion_type(21 + 51 + 2 + 9 + 4),
+        typed_carrier,
+        flagged,
+    ] {
         assert_unread(&Design {
             relation,
             remove: unslotted.clone(),

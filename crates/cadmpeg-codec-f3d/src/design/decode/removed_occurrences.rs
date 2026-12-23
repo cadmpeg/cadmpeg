@@ -248,8 +248,8 @@ struct MarkerSides {
 struct StreamScopes {
     /// The records that a `CutPaste` states.
     cut: BTreeSet<u64>,
-    /// A `CutPaste` of the stream does not state its removal.
-    partial: bool,
+    /// How many `CutPaste` scopes of the stream do not state their removal.
+    partial: usize,
     /// The rolled-back flag of each scope that stores one.
     rolled_back: HashMap<u64, bool>,
     /// The items of the decoded timelines.
@@ -285,7 +285,7 @@ impl StreamScopes {
                 }) => {
                     stated.cut.insert(u64::from(*removal_record_index));
                 }
-                _ => stated.partial = true,
+                _ => stated.partial += 1,
             }
         }
         for timeline in timelines {
@@ -412,6 +412,7 @@ impl StreamRemovals<'_> {
             .map(|row| row.entities.len())
             .sum::<usize>();
         let timeline_unread = self.stated.timelines < timelines;
+        let mut moved = Vec::new();
         for &entity in removals.difference(&self.stated.cut) {
             let record = RemoveRecord {
                 entry: self.entry.to_owned(),
@@ -427,12 +428,7 @@ impl StreamRemovals<'_> {
             };
             let (state, target) = match removal {
                 Removal::Moved => {
-                    if !self.stated.partial {
-                        out.native.push(record.note(
-                            F3dLossCode::RemovedOccurrenceNative,
-                            "its occurrence key is not null, as in the removal half of a CutPaste, and no decoded CutPaste scope of the stream states it; no occurrence is stated as suppressed for it.",
-                        ), Reason::Moved);
-                    }
+                    moved.push(record);
                     continue;
                 }
                 Removal::Inactive(state) => (state, None),
@@ -472,6 +468,15 @@ impl StreamRemovals<'_> {
                 timeline_unread: timeline_unread && !self.stated.items.contains_key(&entity),
             });
         }
+        // Each CutPaste scope without a decoded removal can be the scope of one record.
+        if moved.len() > self.stated.partial {
+            for record in moved {
+                out.native.push(record.note(
+                    F3dLossCode::RemovedOccurrenceNative,
+                    "its occurrence key is not null, as in the removal half of a CutPaste, and no decoded CutPaste scope of the stream states it; no occurrence is stated as suppressed for it.",
+                ), Reason::Moved);
+            }
+        }
         Ok(())
     }
 
@@ -504,11 +509,14 @@ impl StreamRemovals<'_> {
                 .get(frame.start..frame.member_end)
                 .filter(|members| indexed_header_selects(members, ordinal, frame.entity_id))
                 .and_then(|members| {
-                    let owner = super::scopes::occurrence_transfer::owner(
+                    let (owner, inline) = super::scopes::occurrence_transfer::owner_reference(
                         self.bytes.get(..frame.end)?,
                         frame.member_end,
                         u32::try_from(frame.entity_id).ok()?,
                     )?;
+                    if inline.is_some_and(|guid| !guid.eq_ignore_ascii_case(OWNER_TYPE)) {
+                        return None;
+                    }
                     let owner_row = row_of.get(&owner).copied().flatten()?;
                     self.meta.types[owner_row]
                         .type_guid
@@ -626,30 +634,36 @@ pub(crate) fn apply_removals(
             .flat_map(CappedNotes::into_losses)
             .collect();
     }
-    let paths = applied
+    let removed = applied
         .iter()
-        .map(|entry| CarrierPath {
-            stream: &entry.stream,
-            target: entry.target,
+        .map(|entry| (entry.stream.as_str(), entry.target))
+        .collect::<BTreeSet<_>>();
+    let paths = removed
+        .iter()
+        .map(|&(stream, target)| CarrierPath {
+            stream,
+            target,
             ancestors: &[],
         })
         .collect::<Vec<_>>();
     let roots = stream_roots(occurrences, components);
-    let mut placed = vec![(false, BTreeSet::new()); applied.len()];
-    for (position, path) in occurrences_of_paths(
+    let mut placed = vec![(false, Vec::new()); paths.len()];
+    occurrences_of_paths(
         occurrences,
         parents_of,
         carriers,
         references,
         &paths,
         components,
-    ) {
-        if roots.contains_key(&occurrences[position].id) {
-            placed[path].0 = true;
-        } else {
-            placed[path].1.insert(position);
-        }
-    }
+        |position, path| {
+            if roots.contains_key(&occurrences[position].id) {
+                placed[path].0 = true;
+            } else {
+                placed[path].1.push(position);
+            }
+        },
+    );
+    let placed = removed.into_iter().zip(placed).collect::<BTreeMap<_, _>>();
     let mut suppressed = CappedNotes::default();
     let mut stated = occurrences
         .iter()
@@ -657,8 +671,11 @@ pub(crate) fn apply_removals(
         .filter(|(_, occurrence)| occurrence.suppressed == Some(true))
         .map(|(position, _)| position)
         .collect::<BTreeSet<_>>();
-    for (remove, (root, positions)) in applied.iter().zip(&placed) {
+    for remove in &applied {
         let target = remove.target;
+        let Some((root, positions)) = placed.get(&(remove.stream.as_str(), target)) else {
+            continue;
+        };
         if positions.is_empty() {
             let (reason, text) = if *root {
                 (
@@ -720,7 +737,7 @@ pub(crate) fn apply_removals(
             stated_before: own != count,
         });
     }
-    for position in placed.iter().flat_map(|(_, positions)| positions) {
+    for position in placed.values().flat_map(|(_, positions)| positions) {
         occurrences[*position].suppressed = Some(true);
     }
     [assumed, suppressed, native]
