@@ -232,6 +232,79 @@ fn each_field_after_the_pad_of_a_fixed_circular_tail_has_its_value() {
     }
 }
 
+/// The fixed state stands in the fifth byte after one reference and in the
+/// third byte after three.
+#[test]
+fn a_circle_reads_its_fixed_state_from_the_fifth_byte_after_its_reference() {
+    for at in 0..5 {
+        let mut tail = short_tail(1, [0; 3], 0, 0);
+        tail[11 + at] = 1;
+        let read = read(&tail, false);
+        if at == 4 {
+            assert!(read.is_some_and(|tail| tail.circular == CircularFixedState::Fixed));
+        } else {
+            assert_eq!(read, None, "byte {at}");
+        }
+    }
+    let mut arc = short_tail(3, [0; 3], 0, 0);
+    arc[33 + 2] = 1;
+    assert!(read(&arc, false).is_some_and(|tail| tail.circular == CircularFixedState::Fixed));
+}
+
+#[test]
+fn a_circle_with_its_third_byte_set_keeps_an_unread_tail_and_charges_no_loss() {
+    let (curve, losses) = decode_circle(&short_tail(1, [1, 0, 0], 0, 0));
+    assert!(matches!(
+        curve.geometry,
+        Some(SketchCurveGeometry::Arc { .. })
+    ));
+    assert_eq!(curve.fixed, None);
+    assert_eq!(curve.tail_marker, None);
+    assert_eq!(curve.construction, None);
+    assert!(losses.is_empty(), "{losses:#?}");
+}
+
+/// The fields after the pad decide the reading of a fixed tail only: a tail
+/// whose last pad byte is `0` is read whatever follows its lane.
+#[test]
+fn a_zero_last_pad_byte_needs_no_complete_tail() {
+    for references in [1, 3] {
+        for mut tail in [
+            short_tail(references, [0; 3], 1, 0),
+            long_tail(references, [0; 3], 1, (0, 1)),
+        ] {
+            tail.truncate(tail.len() - CLOSING_LEN);
+            let whole = read(&tail, false).expect("a tail with a zero last pad byte");
+            assert_eq!(whole.circular, CircularFixedState::Unstated);
+            assert_eq!(whole.marker, 1);
+            assert_eq!(whole.construction, Some(false));
+        }
+    }
+}
+
+/// An older layout stores `0` in the last pad byte and `1` in the byte after
+/// it in a circular curve that can be fixed (DR-4486).
+#[test]
+fn a_byte_after_a_zero_last_pad_byte_states_no_fixed_circular_curve() {
+    for references in [1, 3] {
+        let fields = 11 * references + if references == 1 { 5 } else { 3 };
+        for reference_flag in [0, 1] {
+            for mut tail in [
+                short_tail(references, [0; 3], 0, 0),
+                long_tail(references, [0; 3], 0, (0, 1)),
+            ] {
+                tail[fields] = 1;
+                tail[fields + 1] = reference_flag;
+                let (curve, losses) = decode_circle(&tail);
+                assert_eq!(curve.fixed, None);
+                assert!(losses
+                    .iter()
+                    .all(|loss| loss.code != F3dLossCode::SketchFixedArcAssumed.kind()));
+            }
+        }
+    }
+}
+
 #[test]
 fn a_pad_outside_the_stated_values_leaves_a_circular_tail_unread() {
     for references in [1, 3] {
