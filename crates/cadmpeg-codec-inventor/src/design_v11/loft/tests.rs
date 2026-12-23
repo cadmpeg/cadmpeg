@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
+use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
 
 #[test]
 fn partial_projection_keeps_options_and_other_native_families() {

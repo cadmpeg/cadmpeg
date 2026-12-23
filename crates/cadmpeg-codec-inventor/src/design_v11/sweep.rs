@@ -9,13 +9,14 @@ use cadmpeg_ir::design::ops::swept::{SpineLimits, Sweep, SweepControls, SweepGui
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, SolidOutput, Targets,
 };
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::operations::selections::{path_read, state_profile, SketchData};
+use super::feature_options::parameter_option;
+use super::operations::selections::{path_selection, profile_selection, SketchData};
 use super::Reads;
-use crate::design::{PmDcParameter, PmDcUnitDimension, ReadParameter};
+use crate::design::PmDcParameter;
 use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
@@ -219,56 +220,6 @@ pub(super) fn project(
         }
     }
     Ok(())
-}
-
-fn parameter_option(read: &ReadParameter) -> NativeOption {
-    match read.dimension {
-        PmDcUnitDimension::Length => NativeOption::Length(Dimension::Parameter(read.id.clone())),
-        PmDcUnitDimension::Angle => NativeOption::Angle(Dimension::Parameter(read.id.clone())),
-        PmDcUnitDimension::Dimensionless => {
-            NativeOption::Real(Dimension::Parameter(read.id.clone()))
-        }
-    }
-}
-
-/// The section selection of a partial sweep: the resolved sketch profile
-/// where the profile joins hold, otherwise the unread selection that names
-/// the record. The flag states whether the read resolved.
-fn profile_selection(
-    record: &PmDcFeatureProperty,
-    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
-    sketches: SketchData<'_>,
-) -> Option<(OrderedSelection, bool)> {
-    if let Some(ResolvedSelection::Profile(read)) = selection_reads.get(record.id().as_str()) {
-        if let Ok(selection) = state_profile(Some(read), sketches) {
-            return Some((selection, true));
-        }
-    }
-    unread(record).map(|selection| (selection, false))
-}
-
-/// The path selection of a partial sweep: the resolved sketch curves or
-/// stored wire edges where the path join holds, otherwise the unread
-/// selection that names the record. The flag states whether the read
-/// resolved.
-fn path_selection(
-    record: &PmDcFeatureProperty,
-    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
-) -> Option<(OrderedSelection, bool)> {
-    if let Some(ResolvedSelection::Path(read)) = selection_reads.get(record.id().as_str()) {
-        if let Ok(selection) = path_read(read) {
-            return Some((selection, true));
-        }
-    }
-    unread(record).map(|selection| (selection, false))
-}
-
-fn unread(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: Some(vec![record.id()].try_into().ok()?),
-    })
 }
 
 /// The retained operands of a partial sweep.

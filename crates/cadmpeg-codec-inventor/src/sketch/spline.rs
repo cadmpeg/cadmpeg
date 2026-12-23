@@ -87,22 +87,6 @@ struct SplineCurve {
     terminal_value: FiniteReal,
 }
 
-fn reals(
-    ctx: &DecodeContext<'_>,
-    cursor: &mut Cursor<'_>,
-    count: u32,
-) -> Result<Vec<FiniteReal>, CodecError> {
-    let count = cursor.view().counted(u64::from(count), 8).ok_or_else(|| {
-        CodecError::malformed("Inventor spline scalar count exceeds remaining payload")
-    })?;
-    let mut values =
-        ctx.alloc_filled_bounded(count, FiniteReal::ZERO, "read Inventor spline scalars")?;
-    for value in &mut values {
-        *value = cursor.f64("spline scalar")?;
-    }
-    Ok(values)
-}
-
 fn width(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
     if cursor.u32("spline scalar width")? != curve_prefix::SCALAR_WIDTH_VALUE {
         return Err(CodecError::NotImplemented(
@@ -119,7 +103,13 @@ fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve
     let knot_count = cursor.u32("spline knot count")?;
     let knot_value = cursor.u32("spline knot value")?;
     width(cursor)?;
-    let knots = reals(ctx, cursor, knot_count)?;
+    let knots = cursor.counted_reals(
+        ctx,
+        knot_count,
+        "read Inventor spline scalars",
+        "spline scalar",
+        "Inventor spline scalar count exceeds remaining payload",
+    )?;
     let knot_values = cursor.u32_array("spline knot values")?;
     if knot_values != [0, 0] {
         return Err(CodecError::NotImplemented(

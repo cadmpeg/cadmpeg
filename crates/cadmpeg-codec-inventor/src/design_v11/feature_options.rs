@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::loss::InventorLossCode;
 
 pub(crate) fn project(
@@ -68,5 +70,16 @@ pub(super) fn options_mut(operation: &mut FeatureOperation) -> Option<&mut Nativ
         FeatureOperation::Knit(value) => Some(&mut value.native_options),
         FeatureOperation::SheetMetal(value) => Some(&mut value.native_options),
         _ => None,
+    }
+}
+
+/// The native option that states a parameter, by the dimension of its unit.
+pub(super) fn parameter_option(read: &ReadParameter) -> NativeOption {
+    match read.dimension {
+        PmDcUnitDimension::Length => NativeOption::Length(Dimension::Parameter(read.id.clone())),
+        PmDcUnitDimension::Angle => NativeOption::Angle(Dimension::Parameter(read.id.clone())),
+        PmDcUnitDimension::Dimensionless => {
+            NativeOption::Real(Dimension::Parameter(read.id.clone()))
+        }
     }
 }

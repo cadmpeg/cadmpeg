@@ -235,11 +235,7 @@ impl PmDcReferenceList {
         {
             return None;
         }
-        let items = match paired_items(metadata, references) {
-            PairedItems::Empty => None,
-            PairedItems::Complete(metadata, references) => Some((metadata, references)),
-            PairedItems::Mismatch => return None,
-        };
+        let items = paired_items(metadata, references).ok()?;
         Some(Self {
             #[cfg(test)]
             clone_probe: PmDcListCloneProbe,
@@ -292,11 +288,7 @@ pub(crate) struct PmDcPairedReferenceList<M> {
 
 impl<M> PmDcPairedReferenceList<M> {
     pub(crate) fn new(metadata: Option<M>, references: Vec<PmDcReference>) -> Option<Self> {
-        let items = match paired_items(metadata, references) {
-            PairedItems::Empty => None,
-            PairedItems::Complete(metadata, references) => Some((metadata, references)),
-            PairedItems::Mismatch => return None,
-        };
+        let items = paired_items(metadata, references).ok()?;
         Some(Self {
             #[cfg(test)]
             clone_probe: PmDcListCloneProbe,
@@ -389,11 +381,7 @@ impl PmDcU32List {
         {
             return None;
         }
-        let items = match paired_items(metadata, values) {
-            PairedItems::Empty => None,
-            PairedItems::Complete(metadata, values) => Some((metadata, values)),
-            PairedItems::Mismatch => return None,
-        };
+        let items = paired_items(metadata, values).ok()?;
         Some(Self {
             #[cfg(test)]
             clone_probe: PmDcListCloneProbe,
@@ -406,6 +394,17 @@ impl PmDcU32List {
         self.items
             .as_ref()
             .map_or(&[][..], |(_, values)| values.as_slice())
+    }
+
+    /// A copy of the values under its own allocation charge.
+    pub(crate) fn retained_values(
+        &self,
+        ctx: &DecodeContext<'_>,
+        operation: &'static str,
+    ) -> Result<Vec<u32>, CodecError> {
+        let mut values = ctx.alloc_filled(self.values().len(), 0, operation)?;
+        values.copy_from_slice(self.values());
+        Ok(values)
     }
 }
 
@@ -435,17 +434,13 @@ impl TryFrom<PmDcU32ListWire> for PmDcU32List {
     }
 }
 
-enum PairedItems<M, T> {
-    Empty,
-    Complete(M, Vec<T>),
-    Mismatch,
-}
-
-fn paired_items<M, T>(metadata: Option<M>, values: Vec<T>) -> PairedItems<M, T> {
+/// Pairs a list's entries with its metadata, which a list stores exactly when it
+/// has entries. `Err` when one is present without the other.
+fn paired_items<M, T>(metadata: Option<M>, values: Vec<T>) -> Result<Option<(M, Vec<T>)>, ()> {
     match (metadata, values.is_empty()) {
-        (None, true) => PairedItems::Empty,
-        (Some(metadata), false) => PairedItems::Complete(metadata, values),
-        _ => PairedItems::Mismatch,
+        (None, true) => Ok(None),
+        (Some(metadata), false) => Ok(Some((metadata, values))),
+        _ => Err(()),
     }
 }
 
@@ -535,6 +530,35 @@ impl<'a> Cursor<'a> {
         })
     }
 
+    pub(crate) fn f64_triple(
+        &mut self,
+        field: &str,
+    ) -> Result<[cadmpeg_ir::scalar::FiniteReal; 3], CodecError> {
+        Ok([self.f64(field)?, self.f64(field)?, self.f64(field)?])
+    }
+
+    /// `count` stored reals, bounded by the remaining bytes and allocated under
+    /// `operation`.
+    pub(crate) fn counted_reals(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        count: u32,
+        operation: &'static str,
+        field: &str,
+        overflow: &str,
+    ) -> Result<Vec<cadmpeg_ir::scalar::FiniteReal>, CodecError> {
+        let count = self
+            .source
+            .counted(u64::from(count), 8)
+            .ok_or_else(|| CodecError::malformed(overflow))?;
+        let mut values =
+            ctx.alloc_filled_bounded(count, cadmpeg_ir::scalar::FiniteReal::ZERO, operation)?;
+        for value in &mut values {
+            *value = self.f64(field)?;
+        }
+        Ok(values)
+    }
+
     /// The admitted code-unit count of a counted string.
     fn utf16_len(&mut self, field: &str) -> Result<usize, CodecError> {
         let units = usize::try_from(self.u32("string length")?).map_err(|_| {
@@ -594,6 +618,20 @@ impl<'a> Cursor<'a> {
             )))
         }
     }
+}
+
+/// The u32 values after an entity record's flags: two, and a third from segment
+/// major version 22.
+pub(crate) fn entity_values(
+    cursor: &mut Cursor<'_>,
+    version: u8,
+    field: &'static str,
+) -> Result<Vec<u32>, CodecError> {
+    let mut values = vec![cursor.u32(field)?, cursor.u32(field)?];
+    if version > 21 {
+        values.push(cursor.u32(field)?);
+    }
+    Ok(values)
 }
 
 /// The content header of a record whose body does not start with a state
@@ -794,11 +832,7 @@ impl<V> PmDcPairedMap<V> {
         metadata: Option<[u32; 2]>,
         entries: Vec<(PmDcReference, V)>,
     ) -> Option<Self> {
-        let items = match paired_items(metadata, entries) {
-            PairedItems::Empty => None,
-            PairedItems::Complete(metadata, entries) => Some((metadata, entries)),
-            PairedItems::Mismatch => return None,
-        };
+        let items = paired_items(metadata, entries).ok()?;
         Some(Self {
             #[cfg(test)]
             clone_probe: PmDcListCloneProbe,

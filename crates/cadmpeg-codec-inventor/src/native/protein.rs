@@ -117,14 +117,8 @@ impl ProteinRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &NativeNamespace,
     ) -> Result<Self, NativeConvertError> {
-        let [wire] =
-            <[_; 1]>::try_from(namespace.arena_as_for_decode::<ProteinRecordWire>(ctx, "protein")?)
-                .map_err(|records: Vec<_>| {
-                    serde_json::Error::custom(format!(
-                        "Inventor native data has {} Protein state records",
-                        records.len()
-                    ))
-                })?;
+        let wire: ProteinRecordWire =
+            super::single_state_record(ctx, namespace, "protein", "Protein")?;
         let entries = namespace.arena_as_for_decode(ctx, "protein_entries")?;
         wire.into_record(entries)
             .map_err(|detail| serde_json::Error::custom(detail).into())

@@ -4,6 +4,7 @@ use super::*;
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
+use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
 
 fn reference(ordinal: u32) -> PmDcReference {
     PmDcReference::from_packed(0x8000_0000 | (ordinal + 1))

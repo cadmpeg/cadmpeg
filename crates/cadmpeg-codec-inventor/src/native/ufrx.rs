@@ -1098,14 +1098,7 @@ impl UfrxRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &NativeNamespace,
     ) -> Result<Self, NativeConvertError> {
-        let [wire] =
-            <[_; 1]>::try_from(namespace.arena_as_for_decode::<UfrxRecordWire>(ctx, "ufrx")?)
-                .map_err(|records: Vec<_>| {
-                    serde_json::Error::custom(format!(
-                        "Inventor native data has {} UFRxDoc state records",
-                        records.len()
-                    ))
-                })?;
+        let wire: UfrxRecordWire = super::single_state_record(ctx, namespace, "ufrx", "UFRxDoc")?;
         wire.into_record(
             namespace.arena_as_for_decode(ctx, "ufrx_model_states")?,
             namespace.arena_as_for_decode(ctx, "external_references")?,

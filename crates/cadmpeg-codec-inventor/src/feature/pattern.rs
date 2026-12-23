@@ -2,10 +2,9 @@
 //! Rectangular-pattern operands and bounded neutral projection.
 
 use super::{
-    charge_history_feature, f64_triple, history, history_feature_id, length_reference,
-    resolve_property, result::FeatureResult, result_from_collection, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex,
-    WORK_AXIS_TYPE,
+    charge_history_feature, history, history_feature_id, length_reference, resolve_property,
+    result::FeatureResult, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex, WORK_AXIS_TYPE,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
@@ -438,14 +437,14 @@ fn parse(
                 {
                     return Ok(Operand::Unresolved);
                 }
-                let origin = f64_triple(&mut cursor, "pattern line origin")?;
-                let span = f64_triple(&mut cursor, "pattern line span")?;
+                let origin = cursor.f64_triple("pattern line origin")?;
+                let span = cursor.f64_triple("pattern line span")?;
                 entries.push((
                     Vector3::new(origin[0].get(), origin[1].get(), origin[2].get()),
                     Vector3::new(span[0].get(), span[1].get(), span[2].get()),
                 ));
             }
-            f64_triple(&mut cursor, "pattern line selection point")?;
+            cursor.f64_triple("pattern line selection point")?;
             if cursor.u8("pattern line state")? != cached_edge::LINE_STATE_VALUE {
                 if chain {
                     return Ok(Operand::Unresolved);
@@ -775,10 +774,7 @@ fn count_parameter(
     let token = source.identity.segment_token.as_str();
     let ordinal = slot(source, slot_number)?.record_ordinal()?;
     let parameter = operands.count_parameter(token, ordinal)?;
-    let record = index
-        .parameters
-        .get(&(token, parameter.record_ordinal()?))
-        .and_then(Option::as_ref)?;
+    let record = index.parameter(token, parameter.record_ordinal()?)?;
     let bound = index.parameter_values.get(record.id().as_str())?;
     match bound {
         crate::design::ParameterValue::Real(value) if value.get() == f64::from(count) => {}
