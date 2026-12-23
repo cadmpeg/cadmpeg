@@ -123,6 +123,10 @@ pub(crate) enum F3dLossCode {
     /// A typed-reference dimension frame states a relation other than the
     /// kept relation of its parameter, and the companion relation is kept.
     DimensionCompanionRelationAssumed,
+    /// A typed-reference dimension frame states one relation of a parameter
+    /// that has a repeated relation of equal measures, and the relation of
+    /// the frame is stated.
+    DimensionFrameRelationAssumed,
     /// A whole-body reference tail has no admitted standard reference-run frame.
     BodyReferenceTailUntyped,
     BodyRecipeSerializationFormAssumed,
@@ -329,6 +333,15 @@ pub(crate) enum F3dLossCode {
     /// A joint feature that its configuration states as active and whose motion
     /// record suppresses the joint. The feature keeps the configured state.
     AssemblyJointSuppressionConflict,
+    /// A joint read as suppressed from tail state bytes that its scope version
+    /// is not known to store, by the rule of the other feature item tails.
+    AssemblyJointSuppressionAssumed,
+    /// A version-5 joint scope that stores 0 in place of the marker 1 before
+    /// its no-result and rolled-back flags; the flags are read at their places.
+    AssemblyTailMarkerAssumed,
+    /// A version-5 joint scope with the no-result flag and no suppression keeps
+    /// its occurrence paths as the operands of its connectors.
+    AssemblyNoResultPathsAssumed,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
     /// where a record of freedom entries binds no joint record of its
@@ -1641,6 +1654,7 @@ impl F3dLossCode {
             Self::DimensionCompanionUntyped => "dimension.companion-untyped",
             Self::DimensionPairedFlagAssumed => "dimension.paired-flag-assumed",
             Self::DimensionCompanionRelationAssumed => "dimension.companion-relation-assumed",
+            Self::DimensionFrameRelationAssumed => "dimension.frame-relation-assumed",
             Self::BodyReferenceTailUntyped => "body-reference.tail-untyped",
             Self::BodyRecipeSerializationFormAssumed => "body-recipe.serialization-form-assumed",
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
@@ -1749,6 +1763,9 @@ impl F3dLossCode {
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
+            Self::AssemblyJointSuppressionAssumed => "assembly.joint-suppression-assumed",
+            Self::AssemblyTailMarkerAssumed => "assembly.tail-marker-assumed",
+            Self::AssemblyNoResultPathsAssumed => "assembly.no-result-paths-assumed",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
@@ -2752,6 +2769,7 @@ impl F3dLossCode {
             | Self::SketchFixedLineAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
+            | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -2821,6 +2839,9 @@ impl F3dLossCode {
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
+            | Self::AssemblyJointSuppressionAssumed
+            | Self::AssemblyTailMarkerAssumed
+            | Self::AssemblyNoResultPathsAssumed
             | Self::AssemblyJointMotionAssumedRigid
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
@@ -3417,6 +3438,7 @@ impl F3dLossCode {
             | Self::SketchFixedLineAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
+            | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3911,6 +3933,9 @@ impl F3dLossCode {
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
+            | Self::AssemblyJointSuppressionAssumed
+            | Self::AssemblyTailMarkerAssumed
+            | Self::AssemblyNoResultPathsAssumed
             | Self::AssemblyJointMotionAssumedRigid
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
@@ -4203,6 +4228,7 @@ mod tests {
                 "dimension.companion-untyped",
                 "dimension.paired-flag-assumed",
                 "dimension.companion-relation-assumed",
+                "dimension.frame-relation-assumed",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",
@@ -4295,6 +4321,9 @@ mod tests {
                 "assembly.rigid-group-assumed",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
+                "assembly.joint-suppression-assumed",
+                "assembly.tail-marker-assumed",
+                "assembly.no-result-paths-assumed",
                 "assembly.joint-motion-assumed-rigid",
                 "assembly.joint-angular-limits-native",
                 "assembly.joint-limits-unread",
