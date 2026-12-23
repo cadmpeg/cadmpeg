@@ -40,7 +40,9 @@ members = [
 # require a nightly toolchain, so keeping the crate out of the default workspace
 # members lets `cargo build --workspace` / `cargo test --workspace` stay green on
 # stable. Build fuzz targets explicitly with `cargo +nightly fuzz run <target>`.
-exclude = ["crates/cadmpeg-fuzz"]
+# cadmpeg-test-features is excluded because a release builds every member, and
+# its features must not reach a released binary.
+exclude = ["crates/cadmpeg-fuzz", "crates/cadmpeg-test-features"]
 
 [workspace.package]
 version = "0.7.14"
@@ -60,6 +62,7 @@ cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.14" }
 cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.14" }
 cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.14", default-features = false }
 cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.14" }
+cadmpeg-test-features = { path = "crates/cadmpeg-test-features" }
 cadmpeg-test-support = { path = "crates/cadmpeg-test-support" }
 cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.14" }
 cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.14" }

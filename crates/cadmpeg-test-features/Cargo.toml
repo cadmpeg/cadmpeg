@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-test-features"
+description = "Dependency features that every test build of a cadmpeg workspace crate enables"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+test = false
+doctest = false
+
+# No code uses these crates. `scripts/check-build-reuse.py` names a missing
+# entry and its table. This crate has no `build.rs`: its build dependencies set
+# the features that proc macros are built with.
+[dependencies]
+crc32fast = "1"
+getrandom = { version = "0.4", default-features = false, features = ["std", "sys_rng"] }
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher", "inline-more"] }
+libc = "0.2"
+memchr = "2"
+num-traits = { version = "0.2", features = ["i128"] }
+regex = "1"
+regex-automata = { version = "0.4", default-features = false, features = ["dfa-search"] }
+serde_core = { version = "1", features = ["alloc"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+bitflags = { version = "2", features = ["std"] }
+libc = { version = "0.2", features = ["extra_traits"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console"] }
+
+[build-dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "3", features = ["full"] }
