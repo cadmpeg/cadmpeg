@@ -1749,9 +1749,13 @@ field codes.
 
 In a type-81 record, `flags` is in `1..=0x20`, `xmt` is non-null, and `sequence`
 is nonzero. The reference lane holds five leading references and `flags`
-trailing references. The first leading reference is the owner identity. The
-other leading references are structural and carry no field value. Trailing
-reference `i` addresses declared field `i`.
+trailing references. The leading references are the owner, the next and the
+previous record of that owner, and the next and the previous record of the same
+definition. They carry no field value. Trailing reference `i` addresses declared
+field `i`. In the prefixed form, one byte `00` or `01` comes before each
+reference, the first of these bytes is `01`, and one more such byte ends the
+record. That last byte can be the first byte of the next record tag. A tag value
+inside a reference lane does not start a record.
 
 Every counted value record is a complete frame: the count is nonzero, the XMT
 is non-null, and the payload holds exactly `count` elements. Type-83 values are
