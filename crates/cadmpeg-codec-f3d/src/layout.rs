@@ -7400,7 +7400,7 @@ pub(crate) mod component_aggregate_head {
 /// Spec §3.1. Record length 209 B.
 ///
 /// ```text
-/// Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start. An eleven-byte local reference to a source record can replace the zero byte at offset 196 and moves every field from offset 197 on by ten bytes.
+/// Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start.
 /// ```
 pub(crate) mod local_component_occurrence_prefix {
     /// Record length in bytes. Spec §3.1.
@@ -7433,6 +7433,30 @@ pub(crate) mod local_component_occurrence_prefix {
     pub(crate) const COMPONENT_REFERENCE_REPEAT: usize = 197;
     /// Offset of `identity_flag` (`u8`). Spec §3.1.
     pub(crate) const IDENTITY_FLAG: usize = 208;
+}
+
+/// Byte offsets for the `local_component_occurrence_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 219 B.
+///
+/// ```text
+/// Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+/// ```
+pub(crate) mod local_component_occurrence_sourced_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 219;
+}
+
+/// Byte offsets for the `local_component_occurrence_empty_attributes_sourced_prefix` record.
+///
+/// Spec §3.1. Record length 223 B.
+///
+/// ```text
+/// Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+/// ```
+pub(crate) mod local_component_occurrence_empty_attributes_sourced_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 223;
 }
 
 /// Byte offsets for the `local_component_occurrence_identity_tail` record.
@@ -11068,7 +11092,7 @@ pub(crate) mod derived_base_mirror_companion {
 /// Spec §3.1. Record length 213 B.
 ///
 /// ```text
-/// Offsets are relative to the indexed header. The identity or matrix tail follows at offset 213. An eleven-byte local reference to a source record can replace the zero byte at offset 200 and moves every field from offset 201 on by ten bytes.
+/// Offsets are relative to the indexed header. The identity or matrix tail follows at offset 213.
 /// ```
 pub(crate) mod local_component_occurrence_empty_attributes_prefix {
     /// Record length in bytes. Spec §3.1.
