@@ -1695,6 +1695,10 @@ pub(crate) struct SketchDerivationResolvedSource {
     pub(crate) entity_kind: SketchDerivationEntityKind,
     /// The ASM historical slot uniquely matched in the entering state.
     pub(crate) slot: i64,
+    /// Whether the body that the selection names does not confirm the matched
+    /// history and state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) history_assumed: bool,
 }
 
 /// One sketch derivation record: a projection, inclusion or intersection of

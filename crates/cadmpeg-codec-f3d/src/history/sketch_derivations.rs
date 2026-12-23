@@ -107,7 +107,8 @@ pub(crate) struct SourceResolutionInputs<'a> {
 /// `2CA5A1CD` record carrying one supported member:
 /// - a `5662F619` recipe member that uniquely names a live face, edge, or
 ///   vertex in the sketch's entering ASM history state, first in the history of
-///   the body whose browser node the member names;
+///   the body whose browser node the member names. A match elsewhere is stored
+///   as assumed;
 /// - a `9716F783` whole-body selection member whose single browser node names
 ///   a strictly preceding feature that inserted one live body in the sketch's
 ///   entering ASM history state;
@@ -146,6 +147,9 @@ pub(crate) fn resolve_sketch_derivation_sources(
         /// The history of the last scope before the sketch, where `primary`
         /// is in another one.
         entering: Option<usize>,
+        /// The state of the body that a recipe selection names, as a history
+        /// index and a state index.
+        body_state: Option<(usize, usize)>,
         siblings: Vec<(usize, usize)>,
         compact_occurrence_records: Option<Vec<u32>>,
         kind: JobKind<'r>,
@@ -255,6 +259,29 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 .position(|candidate| std::ptr::eq(candidate, state))?;
             Some((history_index, state_index))
         })
+    };
+
+    // Whether a scope can commit the state to the history: the history stores
+    // the state id, and the scope binds no other history.
+    let can_commit_to = |history_index: usize, scope_id: &str, state_id: i64| -> bool {
+        let bound = inputs
+            .scope_histories
+            .get(scope_id)
+            .and_then(|history_id| histories_by_id.get(history_id.as_str()));
+        bound.is_none_or(|bound| *bound == history_index)
+            && inputs.histories[history_index]
+                .states()
+                .iter()
+                .any(|state| state.state_id == state_id)
+    };
+    // Whether the source of a recipe is a match outside the state of the body
+    // that its selection names. A single history leaves no choice.
+    let history_assumed = |job: &PreparedJob<'_>, history_index: usize, state_id: i64| -> bool {
+        let confirmed = job.body_state.is_some_and(|(body_history, body_state)| {
+            body_history == history_index
+                && inputs.histories[body_history].states()[body_state].state_id == state_id
+        });
+        matches!(job.kind, JobKind::Recipe { .. }) && inputs.histories.len() > 1 && !confirmed
     };
 
     let mut recipes_by_stream: HashMap<&str, Vec<&ConstructionRecipe>> = HashMap::new();
@@ -443,7 +470,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             })
             .get(&u64::from(member_index))
             .and_then(|nodes| <[DesignCombineBodyNode; 1]>::try_from(nodes.as_slice()).ok());
-        let named = node
+        let body_state = node
             .filter(|_| member_guid.eq_ignore_ascii_case(RECIPE_SELECTION_GUID))
             .and_then(|[node]| {
                 scopes_by_key
@@ -451,16 +478,16 @@ pub(crate) fn resolve_sketch_derivation_sources(
                     .copied()
             })
             .and_then(|creator| state_of(&creator.id, creator.history_state_id()?))
-            .filter(|(named, _)| primary.is_none_or(|(entering, _)| entering != *named))
             .and_then(|(history_index, _)| {
                 last_state_in_history(
                     history_scopes_by_stream.get(stream).map(Vec::as_slice),
                     sketch_ordinal,
                     history_index,
                     state_of,
+                    |scope_id, state_id| can_commit_to(history_index, scope_id, state_id),
                 )
             });
-        let (primary, entering) = named_history_first(primary, named);
+        let (primary, entering) = named_history_first(primary, body_state);
         let mut siblings = if inputs.histories.len() > 1 {
             preceding_sibling_history_state_indices(
                 history_scopes_by_stream.get(stream).map(Vec::as_slice),
@@ -519,6 +546,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 member_index,
                 primary,
                 entering: entering.map(|(history_index, _)| history_index),
+                body_state,
                 siblings,
                 compact_occurrence_records,
                 kind: JobKind::Body {
@@ -574,6 +602,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             member_index,
             primary,
             entering: entering.map(|(history_index, _)| history_index),
+            body_state,
             siblings,
             compact_occurrence_records,
             kind: JobKind::Recipe {
@@ -735,6 +764,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                         .map(str::to_owned),
                     entity_kind,
                     slot,
+                    history_assumed: history_assumed(job, history_index, resolved_state_id),
                 });
         } else if !many.is_empty() {
             if let Some(occurrence_records) = job.compact_occurrence_records.clone() {
@@ -750,6 +780,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                             .map(str::to_owned),
                             entity_kind,
                             slot,
+                            history_assumed: history_assumed(job, history_index, resolved_state_id),
                         }
                     })
                     .collect();
@@ -1279,19 +1310,24 @@ fn history_scopes_by_stream<'a>(
 }
 
 /// The state that `state_of` gives for the last of `entries` before
-/// `sketch_ordinal` that commits to the history `history_index`.
+/// `sketch_ordinal` that commits to the history `history_index`. An entry that
+/// `state_of` does not place, and that `can_commit` to the history, leaves the
+/// last state open.
 fn last_state_in_history(
     entries: Option<&[HistoryScopeEntry<'_>]>,
     sketch_ordinal: u64,
     history_index: usize,
     state_of: impl Fn(&str, i64) -> Option<(usize, usize)>,
+    can_commit: impl Fn(&str, i64) -> bool,
 ) -> Option<(usize, usize)> {
     entries?
         .iter()
         .rev()
         .skip_while(|entry| entry.ordinal >= sketch_ordinal)
-        .filter_map(|entry| state_of(entry.scope_id, entry.state_id))
-        .find(|(index, _)| *index == history_index)
+        .find_map(|entry| match state_of(entry.scope_id, entry.state_id) {
+            Some(state) => (state.0 == history_index).then_some(Some(state)),
+            None => can_commit(entry.scope_id, entry.state_id).then_some(None),
+        })?
 }
 
 /// The state to match a recipe in, and the state to match it in next. Each
@@ -2354,8 +2390,9 @@ mod tests {
         };
         let entries = [
             entry(1, "body", 5),
-            entry(2, "unbound", 7),
-            entry(4, "edit", 9),
+            entry(2, "shared", 7),
+            entry(3, "edit", 9),
+            entry(4, "unstored", 8),
             entry(5, "mirror", 6),
             entry(7, "later", 11),
         ];
@@ -2367,10 +2404,15 @@ mod tests {
             };
             Some((history, usize::try_from(state_id).unwrap()))
         };
-        let named = last_state_in_history(Some(&entries), 6, 0, state_of);
+        let last = |entries: Option<&[HistoryScopeEntry<'_>]>, ordinal, history| {
+            last_state_in_history(entries, ordinal, history, state_of, |_, state| state == 7)
+        };
+        let named = last(Some(&entries), 6, 0);
         assert_eq!(named, Some((0, 9)));
-        assert_eq!(last_state_in_history(Some(&entries), 6, 2, state_of), None);
-        assert_eq!(last_state_in_history(None, 6, 0, state_of), None);
+        assert_eq!(last(Some(&entries), 3, 0), None);
+        assert_eq!(last(Some(&entries), 2, 0), Some((0, 5)));
+        assert_eq!(last(Some(&entries), 6, 2), None);
+        assert_eq!(last(None, 6, 0), None);
 
         let entering = state_of("mirror", 6);
         assert_eq!(named_history_first(entering, named), (named, entering));
@@ -2379,6 +2421,216 @@ mod tests {
         assert_eq!(
             named_history_first(entering, Some((1, 4))),
             (entering, None)
+        );
+    }
+
+    const SKETCH: u32 = 1500;
+    const GROUP: u32 = 1510;
+    const SELECTION: u32 = 1520;
+    const BODY_NODE: u32 = 1540;
+    const BODY_SCOPE: u32 = 1400;
+    const COPY_SCOPE: u32 = 1450;
+
+    /// A design whose one projection group selects the edge with the token `7`
+    /// of the record 700, on the body that `BODY_SCOPE` creates.
+    fn projected_edge_archive() -> Vec<u8> {
+        use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+        const COMPANION: (&str, u32) = ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1);
+        let words = |out: &mut Vec<u8>, words: &[u32]| {
+            for word in words {
+                out.extend_from_slice(&word.to_le_bytes());
+            }
+        };
+        let mut records = crate::test_support::record_archive::RecordArchive::new();
+        records.derive(
+            RECIPE_SELECTION_GUID,
+            "6144EA59-3ACA-4172-9F14-A6531E94D69B",
+        );
+        crate::test_support::operand_records::append_group(
+            &mut records,
+            SKETCH,
+            GROUP,
+            0x81,
+            SELECTION,
+        );
+
+        let mut selection = vec![0; 11];
+        selection.push(1);
+        push_reference_u64(&mut selection, u64::from(SELECTION + 3));
+        words(&mut selection, &[1]);
+        lp_utf16(&mut selection, "11111111-2222-3333-4444-555555555555");
+        lp_utf16(&mut selection, "66666666-7777-8888-9999-AAAAAAAAAAAA");
+        words(&mut selection, &[2, 0, 0, 1]);
+        push_reference_u64(&mut selection, u64::from(BODY_NODE));
+        records.append((RECIPE_SELECTION_GUID, 3), SELECTION, &selection, &[]);
+        for nested in [SELECTION + 1, SELECTION + 2] {
+            records.append_unpaired(COMPANION, nested, &[0; 10]);
+        }
+        let mut recipe = vec![0; 10];
+        words(&mut recipe, &[1, 3, 1]);
+        // One operand: selector, token, token integer, one reference, zero.
+        words(&mut recipe, &[1]);
+        lp_ascii(&mut recipe, "7");
+        words(&mut recipe, &[7, 1, 700, 0]);
+        words(&mut recipe, &[0]);
+        lp_ascii(&mut recipe, "edge_recipe_data");
+        words(&mut recipe, &[u32::MAX; 2]);
+        records.append_unpaired(COMPANION, SELECTION + 3, &recipe);
+        records.append_unpaired(COMPANION, SELECTION + 4, &[0; 10]);
+
+        let mut node = vec![0; 10];
+        lp_utf16(&mut node, "20000000-0000-0000-0000-000000000001");
+        node.extend_from_slice(&[0, 1]);
+        push_reference_u64(&mut node, u64::from(BODY_NODE + 10));
+        push_reference_u64(&mut node, u64::from(BODY_SCOPE));
+        let class = (crate::records::presentation::BROWSER_NODE_TYPE_GUID, 1);
+        records.append(class, BODY_NODE, &node, &[]);
+        let smbh = crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh();
+        records.finish(&smbh, SKETCH)
+    }
+
+    /// The source of the projected edge where the scopes `scopes` commit the
+    /// state 5 of the body and the state 9 of its mirrored copy to `histories`:
+    /// its blob, its state, and whether its history is assumed.
+    fn projected_edge_source(
+        scopes: &[u32],
+        histories: &[AsmHistory],
+    ) -> Option<(String, i64, bool)> {
+        let scan_source = |scan: &ContainerScan<'_>| {
+            let entry = scan
+                .entries
+                .iter()
+                .find(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+                .unwrap();
+            let stream = crate::ids::native_scope(&entry.name);
+            let scope_id = |record: u32| format!("{stream}:design-parameter-scope#{record}");
+            let scopes: Vec<_> = scopes
+                .iter()
+                .map(|&record| {
+                    let state = match record {
+                        BODY_SCOPE => Some(5),
+                        COPY_SCOPE => Some(9),
+                        _ => None,
+                    };
+                    let kind = if state.is_some() {
+                        DesignFeatureKind::Split
+                    } else {
+                        DesignFeatureKind::Sketch
+                    };
+                    let mut scope = DesignParameterScope::empty(&scope_id(record), kind, record);
+                    if let Some(state) = state {
+                        scope
+                            .try_edit(|draft| {
+                                draft.history_state_id = Some(state);
+                                draft.previous_history_state_id = Some(state - 1);
+                                draft.layout_fixture_tail();
+                            })
+                            .unwrap();
+                    }
+                    scope
+                })
+                .collect();
+            let bytes = scan.entry_bytes(&entry.name).unwrap();
+            let meta = metadata_for_bulk_stream(scan, &entry.name)
+                .unwrap()
+                .unwrap();
+            let headers: Vec<_> = crate::metastream::primary_record_frames(&meta, bytes.len())
+                .unwrap()
+                .into_iter()
+                .map(|frame| DesignRecordHeader {
+                    id: format!("{stream}:design-record-header#{}", frame.start),
+                    record_index: u32::try_from(frame.entity_id).unwrap(),
+                    class_tag: std::str::from_utf8(&bytes[frame.start + 4..frame.start + 7])
+                        .unwrap()
+                        .to_owned()
+                        .try_into()
+                        .unwrap(),
+                    byte_offset: u64::try_from(frame.start).unwrap(),
+                })
+                .collect();
+            let mut recipes = crate::design::decode::parameters::decode_recipes(scan).unwrap();
+            recipes.retain(|recipe| recipe.kind == ConstructionRecipeKind::Edge);
+            let scope_histories: HashMap<String, String> = histories
+                .iter()
+                .map(|history| {
+                    let body = history.states().iter().any(|state| state.state_id == 5);
+                    let record = if body { BODY_SCOPE } else { COPY_SCOPE };
+                    (scope_id(record), history.id.clone())
+                })
+                .collect();
+            let mut derivations = vec![SketchDerivation {
+                id: format!("{stream}:sketch-derivation#100"),
+                record_index: 100,
+                byte_offset: 100,
+                version: 1,
+                projected: true,
+                kind: 3,
+                sketch_reference: SKETCH,
+                source_reference: GROUP,
+                results: vec![Some(1)],
+                resolved_source: None,
+                resolved_sketch_source: None,
+                sibling_candidates: Vec::new(),
+                sibling_occurrence_records: Vec::new(),
+            }];
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            resolve_sketch_derivation_sources(
+                &ctx,
+                scan,
+                &mut derivations,
+                &SourceResolutionInputs {
+                    scopes: &scopes,
+                    timelines: &crate::design::test_support::synthetic_feature_timelines(&scopes),
+                    headers: &headers,
+                    recipes: &recipes,
+                    histories,
+                    scope_histories: &scope_histories,
+                    sketch_points: &[],
+                    sketch_curves: &[],
+                },
+            )
+            .unwrap();
+            let source = derivations.remove(0).resolved_source?;
+            assert_eq!(
+                (source.entity_kind, source.slot, source.member_record_index),
+                (SketchDerivationEntityKind::Edge, 100, SELECTION)
+            );
+            Some((source.brep_source?, source.state_id, source.history_assumed))
+        };
+        crate::test_support::zip_fixture::with_scan(&projected_edge_archive(), scan_source)
+    }
+
+    #[test]
+    fn a_projected_edge_lies_on_the_named_body_and_a_match_elsewhere_is_assumed() {
+        let body = body_state_with_inserted("f3d:Breps/BREP.body.smbh:asm-history#0", 5, vec![1]);
+        let copy = body_state_with_inserted("f3d:Breps/BREP.copy.smbh:asm-history#0", 9, vec![1]);
+        let mut unmatched = body.clone();
+        crate::test_support::history::edit(&mut unmatched, 0, |topology, _| {
+            topology.persistent_subentity_tags.clear();
+        });
+        let on_body = Some(("body.smbh".to_owned(), 5, false));
+        let on_copy = |assumed| Some(("copy.smbh".to_owned(), 9, assumed));
+
+        let all = [BODY_SCOPE, COPY_SCOPE, SKETCH];
+        let histories = [body.clone(), copy.clone()];
+        assert_eq!(projected_edge_source(&all, &histories), on_body);
+        // The body is the last changed one.
+        let body_last = [COPY_SCOPE, BODY_SCOPE, SKETCH];
+        assert_eq!(projected_edge_source(&body_last, &histories), on_body);
+        // The history of the body holds no match.
+        let histories = [unmatched, copy.clone()];
+        assert_eq!(projected_edge_source(&all, &histories), on_copy(true));
+        assert_eq!(projected_edge_source(&body_last, &histories), on_copy(true));
+        // No scope creates the body, with two histories and with one.
+        let without_creator = [COPY_SCOPE, SKETCH];
+        let histories = [body, copy.clone()];
+        assert_eq!(
+            projected_edge_source(&without_creator, &histories),
+            on_copy(true)
+        );
+        assert_eq!(
+            projected_edge_source(&without_creator, &[copy]),
+            on_copy(false)
         );
     }
 

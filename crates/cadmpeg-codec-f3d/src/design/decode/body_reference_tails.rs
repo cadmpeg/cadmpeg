@@ -84,11 +84,16 @@ fn indexed_header(
 }
 
 /// Skip the nested record reference, the asset and context UUIDs, and the
-/// words around them.
-fn context(view: &mut View<'_>, frame: PrimaryRecordFrame) -> Option<()> {
+/// words around them. The reference names a record that stands one of
+/// `distances` after the record of `frame`.
+fn context(
+    view: &mut View<'_>,
+    frame: PrimaryRecordFrame,
+    distances: std::ops::RangeInclusive<u64>,
+) -> Option<()> {
     let mut cursor = view.position().checked_sub(view.start())?;
     let nested = take_reference(view.window(), &mut cursor)?.into_local()?.0;
-    if !matches!(nested.checked_sub(frame.entity_id), Some(2 | 3)) {
+    if !distances.contains(&nested.checked_sub(frame.entity_id)?) {
         return None;
     }
     view.seek(view.start().checked_add(cursor)?)?;
@@ -110,7 +115,7 @@ fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) ->
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), persistent_pair::LEN)?.get();
     view.skip(count.checked_mul(persistent_pair::LEN)?)?;
-    context(&mut view, frame)?;
+    context(&mut view, frame, 2..=3)?;
     Some(view)
 }
 
@@ -123,14 +128,14 @@ fn recipe_selection_nodes(
 ) -> Option<tail::ReferenceRunSpan> {
     indexed_header(&mut view, frame, type_ordinal)?;
     let zeros = match version {
-        2 => recipe_v2::NESTED_REFERENCE - recipe_v2::ZERO_RUN,
-        3 => recipe_v3::NESTED_REFERENCE - recipe_v3::ZERO_RUN,
+        2 => recipe_v2::FLAG_BYTE - recipe_v2::ZERO_RUN,
+        3 => recipe_v3::FLAG_BYTE - recipe_v3::ZERO_RUN,
         _ => return None,
     };
-    if view.take(zeros)?.iter().any(|byte| *byte != 0) {
+    if view.take(zeros)?.iter().any(|byte| *byte != 0) || view.u8()? > 1 {
         return None;
     }
-    context(&mut view, frame)?;
+    context(&mut view, frame, 3..=3)?;
     tail::runs(&mut view).map(|(_, _, second)| second)
 }
 
@@ -187,8 +192,8 @@ fn is_recipe_selection_type(kind: &SegmentTypeData) -> bool {
     is_selection(kind, RECIPE_SELECTION_GUID) && matches!(kind.version, 2 | 3)
 }
 
-/// Visit each framed selection record of a type that `selects` admits with the local targets of its second
-/// reference run. A record outside this frame form is skipped.
+/// Visit each framed selection record of a type that `selects` admits with the
+/// local targets of its second reference run. A record outside this frame form is skipped.
 pub(super) fn for_each_selection(
     root: View<'_>,
     meta: &crate::metastream::MetaStream,
@@ -236,8 +241,7 @@ fn local_targets(root: View<'_>, span: tail::ReferenceRunSpan) -> Option<Vec<u64
 }
 
 /// Map each `9716F783` whole-body selection record and each `5662F619` recipe
-/// selection record in `meta`/`bulk` whose
-/// second reference run consists solely of body browser nodes to those nodes.
+/// selection record in `meta`/`bulk` whose second reference run consists solely of body browser nodes to those nodes.
 pub(crate) fn decode_stream_selection_nodes(
     meta: &crate::metastream::MetaStream,
     bulk: &[u8],

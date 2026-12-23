@@ -22,13 +22,21 @@ pub(crate) fn frame(inline: bool, trailer: u32, leading: usize) -> (Vec<u8>, Pri
     )
 }
 
-/// A recipe selection that stores `zeros` zero bytes after its indexed header
-/// and one body-node reference.
-pub(crate) fn recipe_frame(zeros: usize) -> (Vec<u8>, PrimaryRecordFrame) {
+/// A recipe selection that stores `zeros` zero bytes and the byte `flag` after
+/// its indexed header, a nested reference to the record `nested`, and one
+/// body-node reference.
+pub(crate) fn recipe_frame(zeros: usize, flag: u8, nested: u64) -> (Vec<u8>, PrimaryRecordFrame) {
     let (bytes, mut whole_body) = frame(false, 33, 0);
-    let bytes = [&bytes[..11], &[0].repeat(zeros), &bytes[25..]].concat();
-    whole_body.member_end = whole_body.member_end + zeros - 14;
-    whole_body.end = whole_body.end + zeros - 14;
+    let bytes = [
+        &bytes[..11],
+        &[0].repeat(zeros),
+        &[flag, 1],
+        &nested.to_le_bytes(),
+        &bytes[34..],
+    ]
+    .concat();
+    whole_body.member_end = whole_body.member_end + zeros + 1 - 14;
+    whole_body.end = whole_body.end + zeros + 1 - 14;
     (bytes, whole_body)
 }
 
