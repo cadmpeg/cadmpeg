@@ -562,7 +562,10 @@ fn place_merged(
         },
         member_tables,
         operation_poses,
-        instance_scopes: &BTreeMap::new(),
+        instance_scopes: &member_tables
+            .iter()
+            .map(|(insertion, _)| (insertion.clone(), "f3d:member".to_owned()))
+            .collect(),
         joints,
     }
     .place(
@@ -734,11 +737,14 @@ fn place_standalone(
 #[test]
 fn an_own_path_of_a_member_follows_the_rigid_group_that_places_the_member() {
     for by in [Stated::Chain(&[10, 500]), Stated::Table(&[10, 500], true)] {
-        assert_member_pose_follows_its_insertion(by);
+        for decoded in [true, false] {
+            assert_member_pose_follows_its_insertion(by, decoded);
+        }
     }
 }
 
-fn assert_member_pose_follows_its_insertion(by: Stated) {
+/// `decoded` states whether the placement of the insertion decodes.
+fn assert_member_pose_follows_its_insertion(by: Stated, decoded: bool) {
     const MEMBER_STREAM: &str = "f3d:member@Design1/BulkStream.dat";
     let member_id = |name: &str| -> OccurrenceId {
         format!("f3d:member@model:occurrence#{name}")
@@ -755,7 +761,10 @@ fn assert_member_pose_follows_its_insertion(by: Stated) {
     holder.occurrences = vec![member_id("xref-0")];
     let mut ir = CadIr::empty();
     ir.model.product_definitions = vec![root, design, holder];
-    let insertion = xref_record(1, false);
+    let mut insertion = xref_record(1, false);
+    if !decoded {
+        insertion.placement_source = None;
+    }
     let mut carrier = local_carrier(10, false);
     carrier.id = format!("{MEMBER_STREAM}:design-component-occurrence#10");
     let (mut own, tables) = stated(by);

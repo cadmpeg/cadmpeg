@@ -758,6 +758,23 @@ pub(crate) mod operation_pose {
             }
         }
 
+        /// The occurrence that places the archive member that holds the occurrence `i`.
+        fn insertion(
+            &self,
+            i: usize,
+            instance_scopes: &BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
+        ) -> Result<Option<usize>, CodecError> {
+            let mut at = self.parent(i)?;
+            for _ in 0..=self.occurrences.len() {
+                let Some(j) = at else { return Ok(None) };
+                if instance_scopes.contains_key(&self.occurrence(j)?.id) {
+                    return Ok(Some(j));
+                }
+                at = self.parent(j)?;
+            }
+            Err(CodecError::malformed("F3D operation pose owner cycle"))
+        }
+
         fn world(&self, mut i: usize, mut baseline: bool) -> Result<Transform, CodecError> {
             let mut chain = Vec::new();
             loop {
@@ -853,6 +870,13 @@ pub(crate) mod operation_pose {
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         losses: &mut Vec<LossNote>,
     ) -> Result<usize, CodecError> {
+        let transforms = |ir: &cadmpeg_ir::CadIr| {
+            let occurrences = ir.model.occurrences.iter();
+            occurrences
+                .map(|occurrence| occurrence.transform.unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        let before = transforms(ir);
         project_protected(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
@@ -860,8 +884,13 @@ pub(crate) mod operation_pose {
             poses,
             protected,
             losses,
-        )
-        .map(|projection| projection.changed)
+        )?;
+        let after = transforms(ir);
+        Ok(before
+            .iter()
+            .zip(&after)
+            .filter(|(before, after)| !agree(**after, **before))
+            .count())
     }
 
     pub(crate) fn project_protected(
@@ -888,8 +917,6 @@ pub(crate) mod operation_pose {
     /// What one projection pass did, with its definitions by native record.
     #[derive(Default)]
     pub(crate) struct Projection {
-        /// Instance transforms that changed.
-        changed: usize,
         /// The instances that take the pose of their table.
         pub(crate) occurrences: BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         /// Those of them whose own component paths are superseded.
@@ -1159,10 +1186,7 @@ pub(crate) mod operation_pose {
                 if own_paths.contains(key) {
                     projection.own_placed.push(OwnPlaced {
                         position: i,
-                        frame: placement
-                            .candidates
-                            .get(&i)
-                            .and_then(|(boundary, _)| *boundary),
+                        frame: placement.insertion(i, instance_scopes)?,
                     });
                 }
                 assumed_frame |= !agree(local, stored.get(key).copied().unwrap_or_default())
@@ -1269,7 +1293,6 @@ pub(crate) mod operation_pose {
         if !applied.is_empty() {
             losses.push(F3dLossCode::OperationPoseApplied.note(format!("{} occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed", applied.len())));
         }
-        projection.changed = count;
         Ok(projection)
     }
 
