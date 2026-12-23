@@ -1288,18 +1288,8 @@ fn bind_one_extrude_profile_selection_indexed(
                                             || selection.has_secondary_identity()
                                     })
                                 }
-                                (
-                                    Some(exp),
-                                    _,
-                                    ProfileRef::Planar(PlanarProfileRef::SketchRegions {
-                                        sketch: cand_sketch,
-                                        regions,
-                                    }),
-                                ) => {
-                                    let cand_slice = regions.as_slice();
-                                    cand_sketch == sketch_id
-                                        && cand_slice.len() == exp.len()
-                                        && exp.iter().all(|region| cand_slice.contains(region))
+                                (Some(explicit), _, merged) => {
+                                    selects_explicit_regions(merged, sketch_id, explicit)
                                 }
                                 _ => false,
                             };
@@ -2427,6 +2417,27 @@ fn compose_same_sketch_profile_group(
 pub(in crate::design) enum ResolvedProfileSelection {
     Loops(Vec<u32>),
     Regions(Vec<crate::design::profiles::SketchProfileRegion>),
+}
+
+/// Whether `merged` selects the regions `explicit` of `sketch`, in any order.
+fn selects_explicit_regions(
+    merged: &crate::design::profiles::ProfileRef,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    explicit: &[crate::design::profiles::SketchProfileRegion],
+) -> bool {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions {
+        sketch: merged_sketch,
+        regions,
+    }) = merged
+    else {
+        return false;
+    };
+    let regions = regions.as_slice();
+    merged_sketch == sketch
+        && regions.len() == explicit.len()
+        && explicit.iter().all(|region| regions.contains(region))
 }
 
 fn merge_resolved_profile_selections(
