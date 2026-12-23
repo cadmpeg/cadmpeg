@@ -2,13 +2,11 @@
 //! End-to-end contracts for the selection of current bodies among partition
 //! and plain cached-body streams.
 
-use std::io::Cursor;
+use crate::test_support::decode_prt;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::loss::NxLossCode;
-use crate::NxCodec;
 
 /// The vertex box of the one solid in the NIST CTC-03 revision C STEP export.
 const CTC_03_VERTEX_BOX_MM: [[f64; 3]; 2] = [
@@ -21,9 +19,7 @@ const CTC_03_VERTEX_BOX_TOLERANCE_MM: f64 = 1e-6;
 #[test]
 fn ctc_03_keeps_the_partition_solid_and_drops_plain_history_images() {
     let bytes = include_bytes!("../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt");
-    let result = NxCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(bytes.to_vec());
     let geometry = &result.ir().geometry;
 
     assert!(result

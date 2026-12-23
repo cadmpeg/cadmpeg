@@ -217,6 +217,7 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
 #[cfg(test)]
 mod full_turn_carrier_tests {
     use super::full_turn_revolution_carrier_axis;
+    use crate::test_support::surface_row;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::SurfaceId;
@@ -240,15 +241,12 @@ mod full_turn_carrier_tests {
         let mut scan = crate::test_support::empty_container_scan();
         let mut ir = CadIr::empty();
         let mut add = |id, kind, geometry| {
-            scan.surfaces.rows.push(crate::surface::SurfaceRow {
+            scan.surfaces.rows.push(surface_row(
                 id,
                 kind,
-                feature_id: 7,
-                reversed: false,
-                boundary_type: crate::surface::BoundaryType::Code00,
-                next_surface: 0,
-                offset: usize::try_from(id).expect("fixture index fits usize"),
-            });
+                7,
+                usize::try_from(id).expect("fixture index fits usize"),
+            ));
             ir.geometry.surfaces.push(Surface {
                 id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("surface ID"),
                 geometry: SurfaceGeometry::Solved(geometry),
@@ -273,13 +271,10 @@ mod full_turn_carrier_tests {
             ExtraCarrier::Plane => add(
                 32,
                 crate::surface::SurfaceKind::Plane,
-                SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane fixture"),
+                crate::test_support::plane_geometry(
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
                 ),
             ),
             ExtraCarrier::Sphere => add(

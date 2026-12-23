@@ -2,16 +2,18 @@
 //! face evidence tests.
 
 use super::{
-    attach_free_vertices, native_support_circle_param_range, resolve_standard_endpoint_pairs,
-    standard_native_support_endpoint_pair, AnnotationBuilder, CadIr, PcurveGeometry, Point, Point2,
-    Point3, PointId, SolvedSurfaceGeometry, StandardCurveGeometry, StandardCurveSupport,
-    StandardEdgeSupport, Surface, SurfaceGeometry, SurfaceId, Vector3, Vertex, VertexId,
+    attach_free_vertices, native_support_circle_param_range, overflowing_cone_support,
+    resolve_standard_endpoint_pairs, standard_native_support_endpoint_pair, AnnotationBuilder,
+    CadIr, Point, Point3, PointId, SolvedSurfaceGeometry, StandardCurveGeometry,
+    StandardCurveSupport, Surface, SurfaceGeometry, SurfaceId, Vector3, Vertex, VertexId,
 };
 use crate::families::standard::decode::copy_standard_extrusion_definition;
 use crate::families::standard::decode::standard_extrusion_support_id;
+use crate::families::standard::decode::tests::{ir_with_points, surface_id, test_surface};
 use crate::families::standard::records::AnalyticSurfaceKind;
 use crate::families::standard::records::StandardSurfaceRecord;
 use crate::families::standard::records::SurfacePrefix;
+use crate::test_support::test_geometry::{cylinder, plane};
 
 #[test]
 fn standard_empty_vertex_population_creates_no_owner_or_annotations() {
@@ -29,30 +31,10 @@ fn standard_empty_vertex_population_creates_no_owner_or_annotations() {
 
 #[test]
 fn standard_surface_entity_limit_refuses_before_first_surface_append() {
-    let bytes = crate::test_support::test_container::standard_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("scan the container");
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_entities = 1;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
-        .expect("standard fixture fits the input-byte limit");
-    let result = crate::families::standard::decode::try_decode_standard(
-        &ctx,
-        &scan,
-        &mut crate::nurbs::LaneRefusals::new(),
+    super::super::assert_standard_entity_refusal(
+        &crate::test_support::test_container::standard_catpart(),
+        1,
     );
-    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = result else {
-        panic!("first standard surface must exceed the entity limit");
-    };
-    assert_eq!(
-        limit.dimension,
-        cadmpeg_core::decode::ResourceDimension::Entities
-    );
-    assert_eq!(limit.used, 1);
-    assert_eq!(limit.operation, "admit CATIA family model entity");
 }
 
 #[test]
@@ -218,242 +200,110 @@ fn endpoint_pair_relation_bounds_leave_rows_empty_with_a_loss() {
     assert!(note.message.contains("edge rows [0, 2] keep no"));
 }
 
-#[test]
-fn standard_planar_intersection_spline_uses_the_common_line_domain() {
-    let mut ir = CadIr::empty();
-    for (index, position) in [
-        Point3::new(-2.0, 0.0, 0.0),
-        Point3::new(3.0, 0.0, 0.0),
-        Point3::new(0.0, 1.0, 0.0),
-        Point3::new(0.0, 0.0, 1.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
-            None,
-        ));
+/// The endpoint choices of `supports` between two faces that the `carriers` carry.
+fn two_face_endpoint_choices(
+    points: &[Point3],
+    carriers: [SurfaceGeometry; 2],
+    supports: &[StandardCurveSupport],
+    candidates: &[Vec<usize>],
+) -> Vec<Vec<[usize; 2]>> {
+    let mut ir = ir_with_points("p", points);
+    for (index, geometry) in carriers.into_iter().enumerate() {
+        ir.geometry
+            .surfaces
+            .push(test_surface(&format!("s{index}"), geometry));
     }
-    for (index, normal) in [Vector3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0)]
+    let bindings = [(surface_id("s0"), true, 0), (surface_id("s1"), true, 0)];
+    let indices = [(surface_id("s0"), 0), (surface_id("s1"), 1)]
         .into_iter()
-        .enumerate()
-    {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("catia:test:surface#s{index}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    normal,
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
-    }
-    let bindings = [
-        (
-            SurfaceId::mint("catia:test:surface#s0".to_string()).expect("identity grammar"),
-            true,
-            0,
-        ),
-        (
-            SurfaceId::mint("catia:test:surface#s1".to_string()).expect("identity grammar"),
-            true,
-            0,
-        ),
-    ];
-    let indices = [
-        (
-            SurfaceId::mint("catia:test:surface#s0".to_string()).expect("identity grammar"),
-            0,
-        ),
-        (
-            SurfaceId::mint("catia:test:surface#s1".to_string()).expect("identity grammar"),
-            1,
-        ),
-    ]
-    .into_iter()
-    .collect();
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: StandardCurveGeometry::Bspline,
-    };
-
-    let choices = crate::test_support::with_service_context(|ctx| {
+        .collect();
+    crate::test_support::with_service_context(|ctx| {
         resolve_standard_endpoint_pairs(
             ctx,
             &ir,
             &bindings,
             &indices,
-            &[support],
-            &[vec![0, 1, 2, 3]],
+            supports,
+            candidates,
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })
     .expect("resolve standard endpoint pairs")
-    .expect("endpoint option pass");
+    .expect("endpoint option pass")
+}
 
+#[test]
+fn standard_planar_intersection_spline_uses_the_common_line_domain() {
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let choices = two_face_endpoint_choices(
+        &[
+            Point3::new(-2.0, 0.0, 0.0),
+            Point3::new(3.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+        ],
+        [
+            plane(origin, Vector3::new(0.0, 0.0, 1.0), x),
+            plane(origin, Vector3::new(0.0, 1.0, 0.0), x),
+        ],
+        &[StandardCurveSupport {
+            pos: 0,
+            tag: 1,
+            faces: [0, 1],
+            geometry: StandardCurveGeometry::Bspline,
+        }],
+        &[vec![0, 1, 2, 3]],
+    );
     assert_eq!(choices, [vec![[0, 1]]]);
 }
 
 #[test]
 fn standard_antipodal_circle_candidates_admit_full_circle_seams() {
-    let mut ir = CadIr::empty();
-    for (index, position) in [Point3::new(5.0, 0.0, 0.0), Point3::new(-5.0, 0.0, 0.0)]
-        .into_iter()
-        .enumerate()
-    {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
-            None,
-        ));
-    }
-    for index in 0..2 {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("catia:test:surface#s{index}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
-    }
-    let bindings = [
-        (
-            SurfaceId::mint("catia:test:surface#s0".to_string()).expect("identity grammar"),
-            true,
-            0,
-        ),
-        (
-            SurfaceId::mint("catia:test:surface#s1".to_string()).expect("identity grammar"),
-            true,
-            0,
-        ),
-    ];
-    let indices = [
-        (
-            SurfaceId::mint("catia:test:surface#s0".to_string()).expect("identity grammar"),
-            0,
-        ),
-        (
-            SurfaceId::mint("catia:test:surface#s1".to_string()).expect("identity grammar"),
-            1,
-        ),
-    ]
-    .into_iter()
-    .collect();
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: super::super::checked_circle(Point3::new(0.0, 0.0, 0.0), 5.0),
-    };
-
-    let choices = crate::test_support::with_service_context(|ctx| {
-        resolve_standard_endpoint_pairs(
-            ctx,
-            &ir,
-            &bindings,
-            &indices,
-            &[support],
-            &[vec![0, 1]],
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("resolve standard endpoint pairs")
-    .expect("endpoint option pass");
-
+    let face = plane(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    let choices = two_face_endpoint_choices(
+        &[Point3::new(5.0, 0.0, 0.0), Point3::new(-5.0, 0.0, 0.0)],
+        [face.clone(), face],
+        &[StandardCurveSupport {
+            pos: 0,
+            tag: 1,
+            faces: [0, 1],
+            geometry: super::super::checked_circle(Point3::new(0.0, 0.0, 0.0), 5.0),
+        }],
+        &[vec![0, 1]],
+    );
     assert_eq!(choices, [vec![[0, 0], [0, 1], [1, 1]]]);
 }
 
 #[test]
 fn standard_parallel_line_rows_retain_domains_independent_of_allocation_order() {
-    let mut ir = CadIr::empty();
-    for (index, position) in [
-        Point3::new(-2.0, 0.0, 0.0),
-        Point3::new(2.0, 0.0, 0.0),
-        Point3::new(-2.0, 0.0, 1.0),
-        Point3::new(2.0, 0.0, 1.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
-            None,
-        ));
-    }
-    for index in 0..2 {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("catia:test:surface#s{index}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    2.0,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        });
-    }
-    let bindings = [
-        (
-            SurfaceId::mint("catia:test:surface#s0".to_string()).expect("identity grammar"),
-            true,
-            0,
-        ),
-        (
-            SurfaceId::mint("catia:test:surface#s1".to_string()).expect("identity grammar"),
-            true,
-            0,
-        ),
-    ];
-    let indices = [
-        (
-            SurfaceId::mint("catia:test:surface#s0".to_string()).expect("identity grammar"),
-            0,
-        ),
-        (
-            SurfaceId::mint("catia:test:surface#s1".to_string()).expect("identity grammar"),
-            1,
-        ),
-    ]
-    .into_iter()
-    .collect();
+    let face = cylinder(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    );
     let supports = [(90, 900), (10, 100)].map(|(pos, tag)| StandardCurveSupport {
         pos,
         tag,
         faces: [0, 1],
         geometry: StandardCurveGeometry::Line,
     });
-
-    let choices = crate::test_support::with_service_context(|ctx| {
-        resolve_standard_endpoint_pairs(
-            ctx,
-            &ir,
-            &bindings,
-            &indices,
-            &supports,
-            &[vec![0, 1, 2, 3], vec![0, 1, 2, 3]],
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("resolve standard endpoint pairs")
-    .expect("endpoint option pass");
-
+    let choices = two_face_endpoint_choices(
+        &[
+            Point3::new(-2.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(-2.0, 0.0, 1.0),
+            Point3::new(2.0, 0.0, 1.0),
+        ],
+        [face.clone(), face],
+        &supports,
+        &[vec![0, 1, 2, 3], vec![0, 1, 2, 3]],
+    );
     assert_eq!(choices, [vec![[0, 2], [1, 3]], vec![[0, 2], [1, 3]]]);
 }
 
@@ -466,41 +316,6 @@ fn fallback_pair_relation_allowance_grows_with_candidate_points() {
         fallback_pair_relation_allowance(&vec![vec![0; 512]; 4]),
         2048 * 64
     );
-}
-
-/// A unit-radius cone about +Z whose cross-section radius overflows at
-/// v = 1e308, with the pcurve that lifts onto its unit circle and the pcurve
-/// that lifts to points without finite coordinates.
-fn overflowing_cone_support(parameter_range: [f64; 2]) -> StandardEdgeSupport {
-    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-            1.0,
-            1.5,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let line = |origin_v: f64| {
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, origin_v),
-                Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        )
-    };
-    StandardEdgeSupport {
-        surface_object_ids: [20, 21],
-        carriers: [
-            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(cone.clone()),
-            crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(cone),
-        ],
-        pcurves: [line(0.0), line(1.0e308)],
-        parameter_range,
-    }
 }
 
 #[test]

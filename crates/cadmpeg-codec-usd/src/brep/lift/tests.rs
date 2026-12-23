@@ -3,6 +3,7 @@
 use super::lifted;
 use crate::brep::convert::evaluate;
 use crate::brep::nurbs::Nurbs;
+use crate::brep::patch::distance;
 use crate::brep::{Form, NurbsSurfaceRecord};
 
 /// Agreement of a lifted point with its closed form.
@@ -38,13 +39,6 @@ fn saddle() -> NurbsSurfaceRecord {
         u_knots: vec![0.0, 0.0, 0.5, 1.0, 1.0],
         v_knots: vec![0.0, 0.0, 1.0, 1.0],
     }
-}
-
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3)
-        .map(|axis| (a[axis] - b[axis]).powi(2))
-        .sum::<f64>()
-        .sqrt()
 }
 
 #[test]

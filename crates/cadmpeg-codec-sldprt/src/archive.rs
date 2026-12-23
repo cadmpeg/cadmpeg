@@ -1383,7 +1383,7 @@ fn opening(payload: &[u8], body: usize) -> &[u8] {
 }
 
 /// Up to `len` bytes from `at`.
-fn clipped(payload: &[u8], at: usize, len: usize) -> &[u8] {
+pub(crate) fn clipped(payload: &[u8], at: usize, len: usize) -> &[u8] {
     let start = at.min(payload.len());
     let end = at
         .checked_add(len)

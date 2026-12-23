@@ -26,30 +26,38 @@ use crate::resolved_features::endpoints::legacy_undetailed_profile_line;
 use crate::resolved_features::endpoints::marker_is_selected_construction_line;
 use crate::resolved_features::endpoints::roster_curve_endpoint_markers;
 use crate::resolved_features::endpoints::wide_indexed_curve_endpoint_indices;
+use crate::test_support::sketch_records::{
+    lane_marker, marker_payload, put_link_cell, put_marker_head, put_marker_point,
+};
 use cadmpeg_core::decode::u64_from_index;
 use std::collections::HashMap;
+
+/// A point marker of the feature `"feature"`.
+fn point_marker(id: &str, offset: u64, coordinates_m: Option<[f64; 2]>) -> SketchInputEntity {
+    lane_marker(
+        id,
+        "feature",
+        0,
+        offset,
+        SketchInputKind::Point,
+        coordinates_m,
+    )
+}
 
 #[test]
 fn linked_profile_curve_uses_its_two_typed_endpoint_cells() {
     let offset = 4;
     let mut payload = vec![0; offset + 146 + SKETCH_MARKER.len()];
-    payload[offset..offset + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
-    payload[offset + 5..offset + 13].fill(0xff);
-    payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_marker_head(&mut payload, offset, SKETCH_MARKER);
     payload[offset + 17..offset + 21].copy_from_slice(&2u32.to_le_bytes());
     payload[offset + 23..offset + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[offset + 31..offset + 39]
         .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
     payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[offset + 56..offset + 58].copy_from_slice(&[0x1e, 0x00]);
-    payload[offset + 58..offset + 66].copy_from_slice(&1.25f64.to_le_bytes());
-    payload[offset + 66..offset + 74].copy_from_slice(&(-2.5f64).to_le_bytes());
+    put_marker_point(&mut payload, offset + 56, [1.25f64, -2.5f64]);
     payload[offset + 76..offset + 78].copy_from_slice(&3u16.to_le_bytes());
     for (relative, endpoint) in [(78, 2u16), (86, 3u16)] {
-        payload[offset + relative..offset + relative + 2].copy_from_slice(&0x8137u16.to_le_bytes());
-        payload[offset + relative + 2..offset + relative + 4]
-            .copy_from_slice(&endpoint.to_le_bytes());
-        payload[offset + relative + 4..offset + relative + 8].fill(0xff);
+        put_link_cell(&mut payload, offset + relative, 0x8137, endpoint);
     }
     payload[offset + 94..offset + 100].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
     payload[offset + 142..offset + 146].copy_from_slice(&5u32.to_le_bytes());
@@ -65,55 +73,33 @@ fn linked_profile_curve_uses_its_two_typed_endpoint_cells() {
 
 #[test]
 fn extended_linked_line_uses_inline_self_endpoint() {
-    let mut payload = vec![0; 146 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        146 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
     payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x1e, 0x00]);
-    payload[58..66].copy_from_slice(&0.007f64.to_le_bytes());
-    payload[66..74].copy_from_slice(&0.0075f64.to_le_bytes());
+    put_marker_point(&mut payload, 56, [0.007f64, 0.0075f64]);
     payload[76..78].copy_from_slice(&2u16.to_le_bytes());
     for (relative, endpoint) in [(78, 2u16), (86, 5u16)] {
-        payload[relative..relative + 2].copy_from_slice(&0x810cu16.to_le_bytes());
-        payload[relative + 2..relative + 4].copy_from_slice(&endpoint.to_le_bytes());
-        payload[relative + 4..relative + 8].fill(0xff);
+        put_link_cell(&mut payload, relative, 0x810c, endpoint);
     }
     payload[94..100].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
     payload[142..146].fill(0xff);
     payload[146..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    let mut external = {
-        let marker_id: String = "external".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 1, 0, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("sketch".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(3), None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0075]);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let mut curve = {
-        let marker_id: String = "curve".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            2,
-            0,
-            SketchInputKind::LineOrCircle,
-        );
-        constructed_marker.feature_ref = Some("sketch".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(6), None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = None;
-        constructed_marker
-    };
+    let mut external = lane_marker(
+        "external",
+        "sketch",
+        1,
+        0,
+        SketchInputKind::Point,
+        Some([0.0, 0.0075]),
+    )
+    .with_test_identity(Some(3), None);
+    let mut curve = lane_marker("curve", "sketch", 2, 0, SketchInputKind::LineOrCircle, None)
+        .with_test_identity(Some(6), None);
 
     assert_eq!(
         (extended_linked_inline_line_endpoints(&payload, &curve, &[&external, &curve]))
@@ -140,10 +126,10 @@ fn extended_linked_line_uses_inline_self_endpoint() {
 
 #[test]
 fn extended_identity_line_uses_inline_and_identified_point_endpoints() {
-    let mut payload = vec![0; 134 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        134 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -263,17 +249,15 @@ fn extended_identity_line_uses_inline_and_identified_point_endpoints() {
 
 #[test]
 fn extended_declared_line_uses_its_typed_point_selector() {
-    let mut payload = vec![0; 170 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        170 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
     payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x1e, 0x00]);
-    payload[58..66].copy_from_slice(&0.0165f64.to_le_bytes());
-    payload[66..74].copy_from_slice(&0.029f64.to_le_bytes());
+    put_marker_point(&mut payload, 56, [0.0165f64, 0.029f64]);
     payload[76..78].copy_from_slice(&2u16.to_le_bytes());
     payload[78..84].copy_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x0c, 0x00]);
     payload[84..96].copy_from_slice(b"sgLineHandle");
@@ -284,35 +268,17 @@ fn extended_declared_line_uses_its_typed_point_selector() {
     payload[118..124].copy_from_slice(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff]);
     payload[166..170].copy_from_slice(&4u32.to_le_bytes());
     payload[170..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    let external = {
-        let marker_id: String = "external".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 7, 0, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("sketch".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(7), None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.014, 0.016]);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let curve = {
-        let marker_id: String = "curve".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            3,
-            0,
-            SketchInputKind::LineOrCircle,
-        );
-        constructed_marker.feature_ref = Some("sketch".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(3), None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = None;
-        constructed_marker
-    };
+    let external = lane_marker(
+        "external",
+        "sketch",
+        7,
+        0,
+        SketchInputKind::Point,
+        Some([0.014, 0.016]),
+    )
+    .with_test_identity(Some(7), None);
+    let curve = lane_marker("curve", "sketch", 3, 0, SketchInputKind::LineOrCircle, None)
+        .with_test_identity(Some(3), None);
 
     assert_eq!(
         (extended_declared_inline_line_endpoints(&payload, &curve, &[&external, &curve]))
@@ -348,10 +314,7 @@ fn extended_declared_line_uses_its_typed_point_selector() {
 
 #[test]
 fn compact_indexed_curve_stores_endpoints_in_both_generations() {
-    let mut payload = vec![0; 84 + SKETCH_MARKER.len()];
-    payload[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
@@ -419,10 +382,7 @@ fn compact_indexed_curve_stores_endpoints_in_both_generations() {
 
 #[test]
 fn direct_indexed_curve_stores_feature_local_point_ids() {
-    let mut payload = vec![0; 84 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x05, 0x00]);
     payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
@@ -445,10 +405,10 @@ fn direct_indexed_curve_stores_feature_local_point_ids() {
 
 #[test]
 fn extended_direct_object_line_uses_exact_point_identities() {
-    let mut payload = vec![0; 84 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        84 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x44, 0x00]);
@@ -475,17 +435,8 @@ fn extended_direct_object_line_uses_exact_point_identities() {
     payload[37] = 0x44;
 
     let entity = |id: &str, object_index, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, 0, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("profile".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "profile", 0, 0, SketchInputKind::Point, coordinates_m)
+            .with_test_identity(object_index, None)
     };
     let curve = {
         let mut constructed_marker = entity("curve", Some(2), None);
@@ -556,10 +507,7 @@ fn extended_direct_object_line_uses_exact_point_identities() {
 
 #[test]
 fn legacy_state_five_identity_curve_uses_coordinate_roster_indices() {
-    let mut payload = vec![0; 84 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x05, 0x00]);
     payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
@@ -587,10 +535,10 @@ fn legacy_state_five_identity_curve_uses_coordinate_roster_indices() {
 
 #[test]
 fn extended_tagged_indexed_curve_uses_direct_point_ids() {
-    let mut payload = vec![0; 104 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -657,10 +605,10 @@ fn extended_tagged_indexed_curve_uses_direct_point_ids() {
 
 #[test]
 fn extended_compact_curve_resolves_zero_based_point_object_ids() {
-    let mut payload = vec![0; 84 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        84 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -669,16 +617,7 @@ fn extended_compact_curve_resolves_zero_based_point_object_ids() {
     payload[58..60].copy_from_slice(&0u16.to_le_bytes());
     payload[84..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
     let entity = |id: &str, object_index, coordinates_m: Option<[f64; 2]>, kind| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(marker_id, marker_parent, 0, 0, kind);
-        constructed_marker.feature_ref = Some("profile".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "profile", 0, 0, kind, coordinates_m).with_test_identity(object_index, None)
     };
     let entities = [
         entity("curve", Some(8), None, SketchInputKind::LineOrCircle),
@@ -804,10 +743,7 @@ fn extended_compact_curve_resolves_zero_based_point_object_ids() {
 
 #[test]
 fn extended_geometry_locus_terminal_curve_resolves_point_object_ids() {
-    let mut payload = vec![0; 102];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 102);
     payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
@@ -818,17 +754,8 @@ fn extended_geometry_locus_terminal_curve_resolves_point_object_ids() {
     payload[60..64].copy_from_slice(&1u32.to_le_bytes());
     payload[64..72].copy_from_slice(&(-1.0f64).to_le_bytes());
     let entity = |id: &str, offset, object_index, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
+            .with_test_identity(object_index, None)
     };
     let entities = [
         entity("curve", 0, Some(8), SketchInputKind::LineOrCircle, None),
@@ -1112,19 +1039,11 @@ fn extended_terminal_wide_profile_curve_uses_coordinate_roster() {
         (268, [5.0_f64, 6.0]),
         (402, [7.0_f64, 8.0]),
     ] {
-        payload[offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-            .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-        payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+        put_marker_head(&mut payload, offset, LEGACY_EXTENDED_SKETCH_MARKER);
         payload[offset + 23..offset + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-        payload[offset + 56..offset + 58].copy_from_slice(&[0x1e, 0x00]);
-        payload[offset + 58..offset + 66].copy_from_slice(&coordinate[0].to_le_bytes());
-        payload[offset + 66..offset + 74].copy_from_slice(&coordinate[1].to_le_bytes());
+        put_marker_point(&mut payload, offset + 56, [coordinate[0], coordinate[1]]);
     }
-    payload[curve_offset..curve_offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-        .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[curve_offset + 5..curve_offset + 13].fill(0xff);
-    payload[curve_offset + 13..curve_offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_marker_head(&mut payload, curve_offset, LEGACY_EXTENDED_SKETCH_MARKER);
     payload[curve_offset + 17..curve_offset + 21].copy_from_slice(&2u32.to_le_bytes());
     payload[curve_offset + 23..curve_offset + 29]
         .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
@@ -1140,39 +1059,19 @@ fn extended_terminal_wide_profile_curve_uses_coordinate_roster() {
     payload[curve_offset + 134..curve_offset + 136].copy_from_slice(&12u16.to_le_bytes());
     payload[curve_offset + 136..curve_offset + 148].copy_from_slice(b"sgPntPntDist");
 
-    let point = |id: &str, offset, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let curve = {
-        let marker_id: String = "curve".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            0,
-            u64_from_index(curve_offset),
-            SketchInputKind::LineOrCircle,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = None;
-        constructed_marker
-    };
+    let curve = lane_marker(
+        "curve",
+        "feature",
+        0,
+        u64_from_index(curve_offset),
+        SketchInputKind::LineOrCircle,
+        None,
+    );
     let entities = [
-        point("first", 0, Some([1.0, 2.0])),
-        point("second", 134, Some([3.0, 4.0])),
-        point("third", 268, Some([5.0, 6.0])),
-        point("fourth", 402, Some([7.0, 8.0])),
+        point_marker("first", 0, Some([1.0, 2.0])),
+        point_marker("second", 134, Some([3.0, 4.0])),
+        point_marker("third", 268, Some([5.0, 6.0])),
+        point_marker("fourth", 402, Some([7.0, 8.0])),
         curve,
     ];
     let markers = entities.iter().collect::<Vec<_>>();
@@ -1207,19 +1106,11 @@ fn extended_wide_104_profile_curve_uses_coordinate_roster() {
         (268, [5.0_f64, 6.0]),
         (402, [7.0_f64, 8.0]),
     ] {
-        payload[offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-            .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-        payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+        put_marker_head(&mut payload, offset, LEGACY_EXTENDED_SKETCH_MARKER);
         payload[offset + 23..offset + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
-        payload[offset + 56..offset + 58].copy_from_slice(&[0x1e, 0x00]);
-        payload[offset + 58..offset + 66].copy_from_slice(&coordinate[0].to_le_bytes());
-        payload[offset + 66..offset + 74].copy_from_slice(&coordinate[1].to_le_bytes());
+        put_marker_point(&mut payload, offset + 56, [coordinate[0], coordinate[1]]);
     }
-    payload[curve_offset..curve_offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-        .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[curve_offset + 5..curve_offset + 13].fill(0xff);
-    payload[curve_offset + 13..curve_offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_marker_head(&mut payload, curve_offset, LEGACY_EXTENDED_SKETCH_MARKER);
     payload[curve_offset + 17..curve_offset + 21].copy_from_slice(&2u32.to_le_bytes());
     payload[curve_offset + 23..curve_offset + 29]
         .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
@@ -1235,39 +1126,19 @@ fn extended_wide_104_profile_curve_uses_coordinate_roster() {
     payload[curve_offset + 100..curve_offset + 104].copy_from_slice(&1u32.to_le_bytes());
     payload[curve_offset + 104..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
-    let point = |id: &str, offset, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let curve = {
-        let marker_id: String = "curve".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            0,
-            u64_from_index(curve_offset),
-            SketchInputKind::LineOrCircle,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = None;
-        constructed_marker
-    };
+    let curve = lane_marker(
+        "curve",
+        "feature",
+        0,
+        u64_from_index(curve_offset),
+        SketchInputKind::LineOrCircle,
+        None,
+    );
     let entities = [
-        point("first", 0, Some([1.0, 2.0])),
-        point("second", 134, Some([3.0, 4.0])),
-        point("third", 268, Some([5.0, 6.0])),
-        point("fourth", 402, Some([7.0, 8.0])),
+        point_marker("first", 0, Some([1.0, 2.0])),
+        point_marker("second", 134, Some([3.0, 4.0])),
+        point_marker("third", 268, Some([5.0, 6.0])),
+        point_marker("fourth", 402, Some([7.0, 8.0])),
         curve,
     ];
     let markers = entities.iter().collect::<Vec<_>>();
@@ -1296,10 +1167,7 @@ fn extended_terminal_164_wide_profile_curve_uses_coordinate_roster() {
     let curve_offset = 8 * 134;
     let mut payload = vec![0; curve_offset + 164];
     for (index, offset) in (0..8).map(|index| (index, index * 134)) {
-        payload[offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-            .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-        payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+        put_marker_head(&mut payload, offset, LEGACY_EXTENDED_SKETCH_MARKER);
         payload[offset + 23..offset + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
         payload[offset + 56..offset + 58].copy_from_slice(&[0x1e, 0x00]);
         payload[offset + 58..offset + 66]
@@ -1307,10 +1175,7 @@ fn extended_terminal_164_wide_profile_curve_uses_coordinate_roster() {
         payload[offset + 66..offset + 74]
             .copy_from_slice(&(f64::from(u32::try_from(index + 1).unwrap())).to_le_bytes());
     }
-    payload[curve_offset..curve_offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-        .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[curve_offset + 5..curve_offset + 13].fill(0xff);
-    payload[curve_offset + 13..curve_offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_marker_head(&mut payload, curve_offset, LEGACY_EXTENDED_SKETCH_MARKER);
     payload[curve_offset + 17..curve_offset + 21].copy_from_slice(&2u32.to_le_bytes());
     payload[curve_offset + 23..curve_offset + 29]
         .copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
@@ -1324,37 +1189,17 @@ fn extended_terminal_164_wide_profile_curve_uses_coordinate_roster() {
     payload[curve_offset + 134..curve_offset + 136].copy_from_slice(&3u16.to_le_bytes());
     payload[curve_offset + 144..curve_offset + 148].copy_from_slice(&u32::MAX.to_le_bytes());
 
-    let point = |id: &str, offset, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let curve = {
-        let marker_id: String = "curve".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            0,
-            u64_from_index(curve_offset),
-            SketchInputKind::LineOrCircle,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = None;
-        constructed_marker
-    };
+    let curve = lane_marker(
+        "curve",
+        "feature",
+        0,
+        u64_from_index(curve_offset),
+        SketchInputKind::LineOrCircle,
+        None,
+    );
     let mut entities = (0..8)
         .map(|index| {
-            point(
+            point_marker(
                 &format!("point{index}"),
                 index * 134,
                 Some([

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete rotation frames with sub-unit direction literals.
 
-use super::{ieee8, rotation_plane_axes, ScalarCache, StatefulScalarKind};
+use super::{fill_scalar_runs, ieee8, rotation_plane_axes, ScalarCache, StatefulScalarKind};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -28,42 +28,45 @@ fn prefix_in_stream(
     let mut cursor = 0;
     let mut slot = 0usize;
     let mut tiny_direction = false;
-    while slot < 9 {
-        let token = View::over_retained(body).child(cursor, body.len())?.u8()?;
-        if !matches!(token, 0x0f | 0x10 | 0x18 | 0x19 | 0x32 | 0xe4..=0xe6) {
-            return None;
-        }
-        tiny_direction |= matches!(token, 0x19 | 0x32);
-        let (value, count, end) = run_in_stream(
-            body,
-            cursor,
-            slot.checked_sub(1).map(|i| values[i]),
-            cache,
-            kind,
-        )?;
-        let next = slot.checked_add(count)?;
-        values.get_mut(slot..next)?.fill(value);
-        (next <= 9).then_some(())?;
-        slot = next;
-        cursor = end;
-    }
-    tiny_direction.then_some(())?;
-    let complete = (|| {
-        rotation_plane_axes(&values)?;
-        while slot < values.len() {
-            let (value, count, end) =
-                run_in_stream(body, cursor, Some(values[slot - 1]), cache, kind)?;
-            let next = slot.checked_add(count)?;
-            values.get_mut(slot..next)?.fill(value);
-            slot = next;
-            cursor = end;
-        }
-        Some((FiniteVector::new(values)?, cursor))
-    })();
+    fill_scalar_runs(
+        &mut values,
+        &mut slot,
+        &mut cursor,
+        9,
+        |cursor, previous| {
+            let token = View::over_retained(body).child(cursor, body.len())?.u8()?;
+            if !matches!(token, 0x0f | 0x10 | 0x18 | 0x19 | 0x32 | 0xe4..=0xe6) {
+                return None;
+            }
+            tiny_direction |= matches!(token, 0x19 | 0x32);
+            run_in_stream(body, cursor, previous, cache, kind)
+        },
+    )?;
+    (slot <= 9 && tiny_direction).then_some(())?;
     Some(
-        complete
+        complete_rotation(body, cache, kind, values, slot, cursor)
             .ok_or("sub-unit rotation requires a right-handed unit matrix and twelve finite slots"),
     )
+}
+
+/// Require a rotation in the direction slots and read the remaining slots.
+fn complete_rotation(
+    body: &[u8],
+    cache: &ScalarCache,
+    kind: StatefulScalarKind,
+    mut values: [f64; 12],
+    mut slot: usize,
+    mut cursor: usize,
+) -> Option<(FiniteVector<12>, usize)> {
+    rotation_plane_axes(&values)?;
+    fill_scalar_runs(
+        &mut values,
+        &mut slot,
+        &mut cursor,
+        12,
+        |cursor, previous| run_in_stream(body, cursor, previous, cache, kind),
+    )?;
+    Some((FiniteVector::new(values)?, cursor))
 }
 
 pub(crate) fn run(
@@ -156,34 +159,31 @@ pub(crate) fn cylinder_prefix(
     let mut slot = 0usize;
     let mut cursor = 0;
     let mut repeated = false;
-    while slot < 9 {
-        let token = View::over_retained(body).child(cursor, body.len())?.u8()?;
-        if !matches!(token, 0x0f | 0x10 | 0x18 | 0xe4..=0xe6) {
-            return None;
-        }
-        repeated |= matches!(token, 0xe4..=0xe6);
-        let (value, count, end) =
-            run_rotation(body, cursor, slot.checked_sub(1).map(|i| values[i]), cache)?;
-        let next = slot.checked_add(count)?;
-        values.get_mut(slot..next)?.fill(value);
-        slot = next;
-        cursor = end;
-    }
+    fill_scalar_runs(
+        &mut values,
+        &mut slot,
+        &mut cursor,
+        9,
+        |cursor, previous| {
+            let token = View::over_retained(body).child(cursor, body.len())?.u8()?;
+            if !matches!(token, 0x0f | 0x10 | 0x18 | 0xe4..=0xe6) {
+                return None;
+            }
+            repeated |= matches!(token, 0xe4..=0xe6);
+            run_rotation(body, cursor, previous, cache)
+        },
+    )?;
     repeated.then_some(())?;
     super::orthogonal_plane_columns(&values)?;
-    let complete = (|| {
-        rotation_plane_axes(&values)?;
-        while slot < 12 {
-            let (value, count, end) = run_rotation(body, cursor, Some(values[slot - 1]), cache)?;
-            let next = slot.checked_add(count)?;
-            values.get_mut(slot..next)?.fill(value);
-            slot = next;
-            cursor = end;
-        }
-        Some((FiniteVector::new(values)?, cursor))
-    })();
     Some(
-        complete
-            .ok_or("cylinder rotation requires a right-handed unit matrix and twelve finite slots"),
+        complete_rotation(
+            body,
+            cache,
+            StatefulScalarKind::CylinderRotation,
+            values,
+            slot,
+            cursor,
+        )
+        .ok_or("cylinder rotation requires a right-handed unit matrix and twelve finite slots"),
     )
 }

@@ -13,12 +13,15 @@ use cadmpeg_ir::scalar::{
 use cadmpeg_ir::units::FiniteVector;
 use serde::Serialize;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{
+    checked_count_bytes, checksum_note, chunk_at, direct_checksum_note, ArchiveVersion,
+    BoundedReader, FramingError,
+};
 use crate::container::{OpaqueRecord, Record, Table};
 use crate::objects::{
     parse_class_wrapper_with_userdata, read_uuid_list, ClassUserdata, UserdataDescriptor,
 };
-use crate::wire::{finite, read_finite, uuid, Uuid};
+use crate::wire::{finite, read_finite, scaled_coordinate, uuid, Uuid};
 
 // resource-cap: MAX_STRING_BYTES = 2
 const MAX_STRING_BYTES: usize = 1 << 20;
@@ -143,6 +146,32 @@ pub(crate) struct Plane {
     pub(crate) zaxis: FiniteVector<3>,
     /// Plane equation.
     pub(crate) equation: CoordinateLane<4>,
+}
+
+impl Plane {
+    /// The plane in millimetres. A coordinate or an equation constant that does
+    /// not scale is refused at `offset` with the message for it.
+    pub(crate) fn scaled(
+        mut self,
+        scale: MillimeterScale,
+        offset: usize,
+        origin_refusal: &str,
+        equation_refusal: &str,
+    ) -> Result<Self, FramingError> {
+        let origin = self.origin.get();
+        let mut scaled = [FiniteReal::ZERO; 3];
+        for index in 0..3 {
+            scaled[index] = scaled_coordinate(origin[index], scale).map_err(|unscaled| {
+                unscaled.charge(FramingError::structural(offset, origin_refusal))
+            })?;
+        }
+        self.origin = CoordinateLane::Admitted(scaled.into());
+        let constant = scaled_coordinate(self.equation[3], scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(offset, equation_refusal))
+        })?;
+        self.equation = self.equation.with_fourth(constant);
+        Ok(self)
+    }
 }
 
 /// A serialized axis-aligned bounding box.
@@ -315,90 +344,41 @@ impl StandardUnit {
     }
 
     pub(crate) fn value(self) -> i32 {
-        match self {
-            Self::Microns => 1,
-            Self::Millimeters => 2,
-            Self::Centimeters => 3,
-            Self::Meters => 4,
-            Self::Kilometers => 5,
-            Self::Microinches => 6,
-            Self::Mils => 7,
-            Self::Inches => 8,
-            Self::Feet => 9,
-            Self::Miles => 10,
-            Self::Angstroms => 12,
-            Self::Nanometers => 13,
-            Self::Decimeters => 14,
-            Self::Dekameters => 15,
-            Self::Hectometers => 16,
-            Self::Megameters => 17,
-            Self::Gigameters => 18,
-            Self::Yards => 19,
-            Self::PrinterPoints => 20,
-            Self::PrinterPicas => 21,
-            Self::NauticalMiles => 22,
-            Self::AstronomicalUnits => 23,
-            Self::LightYears => 24,
-            Self::Parsecs => 25,
-        }
+        i32::from(self.code_and_millimeters().0)
     }
 
-    const fn code(self) -> usize {
+    /// The archive code of the unit and the millimetres in one unit.
+    const fn code_and_millimeters(self) -> (u8, f64) {
         match self {
-            Self::Microns => 1,
-            Self::Millimeters => 2,
-            Self::Centimeters => 3,
-            Self::Meters => 4,
-            Self::Kilometers => 5,
-            Self::Microinches => 6,
-            Self::Mils => 7,
-            Self::Inches => 8,
-            Self::Feet => 9,
-            Self::Miles => 10,
-            Self::Angstroms => 12,
-            Self::Nanometers => 13,
-            Self::Decimeters => 14,
-            Self::Dekameters => 15,
-            Self::Hectometers => 16,
-            Self::Megameters => 17,
-            Self::Gigameters => 18,
-            Self::Yards => 19,
-            Self::PrinterPoints => 20,
-            Self::PrinterPicas => 21,
-            Self::NauticalMiles => 22,
-            Self::AstronomicalUnits => 23,
-            Self::LightYears => 24,
-            Self::Parsecs => 25,
+            Self::Microns => (1, 0.001),
+            Self::Millimeters => (2, 1.0),
+            Self::Centimeters => (3, 10.0),
+            Self::Meters => (4, 1000.0),
+            Self::Kilometers => (5, 1_000_000.0),
+            Self::Microinches => (6, 0.000_025_4),
+            Self::Mils => (7, 0.0254),
+            Self::Inches => (8, 25.4),
+            Self::Feet => (9, 304.8),
+            Self::Miles => (10, 1_609_344.0),
+            Self::Angstroms => (12, 0.000_000_1),
+            Self::Nanometers => (13, 0.000_001),
+            Self::Decimeters => (14, 100.0),
+            Self::Dekameters => (15, 10_000.0),
+            Self::Hectometers => (16, 100_000.0),
+            Self::Megameters => (17, 1_000_000_000.0),
+            Self::Gigameters => (18, 1_000_000_000_000.0),
+            Self::Yards => (19, 914.4),
+            Self::PrinterPoints => (20, 0.352_777_777_777_777_8),
+            Self::PrinterPicas => (21, 4.233_333_333_333_333),
+            Self::NauticalMiles => (22, 1_852_000.0),
+            Self::AstronomicalUnits => (23, 149_597_870_000_000.0),
+            Self::LightYears => (24, 9.460_730_472_580_8e18),
+            Self::Parsecs => (25, 3.085_677_58e19),
         }
     }
 
     const fn millimeters_per_unit(self) -> f64 {
-        match self {
-            Self::Microns => 0.001,
-            Self::Millimeters => 1.0,
-            Self::Centimeters => 10.0,
-            Self::Meters => 1000.0,
-            Self::Kilometers => 1_000_000.0,
-            Self::Microinches => 0.000_025_4,
-            Self::Mils => 0.0254,
-            Self::Inches => 25.4,
-            Self::Feet => 304.8,
-            Self::Miles => 1_609_344.0,
-            Self::Angstroms => 0.000_000_1,
-            Self::Nanometers => 0.000_001,
-            Self::Decimeters => 100.0,
-            Self::Dekameters => 10_000.0,
-            Self::Hectometers => 100_000.0,
-            Self::Megameters => 1_000_000_000.0,
-            Self::Gigameters => 1_000_000_000_000.0,
-            Self::Yards => 914.4,
-            Self::PrinterPoints => 0.352_777_777_777_777_8,
-            Self::PrinterPicas => 4.233_333_333_333_333,
-            Self::NauticalMiles => 1_852_000.0,
-            Self::AstronomicalUnits => 149_597_870_000_000.0,
-            Self::LightYears => 9.460_730_472_580_8e18,
-            Self::Parsecs => 3.085_677_58e19,
-        }
+        self.code_and_millimeters().1
     }
 }
 
@@ -410,14 +390,16 @@ const LAST_STANDARD_UNIT_VALUE: i32 = 25;
 /// scale that is not finite and positive fails the build.
 const STANDARD_MILLIMETER_SCALES: [PositiveReal; 26] = {
     let mut table = [PositiveReal::ONE; 26];
+    let mut index = 0;
     let mut value = 0;
     while value <= LAST_STANDARD_UNIT_VALUE {
         if let Some(unit) = StandardUnit::from_value(value) {
-            table[unit.code()] = match PositiveReal::new(unit.millimeters_per_unit()) {
+            table[index] = match PositiveReal::new(unit.millimeters_per_unit()) {
                 Some(scale) => scale,
                 None => panic!("a standard unit scale must be finite and positive"),
             };
         }
+        index += 1;
         value += 1;
     }
     table
@@ -543,7 +525,7 @@ pub(crate) struct MillimeterScale(PositiveReal);
 
 impl From<StandardUnit> for MillimeterScale {
     fn from(unit: StandardUnit) -> Self {
-        Self(STANDARD_MILLIMETER_SCALES[unit.code()])
+        Self(STANDARD_MILLIMETER_SCALES[usize::from(unit.code_and_millimeters().0)])
     }
 }
 
@@ -1906,7 +1888,7 @@ pub(crate) fn parse_rendering_attributes(
                     "rendering material mapping child must be anonymous",
                 ));
             }
-            if let Some(warning) = checksum_warning(data, &mapping)? {
+            if let Some(warning) = checksum_note(data, &mapping)? {
                 warnings.push_coded(
                     crate::loss::RhinoLossCode::IntegrityFailure,
                     format_args!("{warning}"),
@@ -1935,7 +1917,7 @@ pub(crate) fn parse_rendering_attributes(
             material_payload.skip(16 + 4)?;
         }
         material_payload.skip_remaining()?;
-        if let Some(warning) = checksum_warning_excluding(data, &material, &obsolete_mappings)? {
+        if let Some(warning) = direct_checksum_note(data, &material, &obsolete_mappings)? {
             warnings.push_coded(
                 crate::loss::RhinoLossCode::IntegrityFailure,
                 format_args!("{warning}"),
@@ -1994,7 +1976,7 @@ pub(crate) fn parse_rendering_attributes(
                         "rendering mapping channel must be anonymous",
                     ));
                 }
-                if let Some(warning) = checksum_warning(data, &channel)? {
+                if let Some(warning) = checksum_note(data, &channel)? {
                     warnings.push_coded(
                         crate::loss::RhinoLossCode::IntegrityFailure,
                         format_args!("{warning}"),
@@ -2024,7 +2006,7 @@ pub(crate) fn parse_rendering_attributes(
                 channels.push(channel.range());
             }
             mapping_payload.skip_remaining()?;
-            if let Some(warning) = checksum_warning_excluding(data, &mapping, &channels)? {
+            if let Some(warning) = direct_checksum_note(data, &mapping, &channels)? {
                 warnings.push_coded(
                     crate::loss::RhinoLossCode::IntegrityFailure,
                     format_args!("{warning}"),
@@ -2042,7 +2024,7 @@ pub(crate) fn parse_rendering_attributes(
         }
     }
     payload.skip_remaining()?;
-    if let Some(warning) = checksum_warning_excluding(data, &chunk, &children)? {
+    if let Some(warning) = direct_checksum_note(data, &chunk, &children)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
@@ -2083,7 +2065,7 @@ fn skip_model_attributes(
             "missing model-component attributes chunk",
         ));
     }
-    if let Some(warning) = checksum_warning(data, &chunk)? {
+    if let Some(warning) = checksum_note(data, &chunk)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
@@ -2197,7 +2179,7 @@ pub(crate) fn parse_direct_linetype<'a>(
         }
     }
     payload.skip_remaining()?;
-    if let Some(warning) = checksum_warning_excluding(data, &chunk, &children)? {
+    if let Some(warning) = direct_checksum_note(data, &chunk, &children)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
@@ -2313,7 +2295,7 @@ pub(crate) fn parse_direct_section_style<'a>(
     // cannot type. A lower or duplicate known ID has the same bounded-suffix
     // result because the cascade has passed it.
     payload.skip_remaining()?;
-    if let Some(warning) = checksum_warning_excluding(data, &chunk, &children)? {
+    if let Some(warning) = direct_checksum_note(data, &chunk, &children)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{warning}"),
@@ -2326,34 +2308,6 @@ pub(crate) fn parse_direct_section_style<'a>(
         },
         version,
     })
-}
-
-fn checksum_warning(
-    data: &[u8],
-    chunk: &crate::chunks::Chunk,
-) -> Result<Option<String>, FramingError> {
-    match crate::chunks::verify_checksum(data, chunk)? {
-        crate::chunks::ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            chunk.header_start, chunk.typecode
-        ))),
-        _ => Ok(None),
-    }
-}
-
-fn checksum_warning_excluding(
-    data: &[u8],
-    chunk: &crate::chunks::Chunk,
-    children: &[Range<usize>],
-) -> Result<Option<String>, FramingError> {
-    let ranges = crate::chunks::direct_checksum_ranges(&chunk.body(), children)?;
-    match crate::chunks::verify_checksum_ranges(data, chunk, &ranges)? {
-        crate::chunks::ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            chunk.header_start, chunk.typecode
-        ))),
-        _ => Ok(None),
-    }
 }
 
 fn push_layer_extension_item(items: &mut Vec<u8>, item: u8) {

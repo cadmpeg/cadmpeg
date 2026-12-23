@@ -11,6 +11,7 @@
 //! minor radius `r`, and a control spline is the clamped uniform B-spline
 //! of its `degree` over its points.
 
+use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
@@ -36,14 +37,6 @@ pub(super) struct Frame {
     pub(super) x: V3,
     /// The sketch y axis.
     pub(super) y: V3,
-}
-
-pub(super) fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 pub(super) fn dot(a: V3, b: V3) -> f64 {
@@ -92,8 +85,8 @@ pub(super) fn point(value: Option<&Value>, scope: &Scope) -> Option<V3> {
     vector(value, scope)
 }
 
-/// A direction: `[x, y, z]` numbers.
-pub(super) fn direction(value: Option<&Value>) -> Option<V3> {
+/// Three plain numbers: `[x, y, z]`.
+pub(super) fn numbers3(value: Option<&Value>) -> Option<V3> {
     let items = value?.as_array()?;
     let [x, y, z] = items.as_slice() else {
         return None;
@@ -141,9 +134,9 @@ pub(super) fn plane(
         "face" => {
             let plane = reference.get("plane")?;
             Some(Frame {
-                origin: direction(plane.get("origin"))?,
-                x: direction(plane.get("x_dir"))?,
-                y: direction(plane.get("y_dir"))?,
+                origin: numbers3(plane.get("origin"))?,
+                x: numbers3(plane.get("x_dir"))?,
+                y: numbers3(plane.get("y_dir"))?,
             })
         }
         "construction" => planes.get(&reference.get("feature")?.as_u64()?).copied(),
@@ -151,15 +144,15 @@ pub(super) fn plane(
         "custom" => {
             let plane = reference.get("plane")?;
             Some(Frame {
-                origin: direction(plane.get("origin"))?,
-                x: direction(plane.get("x_dir"))?,
-                y: direction(plane.get("y_dir"))?,
+                origin: numbers3(plane.get("origin"))?,
+                x: numbers3(plane.get("x_dir"))?,
+                y: numbers3(plane.get("y_dir"))?,
             })
         }
         "placed" => Some(Frame {
             origin: point(reference.get("origin"), scope)?,
-            x: direction(reference.get("x_dir"))?,
-            y: direction(reference.get("y_dir"))?,
+            x: numbers3(reference.get("x_dir"))?,
+            y: numbers3(reference.get("y_dir"))?,
         }),
         "offset" => {
             let base = base("base")?;

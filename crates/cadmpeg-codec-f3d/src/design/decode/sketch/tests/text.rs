@@ -58,6 +58,21 @@ use crate::design::decode::sketch::decode_sketch_texts_from_stream;
 
 use crate::design::decode::sketch::decode_sketch_curve_identities_from_stream;
 
+/// The first and second path references of a text record; only the textex-tag
+/// layout stores them.
+fn path_references(text: &crate::records::sketch_geometry::SketchText) -> [Option<u32>; 2] {
+    use crate::records::sketch_geometry::SketchTextLayout;
+
+    match text.layout {
+        SketchTextLayout::TextexTag {
+            first_reference,
+            second_reference,
+            ..
+        } => [first_reference, second_reference],
+        SketchTextLayout::TxtTag { .. } => [None, None],
+    }
+}
+
 #[test]
 fn text_fixture_records_preserve_styles_and_refuse_unrepresented_orientation() {
     let cases = crate::test_support::sketch_text::text_fixture_records();
@@ -179,26 +194,7 @@ fn indexed_textex_tag_sketch_text_record_decodes_frame_and_path_types() {
             text.placement().map(|placement| placement.rotation.get()),
             None
         );
-        assert_eq!(
-            (match text.layout {
-                crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                    first_reference,
-                    ..
-                } => first_reference,
-                crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-            }),
-            Some(319)
-        );
-        assert_eq!(
-            (match text.layout {
-                crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                    second_reference,
-                    ..
-                } => second_reference,
-                crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-            }),
-            Some(322)
-        );
+        assert_eq!(path_references(&text), [Some(319), Some(322)]);
         assert_eq!(text.raw_bytes, bytes);
     }
 }
@@ -598,6 +594,27 @@ fn sketch_records_use_the_primary_index_live_copy() {
     assert_eq!(points[0].owner_reference, None);
 }
 
+/// The sketch fixture with the bytes `at` replaced by `tail`, and the record
+/// offsets behind them moved by the change in length.
+fn with_replaced_tail(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    at: std::ops::Range<usize>,
+    tail: &[u8],
+) -> (Vec<u8>, crate::metastream::MetaStream) {
+    let start = u64_from_index(at.start);
+    let old_len = u64_from_index(at.len());
+    let mut replaced = bytes.to_vec();
+    replaced.splice(at, tail.iter().copied());
+    let mut moved = meta.clone();
+    for record in &mut moved.records {
+        if record.bulk_offset > start {
+            record.bulk_offset = record.bulk_offset + u64_from_index(tail.len()) - old_len;
+        }
+    }
+    (replaced, moved)
+}
+
 #[test]
 fn base_members_read_construction_across_versions_and_charge_value_two() {
     use crate::loss::F3dLossCode;
@@ -640,17 +657,9 @@ fn base_members_read_construction_across_versions_and_charge_value_two() {
             tail.push(0);
             tail.extend_from_slice(&0u32.to_le_bytes());
 
-            let old_len = u64_from_index(tail_end - tail_at);
-            let new_len = u64_from_index(tail.len());
-            let mut bytes = base_bytes.clone();
-            bytes.splice(tail_at..tail_end, tail);
-            let mut meta = base_meta.clone();
+            let (bytes, mut meta) =
+                with_replaced_tail(&base_bytes, &base_meta, tail_at..tail_end, &tail);
             meta.types[base_row].version = version;
-            for record in &mut meta.records {
-                if record.bulk_offset > u64_from_index(tail_at) {
-                    record.bulk_offset = record.bulk_offset + new_len - old_len;
-                }
-            }
             let mut losses = Vec::new();
             let curves = decode_sketch_curve_identities_from_stream(
                 &bytes,
@@ -706,15 +715,7 @@ fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
         tail.extend_from_slice(&1.0f32.to_le_bytes());
         tail.push(0);
         tail.extend_from_slice(&0u32.to_le_bytes());
-        let delta = tail.len() - (tail_end - tail_at);
-        let mut line = bytes.clone();
-        line.splice(tail_at..tail_end, tail);
-        let mut line_meta = meta.clone();
-        for record in &mut line_meta.records {
-            if record.bulk_offset > u64_from_index(tail_at) {
-                record.bulk_offset += u64_from_index(delta);
-            }
-        }
+        let (line, line_meta) = with_replaced_tail(&bytes, &meta, tail_at..tail_end, &tail);
         let mut losses = Vec::new();
         let curves = decode_sketch_curve_identities_from_stream(
             &line,
@@ -773,26 +774,7 @@ fn sketch_text_record_decodes_typed_content_and_metrics() {
         text.color,
         cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0).expect("valid color")
     );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                first_reference,
-                ..
-            } => first_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        Some(307)
-    );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                second_reference,
-                ..
-            } => second_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        Some(310)
-    );
+    assert_eq!(path_references(&text), [Some(307), Some(310)]);
 }
 
 #[test]
@@ -821,26 +803,7 @@ fn sketch_text_record_decodes_without_the_optional_property_keys() {
     assert_eq!(text.entity_genesis, None);
     assert_eq!(text.base_id, None);
     assert_eq!(text.persistent_id, Some(109));
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                first_reference,
-                ..
-            } => first_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        None
-    );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                second_reference,
-                ..
-            } => second_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        None
-    );
+    assert_eq!(path_references(&text), [None, None]);
     assert_eq!(text.height.get(), 10.0);
     assert_eq!(
         text.width_factor()
@@ -1024,26 +987,7 @@ fn txt_tag_sketch_text_record_decodes_its_anchor_and_metrics() {
         text.color,
         cadmpeg_ir::topology::Color::new(0.0, f64::from(0.3_f32), 1.0, 1.0).expect("valid color")
     );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                first_reference,
-                ..
-            } => first_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        None
-    );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                second_reference,
-                ..
-            } => second_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        None
-    );
+    assert_eq!(path_references(&text), [None, None]);
 }
 
 #[test]

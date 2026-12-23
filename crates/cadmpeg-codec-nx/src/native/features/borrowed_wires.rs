@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use serde::ser::SerializeMap;
+use serde::ser::{SerializeMap, SerializeSeq};
 use serde::Serialize;
 
 use super::{
@@ -15,7 +15,72 @@ use super::{
     FeaturePayloadScalar, FeatureScalarPayload, FeatureSketchConstructionInputs,
     FeatureSketchPayloadScalarLane, FeatureSketchPointUse, OffsetStoreNamedPoint,
 };
+use crate::om::reference_index::PayloadIndexToken;
+use crate::om::scalar_run::{FramedScalarRun, ScalarFrame};
 use cadmpeg_core::iter_wire::IterWire;
+
+/// One ordered payload reference with its resolved data block.
+#[derive(Serialize)]
+pub(super) struct ReferenceView<'a> {
+    pub(super) ordinal: u32,
+    #[serde(flatten)]
+    pub(super) token: &'a PayloadIndexToken,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) data_block: Option<&'a str>,
+    pub(super) source_offset: u64,
+}
+
+/// Serialize references in payload order, numbering them from zero.
+pub(super) fn serialize_references<'a, S: serde::Serializer>(
+    serializer: S,
+    len: usize,
+    references: impl Iterator<Item = (&'a PayloadIndexToken, Option<&'a str>, u64)>,
+) -> Result<S::Ok, S::Error> {
+    let mut sequence = serializer.serialize_seq(Some(len))?;
+    for (ordinal, (token, data_block, source_offset)) in references.enumerate() {
+        sequence.serialize_element(&ReferenceView {
+            ordinal: u32::try_from(ordinal).map_err(serde::ser::Error::custom)?,
+            token,
+            data_block,
+            source_offset,
+        })?;
+    }
+    sequence.end()
+}
+
+/// Write the values of a scalar lane and their payload and source locations.
+pub(super) fn serialize_scalar_lane<M, F, V, R>(
+    wire: &mut M,
+    lane: &FramedScalarRun<F, u64>,
+    source_offset: u64,
+    value: impl Fn(&F::Atom) -> V + Clone,
+    raw: impl Fn(&F::Atom) -> R + Clone,
+) -> Result<(), M::Error>
+where
+    M: SerializeMap,
+    F: ScalarFrame,
+    V: Serialize,
+    R: Serialize,
+{
+    wire.serialize_entry(
+        "values",
+        &IterWire(lane.iter().map(move |(_, atom, _)| value(atom))),
+    )?;
+    wire.serialize_entry(
+        "raw_values",
+        &IterWire(lane.iter().map(move |(_, atom, _)| raw(atom))),
+    )?;
+    wire.serialize_entry("payload_offset", &lane.offset())?;
+    wire.serialize_entry(
+        "value_payload_offsets",
+        &IterWire(lane.iter().map(|(offset, _, _)| offset)),
+    )?;
+    wire.serialize_entry("source_offset", &source_offset)?;
+    wire.serialize_entry(
+        "value_source_offsets",
+        &IterWire(lane.iter().map(|(_, _, source)| *source)),
+    )
+}
 
 impl Serialize for FeatureOperationObjectReference {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -549,6 +614,7 @@ mod tests {
         FeaturePayloadScalar, FeatureSketchConstructionInputs, FeatureSketchPayloadScalarLane,
         FeatureSketchPointUse, OffsetStoreNamedPoint,
     };
+    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
     use cadmpeg_core::serde_erase::json;
 
     macro_rules! route_tests {
@@ -717,15 +783,8 @@ mod tests {
             json::to_string(&references).unwrap(),
             json::to_string(&blocks).unwrap()
         );
-        let record: FeatureBlockConstruction = serde_json::from_str(&json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&FeatureBlockConstructionWire::from(record.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        assert_borrowed_wire_and_limit::<FeatureBlockConstruction, FeatureBlockConstructionWire>(
+            &json,
         );
     }
 

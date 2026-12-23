@@ -3,15 +3,79 @@
 
 use super::{
     edge_vertex_references, face_loop_owner_counts, implicit_pcurve_bindings, parameter_incidence,
-    parse, parse_edge, parse_vertex_incidence_link, propagate_vertex_points, records, surface_node,
+    parse_edge, parse_vertex_incidence_link, propagate_vertex_points, records, surface_node,
     B5Edge, B5EdgeTerminalControl, B5IncidenceLane, B5Record, B5Surface, B5VertexIncidenceControl,
     B5VertexIncidenceLink, BTreeMap, HashMap,
 };
 use crate::families::b5::graph::collect_object_stream_frames;
 use crate::families::b5::graph::edge_support_pcurve_references_from_frames;
 use crate::families::b5::graph::face_surface_references_from_frames;
+use crate::families::b5::graph::tests::a8_record;
+use crate::families::b5::graph::tests::b5_record;
 use crate::families::b5::graph::typed_parameter_incidences_from_records;
 use crate::families::b5::graph::typed_vertex_incidence_rosters_from_records;
+use crate::test_support::test_b5::{append_b5_record, parsed_graph};
+
+fn record_classes(bytes: &[u8]) -> std::collections::BTreeSet<(u32, u8)> {
+    records(bytes)
+        .iter()
+        .map(|record| (record.object_id, record.class))
+        .collect()
+}
+
+fn record(offset: usize, class: u8, object_id: u32, payload: Vec<u8>) -> B5Record {
+    B5Record {
+        offset,
+        ..b5_record(class, object_id, payload)
+    }
+}
+
+/// The loop at object 1 and the edge at object 10 bind pcurve 9 to surface 11
+/// through `witnesses`.
+#[track_caller]
+fn assert_binds_unframed_pcurve(edge_control: u8, witnesses: Vec<B5Record>) {
+    let mut records = vec![
+        record(
+            0,
+            0x62,
+            1,
+            vec![
+                0x83, 0x89, 0x8a, 0x8b, 0x81, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00,
+                0x01,
+            ],
+        ),
+        record(
+            1,
+            0x5e,
+            10,
+            vec![0x85, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, edge_control],
+        ),
+    ];
+    records.extend(witnesses);
+    let by_id = records
+        .iter()
+        .map(|record| (record.object_id, record))
+        .collect();
+    let surfaces = BTreeMap::from([(
+        11,
+        B5Surface::Unknown {
+            family: 0xb5,
+            class: 0x34,
+            payload: Vec::new(),
+        },
+    )]);
+
+    assert_eq!(
+        implicit_pcurve_bindings(
+            &records,
+            &by_id,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &surfaces,
+        ),
+        BTreeMap::from([(9, 11)])
+    );
+}
 
 #[test]
 fn record_walk_includes_wide_header_loop_nodes() {
@@ -68,17 +132,11 @@ fn record_walk_retains_opaque_a8_surface_nodes() {
 
 #[test]
 fn record_walk_descends_into_length_bounded_a8_wrappers() {
-    let mut payload = vec![0xb5, 0x03, 0x27, 0x00];
-    payload.extend_from_slice(&1u32.to_le_bytes());
-    payload.extend_from_slice(&[0xb5, 0x03, 0x5e, 0x00]);
-    payload.extend_from_slice(&2u32.to_le_bytes());
-
-    let mut bytes = vec![0xa8, 0x03, 0x34];
-    bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&7u32.to_le_bytes());
-    bytes.extend_from_slice(&payload);
-    bytes.extend_from_slice(&[0xb5, 0x03, 0x5e, 0x00]);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
+    let mut payload = Vec::new();
+    append_b5_record(&mut payload, 0x27, 1, &[]);
+    append_b5_record(&mut payload, 0x5e, 2, &[]);
+    let mut bytes = a8_record(7, &payload);
+    append_b5_record(&mut bytes, 0x5e, 3, &[]);
 
     assert_eq!(
         records(&bytes)
@@ -108,78 +166,49 @@ fn record_walk_crosses_alternate_flag_bridge_records() {
 
 #[test]
 fn record_walk_admits_unique_isolated_geometry_by_topology_reference() {
-    fn append(bytes: &mut Vec<u8>, class: u8, object_id: u32, payload: &[u8]) {
-        bytes.extend_from_slice(&[
-            0xb5,
-            0x03,
-            class,
-            u8::try_from(payload.len()).expect("test payload fits the B5 length lane"),
-        ]);
-        bytes.extend_from_slice(&object_id.to_le_bytes());
-        bytes.extend_from_slice(payload);
-    }
-
     let mut bytes = Vec::new();
-    append(&mut bytes, 0x27, 1, &[]);
+    append_b5_record(&mut bytes, 0x27, 1, &[]);
     bytes.push(0xff);
-    append(&mut bytes, 0x19, 2, &[]);
+    append_b5_record(&mut bytes, 0x19, 2, &[]);
     bytes.push(0xff);
-    append(&mut bytes, 0x62, 4, &[0x83, 0x82, 0x83, 0x81]);
-    append(&mut bytes, 0x5e, 3, &[]);
-    append(&mut bytes, 0x5f, 5, &[0x82, 0x81, 0x84]);
+    append_b5_record(&mut bytes, 0x62, 4, &[0x83, 0x82, 0x83, 0x81]);
+    append_b5_record(&mut bytes, 0x5e, 3, &[]);
+    append_b5_record(&mut bytes, 0x5f, 5, &[0x82, 0x81, 0x84]);
 
-    let parsed = records(&bytes);
     assert_eq!(
-        parsed
-            .iter()
-            .map(|record| (record.object_id, record.class))
-            .collect::<std::collections::BTreeSet<_>>(),
+        record_classes(&bytes),
         std::collections::BTreeSet::from([(1, 0x27), (2, 0x19), (3, 0x5e), (4, 0x62), (5, 0x5f),])
     );
 
     bytes.push(0xff);
-    append(&mut bytes, 0x19, 2, &[0x01]);
+    append_b5_record(&mut bytes, 0x19, 2, &[0x01]);
     assert!(!records(&bytes).iter().any(|record| record.object_id == 2));
 }
 
 #[test]
 fn record_walk_closes_native_vertex_incidence_dependencies() {
-    fn append(bytes: &mut Vec<u8>, class: u8, object_id: u32, payload: &[u8]) {
-        bytes.extend_from_slice(&[
-            0xb5,
-            0x03,
-            class,
-            u8::try_from(payload.len()).expect("fixture value fits u8"),
-        ]);
-        bytes.extend_from_slice(&object_id.to_le_bytes());
-        bytes.extend_from_slice(payload);
-    }
-
     let mut bytes = Vec::new();
-    append(&mut bytes, 0x18, 2, &[0x81, 0x81]);
+    append_b5_record(&mut bytes, 0x18, 2, &[0x81, 0x81]);
     bytes.push(0xff);
-    append(&mut bytes, 0x5d, 6, &[0x81, 0x87, 0x00]);
+    append_b5_record(&mut bytes, 0x5d, 6, &[0x81, 0x87, 0x00]);
     bytes.push(0xff);
-    append(&mut bytes, 0x05, 7, &[0x81, 0x88]);
+    append_b5_record(&mut bytes, 0x05, 7, &[0x81, 0x88]);
     bytes.push(0xff);
     let mut parameter = vec![0x81, 0x82, 0x81];
     parameter.extend_from_slice(&0.5f64.to_le_bytes());
     parameter.push(0x05);
-    append(&mut bytes, 0x06, 8, &parameter);
+    append_b5_record(&mut bytes, 0x06, 8, &parameter);
     bytes.push(0xff);
-    append(
+    append_b5_record(
         &mut bytes,
         0x5e,
         10,
         &[0x85, 0x82, 0x86, 0x86, 0x88, 0x88, 0x21],
     );
-    append(&mut bytes, 0x5f, 11, &[]);
+    append_b5_record(&mut bytes, 0x5f, 11, &[]);
 
     assert_eq!(
-        records(&bytes)
-            .iter()
-            .map(|record| (record.object_id, record.class))
-            .collect::<std::collections::BTreeSet<_>>(),
+        record_classes(&bytes),
         std::collections::BTreeSet::from([
             (2, 0x18),
             (6, 0x5d),
@@ -211,13 +240,7 @@ fn native_vertex_graph_rejects_inconsistent_ordered_loci() {
 
 #[test]
 fn edge_record_retains_references_and_each_admitted_terminal_control() {
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x5e,
-        object_id: 17,
-        payload: vec![0x85, 0x92, 0x8f, 0x95, 0x93, 0x94, 0x21],
-    };
+    let record = b5_record(0x5e, 17, vec![0x85, 0x92, 0x8f, 0x95, 0x93, 0x94, 0x21]);
     assert_eq!(
         parse_edge(&record),
         Some(B5Edge {
@@ -259,15 +282,7 @@ fn edge_record_retains_references_and_each_admitted_terminal_control() {
 
 #[test]
 fn referenced_edge_vertex_references_excludes_unreferenced_allocations() {
-    let mut graph = crate::test_support::with_service_context(|ctx| {
-        parse(
-            ctx,
-            &crate::test_support::test_b5::b5_closed_triangle_stream(),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("parse the topology walk")
-    .expect("B5 graph");
+    let mut graph = parsed_graph(&crate::test_support::test_b5::b5_closed_triangle_stream());
     assert!(graph.complete);
     graph.edges.insert(
         301,
@@ -306,13 +321,9 @@ fn duplicate_face_loop_ownership_does_not_close_the_graph() {
     face_payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(100));
     face_payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(400));
     face_payload.push(0x03);
-    crate::test_support::test_b5::append_b5_record(&mut bytes, 0x5f, 902, &face_payload);
+    append_b5_record(&mut bytes, 0x5f, 902, &face_payload);
 
-    let graph = crate::test_support::with_service_context(|ctx| {
-        parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the topology walk")
-    .expect("structurally parseable B5 graph");
+    let graph = parsed_graph(&bytes);
 
     assert_eq!(graph.faces.len(), 2);
     assert_eq!(graph.loops.len(), 1);
@@ -322,13 +333,7 @@ fn duplicate_face_loop_ownership_does_not_close_the_graph() {
 
 #[test]
 fn vertex_incidence_link_accepts_both_exact_terminal_controls() {
-    let record = |terminal_control| B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x5d,
-        object_id: 17,
-        payload: vec![0x81, 0x92, terminal_control],
-    };
+    let record = |terminal_control| b5_record(0x5d, 17, vec![0x81, 0x92, terminal_control]);
     for terminal_control in [0x00, 0x04] {
         assert_eq!(
             B5VertexIncidenceControl::from_byte(terminal_control)
@@ -365,61 +370,12 @@ fn loop_and_endpoint_incidences_bind_an_unframed_pcurve_occurrence() {
         payload.push(control);
         payload
     };
-    let records = vec![
-        B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x62,
-            object_id: 1,
-            payload: vec![
-                0x83, 0x89, 0x8a, 0x8b, 0x81, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00,
-                0x01,
-            ],
-        },
-        B5Record {
-            offset: 1,
-            family: 0xb5,
-            class: 0x5e,
-            object_id: 10,
-            payload: vec![0x85, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x21],
-        },
-        B5Record {
-            offset: 2,
-            family: 0xb5,
-            class: 0x06,
-            object_id: 15,
-            payload: incidence_payload(0.0, 0x15),
-        },
-        B5Record {
-            offset: 3,
-            family: 0xb5,
-            class: 0x06,
-            object_id: 16,
-            payload: incidence_payload(1.0, 0x05),
-        },
-    ];
-    let by_id = records
-        .iter()
-        .map(|record| (record.object_id, record))
-        .collect();
-    let surfaces = BTreeMap::from([(
-        11,
-        B5Surface::Unknown {
-            family: 0xb5,
-            class: 0x34,
-            payload: Vec::new(),
-        },
-    )]);
-
-    assert_eq!(
-        implicit_pcurve_bindings(
-            &records,
-            &by_id,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &surfaces,
-        ),
-        BTreeMap::from([(9, 11)])
+    assert_binds_unframed_pcurve(
+        0x21,
+        vec![
+            record(2, 0x06, 15, incidence_payload(0.0, 0x15)),
+            record(3, 0x06, 16, incidence_payload(1.0, 0x05)),
+        ],
     );
 }
 
@@ -430,14 +386,8 @@ fn parameter_incidence_retains_aligned_compact_controls() {
     payload.push(0x15);
     payload.extend_from_slice(&2.5f64.to_le_bytes());
     payload.push(0x2d);
-    let incidence = parameter_incidence(&B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x06,
-        object_id: 17,
-        payload,
-    })
-    .expect("parameter incidence");
+    let incidence =
+        parameter_incidence(&b5_record(0x06, 17, payload)).expect("parameter incidence");
 
     assert_eq!(incidence.object_id, 17);
     assert_eq!(
@@ -459,73 +409,23 @@ fn parameter_incidence_retains_aligned_compact_controls() {
 
 #[test]
 fn loop_and_edge_curve_wrapper_bind_an_unframed_pcurve_occurrence() {
-    let records = vec![
-        B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x62,
-            object_id: 1,
-            payload: vec![
-                0x83, 0x89, 0x8a, 0x8b, 0x81, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00,
-                0x01,
-            ],
-        },
-        B5Record {
-            offset: 1,
-            family: 0xb5,
-            class: 0x5e,
-            object_id: 10,
-            payload: vec![0x85, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x22],
-        },
-        B5Record {
-            offset: 2,
-            family: 0xb5,
-            class: 0x25,
-            object_id: 12,
-            payload: vec![0x82, 0x89, 0x91, 0x81],
-        },
-    ];
-    let by_id = records
-        .iter()
-        .map(|record| (record.object_id, record))
-        .collect();
-    let surfaces = BTreeMap::from([(
-        11,
-        B5Surface::Unknown {
-            family: 0xb5,
-            class: 0x34,
-            payload: Vec::new(),
-        },
-    )]);
-
-    assert_eq!(
-        implicit_pcurve_bindings(
-            &records,
-            &by_id,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &surfaces,
-        ),
-        BTreeMap::from([(9, 11)])
+    assert_binds_unframed_pcurve(
+        0x22,
+        vec![record(2, 0x25, 12, vec![0x82, 0x89, 0x91, 0x81])],
     );
 }
 
 #[test]
 fn edge_face_and_support_references_resolve_from_object_frames() {
     let mut reference_bytes = Vec::new();
-    crate::test_support::test_b5::append_b5_record(
+    append_b5_record(
         &mut reference_bytes,
         0x5e,
         17,
         &[0x85, 0x92, 0x8f, 0x95, 0x93, 0x94, 0x21],
     );
-    crate::test_support::test_b5::append_b5_record(
-        &mut reference_bytes,
-        0x23,
-        18,
-        &[0x82, 0x89, 0x8a],
-    );
-    crate::test_support::test_b5::append_b5_record(&mut reference_bytes, 0x5f, 19, &[0x81, 0x89]);
+    append_b5_record(&mut reference_bytes, 0x23, 18, &[0x82, 0x89, 0x8a]);
+    append_b5_record(&mut reference_bytes, 0x5f, 19, &[0x81, 0x89]);
     let frames = collect_object_stream_frames(&reference_bytes);
     let edge_ids = std::collections::HashSet::from([17]);
     assert_eq!(
@@ -544,25 +444,13 @@ fn edge_face_and_support_references_resolve_from_object_frames() {
 
 #[test]
 fn parameter_record_has_two_lanes_and_roster_lists_two_vertices() {
-    let roster = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x05,
-        object_id: 18,
-        payload: vec![0x82, 0x89, 0x8a],
-    };
+    let roster = b5_record(0x05, 18, vec![0x82, 0x89, 0x8a]);
     let mut payload = vec![0x82, 0x89, 0x8a, 0x82];
     payload.extend_from_slice(&1.25f64.to_le_bytes());
     payload.push(0x15);
     payload.extend_from_slice(&2.5f64.to_le_bytes());
     payload.push(0x2d);
-    let parameter = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x06,
-        object_id: 17,
-        payload,
-    };
+    let parameter = b5_record(0x06, 17, payload);
     assert_eq!(
         typed_parameter_incidences_from_records(std::slice::from_ref(&parameter))[&17]
             .lanes

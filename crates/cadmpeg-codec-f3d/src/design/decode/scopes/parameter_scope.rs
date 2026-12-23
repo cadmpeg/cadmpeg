@@ -23,7 +23,7 @@ use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
 use super::coil::exact_long_coil_transform;
-use super::combine::exact_combine_operation;
+use super::combine::{exact_combine_operation, MiddleLists};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
@@ -1204,8 +1204,14 @@ fn decode_header_chunk(
                 )));
         }
         {
-            let construction =
-                exact_combine_operation(bytes, records, &scope, stream_types, losses)?;
+            let middle_lists = MiddleLists::of(&scope, class_types);
+            let construction = exact_combine_operation(
+                bytes,
+                records,
+                &scope,
+                (stream_types, middle_lists),
+                losses,
+            )?;
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
                 slot.operation = construction;
             }
@@ -1257,11 +1263,19 @@ fn decode_header_chunk(
                 parameter_owners,
             )?;
             if let Some(stored) = &construction {
-                let linked = records
+                let linked = matches!(
+                    stored.axis,
+                    crate::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
+                ) && records
                     .frames(stored.axis_record_index)
                     .any(|(start, end)| {
-                        end.checked_sub(start)
-                            == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                        matches!(
+                            end.checked_sub(start),
+                            Some(
+                                crate::layout::circular_pattern_linked_axis_record::LEN
+                                    | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
+                            )
+                        )
                     });
                 if linked {
                     losses.push(

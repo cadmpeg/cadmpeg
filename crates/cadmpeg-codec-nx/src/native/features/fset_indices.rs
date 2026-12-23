@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact FSET counted and empty lanes with unresolved index targets.
 
-use super::{format_feature_history_id, visit_feature_history_operation_records};
+use super::{format_feature_history_id, try_visit_feature_history_operation_records};
 use crate::container::Container;
 use crate::om::compact::{
     CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex, RawCompactIndex,
@@ -9,7 +9,6 @@ use crate::om::compact::{
 use crate::om::fset_indices::{FsetIndexLane, FsetIndexValues};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -113,15 +112,11 @@ struct MembersRef<'a>(&'a [LocatedCompactIndex<u64>]);
 
 impl Serialize for MembersRef<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for member in self.0 {
-            sequence.serialize_element(&MemberRef {
-                value: member.atom.value(),
-                raw_index: RawCompactIndex(member.atom),
-                source_offset: member.offset,
-            })?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.iter().map(|member| MemberRef {
+            value: member.atom.value(),
+            raw_index: RawCompactIndex(member.atom),
+            source_offset: member.offset,
+        }))
     }
 }
 
@@ -149,50 +144,31 @@ pub(in crate::native) fn feature_fset_index_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureFsetIndexLane>, CodecError> {
     let mut lanes = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let result = (|| -> Result<(), CodecError> {
-                let Some(lane) = FsetIndexLane::read(record.payload_view(), entry_offset)? else {
-                    return Ok(());
-                };
-                let id = format_feature_history_id(
-                    "fset-index-lane",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                lanes.push(FeatureFsetIndexLane {
-                    id,
-                    operation_label,
-                    lane,
-                });
-                Ok(())
-            })();
-            if let Err(error) = result {
-                failure = Some(error);
-            }
+            let Some(lane) = FsetIndexLane::read(record.payload_view(), entry_offset)? else {
+                return Ok(());
+            };
+            let id =
+                format_feature_history_id("fset-index-lane", section_key, operation_ordinal, None);
+            let operation_label =
+                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
+            lanes.push(FeatureFsetIndexLane {
+                id,
+                operation_label,
+                lane,
+            });
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(lanes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::FeatureFsetIndexLane;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     const COUNTED: &str = r#"{"id":"nx:feature:fset-index-lane#0-0000000001","operation_label":"nx:feature:operation-label#0-0000000001","parameter_class_index":49,"source_offset":100,"layout":{"kind":"counted","declared_count":3,"members":[{"value":1303,"raw_index":"8517","source_offset":123},{"value":94,"raw_index":"5e","source_offset":125}]}}"#;
@@ -201,8 +177,7 @@ mod tests {
     #[test]
     fn fset_lane_wire_roundtrips_and_obeys_retained_serialization_limits() {
         for json in [COUNTED, EMPTY] {
-            let record: FeatureFsetIndexLane = serde_json::from_str(json).unwrap();
-            assert_eq!(json::to_string(&record).unwrap(), json);
+            let record = assert_canonical_wire::<FeatureFsetIndexLane>(json);
             cadmpeg_test_support::native_serialization::assert_native_limit(
                 &record,
                 serde_json::from_str::<serde_json::Value>(json).unwrap(),

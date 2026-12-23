@@ -15,7 +15,8 @@ use crate::design_v11;
 use crate::ids::neutral_history_id;
 use crate::native::paired_records::PairedRecords;
 use crate::native::{
-    CatiaDesignObject, CatiaDesignObjectRelationSource, CatiaNative, CatiaObjectRecord,
+    CatiaDesignClass, CatiaDesignObject, CatiaDesignObjectRelationSource, CatiaNative,
+    CatiaObjectRecord,
 };
 use crate::object_graph::{PayloadField, PayloadSubtype};
 
@@ -324,13 +325,8 @@ fn reference_plane_candidate<'a>(
 ) -> Option<ReferencePlaneCandidate<'a>> {
     let owner_class = object.owner_class.as_ref()?;
     is_admitted_native_reference_plane_class(&owner_class.name).then_some(())?;
-    let owner_record_id = object.owner_record.as_deref()?;
-    let owner_record = records.get(owner_record_id).copied()?;
-    (owner_record.class_name() == Some(owner_class.name.as_str())
-        && owner_record.class_entry() == Some(owner_class.entry.as_str())
-        && owner_record.entity_id() == Some(object.owner_entity_id)
-        && owner_record.design_object.as_deref() == object.owner_design_object.as_deref())
-    .then_some(ReferencePlaneCandidate {
+    let owner_record = owner_record_of_class(object, owner_class, records)?;
+    (owner_record.entity_id() == Some(object.owner_entity_id)).then_some(ReferencePlaneCandidate {
         object,
         owner_record,
     })
@@ -381,9 +377,18 @@ fn sketch_candidate<'a>(
 ) -> Option<&'a CatiaObjectRecord> {
     let owner_class = object.owner_class.as_ref()?;
     (owner_class.name == "PRTSketch").then_some(())?;
-    let owner_record_id = object.owner_record.as_deref()?;
-    let owner_record = records.get(owner_record_id).copied()?;
-    (owner_record.class_name() == Some("PRTSketch")
+    owner_record_of_class(object, owner_class, records)
+}
+
+/// The owner record of `object` that declares `owner_class` in the same design
+/// object.
+fn owner_record_of_class<'a>(
+    object: &CatiaDesignObject,
+    owner_class: &CatiaDesignClass,
+    records: &HashMap<&str, &'a CatiaObjectRecord>,
+) -> Option<&'a CatiaObjectRecord> {
+    let owner_record = records.get(object.owner_record.as_deref()?).copied()?;
+    (owner_record.class_name() == Some(owner_class.name.as_str())
         && owner_record.class_entry() == Some(owner_class.entry.as_str())
         && owner_record.design_object.as_deref() == object.owner_design_object.as_deref())
     .then_some(owner_record)

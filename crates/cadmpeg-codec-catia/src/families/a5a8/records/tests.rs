@@ -3,9 +3,8 @@
 
 #![allow(clippy::doc_markdown)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -49,17 +48,24 @@ fn surface_tail_scans_continuation_without_materializing_a_lane() {
     assert_eq!(super::parse_surface_tail(&long, 0, long.len(), false), None);
 }
 
-#[test]
-fn owned_surface_tail_retains_descending_v_limits() {
+/// An owned span tail with one patch control set and its limits at `limits_at` descending.
+fn descending_span_tail(limits_at: usize, control_at: usize, control: u8) -> Vec<u8> {
     use crate::layout::surface_terminal_span_tail as layout;
 
     let mut tail = a5_surface_tail();
     tail.truncate(layout::SUFFIX);
     tail.extend([0x01, 0, 0x09, 0x01, 0x05, 0x07, 0x07]);
-    tail[layout::CONTROLS + 2] = 0x01;
-    let v_start = layout::PARAMETERS + 16;
-    tail[v_start..v_start + 8].copy_from_slice(&3.0_f64.to_le_bytes());
-    tail[v_start + 8..v_start + 16].copy_from_slice(&1.0_f64.to_le_bytes());
+    tail[control_at] = control;
+    tail[limits_at..limits_at + 8].copy_from_slice(&3.0_f64.to_le_bytes());
+    tail[limits_at + 8..limits_at + 16].copy_from_slice(&1.0_f64.to_le_bytes());
+    tail
+}
+
+#[test]
+fn owned_surface_tail_retains_descending_v_limits() {
+    use crate::layout::surface_terminal_span_tail as layout;
+
+    let tail = descending_span_tail(layout::PARAMETERS + 16, layout::CONTROLS + 2, 0x01);
     assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), false), None);
     assert_eq!(
         super::parse_surface_tail(&tail, 0, tail.len(), true),
@@ -71,13 +77,7 @@ fn owned_surface_tail_retains_descending_v_limits() {
 fn owned_surface_tail_orders_u_limits_by_patch() {
     use crate::layout::surface_terminal_span_tail as layout;
 
-    let mut tail = a5_surface_tail();
-    tail.truncate(layout::SUFFIX);
-    tail.extend([0x01, 0, 0x09, 0x01, 0x05, 0x07, 0x07]);
-    tail[layout::CONTROLS + 1] = 0x0d;
-    let u_start = layout::PARAMETERS;
-    tail[u_start..u_start + 8].copy_from_slice(&3.0_f64.to_le_bytes());
-    tail[u_start + 8..u_start + 16].copy_from_slice(&1.0_f64.to_le_bytes());
+    let mut tail = descending_span_tail(layout::PARAMETERS, layout::CONTROLS + 1, 0x0d);
     assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), false), None);
     assert_eq!(
         super::parse_surface_tail(&tail, 0, tail.len(), true),
@@ -122,9 +122,46 @@ fn owned_surface_tail_reads_compact_patch_identifiers() {
     }
 }
 
+use crate::families::a5a8::records::FreeformSurface;
 use crate::test_support::test_bytes::le_f64;
 use crate::variant::Variant;
-use crate::CatiaCodec;
+
+type SurfaceParser =
+    fn(&[u8], &mut crate::nurbs::LaneRefusals) -> Result<Vec<FreeformSurface>, CodecError>;
+
+#[track_caller]
+fn only_surface(parse: SurfaceParser, bytes: &[u8]) -> NurbsSurface {
+    let [surface] = parse(bytes, &mut crate::nurbs::LaneRefusals::new())
+        .expect("decode the surfaces")
+        .try_into()
+        .expect("exactly one surface");
+    surface.geometry
+}
+
+#[track_caller]
+fn assert_no_surface(parse: SurfaceParser, bytes: &[u8]) {
+    assert!(parse(bytes, &mut crate::nurbs::LaneRefusals::new())
+        .expect("decode the surfaces")
+        .is_empty());
+}
+
+#[track_caller]
+fn first_weight(surface: &NurbsSurface) -> f64 {
+    let weights = surface.pole_weights().expect("weights");
+    weights.into_iter().next().unwrap().get()
+}
+
+/// The weight rows of the first decoded surface, in row order.
+#[track_caller]
+fn first_surface_weights(parse: SurfaceParser, bytes: &[u8]) -> Option<Vec<f64>> {
+    let surfaces =
+        parse(bytes, &mut crate::nurbs::LaneRefusals::new()).expect("decode the surfaces");
+    surfaces[0]
+        .geometry
+        .pole_grid()
+        .weights()
+        .map(|rows| rows.concat())
+}
 
 #[test]
 fn a8_surface_parser_reads_common_form_nurbs() {
@@ -229,8 +266,8 @@ fn a8_surface_parser_rejects_unframed_trailing_bytes() {
     .is_empty());
 }
 
-#[test]
-fn a8_surface_parser_accepts_a_closed_nested_b5_run() {
+/// The A8 surface frame with a length-closed B5 pcurve child, object id 0x9abc.
+fn surface_stream_with_nested_pcurve() -> Vec<u8> {
     let a8 = a8_pcurve_stream();
     let payload = &a8[11..];
     let mut child = vec![0xb5, 0x03, 0x20, u8::try_from(payload.len()).unwrap()];
@@ -241,7 +278,12 @@ fn a8_surface_parser_accepts_a_closed_nested_b5_run() {
     bytes.extend_from_slice(&child);
     let payload_len = u32::try_from(bytes.len() - 11).unwrap();
     bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
+    bytes
+}
 
+#[test]
+fn a8_surface_parser_accepts_a_closed_nested_b5_run() {
+    let bytes = surface_stream_with_nested_pcurve();
     assert_eq!(
         crate::families::a5a8::records::a8_surfaces(&bytes, &mut crate::nurbs::LaneRefusals::new())
             .expect("decode the A8 surfaces")
@@ -727,17 +769,7 @@ fn object_stream_pcurve_parser_accepts_each_object_frame_flag() {
 
 #[test]
 fn object_stream_pcurve_parser_walks_nested_b5_records_inside_a8() {
-    let a8 = a8_pcurve_stream();
-    let payload = &a8[11..];
-    let mut child = vec![0xb5, 0x03, 0x20, u8::try_from(payload.len()).unwrap()];
-    child.extend_from_slice(&0x9abcu32.to_le_bytes());
-    child.extend_from_slice(payload);
-
-    let mut wrapper = a8_surface_stream();
-    wrapper.extend_from_slice(&child);
-    let payload_len = u32::try_from(wrapper.len() - 11).unwrap();
-    wrapper[3..7].copy_from_slice(&payload_len.to_le_bytes());
-
+    let wrapper = surface_stream_with_nested_pcurve();
     let [pcurve] = crate::families::a5a8::records::object_stream_pcurves(&wrapper)
         .try_into()
         .expect("one nested pcurve");
@@ -817,17 +849,11 @@ fn a5_pcurve_parser_accepts_frame_bounded_site_count() {
 
 #[test]
 fn a8_surface_parser_reads_rational_weight_grid() {
-    let surfaces = crate::families::a5a8::records::a8_surfaces(
-        &a8_rational_surface_stream(),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("decode the A8 surfaces");
     assert_eq!(
-        surfaces[0]
-            .geometry
-            .pole_grid()
-            .weights()
-            .map(|rows| rows.concat()),
+        first_surface_weights(
+            crate::families::a5a8::records::a8_surfaces,
+            &a8_rational_surface_stream()
+        ),
         Some(vec![2.0; 9])
     );
 }
@@ -836,55 +862,27 @@ fn a8_surface_parser_reads_rational_weight_grid() {
 fn surface_parsers_require_finite_nonzero_weights() {
     let mut a5 = a5_rational_surface_stream();
     a5[146..154].copy_from_slice(&le_f64(2e12));
-    let [surface] =
-        crate::families::a5a8::records::a5_surfaces(&a5, &mut crate::nurbs::LaneRefusals::new())
-            .expect("decode the A5 surfaces")
-            .try_into()
-            .expect("one consolidated rational surface");
-    let surface = surface.geometry;
     assert_eq!(
-        surface
-            .pole_weights()
-            .expect("weights")
-            .into_iter()
-            .next()
-            .unwrap()
-            .get(),
+        first_weight(&only_surface(
+            crate::families::a5a8::records::a5_surfaces,
+            &a5
+        )),
         2e12
     );
     a5[146..154].copy_from_slice(&le_f64(f64::NAN));
-    assert!(crate::families::a5a8::records::a5_surfaces(
-        &a5,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .expect("decode the A5 surfaces")
-    .is_empty());
+    assert_no_surface(crate::families::a5a8::records::a5_surfaces, &a5);
 
     let mut a8 = a8_rational_surface_stream();
     a8[275..283].copy_from_slice(&le_f64(2e12));
-    let [surface] =
-        crate::families::a5a8::records::a8_surfaces(&a8, &mut crate::nurbs::LaneRefusals::new())
-            .expect("decode the A8 surfaces")
-            .try_into()
-            .expect("one common-form rational surface");
-    let surface = surface.geometry;
     assert_eq!(
-        surface
-            .pole_weights()
-            .expect("weights")
-            .into_iter()
-            .next()
-            .unwrap()
-            .get(),
+        first_weight(&only_surface(
+            crate::families::a5a8::records::a8_surfaces,
+            &a8
+        )),
         2e12
     );
     a8[275..283].copy_from_slice(&le_f64(f64::NAN));
-    assert!(crate::families::a5a8::records::a8_surfaces(
-        &a8,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .expect("decode the A8 surfaces")
-    .is_empty());
+    assert_no_surface(crate::families::a5a8::records::a8_surfaces, &a8);
 }
 
 #[test]
@@ -947,68 +945,33 @@ fn a5_surface_parser_reads_multispan_cubic_nurbs() {
 fn surface_parsers_accept_finite_large_control_points() {
     let mut a5 = a5_surface_stream();
     a5[47..55].copy_from_slice(&le_f64(2e12));
-    let [surface] =
-        crate::families::a5a8::records::a5_surfaces(&a5, &mut crate::nurbs::LaneRefusals::new())
-            .expect("decode the A5 surfaces")
-            .try_into()
-            .expect("one consolidated surface");
-    let surface = surface.geometry;
+    let surface = only_surface(crate::families::a5a8::records::a5_surfaces, &a5);
     assert_eq!(surface.poles().into_iter().next().unwrap().x, 2e12);
 
     let mut a8 = a8_surface_stream();
     a8[59..67].copy_from_slice(&le_f64(2e12));
-    let [surface] =
-        crate::families::a5a8::records::a8_surfaces(&a8, &mut crate::nurbs::LaneRefusals::new())
-            .expect("decode the A8 surfaces")
-            .try_into()
-            .expect("one common-form surface");
-    let surface = surface.geometry;
+    let surface = only_surface(crate::families::a5a8::records::a8_surfaces, &a8);
     assert_eq!(surface.poles().into_iter().next().unwrap().x, 2e12);
 
     a5[47..55].copy_from_slice(&le_f64(f64::NAN));
     a8[59..67].copy_from_slice(&le_f64(f64::NAN));
-    assert!(crate::families::a5a8::records::a5_surfaces(
-        &a5,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .expect("decode the A5 surfaces")
-    .is_empty());
-    assert!(crate::families::a5a8::records::a8_surfaces(
-        &a8,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .expect("decode the A8 surfaces")
-    .is_empty());
+    assert_no_surface(crate::families::a5a8::records::a5_surfaces, &a5);
+    assert_no_surface(crate::families::a5a8::records::a8_surfaces, &a8);
 }
 
 #[test]
 fn a5_surface_parser_rejects_nonfinite_and_repeated_distinct_knots() {
     let mut nonfinite_u = a5_surface_stream();
     nonfinite_u[11..19].copy_from_slice(&le_f64(f64::NAN));
-    assert!(crate::families::a5a8::records::a5_surfaces(
-        &nonfinite_u,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .expect("decode the A5 surfaces")
-    .is_empty());
+    assert_no_surface(crate::families::a5a8::records::a5_surfaces, &nonfinite_u);
 
     let mut repeated_u = a5_surface_stream();
     repeated_u[19..27].copy_from_slice(&le_f64(0.0));
-    assert!(crate::families::a5a8::records::a5_surfaces(
-        &repeated_u,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .expect("decode the A5 surfaces")
-    .is_empty());
+    assert_no_surface(crate::families::a5a8::records::a5_surfaces, &repeated_u);
 
     let mut nonfinite_v = a5_surface_stream();
     nonfinite_v[30..38].copy_from_slice(&le_f64(f64::NAN));
-    assert!(crate::families::a5a8::records::a5_surfaces(
-        &nonfinite_v,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .expect("decode the A5 surfaces")
-    .is_empty());
+    assert_no_surface(crate::families::a5a8::records::a5_surfaces, &nonfinite_v);
 }
 
 #[test]
@@ -1030,17 +993,11 @@ fn consolidated_surface_parser_reads_width2_frame() {
 
 #[test]
 fn a5_surface_parser_reads_rational_weight_program() {
-    let surfaces = crate::families::a5a8::records::a5_surfaces(
-        &a5_rational_surface_stream(),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("decode the A5 surfaces");
     assert_eq!(
-        surfaces[0]
-            .geometry
-            .pole_grid()
-            .weights()
-            .map(|rows| rows.concat()),
+        first_surface_weights(
+            crate::families::a5a8::records::a5_surfaces,
+            &a5_rational_surface_stream()
+        ),
         Some(vec![2.0; 4])
     );
 }
@@ -1537,56 +1494,69 @@ fn a5_rolling_ball_tail_refuses_truncation_and_invalid_lanes() {
     }
 }
 
-#[test]
-fn owned_rolling_ball_uses_the_terminal_transverse_gauge() {
+/// The terminal tail of the two-site consolidated freeform curve fixture.
+fn rolling_ball_tail_fixture() -> Vec<u8> {
     let bytes = a5_freeform_curve_stream();
-    let mut tail = bytes[bytes.len() - 79..].to_vec();
-    tail[24..32].copy_from_slice(&le_f64(1.0));
-    tail[49..57].copy_from_slice(&le_f64(1.0));
-    tail.extend(le_f64(2.0));
-    tail.extend([0, 0]);
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        Some((2.0, None))
-    );
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], false),
-        None
-    );
-    tail[63..71].copy_from_slice(&le_f64(0.25));
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        None
-    );
-    tail[59] = 1;
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        Some((2.0, None))
-    );
+    bytes[bytes.len() - 79..].to_vec()
 }
 
-#[test]
-fn owned_rolling_ball_doubled_span_retains_the_reference_gauge_decodes_sites() {
-    let bytes = a5_freeform_curve_stream();
-    let mut tail = bytes[bytes.len() - 79..].to_vec();
+/// Reads a two-site tail on the unit knot range.
+fn read_two_site_tail(tail: &[u8], owned: bool) -> Option<(f64, Option<f64>)> {
+    super::a5_rolling_ball_tail(tail, 2, [0.0, 1.0], owned)
+}
+
+#[track_caller]
+fn assert_doubled_span_retains_the_reference_gauge() {
+    let mut tail = rolling_ball_tail_fixture();
     tail[24..32].copy_from_slice(&le_f64(4.0));
     tail[49..57].copy_from_slice(&le_f64(4.0));
     tail[57] = 0x01;
     tail.extend(le_f64(2.0));
     tail.extend([0, 0]);
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        Some((2.0, Some(4.0)))
-    );
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], false),
-        None
-    );
+    assert_eq!(read_two_site_tail(&tail, true), Some((2.0, Some(4.0))));
+    assert_eq!(read_two_site_tail(&tail, false), None);
     tail[79..87].copy_from_slice(&le_f64(4.0));
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        None
-    );
+    assert_eq!(read_two_site_tail(&tail, true), None);
+}
+
+#[track_caller]
+fn assert_scalar_map_uses_the_terminal_span() {
+    let original_tail = rolling_ball_tail_fixture();
+    let mut tail = original_tail[..57].to_vec();
+    tail[24..32].copy_from_slice(&le_f64(1.0));
+    tail[49..57].copy_from_slice(&le_f64(1.0));
+    tail.extend([0x01, 0x01]);
+    for value in [0.0, 1.0, 1.0, 1.0, 0.0, 0.0] {
+        tail.extend(le_f64(value));
+    }
+    tail.extend(0u32.to_le_bytes());
+    tail.extend_from_slice(&original_tail[63..]);
+    tail.extend(le_f64(1.0));
+    tail.extend([0, 0]);
+    assert_eq!(read_two_site_tail(&tail, true), Some((1.0, Some(1.0))));
+    assert_eq!(read_two_site_tail(&tail, false), None);
+    *tail.last_mut().expect("terminal") = 1;
+    assert_eq!(read_two_site_tail(&tail, true), None);
+}
+
+#[test]
+fn owned_rolling_ball_uses_the_terminal_transverse_gauge() {
+    let mut tail = rolling_ball_tail_fixture();
+    tail[24..32].copy_from_slice(&le_f64(1.0));
+    tail[49..57].copy_from_slice(&le_f64(1.0));
+    tail.extend(le_f64(2.0));
+    tail.extend([0, 0]);
+    assert_eq!(read_two_site_tail(&tail, true), Some((2.0, None)));
+    assert_eq!(read_two_site_tail(&tail, false), None);
+    tail[63..71].copy_from_slice(&le_f64(0.25));
+    assert_eq!(read_two_site_tail(&tail, true), None);
+    tail[59] = 1;
+    assert_eq!(read_two_site_tail(&tail, true), Some((2.0, None)));
+}
+
+#[test]
+fn owned_rolling_ball_doubled_span_retains_the_reference_gauge_decodes_sites() {
+    assert_doubled_span_retains_the_reference_gauge();
 }
 
 #[test]
@@ -1615,32 +1585,7 @@ fn rolling_ball_construction_radius_admits_small_rail_correction() {
 
 #[test]
 fn owned_rolling_ball_scalar_map_uses_the_terminal_span_decodes_sites() {
-    let bytes = a5_freeform_curve_stream();
-    let original_tail = &bytes[bytes.len() - 79..];
-    let mut tail = original_tail[..57].to_vec();
-    tail[24..32].copy_from_slice(&le_f64(1.0));
-    tail[49..57].copy_from_slice(&le_f64(1.0));
-    tail.extend([0x01, 0x01]);
-    for value in [0.0, 1.0, 1.0, 1.0, 0.0, 0.0] {
-        tail.extend(le_f64(value));
-    }
-    tail.extend(0u32.to_le_bytes());
-    tail.extend_from_slice(&original_tail[63..]);
-    tail.extend(le_f64(1.0));
-    tail.extend([0, 0]);
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        Some((1.0, Some(1.0)))
-    );
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], false),
-        None
-    );
-    *tail.last_mut().expect("terminal") = 1;
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        None
-    );
+    assert_scalar_map_uses_the_terminal_span();
 }
 
 #[test]
@@ -1784,13 +1729,7 @@ fn a8_surface_header_reads_the_frame_object_id() {
 fn owned_surface_tail_requires_ordered_patch_controls_for_descending_u() {
     use crate::layout::surface_terminal_span_tail as layout;
 
-    let mut tail = a5_surface_tail();
-    tail.truncate(layout::SUFFIX);
-    tail.extend([0x01, 0, 0x09, 0x01, 0x05, 0x07, 0x07]);
-    tail[layout::CONTROLS + 1] = 0x01;
-    let u_start = layout::PARAMETERS;
-    tail[u_start..u_start + 8].copy_from_slice(&3.0_f64.to_le_bytes());
-    tail[u_start + 8..u_start + 16].copy_from_slice(&1.0_f64.to_le_bytes());
+    let mut tail = descending_span_tail(layout::PARAMETERS, layout::CONTROLS + 1, 0x01);
     assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), false), None);
     assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), true), None);
     tail[layout::CONTROLS + 1] = 0x00;
@@ -1799,56 +1738,12 @@ fn owned_surface_tail_requires_ordered_patch_controls_for_descending_u() {
 
 #[test]
 fn owned_rolling_ball_doubled_span_retains_the_reference_gauge() {
-    let bytes = a5_freeform_curve_stream();
-    let mut tail = bytes[bytes.len() - 79..].to_vec();
-    tail[24..32].copy_from_slice(&le_f64(4.0));
-    tail[49..57].copy_from_slice(&le_f64(4.0));
-    tail[57] = 0x01;
-    tail.extend(le_f64(2.0));
-    tail.extend([0, 0]);
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        Some((2.0, Some(4.0)))
-    );
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], false),
-        None
-    );
-    tail[79..87].copy_from_slice(&le_f64(4.0));
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        None
-    );
+    assert_doubled_span_retains_the_reference_gauge();
 }
 
 #[test]
 fn owned_rolling_ball_scalar_map_uses_the_terminal_span() {
-    let bytes = a5_freeform_curve_stream();
-    let original_tail = &bytes[bytes.len() - 79..];
-    let mut tail = original_tail[..57].to_vec();
-    tail[24..32].copy_from_slice(&le_f64(1.0));
-    tail[49..57].copy_from_slice(&le_f64(1.0));
-    tail.extend([0x01, 0x01]);
-    for value in [0.0, 1.0, 1.0, 1.0, 0.0, 0.0] {
-        tail.extend(le_f64(value));
-    }
-    tail.extend(0u32.to_le_bytes());
-    tail.extend_from_slice(&original_tail[63..]);
-    tail.extend(le_f64(1.0));
-    tail.extend([0, 0]);
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        Some((1.0, Some(1.0)))
-    );
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], false),
-        None
-    );
-    *tail.last_mut().expect("terminal") = 1;
-    assert_eq!(
-        super::a5_rolling_ball_tail(&tail, 2, [0.0, 1.0], true),
-        None
-    );
+    assert_scalar_map_uses_the_terminal_span();
 }
 
 #[test]

@@ -78,16 +78,10 @@ impl<O> CountedLane<(), O> {
         self,
         mut resolve: impl FnMut(CompactIndexAtom) -> Option<T>,
     ) -> Option<CountedLane<T, O>> {
-        let anchor = CompactIndexTarget {
-            atom: self.anchor.atom,
-            target: resolve(self.anchor.atom)?,
-        };
-        let members = self.members.try_map(|index| {
-            Some(CompactIndexTarget {
-                atom: index.atom,
-                target: resolve(index.atom)?,
-            })
-        })?;
+        let anchor = self.anchor.try_resolve(&mut resolve)?;
+        let members = self
+            .members
+            .try_map(|index| index.try_resolve(&mut resolve))?;
         Some(CountedLane {
             offset: self.offset,
             anchor,

@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support-UV completion is a function of each lane's own inputs.
 
+use crate::test_support::decode_prt;
 use crate::test_support::test_streams::{
-    prt_with_ext11_intersection,
-    two_support_charted_intersection_curve_stream_with_second_plane_axis,
-    two_support_ext11_charted_intersection_curve_stream,
+    prt_with_ext11_intersection, two_support_ext11_charted_intersection_curve_stream,
 };
-use crate::NxCodec;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{
-    intersection_curves::IntcurveSupportContext, pcurve::PcurveGeometry,
-    procedural_curves::ProceduralCurveDefinition, ProceduralCurve,
+    pcurve::PcurveGeometry, procedural_curves::ProceduralCurveDefinition, ProceduralCurve,
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_parasolid::xt::carrier::support_uv::{complete_support_uv, SerializedSupportUv};
-use cadmpeg_test_support::{edit, EditableDecodeResult};
-use std::io::Cursor;
+use cadmpeg_test_support::EditableDecodeResult;
 
 /// The completed side-0 pcurve of a copy of the decoded lane whose side 0 is
 /// missing and whose side 1 keeps or drops its pcurve.
@@ -27,36 +23,19 @@ fn completed_first_side(keep_opposite: bool) -> (Option<PcurveGeometry>, bool) {
         let stream = two_support_ext11_charted_intersection_curve_stream(false);
         let partition =
             two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-        let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-        let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+        let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
         let mut result = EditableDecodeResult::from(result);
         let mut lane: ProceduralCurve = result.ir().geometry.procedural_curves[0].clone();
         let id = ProceduralCurveId::mint("test:model:entity#synthetic:completion-order")
             .expect("identity grammar");
         lane.id = id.clone();
         lane.edit_definition(|definition| {
-            let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
-                panic!("typed intersection");
-            };
-            edit::replace(context, |previous| {
-                let mut sides = previous.sides().clone();
+            super::edit_support_sides(definition, |sides| {
                 sides[0].pcurve = None;
                 if !keep_opposite {
                     sides[1].pcurve = None;
                 }
-                match previous.discontinuities() {
-                    Some(lanes) => IntcurveSupportContext::try_new(
-                        sides,
-                        previous.parameter_range().endpoints(),
-                        cadmpeg_ir::scalar::FiniteReal::raw_lanes(lanes),
-                    ),
-                    None => IntcurveSupportContext::without_discontinuities(
-                        sides,
-                        previous.parameter_range().endpoints(),
-                    ),
-                }
-            })
-            .unwrap();
+            });
         });
         {
             let mut ir = result.ir_mut();

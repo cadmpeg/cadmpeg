@@ -2,11 +2,26 @@
 use super::{header, link_layout};
 use crate::loss::InventorLossCode;
 use crate::test_support::base_envelope::{decoded, derived, derived_at_version};
+use crate::test_support::native_findings;
 use crate::test_support::test_fixtures::{content, push_u16, push_u32};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::CadIr;
+
+/// The feature that the derived-component record of the fixture projects to.
+fn derived_feature(ir: &CadIr) -> &Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("inventor:pmdc:feature#dc-1")
+        })
+        .expect("derived feature")
+}
 
 #[test]
 fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result() {
@@ -45,15 +60,7 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             &tagging.definition.operation,
             FeatureOperation::Native { .. }
         ));
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|f| {
-                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some("inventor:pmdc:feature#dc-1")
-            })
-            .expect("projected derived body");
+        let feature = derived_feature(&ir);
         let FeatureOperation::Stored { native_options, .. } = &feature.definition.operation else {
             panic!("derived body is stored")
         };
@@ -134,12 +141,7 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             "{:?}",
             neutral.findings
         );
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-        let findings = crate::InventorCodec
-            .validate_native(&ctx, &ir, None)
-            .expect("native validation");
+        let findings = native_findings(&[], &ir);
         assert!(
             !findings.iter().any(|f| f.severity >= Severity::Error),
             "{findings:?}"
@@ -165,15 +167,7 @@ fn derived_refuses_each_changed_operand_and_pins_native_source_loss() {
                 .copy_from_slice(&1_u32.to_le_bytes()),
         }
         let (ir, report, _) = decoded(&design, &base).into_parts();
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|f| {
-                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some("inventor:pmdc:feature#dc-1")
-            })
-            .expect("derived feature");
+        let feature = derived_feature(&ir);
         assert!(
             matches!(
                 &feature.definition.operation,
@@ -212,15 +206,7 @@ fn derived_keeps_translated_source_placement_without_changing_stored_result_geom
         for (row, expected) in [2.0, 3.0, 4.0].into_iter().enumerate() {
             assert_eq!(transforms[0]["matrix"][row][3], expected);
         }
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|f| {
-                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some("inventor:pmdc:feature#dc-1")
-            })
-            .expect("derived stored body");
+        let feature = derived_feature(&ir);
         assert!(matches!(
             &feature.definition.operation,
             FeatureOperation::Stored { .. }
@@ -231,12 +217,7 @@ fn derived_keeps_translated_source_placement_without_changing_stored_result_geom
         assert_eq!(ir.geometry.bodies, ordinary.geometry.bodies);
         assert_eq!(ir.geometry.points, ordinary.geometry.points);
         assert_eq!(ir.geometry.surfaces, ordinary.geometry.surfaces);
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-        let findings = crate::InventorCodec
-            .validate_native(&ctx, &ir, None)
-            .expect("native validation");
+        let findings = native_findings(&[], &ir);
         assert!(
             !findings.iter().any(|f| f.severity >= Severity::Error),
             "{findings:?}"
@@ -257,15 +238,7 @@ fn unsupported_derived_forms_keep_native_features_and_valid_native_links() {
                 .copy_from_slice(&1_u32.to_le_bytes()),
         }
         let (ir, report, _) = decoded(&design, &base).into_parts();
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|f| {
-                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some("inventor:pmdc:feature#dc-1")
-            })
-            .expect("derived feature");
+        let feature = derived_feature(&ir);
         // Version 18 uses the same source and component body as version 19.
         let stored = change == 0;
         assert_eq!(
@@ -280,12 +253,7 @@ fn unsupported_derived_forms_keep_native_features_and_valid_native_links() {
             == InventorLossCode::FeatureDerivedSourceNative
                 .note("source retention")
                 .code));
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-        let findings = crate::InventorCodec
-            .validate_native(&ctx, &ir, None)
-            .expect("native validation");
+        let findings = native_findings(&[], &ir);
         assert!(
             !findings.iter().any(|f| f.severity >= Severity::Error),
             "mutation {change}: {findings:?}"
@@ -300,18 +268,7 @@ fn derived_without_a_current_body_key_stays_native_with_source_loss() {
         base.brep[0].1[link_layout::ENTITY_ID..link_layout::ENTITY_ID + 4]
             .copy_from_slice(&99_u32.to_le_bytes());
         let (ir, report, _) = decoded(&design, &base).into_parts();
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|feature| {
-                feature
-                    .native_ref
-                    .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some("inventor:pmdc:feature#dc-1")
-            })
-            .expect("derived feature");
+        let feature = derived_feature(&ir);
         assert!(matches!(
             &feature.definition.operation,
             FeatureOperation::Native { .. }
@@ -333,12 +290,7 @@ fn derived_without_a_current_body_key_stays_native_with_source_loss() {
             == InventorLossCode::FeatureDerivedSourceNative
                 .note("unresolved derived source")
                 .code));
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-        let findings = crate::InventorCodec
-            .validate_native(&ctx, &ir, None)
-            .expect("native validation");
+        let findings = native_findings(&[], &ir);
         assert!(
             !findings
                 .iter()
@@ -378,15 +330,7 @@ fn derived_version_23_refuses_suffix_polarity_missing_suffix_and_extra_stamps() 
             }
         }
         let (ir, report, _) = decoded(&design, &base).into_parts();
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|f| {
-                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some("inventor:pmdc:feature#dc-1")
-            })
-            .expect("derived feature");
+        let feature = derived_feature(&ir);
         assert!(
             matches!(
                 &feature.definition.operation,
@@ -398,12 +342,7 @@ fn derived_version_23_refuses_suffix_polarity_missing_suffix_and_extra_stamps() 
             == InventorLossCode::FeatureDerivedSourceNative
                 .note("source retention")
                 .code));
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-        let findings = crate::InventorCodec
-            .validate_native(&ctx, &ir, None)
-            .expect("native validation");
+        let findings = native_findings(&[], &ir);
         assert!(
             !findings.iter().any(|f| f.severity >= Severity::Error),
             "mutation {change}: {findings:?}"
@@ -424,15 +363,7 @@ fn derived_version_25_refuses_one_or_three_source_stamps() {
                 .splice(header::LEN..header::LEN, (-1_i32).to_le_bytes());
         }
         let (ir, _, _) = decoded(&design, &base).into_parts();
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|f| {
-                f.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)
-                    == Some("inventor:pmdc:feature#dc-1")
-            })
-            .expect("derived feature");
+        let feature = derived_feature(&ir);
         assert!(
             matches!(
                 &feature.definition.operation,

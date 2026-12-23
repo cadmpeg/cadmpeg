@@ -10,8 +10,8 @@ use super::markers::{
     alternate_current_curve_body, compact_legacy_code_two_profile_point_coordinates,
     compact_legacy_coordinate_roster_coordinates, compact_legacy_embedded_geometry_coordinates,
     compact_legacy_marker_body, current_reverse_incidence_endpoint_offsets, finite_coordinate_pair,
-    marker_is_geometry_locus, marker_native_code, marker_object_index, packed_legacy_marker_body,
-    sketch_marker_prefix_at,
+    marker_head, marker_is_geometry_locus, marker_native_code, marker_object_index,
+    packed_legacy_marker_body, sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::relation_loci::same_dimension_length;
 use super::scalars::operand_kind;
@@ -19,8 +19,8 @@ use super::selections::operand_accepts_marker;
 use super::sketch_lists::shorter_head_helper_point;
 use super::typed_relations::{legacy_marker104_arc_endpoints, marker_curve_endpoint_markers};
 use super::{
-    CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE,
-    SKETCH_MARKER,
+    CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD,
+    SKETCH_ANGLE_TOLERANCE, SKETCH_MARKER,
 };
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::records::{
@@ -140,24 +140,20 @@ pub(super) fn extended_direct_object_line_endpoint_ids(
         || payload
             .get(offset + sel44_cont::CONTINUATION_BODY + 4..offset + sel44_cont::LEN)
             .is_none_or(|trailer| trailer == [0xff; 8])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(sel44_cont::LEN)?)
+        || !sketch_marker_follows(payload, offset, sel44_cont::LEN)
     {
         return None;
     }
-    let endpoint = |relative| Some(u32::from(View::u16_le_at(payload, offset + relative)?));
-    let endpoints = [
-        endpoint(sel44_cont::ENDPOINT_FIRST)?,
-        endpoint(sel44_cont::ENDPOINT_SECOND)?,
-    ];
-    (endpoints[0] != endpoints[1] && endpoints.iter().all(|id| *id != u32::from(u16::MAX)))
-        .then_some(endpoints)
+    distinct_u16_endpoints(
+        payload,
+        offset,
+        [sel44_cont::ENDPOINT_FIRST, sel44_cont::ENDPOINT_SECOND],
+        |id| id != u16::MAX,
+    )
 }
 
 pub(super) fn extended_selector44_indexed_line(payload: &[u8], offset: usize) -> bool {
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || payload.get(offset + 17..offset + 21) != Some(&0u32.to_le_bytes())
         || !matches!(
             payload.get(offset + 23..offset + 27),
@@ -218,9 +214,7 @@ pub(super) fn extended_selector44_indexed_line(payload: &[u8], offset: usize) ->
             == Some(&[
                 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
             ])
-        && offset
-            .checked_add(sel44_cont::LEN)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next));
+        && sketch_marker_follows(payload, offset, sel44_cont::LEN);
     counted_terminal || control_terminal || continuation
 }
 
@@ -250,7 +244,7 @@ fn linked_profile_curve_record(payload: &[u8], offset: usize) -> Option<LinkedPr
         || payload.get(offset + 94..offset + 100) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
         || payload.get(offset + 100..offset + 136) != Some(&[0; 36])
         || payload.get(offset + 140..offset + 142) != Some(&[0; 2])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(146)?)
+        || !sketch_marker_follows(payload, offset, 146)
     {
         return None;
     }
@@ -298,32 +292,20 @@ fn legacy_long_profile_line_endpoint_indices(payload: &[u8], offset: usize) -> O
         || payload.get(offset + 50..offset + 58) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 58..offset + 62) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 62..offset + 64) != Some(&7u16.to_le_bytes())
-        || payload.get(offset + 64..offset + 80)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 64..offset + 80) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 80..offset + 120) != Some(&[0; 40])
         || payload.get(offset + 120..offset + 124) != Some(&16u32.to_le_bytes())
     {
         return None;
     }
-    let endpoint = |relative| {
-        let id = View::u16_le_at(payload, offset + relative)?;
-        (id != 0 && id != u16::MAX).then_some(u32::from(id))
-    };
-    let endpoints = [endpoint(42)?, endpoint(44)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [42, 44], |id| id != 0 && id != u16::MAX)
 }
 
 pub(super) fn extended_tagged_indexed_curve_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(0)
         || !marker_is_geometry_locus(payload, offset)
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -335,22 +317,13 @@ pub(super) fn extended_tagged_indexed_curve_endpoint_indices(
         || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 72..offset + 76) != Some(&1i32.to_le_bytes())
-        || payload.get(offset + 78..offset + 94)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 78..offset + 94) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 94..offset + 96) != Some(&[0; 2])
         || !extended_tagged_indexed_curve_record_ends(payload, offset)
     {
         return None;
     }
-    let endpoint = |relative| {
-        let id = View::u16_le_at(payload, offset + relative)?;
-        (id != 0 && id != u16::MAX).then_some(u32::from(id))
-    };
-    let endpoints = [endpoint(58)?, endpoint(76)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [58, 76], |id| id != 0 && id != u16::MAX)
 }
 
 fn extended_tagged_indexed_curve_record_ends(payload: &[u8], offset: usize) -> bool {
@@ -722,10 +695,7 @@ fn extended_terminal_84_construction_line_endpoint_markers<'a>(
     let Some(offset) = usize::try_from(curve.offset()).ok() else {
         return Vec::new();
     };
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 31)
             != Some(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00])
@@ -737,9 +707,7 @@ fn extended_terminal_84_construction_line_endpoint_markers<'a>(
         || payload.get(offset + 72..offset + 80)
             != Some(&[0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00])
         || payload.get(offset + 80..offset + 84) != Some(&[0xff; 4])
-        || !offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return Vec::new();
     }
@@ -781,10 +749,7 @@ pub(super) fn extended_wide_construction_line_roster_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[usize; 2]> {
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(2)
@@ -798,7 +763,7 @@ pub(super) fn extended_wide_construction_line_roster_indices(
         || payload
             .get(offset + 88..offset + 92)
             .is_none_or(|identity| identity == [0; 4] || identity == [0xff; 4])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }
@@ -821,10 +786,7 @@ pub(super) fn extended_wide_construction_line_roster_indices(
 }
 
 fn extended_geometry_locus_terminal_curve(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        == Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         && matches!(marker_native_code(payload, offset), Some(0..=2))
         && marker_is_geometry_locus(payload, offset)
         && marker_profile_curve_role(payload, offset) == Some(1)
@@ -836,9 +798,7 @@ fn extended_geometry_locus_terminal_curve(payload: &[u8], offset: usize) -> bool
         && payload.get(offset + 60..offset + 64) == Some(&1u32.to_le_bytes())
         && payload.get(offset + 64..offset + 72) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 72..offset + 102) == Some(&[0; 30])
-        && !offset
-            .checked_add(102)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && !sketch_marker_follows(payload, offset, 102)
 }
 
 fn extended_compact_endpoint_markers<'a>(
@@ -881,9 +841,7 @@ fn extended_compact_endpoint_markers<'a>(
         ) || payload.get(offset + 60..offset + 64) == Some(&1u32.to_le_bytes())
             && payload.get(offset + 64..offset + 72) == Some(&(-1.0f64).to_le_bytes())
             && payload.get(offset + 72..offset + 102) == Some(&[0; 30])
-            && !offset
-                .checked_add(102)
-                .is_some_and(|at| sketch_marker_prefix_at(payload, at)))
+            && !sketch_marker_follows(payload, offset, 102))
     {
         return Vec::new();
     }
@@ -985,9 +943,7 @@ fn legacy_compact_direct_endpoint_markers<'a>(
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || compact_indexed_curve_endpoint_indices(payload, offset).is_none()
-        || !offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return Vec::new();
     }
@@ -1034,7 +990,7 @@ fn current_wide_arc_direct_markers<'a>(
         if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(2)
             || wide_indexed_curve_endpoint_indices(payload, offset).is_none()
-            || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+            || !sketch_marker_follows(payload, offset, 92)
         {
             return None;
         }
@@ -1110,7 +1066,7 @@ fn wide_direct_line_endpoint_markers<'a>(
         Some(prefix) if prefix == SKETCH_MARKER || prefix == LEGACY_EXTENDED_SKETCH_MARKER
     ) || marker_native_code(payload, offset) != Some(1)
         || wide_indexed_curve_endpoint_indices(payload, offset).is_none()
-        || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }
@@ -1158,12 +1114,11 @@ pub(super) fn compact_curve_endpoint_indices(payload: &[u8], offset: usize) -> O
         )
         || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(84)?)
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return None;
     }
-    one_based_u16_endpoint_pair(payload, offset, 56)
-        .filter(|endpoints| endpoints[0] != endpoints[1])
+    distinct_one_based_u16_endpoint_pair(payload, offset, 56)
 }
 
 fn coordinate_roster_curve_endpoint_markers<'a>(
@@ -1790,9 +1745,7 @@ fn same_index_radius_relation_curve_endpoint_markers<'a>(
 fn current_identity_linked_wide_curve_uses_one_based_roster(payload: &[u8], offset: usize) -> bool {
     payload.get(offset..offset + SKETCH_MARKER.len()) == Some(SKETCH_MARKER)
         && wide_indexed_curve_endpoint_indices(payload, offset).is_some()
-        && offset
-            .checked_add(92)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 92)
         && payload
             .get(offset + 88..offset + 92)
             .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
@@ -2098,10 +2051,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
     let offset = usize::try_from(curve.offset()).ok()?;
     let declaration = payload.get(offset + 96..offset + 106)?;
     let declaration_id = View::u16_le_at(declaration, 0)?;
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2123,7 +2073,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
         || payload
             .get(offset + 166..offset + 170)
             .is_none_or(|identity| identity == [0; 4] || identity == [0xff; 4])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(170)?)
+        || !sketch_marker_follows(payload, offset, 170)
     {
         return None;
     }
@@ -2238,10 +2188,7 @@ pub(super) fn extended_identity_inline_line_record(payload: &[u8], offset: usize
         && payload.get(offset + 88..offset + 126) == Some(&[0; 38])
         && View::u32_le_at(payload, offset + 126)
             .is_some_and(|identity| !matches!(identity, 0 | u32::MAX));
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || !matches!(marker_native_code(payload, offset), Some(1 | 2))
         || !marker_is_geometry_locus(payload, offset)
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2251,9 +2198,7 @@ pub(super) fn extended_identity_inline_line_record(payload: &[u8], offset: usize
         || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
         || !(counted_state || direct_state)
         || payload.get(offset + 84..offset + 88) != Some(&(-2i32).to_le_bytes())
-        || !offset
-            .checked_add(134)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+        || !sketch_marker_follows(payload, offset, 134)
     {
         return false;
     }
@@ -2271,16 +2216,12 @@ pub(super) fn coordinate_roster_arc_center(
         let current_wide = payload.get(offset..offset + SKETCH_MARKER.len()) == Some(SKETCH_MARKER)
             && marker_native_code(payload, offset) == Some(2)
             && wide_indexed_curve_endpoint_indices(payload, offset).is_some()
-            && offset
-                .checked_add(92)
-                .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+            && sketch_marker_follows(payload, offset, 92);
         let extended_wide = payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
             == Some(LEGACY_EXTENDED_SKETCH_MARKER)
             && marker_native_code(payload, offset) == Some(2)
             && wide_indexed_curve_endpoint_indices(payload, offset).is_some()
-            && offset
-                .checked_add(92)
-                .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+            && sketch_marker_follows(payload, offset, 92);
         let extended_compact_104 = extended_compact_104_indexed_arc(payload, offset);
         let extended_profile_terminal = extended_profile_terminal_102_indexed_arc(payload, offset);
         let extended_geometry_104 = extended_geometry_104_indexed_arc(payload, offset);
@@ -2521,9 +2462,7 @@ pub(super) fn coordinate_circle_radius(
 ) -> Option<f64> {
     let center = (|| {
         let offset = usize::try_from(circle.offset()).ok()?;
-        if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-            || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-            || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+        if !marker_head(payload, offset, SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(2)
             || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
             || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2536,7 +2475,7 @@ pub(super) fn coordinate_circle_radius(
             || payload.get(offset + 86..offset + 92) != Some(&[0; 6])
             || payload.get(offset + 92..offset + 96) != Some(&(-2i32).to_le_bytes())
             || payload.get(offset + 96..offset + 138) != Some(&[0; 42])
-            || !sketch_marker_prefix_at(payload, offset.checked_add(142)?)
+            || !sketch_marker_follows(payload, offset, 142)
         {
             return None;
         }
@@ -2628,9 +2567,7 @@ pub(super) fn legacy_coordinate_circle_radius(
 ) -> Option<f64> {
     let radial_index = (|| {
         let offset = usize::try_from(circle.offset()).ok()?;
-        if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-            || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-            || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+        if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(2)
             || payload.get(offset + 23..offset + 27) != Some(&[0x05, 0x00, 0x01, 0x00])
             || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2649,7 +2586,7 @@ pub(super) fn legacy_coordinate_circle_radius(
             || payload.get(offset + 110..offset + 116)
                 != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
             || payload.get(offset + 116..offset + 158) != Some(&[0; 42])
-            || !sketch_marker_prefix_at(payload, offset.checked_add(162)?)
+            || !sketch_marker_follows(payload, offset, 162)
         {
             return None;
         }
@@ -2709,11 +2646,7 @@ pub(super) fn coordinate_roster_full_circle(
                     || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
                     || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
                     || payload.get(offset + 72..offset + 76) != Some(&1i32.to_le_bytes())
-                    || payload.get(offset + 78..offset + 94)
-                        != Some(&[
-                            0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff,
-                            0xfe, 0xff, 0xff, 0xff,
-                        ])
+                    || payload.get(offset + 78..offset + 94) != Some(&MINUS_TWO_QUAD)
                     || payload.get(offset + 94..offset + 96) != Some(&[0; 2])
                     || !matches!(
                         compact_indexed_curve_record_end(payload, offset),
@@ -2759,10 +2692,7 @@ pub(super) fn extended_geometry_full_circle(
     let eligibility = (|| {
         let offset = usize::try_from(circle.offset()).ok()?;
         if circle.kind() != SketchInputKind::LineOrCircle
-            || payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-                != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-            || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-            || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+            || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(1)
             || !marker_is_geometry_locus(payload, offset)
             || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2783,10 +2713,7 @@ pub(super) fn extended_geometry_full_circle(
             || payload.get(
                 offset + geom_circle_104::REFERENCE_SENTINELS
                     ..offset + geom_circle_104::REFERENCE_SENTINELS + 16,
-            ) != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+            ) != Some(&MINUS_TWO_QUAD)
             || payload
                 .get(offset + geom_circle_104::TERMINATOR..offset + geom_circle_104::TERMINATOR + 2)
                 != Some(&[0; 2])
@@ -2830,9 +2757,7 @@ pub(super) fn extended_geometry_full_circle(
 }
 
 fn current_long_full_circle_radial_index(payload: &[u8], offset: usize) -> Option<usize> {
-    if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || !marker_is_geometry_locus(payload, offset)
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2845,11 +2770,7 @@ fn current_long_full_circle_radial_index(payload: &[u8], offset: usize) -> Optio
         || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 80..offset + 84) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 84..offset + 86) != Some(&[0; 2])
-        || payload.get(offset + 86..offset + 102)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 86..offset + 102) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 102..offset + 134) != Some(&[0; 32])
         || payload.get(offset + 134..offset + 136) != Some(&4u16.to_le_bytes())
         || payload.get(offset + 136..offset + 154)
@@ -2928,11 +2849,7 @@ pub(super) fn equal_index_coordinate_roster_full_circle(
                 || extended_geometry_terminal_full_circle_tail(payload, offset));
         let standard_indexed_terminal =
             matches!(View::i32_le_at(payload, offset + 72), Some(-1 | 1))
-                && payload.get(offset + 78..offset + 94)
-                    == Some(&[
-                        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff,
-                        0xfe, 0xff, 0xff, 0xff,
-                    ])
+                && payload.get(offset + 78..offset + 94) == Some(&MINUS_TWO_QUAD)
                 && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
                 && matches!(
                     compact_indexed_curve_record_end(payload, offset),
@@ -3381,14 +3298,9 @@ pub(super) fn legacy_profile_radial_circle(
             })
             && sketch_marker_prefix_at(payload, offset.checked_add(112)?);
         let terminal_end = payload.get(offset + 104..offset + 128) == Some(&[0; 24])
-            && !offset
-                .checked_add(112)
-                .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+            && !sketch_marker_follows(payload, offset, 112);
         if circle.kind() != SketchInputKind::LineOrCircle
-            || payload.get(offset..offset + LEGACY_SKETCH_MARKER.len())
-                != Some(LEGACY_SKETCH_MARKER)
-            || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-            || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+            || !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(1)
             || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
             || marker_profile_curve_role(payload, offset) != Some(1)
@@ -3401,11 +3313,7 @@ pub(super) fn legacy_profile_radial_circle(
             || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
             || payload.get(offset + 80..offset + 84) != Some(&1i32.to_le_bytes())
             || payload.get(offset + 84..offset + 86) != Some(&[0; 2])
-            || payload.get(offset + 86..offset + 102)
-                != Some(&[
-                    0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe,
-                    0xff, 0xff, 0xff,
-                ])
+            || payload.get(offset + 86..offset + 102) != Some(&MINUS_TWO_QUAD)
             || payload.get(offset + 102..offset + 104) != Some(&[0; 2])
             || !(identity_end || terminal_end)
         {
@@ -3579,19 +3487,13 @@ fn extended_wide_repeated_circle_record(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 68..offset + 72) == Some(&1u32.to_le_bytes())
         && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 80..offset + 84) == Some(&1i32.to_le_bytes())
-        && payload.get(offset + 86..offset + 102)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ]);
+        && payload.get(offset + 86..offset + 102) == Some(&MINUS_TWO_QUAD);
     // The trailer identities retain the circle carrier, not two curve endpoints,
     // so a repeated identity is valid for the already-equal endpoint ordinal.
     let referenced = payload.get(offset + 102..offset + 104) == Some(&[0; 2])
         && View::u16_le_at(payload, offset + 84).is_some_and(|state| state != 0)
         && matches!(identities, [Some(first), Some(second)] if first != 0 && first != u32::MAX && second != 0 && second != u32::MAX)
-        && offset
-            .checked_add(112)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 112);
     let terminal = extended_terminal_wide_repeated_circle_record(payload, offset);
     common && (referenced || terminal)
 }
@@ -3739,10 +3641,7 @@ fn extended_indexed_arc_uses_point_roster(payload: &[u8], offset: usize) -> bool
 }
 
 fn extended_marker84_line_uses_point_roster(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        == Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(2)
         && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
         && matches!(marker_profile_curve_role(payload, offset), Some(1 | 2))
@@ -3789,9 +3688,7 @@ fn extended_marker84_line_uses_point_roster(payload: &[u8], offset: usize) -> bo
         && payload
             .get(offset + 80..offset + 84)
             .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
-        && offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 84)
 }
 
 fn extended_state_one_84_profile_line_uses_point_roster(payload: &[u8], offset: usize) -> bool {
@@ -3801,10 +3698,7 @@ fn extended_state_one_84_profile_line_uses_point_roster(payload: &[u8], offset: 
     let Some(next_object_index) = View::u32_le_at(payload, offset + 80) else {
         return false;
     };
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(1)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -3820,26 +3714,15 @@ fn extended_state_one_84_profile_line_uses_point_roster(payload: &[u8], offset: 
             .get(offset + 76..offset + 80)
             .is_none_or(|identity| identity == [0; 4] || identity == [0xff; 4])
         || object_index.checked_add(1) != Some(next_object_index)
-        || !offset
-            .checked_add(84)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return false;
     }
-    let Some(first) = View::u16_le_at(payload, offset + 56) else {
-        return false;
-    };
-    let Some(second) = View::u16_le_at(payload, offset + 58) else {
-        return false;
-    };
-    first != second && first != 0 && second != 0 && first != u16::MAX && second != u16::MAX
+    distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0 && id != u16::MAX).is_some()
 }
 
 fn extended_compact_84_profile_line_uses_point_roster(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        == Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(2)
         && payload.get(offset + 23..offset + 31)
             == Some(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00])
@@ -3867,15 +3750,11 @@ fn extended_compact_84_profile_line_uses_point_roster(payload: &[u8], offset: us
         && payload
             .get(offset + 80..offset + 84)
             .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
-        && offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 84)
 }
 
 fn legacy_compact_84_profile_line_uses_point_roster(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) == Some(LEGACY_SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(2)
         && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
         && marker_profile_curve_role(payload, offset) == Some(1)
@@ -3903,9 +3782,7 @@ fn legacy_compact_84_profile_line_uses_point_roster(payload: &[u8], offset: usiz
         && payload
             .get(offset + 80..offset + 84)
             .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
-        && offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 84)
 }
 
 pub(super) fn legacy_terminal_profile_endpoint_offset(
@@ -3932,9 +3809,7 @@ pub(super) fn legacy_terminal_profile_endpoint_offset(
             && payload
                 .get(offset + state_offset + 4..offset + end)
                 .is_some_and(|trailer| trailer.chunks_exact(4).all(|cell| cell != [0xff; 4]))
-            && offset
-                .checked_add(end)
-                .is_some_and(|at| sketch_marker_prefix_at(payload, at)))
+            && sketch_marker_follows(payload, offset, end))
         .then_some(endpoint_offset)
     };
     if payload.get(offset + 56..offset + 64) == Some(&[0; 8]) {
@@ -3962,9 +3837,7 @@ pub(super) fn legacy_unlocated_geometry_handle(payload: &[u8], offset: usize) ->
             && payload.get(offset + sentinel_offset..offset + sentinel_offset + 4)
                 == Some(&[0xfe, 0xff, 0xff, 0xff])
             && payload.get(offset + sentinel_offset + 4..offset + end - 4) == Some(&[0; 42])
-            && offset
-                .checked_add(end)
-                .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+            && sketch_marker_follows(payload, offset, end)
     };
     payload.get(offset + 56..offset + 64) == Some(&[0; 8]) && layout(64, 92, 142)
         || layout(56, 84, 134)
@@ -4165,9 +4038,7 @@ fn compact_legacy_96_profile_roster_curve_uses_complete_roster(
         ) == Some(&legacy_96_roster::ZERO_TAIL_IDENTITY_VALUE.to_le_bytes())
         && payload.get(offset + legacy_96_roster::ONE_TAIL_IDENTITY..offset + legacy_96_roster::LEN)
             == Some(&legacy_96_roster::ONE_TAIL_IDENTITY_VALUE.to_le_bytes())
-        && offset
-            .checked_add(legacy_96_roster::LEN)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, legacy_96_roster::LEN)
 }
 
 fn packed_legacy_curve_endpoint_indices(payload: &[u8], offset: usize) -> Option<[u32; 2]> {
@@ -4184,9 +4055,7 @@ fn packed_legacy_curve_endpoint_indices(payload: &[u8], offset: usize) -> Option
     {
         return None;
     }
-    let endpoint = |relative| Some(u32::from(View::u16_le_at(payload, offset + relative)?));
-    let endpoints = [endpoint(48)?, endpoint(50)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [48, 50], |_| true)
 }
 
 pub(super) fn packed_compact_legacy_curve_endpoint_indices(
@@ -4210,13 +4079,11 @@ pub(super) fn packed_compact_legacy_curve_endpoint_indices(
         || payload
             .get(offset + 72..offset + 76)
             .is_none_or(|identity| identity == [0; 4] || identity == [0xff; 4])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(76)?)
+        || !sketch_marker_follows(payload, offset, 76)
     {
         return None;
     }
-    let endpoint = |relative| Some(u32::from(View::u16_le_at(payload, offset + relative)?));
-    let endpoints = [endpoint(48)?, endpoint(50)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [48, 50], |_| true)
 }
 
 fn legacy_state_five_curve_endpoint_indices(payload: &[u8], offset: usize) -> Option<[u32; 2]> {
@@ -4228,10 +4095,7 @@ fn extended_profile_roster_construction_line_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4247,22 +4111,18 @@ fn extended_profile_roster_construction_line_endpoint_indices(
             .get(offset + 84..offset + 88)
             .zip(payload.get(offset + 88..offset + 92))
             .is_some_and(|(first, second)| first == second && first != [0; 4] && first != [0xff; 4])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }
-    one_based_u16_endpoint_pair(payload, offset, 64)
-        .filter(|endpoints| endpoints[0] != endpoints[1])
+    distinct_one_based_u16_endpoint_pair(payload, offset, 64)
 }
 
 fn extended_compact_84_construction_line_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(2)
@@ -4276,7 +4136,7 @@ fn extended_compact_84_construction_line_endpoint_indices(
             payload.get(offset + 72..offset + 76),
             Some([0x00, 0x00, 0x00 | 0x01, 0x00])
         )
-        || !sketch_marker_prefix_at(payload, offset.checked_add(84)?)
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return None;
     }
@@ -4292,10 +4152,7 @@ pub(super) fn extended_shifted_construction_line_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(2)
@@ -4330,9 +4187,7 @@ pub(super) fn extended_shifted_construction_line_endpoint_indices(
     } else if next_object_index != 0 {
         return None;
     }
-    let endpoint = |relative| Some(u32::from(View::u16_le_at(payload, offset + relative)?));
-    let endpoints = [endpoint(56)?, endpoint(58)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [56, 58], |_| true)
 }
 
 pub(super) fn extended_geometry_locus_construction_line_endpoint_indices(
@@ -4363,16 +4218,11 @@ pub(super) fn extended_geometry_locus_construction_line_endpoint_indices(
         || payload.get(offset + 84..offset + 88) != Some(&[0; 4])
         || !identity(88)
         || !identity(92)
-        || !sketch_marker_prefix_at(payload, offset.checked_add(96)?)
+        || !sketch_marker_follows(payload, offset, 96)
     {
         return None;
     }
-    let endpoint = |relative| {
-        let id = u32::from(View::u16_le_at(payload, offset + relative)?);
-        (id != 0 && id != u32::from(u16::MAX)).then_some(id)
-    };
-    let endpoints = [endpoint(56)?, endpoint(58)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0 && id != u16::MAX)
 }
 
 fn extended_compact_96_selected_axis_endpoint_indices(
@@ -4381,10 +4231,7 @@ fn extended_compact_96_selected_axis_endpoint_indices(
 ) -> Option<[u32; 2]> {
     let state = View::u16_le_at(payload, offset + 82)?;
     let identity = View::u32_le_at(payload, offset + locus_96::IDENTITY_FIRST)?;
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4406,7 +4253,7 @@ fn extended_compact_96_selected_axis_endpoint_indices(
         || identity != u32::from(state)
         || payload.get(offset + locus_96::IDENTITY_SECOND..offset + locus_96::LEN)
             != Some(&1u32.to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(locus_96::LEN)?)
+        || !sketch_marker_follows(payload, offset, locus_96::LEN)
     {
         return None;
     }
@@ -4418,9 +4265,7 @@ fn current_compact_104_indexed_line_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || !marker_is_geometry_locus(payload, offset)
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4445,7 +4290,7 @@ fn current_compact_104_indexed_line_endpoint_indices(
             != Some(&[0; 4])
         || payload.get(offset + wide_104::IDENTITY..offset + wide_104::LEN)
             != Some(&1u32.to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(wide_104::LEN)?)
+        || !sketch_marker_follows(payload, offset, wide_104::LEN)
     {
         return None;
     }
@@ -4460,9 +4305,7 @@ fn legacy_compact_104_profile_line_endpoint_indices(
     let object_index = marker_object_index(payload, offset)?;
     let retained_object_index = View::u32_le_at(payload, offset + geom_104::TRAILER_IDENTITIES)?;
     let next_object_index = View::u32_le_at(payload, offset + geom_104::TRAILER_IDENTITIES + 4)?;
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(0)
         || !marker_is_geometry_locus(payload, offset)
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4481,16 +4324,13 @@ fn legacy_compact_104_profile_line_endpoint_indices(
         || payload.get(offset + geom_104::CENTER_INDEX..offset + geom_104::REFERENCE_SENTINELS)
             != Some(&[0; 2])
         || payload.get(offset + geom_104::REFERENCE_SENTINELS..offset + geom_104::TERMINATOR)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+            != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + geom_104::TERMINATOR..offset + geom_104::TRAILER_IDENTITIES)
             != Some(&[0; 2])
         || retained_object_index != object_index
         || matches!(next_object_index, 0 | u32::MAX)
         || next_object_index == retained_object_index
-        || !sketch_marker_prefix_at(payload, offset.checked_add(geom_104::LEN)?)
+        || !sketch_marker_follows(payload, offset, geom_104::LEN)
     {
         return None;
     }
@@ -4499,9 +4339,7 @@ fn legacy_compact_104_profile_line_endpoint_indices(
 }
 
 fn legacy_104_profile_line_endpoint_indices(payload: &[u8], offset: usize) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(1)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4513,24 +4351,15 @@ fn legacy_104_profile_line_endpoint_indices(payload: &[u8], offset: usize) -> Op
         || payload.get(offset + 60..offset + 64) != Some(&[0; 4])
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 72..offset + 76) != Some(&1u32.to_le_bytes())
-        || payload.get(offset + 78..offset + 94)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 78..offset + 94) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 94..offset + 96) != Some(&[0x04, 0x00])
         || payload.get(offset + 96..offset + 100) != Some(&[0; 4])
         || View::u32_le_at(payload, offset + 100).is_none_or(|next| matches!(next, 0 | u32::MAX))
-        || !sketch_marker_prefix_at(payload, offset.checked_add(104)?)
+        || !sketch_marker_follows(payload, offset, 104)
     {
         return None;
     }
-    let endpoint = |relative| View::u16_le_at(payload, offset + relative);
-    let [Some(first), Some(second)] = [endpoint(56), endpoint(58)] else {
-        return None;
-    };
-    (first != second && first != u16::MAX && second != u16::MAX)
-        .then(|| [u32::from(first) + 1, u32::from(second) + 1])
+    distinct_one_based_u16_endpoint_pair(payload, offset, 56)
 }
 
 fn legacy_state_one_profile_line_uses_point_roster(payload: &[u8], offset: usize) -> bool {
@@ -4540,9 +4369,7 @@ fn legacy_state_one_profile_line_uses_point_roster(payload: &[u8], offset: usize
     let Some(next_object_index) = View::u32_le_at(payload, offset + 100) else {
         return false;
     };
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(1)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4557,29 +4384,17 @@ fn legacy_state_one_profile_line_uses_point_roster(payload: &[u8], offset: usize
         || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 72..offset + 76) != Some(&1u32.to_le_bytes())
-        || payload.get(offset + 78..offset + 94)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 78..offset + 94) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 94..offset + 96) != Some(&[0; 2])
         || payload
             .get(offset + 96..offset + 100)
             .is_none_or(|identity| identity == [0xff; 4])
         || object_index.checked_add(1) != Some(next_object_index)
-        || !offset
-            .checked_add(104)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+        || !sketch_marker_follows(payload, offset, 104)
     {
         return false;
     }
-    let Some(first) = View::u16_le_at(payload, offset + 56) else {
-        return false;
-    };
-    let Some(second) = View::u16_le_at(payload, offset + 58) else {
-        return false;
-    };
-    first != second && first != u16::MAX && second != u16::MAX
+    distinct_one_based_u16_endpoint_pair(payload, offset, 56).is_some()
 }
 
 fn legacy_state_one_84_profile_line_uses_point_roster(payload: &[u8], offset: usize) -> bool {
@@ -4589,9 +4404,7 @@ fn legacy_state_one_84_profile_line_uses_point_roster(payload: &[u8], offset: us
     let Some(next_object_index) = View::u32_le_at(payload, offset + 80) else {
         return false;
     };
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(1)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4610,25 +4423,15 @@ fn legacy_state_one_84_profile_line_uses_point_roster(payload: &[u8], offset: us
             .get(offset + 76..offset + 80)
             .is_none_or(|identity| identity == [0; 4] || identity == [0xff; 4])
         || object_index.checked_add(1) != Some(next_object_index)
-        || !offset
-            .checked_add(84)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return false;
     }
-    let Some(first) = View::u16_le_at(payload, offset + 56) else {
-        return false;
-    };
-    let Some(second) = View::u16_le_at(payload, offset + 58) else {
-        return false;
-    };
-    first != second && first != u16::MAX && second != u16::MAX
+    distinct_one_based_u16_endpoint_pair(payload, offset, 56).is_some()
 }
 
 pub(super) fn current_compact_104_profile_line(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + SKETCH_MARKER.len()) == Some(SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    marker_head(payload, offset, SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(2)
         && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
         && marker_profile_curve_role(payload, offset) == Some(1)
@@ -4636,34 +4439,25 @@ pub(super) fn current_compact_104_profile_line(payload: &[u8], offset: usize) ->
         && payload.get(offset + 31..offset + 39)
             == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
         && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
-        && one_based_u16_endpoint_pair(payload, offset, 56)
-            .is_some_and(|endpoints| endpoints[0] != endpoints[1])
+        && distinct_one_based_u16_endpoint_pair(payload, offset, 56).is_some()
         && payload.get(offset + 60..offset + 64) == Some(&1u32.to_le_bytes())
         && payload.get(offset + 64..offset + 72) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 72..offset + 76) == Some(&1u32.to_le_bytes())
         && payload.get(offset + 76..offset + 78) == Some(&[0; 2])
-        && payload.get(offset + 78..offset + 94)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        && payload.get(offset + 78..offset + 94) == Some(&MINUS_TWO_QUAD)
         && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
         && payload
             .get(offset + 96..offset + 100)
             .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
         && payload.get(offset + 96..offset + 100) == payload.get(offset + 100..offset + 104)
-        && offset
-            .checked_add(104)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+        && sketch_marker_follows(payload, offset, 104)
 }
 
 pub(super) fn current_direct_92_profile_line_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(2)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4679,16 +4473,11 @@ pub(super) fn current_direct_92_profile_line_endpoint_indices(
         || payload
             .get(offset + 88..offset + 92)
             .is_none_or(|identity| identity == [0; 4] || identity == [0xff; 4])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }
-    let endpoint = |relative| {
-        let id = View::u16_le_at(payload, offset + relative)?;
-        (id != 0 && id != u16::MAX).then_some(u32::from(id))
-    };
-    let endpoints = [endpoint(64)?, endpoint(66)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [64, 66], |id| id != 0 && id != u16::MAX)
 }
 
 pub(super) fn current_extended_zero_tail_92_profile_curve(payload: &[u8], offset: usize) -> bool {
@@ -4736,10 +4525,7 @@ pub(super) fn current_extended_zero_tail_92_profile_curve(payload: &[u8], offset
 }
 
 pub(super) fn extended_terminal_profile_line(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        == Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(0)
         && marker_is_geometry_locus(payload, offset)
         && marker_profile_curve_role(payload, offset) == Some(1)
@@ -4747,8 +4533,7 @@ pub(super) fn extended_terminal_profile_line(payload: &[u8], offset: usize) -> b
         && payload.get(offset + 31..offset + 39)
             == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
         && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
-        && one_based_u16_endpoint_pair(payload, offset, 56)
-            .is_some_and(|endpoints| endpoints[0] != endpoints[1])
+        && distinct_one_based_u16_endpoint_pair(payload, offset, 56).is_some()
         && payload.get(offset + 60..offset + 64) == Some(&1u32.to_le_bytes())
         && payload.get(offset + 64..offset + 72) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 72..offset + 142) == Some(&[0; 70])
@@ -4765,9 +4550,7 @@ pub(super) fn legacy_referenced_wide_arc_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(0)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -4780,28 +4563,21 @@ pub(super) fn legacy_referenced_wide_arc_endpoint_indices(
         || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 80..offset + 84) != Some(&1i32.to_le_bytes())
         || payload.get(offset + 84..offset + 86) != Some(&[0; 2])
-        || payload.get(offset + 86..offset + 102)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 86..offset + 102) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 102..offset + 104) != Some(&[0; 2])
         || !payload
             .get(offset + 104..offset + 108)
             .zip(payload.get(offset + 108..offset + 112))
             .is_some_and(|(first, second)| first == second && first != [0; 4] && first != [0xff; 4])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(112)?)
+        || !sketch_marker_follows(payload, offset, 112)
     {
         return None;
     }
-    one_based_u16_endpoint_pair(payload, offset, 64)
-        .filter(|endpoints| endpoints[0] != endpoints[1])
+    distinct_one_based_u16_endpoint_pair(payload, offset, 64)
 }
 
 fn legacy_state_five_curve_endpoint_offset(payload: &[u8], offset: usize) -> Option<usize> {
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(0)
         || !matches!(
             payload.get(offset + 23..offset + 27),
@@ -4832,9 +4608,7 @@ fn legacy_state_five_curve_endpoint_offset(payload: &[u8], offset: usize) -> Opt
                     && second != u32::MAX
                     && first != second
         )
-        && offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 84);
     if identity_trailer {
         Some(56)
     } else if payload.get(offset + 60..offset + 64) == Some(&0u32.to_le_bytes())
@@ -4864,10 +4638,7 @@ pub(super) fn legacy_undetailed_profile_line(payload: &[u8], offset: usize) -> b
         && (compact_indexed_curve_endpoint_indices(payload, offset).is_some()
             || legacy_state_five_curve_endpoint_indices(payload, offset).is_some()
             || legacy_terminal_profile_endpoint_offset(payload, offset).is_some());
-    let geometry_locus_84 = payload.get(offset..offset + LEGACY_SKETCH_MARKER.len())
-        == Some(LEGACY_SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
+    let geometry_locus_84 = marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(2)
         && payload.get(offset + 21..offset + 23) == Some(&[0; 2])
         && marker_is_geometry_locus(payload, offset)
@@ -4905,9 +4676,7 @@ fn extended_compact_104_indexed_arc(payload: &[u8], offset: usize) -> bool {
     let geometry_selector = marker_is_geometry_locus(payload, offset)
         && payload.get(offset + 35..offset + 39) == Some(&[0x00, 0x00, 0x05, 0x00]);
     extended_compact_indexed_arc_header(payload, offset, profile_selector || geometry_selector)
-        && offset
-            .checked_add(104)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 104)
 }
 
 fn extended_profile_terminal_102_indexed_arc(payload: &[u8], offset: usize) -> bool {
@@ -4921,9 +4690,7 @@ fn extended_profile_terminal_102_indexed_arc(payload: &[u8], offset: usize) -> b
     ) && payload
         .get(offset + profile_arc_terminal_102::ZERO_TAIL..offset + profile_arc_terminal_102::LEN)
         == Some(&[0; 8])
-        && !offset
-            .checked_add(profile_arc_terminal_102::LEN)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && !sketch_marker_follows(payload, offset, profile_arc_terminal_102::LEN)
 }
 
 fn extended_compact_indexed_arc_header(
@@ -4955,10 +4722,7 @@ fn extended_compact_indexed_arc_header(
             .is_some_and(|selector| matches!(selector, -1 | 1))
         && payload.get(
             offset + profile_arc_104::REFERENCE_SENTINELS..offset + profile_arc_104::TERMINATOR,
-        ) == Some(&[
-            0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-            0xff, 0xff,
-        ])
+        ) == Some(&MINUS_TWO_QUAD)
         && payload
             .get(offset + profile_arc_104::TERMINATOR..offset + profile_arc_104::TERMINATOR + 2)
             == Some(&[0; 2])
@@ -4977,19 +4741,13 @@ fn extended_geometry_indexed_arc_header(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 60..offset + 64) == Some(&1u32.to_le_bytes())
         && payload.get(offset + 64..offset + 72) == Some(&(-1.0f64).to_le_bytes())
         && View::i32_le_at(payload, offset + 72).is_some_and(|selector| matches!(selector, -1 | 1))
-        && payload.get(offset + 78..offset + 94)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        && payload.get(offset + 78..offset + 94) == Some(&MINUS_TWO_QUAD)
         && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
 }
 
 fn extended_geometry_104_indexed_arc(payload: &[u8], offset: usize) -> bool {
     extended_geometry_indexed_arc_header(payload, offset)
-        && offset
-            .checked_add(104)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 104)
 }
 
 fn extended_geometry_116_indexed_arc(payload: &[u8], offset: usize) -> bool {
@@ -4999,9 +4757,7 @@ fn extended_geometry_116_indexed_arc(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 106..offset + 112) == Some(&[0; 6])
         && View::u32_le_at(payload, offset + 112)
             .is_some_and(|identity| !matches!(identity, 0 | u32::MAX))
-        && offset
-            .checked_add(116)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 116)
 }
 
 pub(super) fn indexed_arc_uses_coordinate_center(payload: &[u8], offset: usize) -> bool {
@@ -5036,9 +4792,7 @@ pub(super) fn indexed_arc_uses_coordinate_center(payload: &[u8], offset: usize) 
         && payload
             .get(offset + 80..offset + 84)
             .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
-        && offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 84);
     let extended_compact = extended_compact_104_indexed_arc(payload, offset);
     let extended_profile_terminal = extended_profile_terminal_102_indexed_arc(payload, offset);
     let extended_geometry = extended_geometry_104_indexed_arc(payload, offset)
@@ -5046,16 +4800,12 @@ pub(super) fn indexed_arc_uses_coordinate_center(payload: &[u8], offset: usize) 
     let current_wide = payload.get(offset..offset + SKETCH_MARKER.len()) == Some(SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(2)
         && wide_indexed_curve_endpoint_indices(payload, offset).is_some()
-        && offset
-            .checked_add(92)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 92);
     let extended_wide = payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
         == Some(LEGACY_EXTENDED_SKETCH_MARKER)
         && marker_native_code(payload, offset) == Some(2)
         && wide_indexed_curve_endpoint_indices(payload, offset).is_some()
-        && offset
-            .checked_add(92)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 92);
     current_compact_84
         || extended_compact_84
         || extended_compact
@@ -5071,9 +4821,7 @@ pub(super) fn current_indexed_arc_reverses_center_sweep(payload: &[u8], offset: 
         && marker_native_code(payload, offset) == Some(2)
         && wide_indexed_curve_endpoint_indices(payload, offset).is_some()
         && payload.get(offset + 80..offset + 84) == Some(&[0x00, 0x00, 0x02, 0x00])
-        && offset
-            .checked_add(92)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 92)
 }
 
 pub(super) fn unique_arc_center_marker(
@@ -5155,9 +4903,7 @@ fn legacy_coordinate_roster_selected_axis_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(0)
         || !marker_is_geometry_locus(payload, offset)
         || marker_profile_curve_role(payload, offset) != Some(2)
@@ -5167,12 +4913,11 @@ fn legacy_coordinate_roster_selected_axis_endpoint_indices(
         || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 68..offset + 72) != Some(&0u32.to_le_bytes())
         || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }
-    one_based_u16_endpoint_pair(payload, offset, 64)
-        .filter(|endpoints| endpoints[0] != endpoints[1])
+    distinct_one_based_u16_endpoint_pair(payload, offset, 64)
 }
 
 fn legacy_profile_roster_selected_axis_endpoint_indices(
@@ -5198,27 +4943,18 @@ fn legacy_profile_roster_selected_axis_endpoint_indices(
             .get(offset + 88..offset + 92)
             .is_some_and(|identity| identity != [0; 4] && identity != u32::MAX.to_le_bytes());
     let kind = marker_native_code(payload, offset);
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !legacy_selected_axis_head(payload, offset)
         || !matches!(kind, Some(1 | 2))
-        || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
-        || marker_profile_curve_role(payload, offset) != Some(2)
-        || payload.get(offset + 29..offset + 31) != Some(&[0; 2])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 56..offset + 64) != Some(&[0; 8])
         || payload.get(offset + 68..offset + 72) != Some(&[0; 4])
         || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
         || !(kind == Some(2) && (kind_two_state_trailer || kind_two_identity_trailer)
             || kind == Some(1) && kind_one_identity_trailer)
-        || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }
-    one_based_u16_endpoint_pair(payload, offset, 64)
-        .filter(|endpoints| endpoints[0] != endpoints[1])
+    distinct_one_based_u16_endpoint_pair(payload, offset, 64)
 }
 
 pub(super) fn compact_legacy_curve_endpoint_indices(
@@ -5267,7 +5003,7 @@ fn compact_legacy_short_curve_endpoint_indices_for_role(
         || !payload
             .get(offset + legacy_68::LINKED_OBJECT_SECOND..offset + legacy_68::LEN)
             .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(legacy_68::LEN)?)
+        || !sketch_marker_follows(payload, offset, legacy_68::LEN)
     {
         return None;
     }
@@ -5383,9 +5119,7 @@ fn extended_compact_legacy_curve_record(payload: &[u8], offset: usize) -> bool {
     let continued = payload
         .get(offset + 82..offset + 86)
         .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
-        && offset
-            .checked_add(90)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next));
+        && sketch_marker_follows(payload, offset, 90);
     let terminal = payload.get(offset + 82..offset + 136) == Some(&[0; 54])
         && payload.get(offset + 136..offset + 138) == Some(&[0x08, 0x80]);
     compact_legacy_marker_body(payload, offset)
@@ -5428,6 +5162,31 @@ pub(super) fn one_based_u16_endpoint_pair(
             .map(u32::from)
     };
     Some([endpoint(relative)?, endpoint(relative + 2)?])
+}
+
+/// The one-based pair of [`one_based_u16_endpoint_pair`] when its ends differ.
+pub(super) fn distinct_one_based_u16_endpoint_pair(
+    payload: &[u8],
+    offset: usize,
+    relative: usize,
+) -> Option<[u32; 2]> {
+    one_based_u16_endpoint_pair(payload, offset, relative).filter(|[first, second]| first != second)
+}
+
+/// The two stored u16 endpoint words at `relatives`, when `admits` holds for
+/// each and they differ.
+pub(super) fn distinct_u16_endpoints(
+    payload: &[u8],
+    offset: usize,
+    [first, second]: [usize; 2],
+    admits: impl Fn(u16) -> bool,
+) -> Option<[u32; 2]> {
+    let endpoint = |relative| {
+        let id = View::u16_le_at(payload, offset + relative)?;
+        admits(id).then_some(u32::from(id))
+    };
+    let endpoints = [endpoint(first)?, endpoint(second)?];
+    (endpoints[0] != endpoints[1]).then_some(endpoints)
 }
 
 pub(super) fn compact_indexed_curve_endpoint_indices(
@@ -5478,9 +5237,7 @@ pub(super) fn legacy_compact_profile_line(payload: &[u8], offset: usize) -> bool
 }
 
 fn direct_indexed_curve_endpoint_indices(payload: &[u8], offset: usize) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(0)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -5490,16 +5247,11 @@ fn direct_indexed_curve_endpoint_indices(payload: &[u8], offset: usize) -> Optio
         || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 60..offset + 64) != Some(&[0; 4])
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(84)?)
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return None;
     }
-    let endpoint = |relative: usize| {
-        let id = View::u16_le_at(payload, offset + relative)?;
-        (id != 0).then_some(u32::from(id))
-    };
-    let endpoints = [endpoint(56)?, endpoint(58)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0)
 }
 
 fn legacy_compact_84_coordinate_roster_endpoint_indices(
@@ -5609,9 +5361,7 @@ fn legacy_compact_84_construction_line_endpoint_indices(
             != Some(&legacy_84::ZERO_ENDPOINT_PREFIX_VALUE)
         || payload.get(offset + legacy_84::SIGNED_SELECTOR..offset + legacy_84::TRAILER_STATE)
             != Some(&legacy_84::SIGNED_SELECTOR_VALUE.to_le_bytes())
-        || !offset
-            .checked_add(legacy_84::LEN)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+        || !sketch_marker_follows(payload, offset, legacy_84::LEN)
     {
         return None;
     }
@@ -5688,9 +5438,7 @@ fn extended_compact_84_profile_roster_endpoint_indices(
             .get(offset + 80..offset + 84)
             .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
         || payload.get(offset + 76..offset + 80) == payload.get(offset + 80..offset + 84)
-        || !offset
-            .checked_add(84)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return None;
     }
@@ -5739,18 +5487,13 @@ pub(super) fn compact_indexed_curve_record_end(
     payload: &[u8],
     offset: usize,
 ) -> Option<CompactIndexedCurveRecordEnd> {
-    if offset
-        .checked_add(84)
-        .is_some_and(|at| sketch_marker_prefix_at(payload, at))
-    {
+    if sketch_marker_follows(payload, offset, 84) {
         return Some(CompactIndexedCurveRecordEnd::Marker84);
     }
     let terminal_116 = payload.get(offset + 60..offset + 64) == Some(&[0; 4])
         && payload.get(offset + 64..offset + 72) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 72..offset + 116) == Some(&[0; 44])
-        && !offset
-            .checked_add(116)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && !sketch_marker_follows(payload, offset, 116);
     if terminal_116 {
         return Some(CompactIndexedCurveRecordEnd::Terminal116);
     }
@@ -5817,27 +5560,17 @@ pub(super) fn compact_indexed_curve_record_end(
             .is_some_and(|state| !matches!(state, [0, 0] | [0xff, 0xff]))
         && payload.get(offset + 84..offset + 88) == Some(&[0; 4])
         && payload.get(offset + 92..offset + 96) == Some(&1u32.to_le_bytes())
-        && offset
-            .checked_add(96)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 96);
     let selector = View::i32_le_at(payload, offset + 72);
-    let reference_sentinel = payload.get(offset + 78..offset + 94)
-        == Some(&[
-            0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-            0xff, 0xff,
-        ]);
+    let reference_sentinel = payload.get(offset + 78..offset + 94) == Some(&MINUS_TWO_QUAD);
     let compact_104 = matches!(selector, Some(-1 | 1))
         && reference_sentinel
         && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
-        && offset
-            .checked_add(104)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 104);
     let terminal_102 = matches!(selector, Some(-1 | 1))
         && reference_sentinel
         && payload.get(offset + 94..offset + 102) == Some(&[0; 8])
-        && !offset
-            .checked_add(102)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && !sketch_marker_follows(payload, offset, 102);
     if compact_96 {
         Some(CompactIndexedCurveRecordEnd::Marker96)
     } else if compact_104 {
@@ -5869,11 +5602,7 @@ pub(super) fn terminal_relation_class_offset(payload: &[u8], offset: usize) -> O
         && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 80..offset + 84) == Some(&1i32.to_le_bytes())
         && payload.get(offset + 84..offset + 86) == Some(&[0; 2])
-        && payload.get(offset + 86..offset + 102)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        && payload.get(offset + 86..offset + 102) == Some(&MINUS_TWO_QUAD)
         && payload.get(offset + 102..offset + 134) == Some(&[0; 32])
         && payload.get(offset + 134..offset + 136) == Some(&3u16.to_le_bytes())
         && offset
@@ -5974,9 +5703,7 @@ pub(super) fn legacy_wide_profile_roster_curve(payload: &[u8], offset: usize) ->
             offset + legacy_wide_104_roster::NEXT_OBJECT_INDEX
                 ..offset + legacy_wide_104_roster::LEN,
         ) == Some(&1u32.to_le_bytes())
-        && offset
-            .checked_add(legacy_wide_104_roster::LEN)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, legacy_wide_104_roster::LEN);
     let long = payload
         .get(
             offset + legacy_wide_112_roster::TRAILER_SELECTOR
@@ -5992,10 +5719,7 @@ pub(super) fn legacy_wide_profile_roster_curve(payload: &[u8], offset: usize) ->
         && payload.get(
             offset + legacy_wide_112_roster::REFERENCE_SENTINELS
                 ..offset + legacy_wide_112_roster::ZERO_TRAILER,
-        ) == Some(&[
-            0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-            0xff, 0xff,
-        ])
+        ) == Some(&MINUS_TWO_QUAD)
         && payload.get(
             offset + legacy_wide_112_roster::ZERO_TRAILER
                 ..offset + legacy_wide_112_roster::IDENTITY_FIRST,
@@ -6008,9 +5732,7 @@ pub(super) fn legacy_wide_profile_roster_curve(payload: &[u8], offset: usize) ->
             [Some(first), Some(second)]
                 if first != u32::MAX && second != u32::MAX && first != second
         )
-        && offset
-            .checked_add(legacy_wide_112_roster::LEN)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, legacy_wide_112_roster::LEN);
     short || long
 }
 
@@ -6026,10 +5748,7 @@ fn current_extended_wide_curve_body(payload: &[u8], offset: usize) -> bool {
 }
 
 fn wide_indexed_curve_record_ends_at(payload: &[u8], offset: usize, prefix: &[u8]) -> bool {
-    if offset
-        .checked_add(92)
-        .is_some_and(|at| sketch_marker_prefix_at(payload, at))
-    {
+    if sketch_marker_follows(payload, offset, 92) {
         return true;
     }
     if prefix == LEGACY_SKETCH_MARKER && payload.get(offset + 80..offset + 128) == Some(&[0; 48]) {
@@ -6051,9 +5770,7 @@ fn wide_indexed_curve_record_ends_at(payload: &[u8], offset: usize, prefix: &[u8
         && payload.get(offset + 92..offset + 96) == Some(&[0x00, 0x00, 0x01, 0x00])
         && payload.get(offset + 96..offset + 100) == Some(&[0; 4])
         && payload.get(offset + 100..offset + 104) == Some(&1u32.to_le_bytes())
-        && offset
-            .checked_add(104)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && sketch_marker_follows(payload, offset, 104)
     {
         return true;
     }
@@ -6073,16 +5790,10 @@ fn wide_indexed_curve_record_ends_at(payload: &[u8], offset: usize, prefix: &[u8
         || current_extended_wide_curve_body(payload, offset))
         && matches!(selector, Some(-1 | 1))
         && state.is_some_and(|state| state != 0)
-        && payload.get(offset + 86..offset + 102)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        && payload.get(offset + 86..offset + 102) == Some(&MINUS_TWO_QUAD)
         && payload.get(offset + 102..offset + 104) == Some(&[0; 2])
         && matches!(identities, [Some(first), Some(second)] if first != u32::MAX && second != u32::MAX && first != second)
-        && offset
-            .checked_add(112)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 112);
     referenced || legacy_terminal_wide_indexed_curve(payload, offset)
 }
 
@@ -6098,11 +5809,7 @@ fn legacy_terminal_wide_indexed_curve(payload: &[u8], offset: usize) -> bool {
         && marker_native_code(payload, offset) == Some(1)
         && payload.get(offset + 80..offset + 84) == Some(&1i32.to_le_bytes())
         && payload.get(offset + 84..offset + 86) == Some(&12u16.to_le_bytes())
-        && payload.get(offset + 86..offset + 102)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        && payload.get(offset + 86..offset + 102) == Some(&MINUS_TWO_QUAD)
         && payload.get(offset + 102..offset + 136) == Some(&[0; 34])
         && payload.get(offset + 136..offset + 138) == Some(&[0x05, 0x00])
         && offset
@@ -6197,9 +5904,7 @@ fn legacy_compact_92_profile_line(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 80..offset + 84) == Some(&[0; 4])
         && (payload.get(offset + 84..offset + 92) == Some(&[0; 8]) || identity(84) && identity(88))
-        && (offset
-            .checked_add(92)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        && (sketch_marker_follows(payload, offset, 92)
             || payload.get(offset + 80..offset + 128) == Some(&[0; 48]))
 }
 
@@ -6383,22 +6088,23 @@ pub(super) fn relation_reference_curve_record(
         || matches!(second.kind(), SketchInputKind::Relation(_))
 }
 
-fn legacy_compact_selected_axis_body(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) == Some(LEGACY_SKETCH_MARKER)
-        && payload.get(offset + 5..offset + 13) == Some(&[0xff; 8])
-        && payload.get(offset + 13..offset + 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
-        && marker_native_code(payload, offset) == Some(2)
+/// The head of a legacy line record that states a selected axis.
+fn legacy_selected_axis_head(payload: &[u8], offset: usize) -> bool {
+    marker_head(payload, offset, LEGACY_SKETCH_MARKER)
         && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
         && marker_profile_curve_role(payload, offset) == Some(2)
         && payload.get(offset + 29..offset + 31) == Some(&[0; 2])
         && payload.get(offset + 31..offset + 39)
             == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00])
         && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
+}
+
+fn legacy_compact_selected_axis_body(payload: &[u8], offset: usize) -> bool {
+    legacy_selected_axis_head(payload, offset)
+        && marker_native_code(payload, offset) == Some(2)
         && payload.get(offset + 60..offset + 64) == Some(&[0; 4])
         && payload.get(offset + 64..offset + 72) == Some(&(-1.0f64).to_le_bytes())
-        && offset
-            .checked_add(84)
-            .is_some_and(|next| sketch_marker_prefix_at(payload, next))
+        && sketch_marker_follows(payload, offset, 84)
 }
 
 pub(super) fn legacy_direct_compact_selected_axis_endpoint_indices(
@@ -6416,12 +6122,7 @@ pub(super) fn legacy_direct_compact_selected_axis_endpoint_indices(
     {
         return None;
     }
-    let endpoint = |relative| {
-        let id = View::u16_le_at(payload, offset + relative)?;
-        (!matches!(id, 0 | u16::MAX)).then_some(u32::from(id))
-    };
-    let endpoints = [endpoint(56)?, endpoint(58)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0 && id != u16::MAX)
 }
 
 fn legacy_compact_roster_selected_axis_endpoint_indices(
@@ -6437,8 +6138,7 @@ fn legacy_compact_roster_selected_axis_endpoint_indices(
     {
         return None;
     }
-    one_based_u16_endpoint_pair(payload, offset, 56)
-        .filter(|endpoints| endpoints[0] != endpoints[1])
+    distinct_one_based_u16_endpoint_pair(payload, offset, 56)
 }
 
 fn legacy_code_five_or_six_selected_axis_endpoint_indices(
@@ -6465,20 +6165,12 @@ fn legacy_code_five_or_six_selected_axis_endpoint_indices(
         }
         _ => false,
     };
-    if payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) != Some(LEGACY_SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
-        || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
-        || marker_profile_curve_role(payload, offset) != Some(2)
-        || payload.get(offset + 29..offset + 31) != Some(&[0; 2])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+    if !legacy_selected_axis_head(payload, offset)
         || payload.get(offset + 56..offset + 64) != Some(&[0; 8])
         || payload.get(offset + 68..offset + 72) != Some(&0u32.to_le_bytes())
         || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
         || !trailer_matches
-        || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }
@@ -6499,7 +6191,7 @@ fn standard_legacy_compact_selected_axis_endpoint_indices(
         || payload.get(offset + 60..offset + 64) != Some(&0u32.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 72..offset + 80) != Some(&[0x00, 0x00, 0x02, 0x00, 0, 0, 0, 0])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(84)?)
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return None;
     }
@@ -6526,9 +6218,7 @@ fn alternate_current_selected_axis_endpoint_indices(
 }
 
 pub(super) fn current_compact_roster_selected_axis(payload: &[u8], offset: usize) -> bool {
-    if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(0)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || marker_profile_curve_role(payload, offset) != Some(2)
@@ -6542,9 +6232,7 @@ pub(super) fn current_compact_roster_selected_axis(payload: &[u8], offset: usize
             payload.get(offset + 72..offset + 76),
             Some([0x00, 0x00, 0x00 | 0x02, 0x00])
         )
-        || !offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return false;
     }
@@ -6563,7 +6251,7 @@ fn compact_legacy_selected_axis_endpoint_indices(
             != Some(&[0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
         || payload.get(offset + 50..offset + 58) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 58..offset + 62) != Some(&0u32.to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(80)?)
+        || !sketch_marker_follows(payload, offset, 80)
     {
         return None;
     }
@@ -6582,7 +6270,7 @@ fn current_vertical_axis_endpoint_indices(payload: &[u8], offset: usize) -> Opti
         || payload.get(offset + 60..offset + 64) != Some(&0u32.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 72..offset + 76) != Some(&0u32.to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(84)?)
+        || !sketch_marker_follows(payload, offset, 84)
     {
         return None;
     }
@@ -6607,13 +6295,9 @@ pub(super) fn extended_wide_horizontal_relation_endpoint_indices(
         || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 80..offset + 84) != Some(&u32::MAX.to_le_bytes())
         || View::u16_le_at(payload, offset + 84).is_none_or(|state| state == 0)
-        || payload.get(offset + 86..offset + 102)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 86..offset + 102) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 102..offset + 104) != Some(&0u16.to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(112)?)
+        || !sketch_marker_follows(payload, offset, 112)
     {
         return None;
     }
@@ -6634,7 +6318,7 @@ fn extended_horizontal_axis_endpoint_indices(payload: &[u8], offset: usize) -> O
         || payload.get(offset + 68..offset + 72) != Some(&0u32.to_le_bytes())
         || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 80..offset + 84) != Some(&0u32.to_le_bytes())
-        || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+        || !sketch_marker_follows(payload, offset, 92)
     {
         return None;
     }

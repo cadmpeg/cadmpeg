@@ -3,17 +3,10 @@ use super::*;
 use crate::record_identity::RecordTypeId;
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_test_support::bytes::push_lp_utf16;
 
 const VERSION: u8 = 29;
 pub(crate) const RULE_ORDINAL: u32 = 12;
-
-fn text(bytes: &mut Vec<u8>, value: &str) {
-    let units: Vec<u16> = value.encode_utf16().collect();
-    bytes.extend_from_slice(&u32::try_from(units.len()).expect("length").to_le_bytes());
-    for unit in units {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-}
 
 fn rule_bytes(name: &str, expression: &str) -> Vec<u8> {
     versioned_rule_bytes(VERSION, name, expression)
@@ -33,13 +26,13 @@ fn versioned_rule_bytes(version: u8, name: &str, expression: &str) -> Vec<u8> {
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend_from_slice(&0x8000_0007_u32.to_le_bytes());
-    text(&mut bytes, name);
-    text(&mut bytes, "");
+    push_lp_utf16(&mut bytes, name);
+    push_lp_utf16(&mut bytes, "");
     bytes.extend_from_slice(&0_u16.to_le_bytes());
-    text(&mut bytes, &format!("1:{name}\n"));
+    push_lp_utf16(&mut bytes, &format!("1:{name}\n"));
     bytes.extend_from_slice(&1_u32.to_le_bytes());
-    text(&mut bytes, expression);
-    text(&mut bytes, "0.61 ul");
+    push_lp_utf16(&mut bytes, expression);
+    push_lp_utf16(&mut bytes, "0.61 ul");
     bytes.extend_from_slice(&[0x02, 0x00, 0x00, 0x30]);
     bytes
 }
@@ -59,7 +52,7 @@ fn selection_bytes(category: &str, entries: &[(&str, u32)]) -> Vec<u8> {
         bytes.extend_from_slice(&0x0e_u32.to_le_bytes());
     }
     for (name, index) in entries {
-        text(&mut bytes, name);
+        push_lp_utf16(&mut bytes, name);
         bytes.extend_from_slice(&index.to_le_bytes());
     }
     bytes.extend_from_slice(&[0x09, 0x04, 0, 0, 0, 0, 0, 0]);

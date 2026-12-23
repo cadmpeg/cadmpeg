@@ -108,12 +108,7 @@ impl<O> IndexRow<(), O> {
         self,
         mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<IndexRow<U, O>> {
-        let [a, b, c, d] = self.indices.map(|index| {
-            Some(CompactIndexTarget {
-                atom: index.atom,
-                target: resolve(index.atom)?,
-            })
-        });
+        let [a, b, c, d] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(IndexRow {
             offset: self.offset,
             indices: [a?, b?, c?, d?],
@@ -207,16 +202,8 @@ impl<O> LinkedRow<(), O> {
         self,
         mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<LinkedRow<U, O>> {
-        let target_index = CompactIndexTarget {
-            atom: self.target_index.atom,
-            target: resolve(self.target_index.atom)?,
-        };
-        let [a, b, c] = self.indices.map(|index| {
-            Some(CompactIndexTarget {
-                atom: index.atom,
-                target: resolve(index.atom)?,
-            })
-        });
+        let target_index = self.target_index.try_resolve(&mut resolve)?;
+        let [a, b, c] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(LinkedRow {
             offset: self.offset,
             indices: [a?, b?, c?],
@@ -284,16 +271,8 @@ impl<O> TargetRow<(), O> {
         self,
         mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
     ) -> Option<TargetRow<U, O>> {
-        let target_index = CompactIndexTarget {
-            atom: self.target_index.atom,
-            target: resolve(self.target_index.atom)?,
-        };
-        let [a, b, c] = self.indices.map(|index| {
-            Some(CompactIndexTarget {
-                atom: index.atom,
-                target: resolve(index.atom)?,
-            })
-        });
+        let target_index = self.target_index.try_resolve(&mut resolve)?;
+        let [a, b, c] = self.indices.map(|index| index.try_resolve(&mut resolve));
         Some(TargetRow {
             offset: self.offset,
             indices: [a?, b?, c?],

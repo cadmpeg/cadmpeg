@@ -18,12 +18,9 @@ use cadmpeg_ir::design::selection::{
     Picks, Selection, StepRef,
 };
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 /// The design axis of a `physics:axis` token.
 pub(crate) fn source_axis(letter: char) -> FrameAxis {
@@ -50,18 +47,6 @@ pub(crate) fn alignment(axis: FrameAxis) -> crate::schema::xform::Affine {
         ],
         FrameAxis::Z => crate::schema::xform::IDENTITY,
     }
-}
-
-/// The frame value of a rigid transform.
-fn frame_value(frame: &Transform) -> Option<FrameValue> {
-    let [r0, r1, r2] = frame.affine_rows();
-    let column = |c: usize| UnitVector3::normalized(Vector3::new(r0[c], r1[c], r2[c]));
-    Some(FrameValue {
-        origin: FinitePoint3::new(Point3::new(r0[3], r1[3], r2[3]))?,
-        x_axis: column(0)?,
-        y_axis: column(1)?,
-        z_axis: column(2)?,
-    })
 }
 
 /// One side of a joint: the occurrence path to its body from the joint's
@@ -116,7 +101,7 @@ fn connector(side: Side) -> JointConnector {
         after: vec![PostStep::Fixed(side.frame)],
         solution: None,
         mode: None,
-        resolved: frame_value(&side.frame),
+        resolved: FrameValue::from_transform(&side.frame),
         resolved_in: BTreeMap::new(),
     })
 }

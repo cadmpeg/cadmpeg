@@ -2,14 +2,13 @@
 #![allow(clippy::unwrap_used)]
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4};
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
 use cadmpeg_ir::design::ops::dressup::{
-    CenterSource, Chamfer, ChamferSize, Fillet, FilletSet, FilletSize, Hole, HoleHead,
+    CenterSource, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSet, FilletSize, Hole, HoleHead,
     HolePositions, HoleShape, StationAt, ThreadLength,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
@@ -20,9 +19,9 @@ use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 
 use crate::test_support::{
-    dressup_document, face_record, topology_proxy, Dress, HoleProps, Member2d, ProfileFrame, Slot,
+    decode, dressup_document, face_record, topology_proxy, Dress, HoleProps, Member2d,
+    ProfileFrame, Slot,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
 /// one.
@@ -39,12 +38,6 @@ const XY: ProfileFrame = ProfileFrame {
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
 
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
@@ -365,14 +358,12 @@ fn profile_without_hole_positions_stays_unresolved() {
 fn unknown_hole_type_stays_unresolved_and_names_the_feature() {
     let result = hole_with(props(9, 0.004), 16.0, 1.0, &[[0.0, 0.0]], &[]);
     assert!(names_profile(&result));
-    let notes: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "feature.dressup-unread")
-        .collect();
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "feature.dressup-unread",
+    );
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].message.contains("0xa"), "{}", notes[0].message);
+    assert!(notes[0].contains("0xa"), "{}", notes[0]);
 }
 
 #[test]
@@ -633,30 +624,29 @@ fn equal_distance_chamfer() {
     assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
 }
 
-#[test]
-fn two_distance_chamfer() {
-    let result = chamfer_with(43.0, Slot::Dim(0.003), Slot::Dim(0.005));
-    let set = &chamfer(&result).sets[0];
-    assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
+#[track_caller]
+fn assert_two_distances(set: &ChamferSet, first_mm: f64, second_mm: f64) {
     match set.size.as_ref().unwrap() {
         ChamferSize::Distances { first, second } => {
-            assert!(near(mm(first.as_ref()), 3.0));
-            assert!(near(mm(second.as_ref()), 5.0));
+            assert!(near(mm(first.as_ref()), first_mm));
+            assert!(near(mm(second.as_ref()), second_mm));
         }
         other => panic!("expected two distances, found {other:?}"),
     }
 }
 
 #[test]
+fn two_distance_chamfer() {
+    let result = chamfer_with(43.0, Slot::Dim(0.003), Slot::Dim(0.005));
+    let set = &chamfer(&result).sets[0];
+    assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
+    assert_two_distances(set, 3.0, 5.0);
+}
+
+#[test]
 fn two_distance_chamfer_keeps_slot_order_when_values_exchange() {
     let result = chamfer_with(43.0, Slot::Dim(0.005), Slot::Dim(0.003));
-    match chamfer(&result).sets[0].size.as_ref().unwrap() {
-        ChamferSize::Distances { first, second } => {
-            assert!(near(mm(first.as_ref()), 5.0));
-            assert!(near(mm(second.as_ref()), 3.0));
-        }
-        other => panic!("expected two distances, found {other:?}"),
-    }
+    assert_two_distances(&chamfer(&result).sets[0], 5.0, 3.0);
 }
 
 #[test]

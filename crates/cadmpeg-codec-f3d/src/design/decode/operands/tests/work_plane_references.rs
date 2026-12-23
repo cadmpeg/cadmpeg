@@ -17,11 +17,9 @@ fn plane(members: Vec<u32>) -> DesignParameterScope {
     scope
         .try_edit(|draft| {
             draft.frame_length = 430;
-            draft.paired_byte_offset = 430;
             draft.reference_count_offset = 235;
             draft.reference_members = ReferenceRun::unlocated(members);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope
