@@ -12948,6 +12948,9 @@ Unstated regions:
 
 Spec §Assembly operands · layout: byte offsets · size: 87 B
 
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 56 | 1 | `construction_reference` | `u8` | little | spec | The null-construction identity variants span 77 bytes |

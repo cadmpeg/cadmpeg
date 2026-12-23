@@ -1625,6 +1625,18 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** The zero-count path selects the component that owns the scope. Its identity GUIDs remain native.
 
+### DR-4317. Placement of the component origin in a rigid group
+
+**Question.** In which occurrence does the origin of the component that owns a rigid group stand, where several occurrences place the component and no single one of them holds other members of the group?
+
+**Known.** The zero-count path of the origin names no occurrence. The decoder assumes the occurrence with the identity world pose. Without such an occurrence, the origin gives the other members no pose. The decoder charges `assembly.rigid-group-origin-unplaced` in both cases.
+
+**Need.** A rigid group of a component that connects its origin and a part, with the part then moved out of the component and the component placed a second time. Compare the pose of the part with the two placements.
+
+**Conflict.** None.
+
+**Note.** None.
+
 ### DR-4277. Rigid as-built joint of a version-4 joint record
 
 **Question.** Which field tells a rigid `As-built` joint from a rigid group of two members when the joint record has type version 4? What do kind codes other than `0` and `11` mean?
