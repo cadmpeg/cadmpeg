@@ -120,72 +120,57 @@ pub(super) fn extract(bytes: &[u8], limits: ResourceLimits, name: &str) -> Resul
 }
 
 fn missing_compound_member_message(snapshot: &CompoundSnapshot<'_>, name: &str) -> String {
-    const SHOWN: usize = 10;
-    let lower = name.to_lowercase();
-    let mut label = "close stream names";
-    let mut names = snapshot
+    let streams = snapshot
         .entries()
         .iter()
         .filter(|entry| matches!(entry, CompoundEntry::Stream(_)))
-        .filter(|entry| {
-            entry.path().to_lowercase().contains(&lower)
-                || entry.path().rsplit('/').next() == Some(name)
-        })
-        .take(SHOWN)
-        .map(|entry| shell_quote(entry.path()))
-        .collect::<Vec<_>>();
-    if names.is_empty() {
-        label = "streams include";
-        names = snapshot
-            .entries()
-            .iter()
-            .filter(|entry| matches!(entry, CompoundEntry::Stream(_)))
-            .take(SHOWN)
-            .map(|entry| shell_quote(entry.path()))
-            .collect();
-    }
+        .map(CompoundEntry::path);
     format!(
-        "no stream is named exactly {}; {label}: {}; run `cadmpeg inspect FILE` for the full list",
+        "no stream is named exactly {}; {}; run `cadmpeg inspect FILE` for the full list",
         shell_quote(name),
-        names.join(", ")
+        suggestions(streams, name, "close stream names", "streams include")
     )
 }
 
 /// Builds the error text for a member name with no exact match.
+fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String {
+    let entries = snapshot.entries().iter().map(|entry| entry.name.as_str());
+    format!(
+        "no entry is named exactly {}; {}; run `cadmpeg inspect container FILE` \
+         for the full list",
+        shell_quote(name),
+        suggestions(entries, name, "close names", "entries include")
+    )
+}
+
+/// The member names to suggest for the absent `name`, after their label.
 ///
 /// Names that contain the request case-insensitively, or whose final path
 /// component equals it, are suggested first; with no near-miss the first
-/// entries are listed instead. Every name is shell-quoted the way the
-/// listing prints it.
-fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String {
+/// names are listed instead. Every name is shell-quoted the way the listing
+/// prints it.
+fn suggestions<'a>(
+    members: impl Iterator<Item = &'a str> + Clone,
+    name: &str,
+    close: &str,
+    any: &str,
+) -> String {
     const SHOWN: usize = 10;
     let lower = name.to_lowercase();
-    let mut label = "close names";
-    let mut names: Vec<String> = snapshot
-        .entries()
-        .iter()
-        .filter(|entry| {
-            entry.name.to_lowercase().contains(&lower)
-                || entry.name.rsplit('/').next() == Some(name)
+    let mut label = close;
+    let mut names: Vec<String> = members
+        .clone()
+        .filter(|member| {
+            member.to_lowercase().contains(&lower) || member.rsplit('/').next() == Some(name)
         })
         .take(SHOWN)
-        .map(|entry| shell_quote(&entry.name))
+        .map(shell_quote)
         .collect();
     if names.is_empty() {
-        label = "entries include";
-        names = snapshot
-            .entries()
-            .iter()
-            .take(SHOWN)
-            .map(|entry| shell_quote(&entry.name))
-            .collect();
+        label = any;
+        names = members.take(SHOWN).map(shell_quote).collect();
     }
-    format!(
-        "no entry is named exactly {}; {label}: {}; run `cadmpeg inspect container FILE` \
-         for the full list",
-        shell_quote(name),
-        names.join(", ")
-    )
+    format!("{label}: {}", names.join(", "))
 }
 
 /// Quotes an entry name so it survives a POSIX shell verbatim.

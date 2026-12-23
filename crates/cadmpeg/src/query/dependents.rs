@@ -17,9 +17,10 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
+use super::history::position_text;
 use super::semantic::{self, Cell, Table};
 use crate::application::refusal::ApplicationError;
-use crate::design_projection::{select_feature, select_parameter, select_scope};
+use crate::design_projection::{feature_name, select_feature, select_parameter, select_scope};
 
 const HEADER: &[&str] = &["scope", "kind", "id", "name", "via"];
 
@@ -157,7 +158,7 @@ impl Query<'_> {
                 rank: 1,
                 scope: scope.map(|scope| scope.as_str().to_owned()),
                 id: id.as_str().to_owned(),
-                name: feature_name(ir, id.as_str()),
+                name: feature_name(ir, id.as_str()).map(str::to_owned),
                 via: self.via(&DependencyNode::Feature(id.clone())),
                 kind: "feature",
             });
@@ -179,7 +180,9 @@ impl Query<'_> {
                 rank: 2,
                 scope: Some(record.scope.as_str().to_owned()),
                 id: record.id.as_str().to_owned(),
-                name: feature.and_then(|id| feature_name(ir, id)),
+                name: feature
+                    .and_then(|id| feature_name(ir, id))
+                    .map(str::to_owned),
                 via: "transitive",
                 kind: "evaluation",
             });
@@ -198,7 +201,9 @@ impl Query<'_> {
                 rank: 3,
                 scope: Some(scope.as_str().to_owned()),
                 id: position_text(position),
-                name: feature.and_then(|id| feature_name(ir, id)),
+                name: feature
+                    .and_then(|id| feature_name(ir, id))
+                    .map(str::to_owned),
                 via: "transitive",
                 kind: "current_state",
             });
@@ -269,27 +274,5 @@ fn edge_label(kind: DependencyEdgeKind) -> &'static str {
         DependencyEdgeKind::OverrideRef => "override_ref",
         DependencyEdgeKind::ProgramRef => "program_ref",
         _ => "transitive",
-    }
-}
-
-fn feature_name(ir: &CadIr, id: &str) -> Option<String> {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == id)
-        .and_then(|feature| feature.name.clone())
-}
-
-fn position_text(position: &Position) -> String {
-    match position {
-        Position::Start(id) => format!("start:{}", id.as_str()),
-        Position::After(member) => format!("after:{}", member_text(member)),
-    }
-}
-
-fn member_text(member: &Member) -> &str {
-    match member {
-        Member::Feature(id) => id.as_str(),
-        Member::Container(id) => id.as_str(),
     }
 }

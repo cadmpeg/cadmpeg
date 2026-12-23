@@ -269,7 +269,7 @@ fn container_label<'a>(ir: &'a CadIr, id: &ContainerId) -> Option<&'a str> {
 }
 
 /// The definition's label, or its source name when it has no label.
-pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
+pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
     let definition = ir
         .model
         .product_definitions
@@ -279,7 +279,34 @@ pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<S
         .label
         .clone()
         .or_else(|| definition.source_name.clone())
-        .filter(|name| !name.trim().is_empty())
+}
+
+/// [`definition_name`], unless it is blank.
+pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
+    definition_name(ir, id).filter(|name| !name.trim().is_empty())
+}
+
+/// The name of the feature `id`.
+pub(crate) fn feature_name<'a>(ir: &'a CadIr, id: &str) -> Option<&'a str> {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str() == id)
+        .and_then(|feature| feature.name.as_deref())
+}
+
+/// The parameter's name as `spell` writes it, or its id when it has no name.
+pub(crate) fn parameter_label(
+    ir: &CadIr,
+    id: &ParameterId,
+    spell: impl Fn(&str) -> String,
+) -> String {
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == id)
+        .and_then(|parameter| parameter.name.as_ref())
+        .map_or_else(|| id.as_str().to_owned(), |name| spell(name.as_str()))
 }
 
 /// The parameter names that select `record`: its name, and its owner-
@@ -631,13 +658,7 @@ fn quoted_end(text: &str, open: usize) -> usize {
 
 fn reference_label(ir: &CadIr, reference: &ParameterRef) -> String {
     match &reference.target {
-        RefTarget::Parameter(id) => ir
-            .design
-            .parameters
-            .iter()
-            .find(|record| &record.id == id)
-            .and_then(|record| record.name.as_ref())
-            .map_or_else(|| id.as_str().to_owned(), |name| spell_name(name.as_str())),
+        RefTarget::Parameter(id) => parameter_label(ir, id, spell_name),
         RefTarget::External { name, .. } => spell_name(name.as_str()),
     }
 }

@@ -501,61 +501,55 @@ fn errors<T>(measured: &Measured<T>) -> String {
     format!("{numeric}{model}")
 }
 
-fn unavailable_text<T>(quantity: &Quantity<T>) -> Option<String> {
-    quantity.unavailable().map(|unavailable| {
-        format!(
+/// `render` of a measured value, else the reason the quantity has none.
+fn quantity_text<T>(quantity: &Quantity<T>, render: impl FnOnce(&Measured<T>) -> String) -> String {
+    match quantity {
+        Quantity::Measured(measured) => render(measured),
+        Quantity::Unavailable(unavailable) => format!(
             "unavailable  {} ({}): {}",
             unavailable.reason().code(),
             name(&unavailable.category()),
             unavailable.message()
+        ),
+    }
+}
+
+fn scalar_text(quantity: &Quantity<Scalar>, unit: &str) -> String {
+    quantity_text(quantity, |measured| {
+        let value = measured.value().value.get();
+        let degrees = if unit == "rad" {
+            format!(" ({}°)", significant(value.to_degrees(), 5))
+        } else {
+            String::new()
+        };
+        format!(
+            "{} {unit}{degrees}  {}{}{}",
+            number(value),
+            name(&measured.method()),
+            reading_text(measured),
+            errors(measured)
         )
     })
 }
 
-fn scalar_text(quantity: &Quantity<Scalar>, unit: &str) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let value = measured.value().value.get();
-    let degrees = if unit == "rad" {
-        format!(" ({}°)", significant(value.to_degrees(), 5))
-    } else {
-        String::new()
-    };
-    format!(
-        "{} {unit}{degrees}  {}{}{}",
-        number(value),
-        name(&measured.method()),
-        reading_text(measured),
-        errors(measured)
-    )
-}
-
 /// A point with its unit, or a direction when `unit` is empty.
 fn point_text(quantity: &Quantity<Point>, unit: &str) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let point = measured.value().value.get();
-    let unit = if unit.is_empty() {
-        String::new()
-    } else {
-        format!(" {unit}")
-    };
-    format!(
-        "({}, {}, {}){unit}  {}{}",
-        number(point.x),
-        number(point.y),
-        number(point.z),
-        name(&measured.method()),
-        reading_text(measured)
-    )
+    quantity_text(quantity, |measured| {
+        let point = measured.value().value.get();
+        let unit = if unit.is_empty() {
+            String::new()
+        } else {
+            format!(" {unit}")
+        };
+        format!(
+            "({}, {}, {}){unit}  {}{}",
+            number(point.x),
+            number(point.y),
+            number(point.z),
+            name(&measured.method()),
+            reading_text(measured)
+        )
+    })
 }
 
 /// A point value's coordinates with its unit.
@@ -571,26 +565,22 @@ fn point_value(value: &Point, unit: &str) -> String {
 
 /// A symmetric tensor as `xx yy zz xy yz zx` with its unit.
 fn tensor_text(quantity: &Quantity<Tensor>, unit: &str) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let entries: Vec<String> = measured
-        .value()
-        .value
-        .entries()
-        .iter()
-        .zip(["xx", "yy", "zz", "xy", "yz", "zx"])
-        .map(|(entry, name)| format!("{name} {}", number(*entry)))
-        .collect();
-    format!(
-        "{} {unit}  {}{}",
-        entries.join(", "),
-        name(&measured.method()),
-        errors(measured)
-    )
+    quantity_text(quantity, |measured| {
+        let entries: Vec<String> = measured
+            .value()
+            .value
+            .entries()
+            .iter()
+            .zip(["xx", "yy", "zz", "xy", "yz", "zx"])
+            .map(|(entry, name)| format!("{name} {}", number(*entry)))
+            .collect();
+        format!(
+            "{} {unit}  {}{}",
+            entries.join(", "),
+            name(&measured.method()),
+            errors(measured)
+        )
+    })
 }
 
 fn moments_text(moments: &[Quantity<Scalar>; 3]) -> String {
@@ -607,25 +597,21 @@ fn axes_text(axes: &[Quantity<Point>; 3]) -> String {
 }
 
 fn box_text(quantity: &Quantity<BoxValue>) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let value = measured.value();
-    let (min, max) = (value.min.get(), value.max.get());
-    format!(
-        "({}, {}, {}) .. ({}, {}, {}) mm  {}{}",
-        number(min.x),
-        number(min.y),
-        number(min.z),
-        number(max.x),
-        number(max.y),
-        number(max.z),
-        name(&value.kind),
-        reading_text(measured)
-    )
+    quantity_text(quantity, |measured| {
+        let value = measured.value();
+        let (min, max) = (value.min.get(), value.max.get());
+        format!(
+            "({}, {}, {}) .. ({}, {}, {}) mm  {}{}",
+            number(min.x),
+            number(min.y),
+            number(min.z),
+            number(max.x),
+            number(max.y),
+            number(max.z),
+            name(&value.kind),
+            reading_text(measured)
+        )
+    })
 }
 
 /// The corners of a box value.
@@ -671,59 +657,51 @@ fn candidates_text<T>(
 }
 
 fn range_text(quantity: &Quantity<Range>, unit: &str) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let (min, max) = (measured.value().min.get(), measured.value().max.get());
-    let degrees = if unit == "rad" {
+    quantity_text(quantity, |measured| {
+        let (min, max) = (measured.value().min.get(), measured.value().max.get());
+        let degrees = if unit == "rad" {
+            format!(
+                " ({}° .. {}°)",
+                significant(min.to_degrees(), 5),
+                significant(max.to_degrees(), 5)
+            )
+        } else {
+            String::new()
+        };
         format!(
-            " ({}° .. {}°)",
-            significant(min.to_degrees(), 5),
-            significant(max.to_degrees(), 5)
+            "{} .. {} {unit}{degrees}  {}{}{}",
+            number(min),
+            number(max),
+            name(&measured.method()),
+            reading_text(measured),
+            errors(measured)
         )
-    } else {
-        String::new()
-    };
-    format!(
-        "{} .. {} {unit}{degrees}  {}{}{}",
-        number(min),
-        number(max),
-        name(&measured.method()),
-        reading_text(measured),
-        errors(measured)
-    )
+    })
 }
 
 fn sweep_text(quantity: &Quantity<Sweep>) -> String {
-    if let Some(text) = unavailable_text(quantity) {
-        return text;
-    }
-    let Some(measured) = quantity.measured() else {
-        return String::new();
-    };
-    let sweep = measured.value();
-    let value = sweep.value.get();
-    let coverage = if sweep.full {
-        "full".to_owned()
-    } else {
-        let intervals: Vec<String> = sweep
-            .intervals
-            .iter()
-            .map(|[start, end]| format!("[{}, {}]", number(start.get()), number(end.get())))
-            .collect();
-        intervals.join(" ")
-    };
-    format!(
-        "{} rad ({}°) {coverage}  {}{}{}",
-        number(value),
-        significant(value.to_degrees(), 5),
-        name(&measured.method()),
-        reading_text(measured),
-        errors(measured)
-    )
+    quantity_text(quantity, |measured| {
+        let sweep = measured.value();
+        let value = sweep.value.get();
+        let coverage = if sweep.full {
+            "full".to_owned()
+        } else {
+            let intervals: Vec<String> = sweep
+                .intervals
+                .iter()
+                .map(|[start, end]| format!("[{}, {}]", number(start.get()), number(end.get())))
+                .collect();
+            intervals.join(" ")
+        };
+        format!(
+            "{} rad ({}°) {coverage}  {}{}{}",
+            number(value),
+            significant(value.to_degrees(), 5),
+            name(&measured.method()),
+            reading_text(measured),
+            errors(measured)
+        )
+    })
 }
 
 fn line(out: &mut impl Write, label: &str, value: &str) -> io::Result<()> {

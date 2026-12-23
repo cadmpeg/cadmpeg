@@ -307,14 +307,15 @@ fn edit_configuration(
     let changed = old.as_ref() != Some(configuration);
     let applied = vec![AppliedEdit::Configuration {
         scope: scope.as_str().to_owned(),
-        scope_name: scope_name(original, scope),
+        scope_name: design_projection::definition_name(original, scope),
         old_configuration: old.as_ref().map(|id| id.as_str().to_owned()),
         old_configuration_name: old.as_ref().and_then(|id| configuration_name(original, id)),
         new_configuration: configuration.as_str().to_owned(),
         new_configuration_name: configuration_name(original, configuration),
         changed,
     }];
-    let scope_text = scope_name(original, scope).unwrap_or_else(|| scope.as_str().to_owned());
+    let scope_text = design_projection::definition_name(original, scope)
+        .unwrap_or_else(|| scope.as_str().to_owned());
     let name = |id: &ConfigurationId| {
         configuration_name(original, id).unwrap_or_else(|| id.as_str().to_owned())
     };
@@ -465,7 +466,7 @@ impl Impact {
             .iter()
             .map(|id| NamedRecord {
                 id: id.as_str().to_owned(),
-                name: feature_name(after, id),
+                name: design_projection::feature_name(after, id.as_str()).map(str::to_owned),
             })
             .collect();
         Ok(Self {
@@ -830,22 +831,7 @@ fn parameter_kind<'a>(document: &'a CadIr, id: &ParameterId) -> Option<&'a Value
 }
 
 fn parameter_name(document: &CadIr, id: &ParameterId) -> String {
-    document
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| &parameter.id == id)
-        .and_then(|parameter| parameter.name.as_ref())
-        .map_or_else(|| id.as_str().to_owned(), |name| name.as_str().to_owned())
-}
-
-fn feature_name(document: &CadIr, id: &FeatureId) -> Option<String> {
-    document
-        .design
-        .features
-        .iter()
-        .find(|feature| &feature.id == id)
-        .and_then(|feature| feature.name.clone())
+    design_projection::parameter_label(document, id, str::to_owned)
 }
 
 fn configuration_name(document: &CadIr, id: &ConfigurationId) -> Option<String> {
@@ -856,20 +842,6 @@ fn configuration_name(document: &CadIr, id: &ConfigurationId) -> Option<String> 
         .find(|configuration| &configuration.id == id)
         .and_then(|configuration| configuration.name.as_ref())
         .map(|name| name.as_str().to_owned())
-}
-
-fn scope_name(document: &CadIr, id: &ProductDefinitionId) -> Option<String> {
-    document
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| &definition.id == id)
-        .and_then(|definition| {
-            definition
-                .label
-                .clone()
-                .or_else(|| definition.source_name.clone())
-        })
 }
 
 fn report_value(

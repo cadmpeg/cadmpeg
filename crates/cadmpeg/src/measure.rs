@@ -248,20 +248,15 @@ impl Session<'_> {
 /// Refuse a document that holds no geometry, for `diff --geometry`. The
 /// refusal names `path`.
 fn require_geometry(loaded: &LoadedDocument, path: &Path) -> Result<(), ApplicationError> {
-    if !loaded.ir.scope().model {
-        return Err(
-            ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
-                input: Some(path.display().to_string()),
-                depth: DepthReport {
-                    needed: DecodeDepth::Geometry,
-                    recorded: DecodeDepth::Container,
-                },
-                decode_report: loaded.reported_decode().cloned(),
-            })
-            .with_load(loaded),
-        );
+    if loaded.ir.scope().model {
+        return Ok(());
     }
-    Ok(())
+    Err(insufficient_depth(
+        loaded,
+        path,
+        DecodeDepth::Geometry,
+        DecodeDepth::Container,
+    ))
 }
 
 /// Refuse a document whose recorded scope excludes design, for `diff --design`
@@ -274,17 +269,26 @@ pub(crate) fn require_design(loaded: &LoadedDocument, path: &Path) -> Result<(),
     if loaded.ir.scope().design {
         return Ok(());
     }
-    Err(
-        ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
-            input: Some(path.display().to_string()),
-            depth: DepthReport {
-                needed: DecodeDepth::Design,
-                recorded: loaded.ir.scope().depth(),
-            },
-            decode_report: loaded.reported_decode().cloned(),
-        })
-        .with_load(loaded),
-    )
+    Err(insufficient_depth(
+        loaded,
+        path,
+        DecodeDepth::Design,
+        loaded.ir.scope().depth(),
+    ))
+}
+
+fn insufficient_depth(
+    loaded: &LoadedDocument,
+    path: &Path,
+    needed: DecodeDepth,
+    recorded: DecodeDepth,
+) -> ApplicationError {
+    ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+        input: Some(path.display().to_string()),
+        depth: DepthReport { needed, recorded },
+        decode_report: loaded.reported_decode().cloned(),
+    })
+    .with_load(loaded)
 }
 
 /// Measure the loaded document under one session.
