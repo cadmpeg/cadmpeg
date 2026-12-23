@@ -218,10 +218,10 @@ pub(super) fn draft(
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
     let mut pull_input = input(relation.clone(), source);
-    if matches!(read.pull_source, ReadPullSource::Link(_)) {
-        if super::along_line(&mut pull_input, source, relation) {
-            stating.assumed_pull.set(true);
-        }
+    if matches!(read.pull_source, ReadPullSource::Link(_))
+        && super::along_line(&mut pull_input, source, relation)
+    {
+        stating.assumed_pull.set(true);
     }
     let pull = Construction::<kinds::Direction> {
         inputs: vec![pull_input],
