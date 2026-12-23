@@ -2861,16 +2861,15 @@ impl F3dNative {
         Ok(())
     }
 
-    /// Source-backed arenas read directly by sidecarless `writer/generate`.
-    /// Retained verbatim on compacted decode so default-decoded IR keeps
-    /// byte-identical sidecarless synthesis without requiring `source_image`.
+    /// Source-backed arenas read directly by sidecarless `writer/generate` and
+    /// retained validation groups. Retained verbatim on compacted decode so
+    /// default-decoded IR keeps surviving validation checks intact without
+    /// requiring `source_image`.
     pub(crate) fn is_generate_retained_arena(name: &str) -> bool {
         matches!(
             name,
             "body_native_keys"
-                | "body_visibilities"
                 | "construction_recipes"
-                | "creation_timestamps"
                 | "design_body_members"
                 | "design_configurations"
                 | "design_entity_headers"
@@ -2881,19 +2880,31 @@ impl F3dNative {
                 | "design_parameters"
                 | "design_record_headers"
                 | "design_types"
+                | "persistent_design_links"
+                | "persistent_subentity_tags"
+                | "sketch_curve_identities"
+                | "sketch_points"
+                | "sketch_relations"
+                | "sketch_texts"
+        )
+    }
+
+    /// Source-backed arenas omitted only for standalone `.f3d` root scopes
+    /// (whose `FILE_SOURCE_IMAGE_ID` lets `writer/target` restore them on
+    /// demand). Multi-document `.f3z` members retain them because the
+    /// generator has no per-member source-image restore path.
+    pub(crate) fn is_standalone_only_source_backed(name: &str) -> bool {
+        matches!(
+            name,
+            "body_visibilities"
+                | "creation_timestamps"
                 | "edge_continuities"
                 | "edge_ownerships"
                 | "face_sidedness"
                 | "lost_edge_references"
                 | "mesh_surface_sentinels"
-                | "persistent_design_links"
                 | "persistent_references"
-                | "persistent_subentity_tags"
-                | "sketch_curve_identities"
                 | "sketch_curve_links"
-                | "sketch_points"
-                | "sketch_relations"
-                | "sketch_texts"
                 | "tolerant_coedge_parameters"
                 | "tolerant_edge_tails"
                 | "tolerant_vertex_tails"
@@ -2934,7 +2945,22 @@ impl F3dNative {
                 | "asm_entity_changes"
                 | "asm_history_records"
                 | "asm_face_boundaries"
+                | "body_visibilities"
+                | "creation_timestamps"
+                | "edge_continuities"
+                | "edge_ownerships"
                 | "face_native_keys"
+                | "face_sidedness"
+                | "lost_edge_references"
+                | "mesh_surface_sentinels"
+                | "persistent_references"
+                | "sketch_curve_links"
+                | "tolerant_coedge_parameters"
+                | "tolerant_edge_tails"
+                | "tolerant_vertex_tails"
+                | "transform_hints"
+                | "vertex_ownerships"
+                | "wire_topologies"
                 // ACT, patch-only, and unlinked design/sketch arenas.
                 | "act_component_links"
                 | "act_entities"
@@ -2975,12 +3001,15 @@ impl F3dNative {
     }
 
     /// Never-linked source-backed arenas still read by standalone
-    /// `joint_descent`, `scene`, or `tree` between `Session::finalize` and
-    /// `finish_standalone`.
+    /// `joint_descent`, `scene`, `tree`, or `design_v11::records::Records::load`
+    /// between `Session::finalize` and pre-state compaction.
     pub(crate) fn kept_until_standalone_compact(name: &str) -> bool {
         matches!(
             name,
-            "design_component_naming_spaces" | "display_poses" | "xref_designs"
+            "body_visibilities"
+                | "design_component_naming_spaces"
+                | "display_poses"
+                | "xref_designs"
         )
     }
 
@@ -2988,7 +3017,8 @@ impl F3dNative {
     /// `scene`, or `design_v11::records::Records::load` before
     /// `f3z::finalize_result` compacts them.
     pub(crate) fn kept_until_f3z_compact(name: &str) -> bool {
-        Self::kept_until_standalone_compact(name)
+        Self::is_standalone_only_source_backed(name)
+            || Self::kept_until_standalone_compact(name)
             || matches!(
                 name,
                 "design_body_bindings"
@@ -3014,7 +3044,20 @@ impl F3dNative {
     /// matching a document compacted against a retained `source_image`.
     pub(crate) fn is_namespace_compacted(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
         !namespace.arenas().iter().any(|(name, records)| {
-            !records.is_empty() && Self::is_never_linked_source_backed(name.as_str())
+            let arena_name = name.as_str();
+            if records.is_empty() || !Self::is_never_linked_source_backed(arena_name) {
+                return false;
+            }
+            if Self::is_standalone_only_source_backed(arena_name) {
+                records.iter().any(|record| {
+                    record
+                        .id()
+                        .strip_prefix("f3d:")
+                        .is_some_and(|rest| !rest.contains('@'))
+                })
+            } else {
+                true
+            }
         })
     }
 
@@ -3126,6 +3169,21 @@ impl F3dNative {
             display_poses,
             xref_designs,
             asm_face_boundaries,
+            body_visibilities,
+            creation_timestamps,
+            edge_continuities,
+            edge_ownerships,
+            face_sidedness,
+            lost_edge_references,
+            mesh_surface_sentinels,
+            persistent_references,
+            sketch_curve_links,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            transform_hints,
+            vertex_ownerships,
+            wire_topologies,
         );
         // Merge native_ref-filtered arenas in baseline order so retained rows
         // keep their values while omitted unlinked rows come back from baseline.

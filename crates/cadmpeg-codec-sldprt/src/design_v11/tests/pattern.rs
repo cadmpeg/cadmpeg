@@ -23,7 +23,7 @@ use super::{
     assert_no_design_findings, feature_named, objects, part_with_history, timeline_feature,
     typed_timeline_with,
 };
-use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd};
+use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::{
@@ -32,6 +32,8 @@ use crate::records::{
 use crate::resolved_features::axes::TypedRun;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::WalkedPatterns;
+
+mod axis_reference;
 
 /// An operand of a pattern that names a seed.
 #[derive(Clone, Copy, PartialEq)]
@@ -59,6 +61,8 @@ struct Stored<'a> {
     body_sources: Option<(usize, usize)>,
     body_carrier: Option<PatternBodyCarrier>,
     axis_reference: Option<usize>,
+    /// What the axis reference names.
+    axis_entity: Option<WalkedEntity>,
     /// One face the pattern's object stores.
     face: bool,
     /// The reverse flags that the walk reads.
@@ -82,7 +86,13 @@ fn pattern(
         .map(|value| format!(r#" Seeds="{value}""#))
         .unwrap_or_default();
     let history = [
-        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/><Feature Name="Pattern1" id="30""#,
+        r#"<Keywords Name="Part"><"#,
+        if stored.plane_source {
+            "Plane"
+        } else {
+            "Sketch"
+        },
+        r#" Name="Sketch1" id="8"/><Feature Name="Pattern1" id="30""#,
         &property,
         ">",
         &dimensions,
@@ -148,6 +158,7 @@ fn pattern(
         body_carrier: stored.body_carrier,
         axis_line: stored.axis_line,
         axis_reference: stored.axis_reference,
+        axis_entity: stored.axis_entity.clone(),
         mirror_plane: None,
         reverse: stored.reverse,
         other_sources: false,
@@ -209,7 +220,8 @@ fn pattern(
         if matches!(&features.picks, Picks::Named(picks)
             if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })))
         || stored.body_sources.is_some()
-        || stored.axis_reference.is_some();
+        || stored.axis_reference.is_some()
+            && !(stored.plane_source && stored.axis_entity == Some(WalkedEntity::Datum(8)));
     // A stored face the pattern's object names by its native local identity
     // is one more pick named natively.
     assert_eq!(
@@ -894,6 +906,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         body_sources: None,
         axis_line: false,
         axis_reference: None,
+        axis_entity: None,
         body_carrier: None,
         other_sources: false,
     };
@@ -1220,6 +1233,7 @@ fn copied_about(
         body_carrier: None,
         axis_line: true,
         axis_reference: Some(88),
+        axis_entity: None,
         mirror_plane: None,
         reverse: None,
         other_sources: false,
@@ -1766,6 +1780,7 @@ fn face_roster(
                 body_carrier: None,
                 axis_line: false,
                 axis_reference: None,
+                axis_entity: None,
                 mirror_plane: None,
                 reverse: None,
                 other_sources: false,

@@ -372,19 +372,6 @@
             "source_brep": "BREP.synthetic.smbh"
           }
         ],
-        "body_visibilities": [
-          {
-            "id": "f3d:FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh:body-visibility#42",
-            "asm_body_key": 42,
-            "asm_body_key_offset": 25,
-            "body": "f3d:brep:entity#1",
-            "browser_node_entity": 900,
-            "byte_offset": 719,
-            "entity_suffix": 985,
-            "stream": "FusionAssetName[Active]/Design1/BulkStream.dat",
-            "visible": true
-          }
-        ],
         "construction_recipes": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:construction-recipe#2866",
@@ -415,7 +402,6 @@
             "record_index_offset": 3585
           }
         ],
-        "creation_timestamps": [],
         "design_body_members": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-body-member#2816",
@@ -894,143 +880,7 @@
             "version_offset": 1061
           }
         ],
-        "edge_continuities": [
-          {
-            "id": "f3d:asm:edge-continuity#10",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#10",
-            "record_index": 10,
-            "sense": "forward"
-          },
-          {
-            "id": "f3d:asm:edge-continuity#11",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#11",
-            "record_index": 11,
-            "sense": "forward"
-          },
-          {
-            "id": "f3d:asm:edge-continuity#12",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#12",
-            "record_index": 12,
-            "sense": "forward"
-          }
-        ],
-        "edge_ownerships": [
-          {
-            "id": "f3d:asm:edge-ownership#10",
-            "edge": "f3d:brep:entity#10",
-            "record_index": 10
-          },
-          {
-            "id": "f3d:asm:edge-ownership#11",
-            "edge": "f3d:brep:entity#11",
-            "record_index": 11
-          },
-          {
-            "id": "f3d:asm:edge-ownership#12",
-            "edge": "f3d:brep:entity#12",
-            "record_index": 12
-          }
-        ],
-        "face_sidedness": [
-          {
-            "id": "f3d:asm:face-sidedness#4",
-            "face": "f3d:brep:entity#4",
-            "native_sense": "forward",
-            "normalized_sense": "forward",
-            "record_index": 4
-          }
-        ],
-        "lost_edge_references": [
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:lost-edge-reference#2951",
-            "byte_offset": 2980,
-            "class_tag": "419",
-            "class_tag_offset": 2955,
-            "next_byte_offset": 2999,
-            "next_class_tag": "419",
-            "next_record_index": 4646,
-            "record_byte_offset": 2951,
-            "record_index": 4645,
-            "record_index_offset": 2958
-          }
-        ],
-        "mesh_surface_sentinels": [],
         "persistent_design_links": [],
-        "persistent_references": [
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1035",
-            "byte_offset": 1035,
-            "kind": "point",
-            "value": 500,
-            "value_offset": 33
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1241",
-            "byte_offset": 1241,
-            "kind": "point",
-            "value": 501,
-            "value_offset": 33
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1447",
-            "byte_offset": 1447,
-            "kind": "point",
-            "value": 502,
-            "value_offset": 33
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1653",
-            "byte_offset": 1653,
-            "kind": "point",
-            "value": 503,
-            "value_offset": 33
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1859",
-            "byte_offset": 1859,
-            "kind": "curve_primary",
-            "value": 440,
-            "value_offset": 41
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1912",
-            "byte_offset": 1912,
-            "kind": "curve_secondary",
-            "value": 0,
-            "value_offset": 43
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2151",
-            "byte_offset": 2151,
-            "kind": "point",
-            "value": 600,
-            "value_offset": 33
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2409",
-            "byte_offset": 2409,
-            "kind": "curve_primary",
-            "value": 700,
-            "value_offset": 41
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2462",
-            "byte_offset": 2462,
-            "kind": "curve_secondary",
-            "value": 0,
-            "value_offset": 43
-          },
-          {
-            "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2910",
-            "byte_offset": 2910,
-            "kind": "point",
-            "value": 439,
-            "value_offset": 33
-          }
-        ],
         "persistent_subentity_tags": [],
         "sketch_curve_identities": [
           {
@@ -1110,7 +960,6 @@
             "secondary_id": 0
           }
         ],
-        "sketch_curve_links": [],
         "sketch_points": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1006",
@@ -1379,35 +1228,7 @@
             "unknown_constraint_bits": 0
           }
         ],
-        "sketch_texts": [],
-        "tolerant_coedge_parameters": [],
-        "tolerant_edge_tails": [],
-        "tolerant_vertex_tails": [],
-        "transform_hints": [],
-        "vertex_ownerships": [
-          {
-            "id": "f3d:asm:vertex-ownership#13",
-            "endpoint_index": 0,
-            "owning_edge": "f3d:brep:entity#10",
-            "record_index": 13,
-            "vertex": "f3d:brep:entity#13"
-          },
-          {
-            "id": "f3d:asm:vertex-ownership#14",
-            "endpoint_index": 1,
-            "owning_edge": "f3d:brep:entity#10",
-            "record_index": 14,
-            "vertex": "f3d:brep:entity#14"
-          },
-          {
-            "id": "f3d:asm:vertex-ownership#15",
-            "endpoint_index": 0,
-            "owning_edge": "f3d:brep:entity#12",
-            "record_index": 15,
-            "vertex": "f3d:brep:entity#15"
-          }
-        ],
-        "wire_topologies": []
+        "sketch_texts": []
       }
     }
   },
@@ -1594,50 +1415,6 @@
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#905": {
           "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:lost-edge-reference#2951": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "EDGE_REFERENCE_LOST"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1035": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1241": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1447": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1653": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1859": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1912": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2151": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2409": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2462": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
-        },
-        "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2910": {
-          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
-          "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#1830": {
           "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
