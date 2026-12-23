@@ -2676,10 +2676,28 @@ fn enumeration_selector(
     name: &str,
     absent_default: u64,
 ) -> Result<Option<u64>, CodecError> {
+    unsigned_selector(
+        ctx,
+        properties,
+        name,
+        &["App::PropertyEnumeration"],
+        absent_default,
+    )
+}
+
+/// Read an unsigned selector that a property of one of `runtime_types` stores as
+/// an `Integer`, while keeping absence distinct from malformed persistence.
+fn unsigned_selector(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    name: &str,
+    runtime_types: &[&str],
+    absent_default: u64,
+) -> Result<Option<u64>, CodecError> {
     let Some(property) = property(properties, name) else {
         return Ok(Some(absent_default));
     };
-    if property.type_name != "App::PropertyEnumeration" {
+    if !runtime_types.contains(&property.type_name.as_str()) {
         return Ok(None);
     }
     let value = required!(required!(direct_root_value(
@@ -4073,51 +4091,13 @@ fn vector_list_property(
     if property.type_name != "App::PropertyVectorList" {
         return Ok(None);
     }
-    direct_root(
-        ctx,
-        property,
-        "VectorList",
-        |root| -> Result<_, CodecError> {
-            let Some(file) = root.attribute("file") else {
-                return Ok(None);
-            };
-            if file.is_empty() {
-                return Ok(property.side_entries().is_empty().then(Vec::new));
-            }
-            if property.side_entries() != [file] {
-                return Ok(None);
-            }
-            let Some(data) = entries.get(file).copied() else {
-                return Ok(None);
-            };
-            let mut view = View::over_retained(data);
-            let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
-                return Ok(None);
-            };
-            if count > MAX_SKETCH_RECORDS
-                || view
-                    .counted(cadmpeg_core::decode::u64_from_index(count), 24)
-                    .is_none()
-            {
-                return Ok(None);
-            }
-            let mut points = Vec::new();
-            for _ in 0..count {
-                let Some(point) = (|| {
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                        view.f64_le()?,
-                        view.f64_le()?,
-                        view.f64_le()?,
-                    ))
-                })() else {
-                    return Ok(None);
-                };
-                points.push(point);
-            }
-            Ok(view.is_empty().then_some(points))
-        },
-    )?
-    .unwrap_or(Ok(None))
+    side_entry_list(ctx, property, entries, "VectorList", 24, |view| {
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+            view.f64_le()?,
+            view.f64_le()?,
+            view.f64_le()?,
+        ))
+    })
 }
 
 fn property<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
@@ -4592,55 +4572,6 @@ fn integer_property(
     }))
 }
 
-fn integer_selector(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-    absent_default: u64,
-) -> Result<Option<u64>, CodecError> {
-    let Some(property) = property(properties, name) else {
-        return Ok(Some(absent_default));
-    };
-    if property.type_name != "App::PropertyInteger" {
-        return Ok(None);
-    }
-    let value = required!(required!(direct_root_value(
-        ctx,
-        property,
-        "Integer",
-        "value",
-        str::parse::<i64>
-    )?)
-    .ok());
-    Ok(u64::try_from(value).ok())
-}
-
-fn integer_constraint_selector(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-    absent_default: u64,
-    accept_legacy_integer: bool,
-) -> Result<Option<u64>, CodecError> {
-    let Some(property) = property(properties, name) else {
-        return Ok(Some(absent_default));
-    };
-    if property.type_name != "App::PropertyIntegerConstraint"
-        && !(accept_legacy_integer && property.type_name == "App::PropertyInteger")
-    {
-        return Ok(None);
-    }
-    let value = required!(required!(direct_root_value(
-        ctx,
-        property,
-        "Integer",
-        "value",
-        str::parse::<i64>
-    )?)
-    .ok());
-    Ok(u64::try_from(value).ok())
-}
-
 fn numeric_list(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -4649,44 +4580,54 @@ fn numeric_list(
     if property.type_name != "App::PropertyFloatList" {
         return Ok(None);
     }
-    direct_root(
-        ctx,
-        property,
-        "FloatList",
-        |root| -> Result<_, CodecError> {
-            let Some(file) = root.attribute("file") else {
+    side_entry_list(ctx, property, entries, "FloatList", 8, |view| {
+        view.f64_le().and_then(FiniteReal::new)
+    })
+}
+
+/// The records of the side entry a `root_tag` list property names: a `u32`
+/// count, then that many `stride`-byte records that `read` admits.
+fn side_entry_list<T>(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    entries: &HashMap<&str, &[u8]>,
+    root_tag: &str,
+    stride: usize,
+    mut read: impl FnMut(&mut View<'_>) -> Option<T>,
+) -> Result<Option<Vec<T>>, CodecError> {
+    direct_root(ctx, property, root_tag, |root| -> Result<_, CodecError> {
+        let Some(file) = root.attribute("file") else {
+            return Ok(None);
+        };
+        if file.is_empty() {
+            return Ok(property.side_entries().is_empty().then(Vec::new));
+        }
+        if property.side_entries() != [file] {
+            return Ok(None);
+        }
+        let Some(data) = entries.get(file).copied() else {
+            return Ok(None);
+        };
+        let mut view = View::over_retained(data);
+        let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
+            return Ok(None);
+        };
+        if count > MAX_SKETCH_RECORDS
+            || view
+                .counted(cadmpeg_core::decode::u64_from_index(count), stride)
+                .is_none()
+        {
+            return Ok(None);
+        }
+        let mut values = Vec::new();
+        for _ in 0..count {
+            let Some(value) = read(&mut view) else {
                 return Ok(None);
             };
-            if file.is_empty() {
-                return Ok(property.side_entries().is_empty().then(Vec::new));
-            }
-            if property.side_entries() != [file] {
-                return Ok(None);
-            }
-            let Some(data) = entries.get(file).copied() else {
-                return Ok(None);
-            };
-            let mut view = View::over_retained(data);
-            let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
-                return Ok(None);
-            };
-            if count > MAX_SKETCH_RECORDS
-                || view
-                    .counted(cadmpeg_core::decode::u64_from_index(count), 8)
-                    .is_none()
-            {
-                return Ok(None);
-            }
-            let mut values = Vec::new();
-            for _ in 0..count {
-                let Some(value) = view.f64_le().and_then(FiniteReal::new) else {
-                    return Ok(None);
-                };
-                values.push(value);
-            }
-            Ok(view.is_empty().then_some(values))
-        },
-    )?
+            values.push(value);
+        }
+        Ok(view.is_empty().then_some(values))
+    })?
     .unwrap_or(Ok(None))
 }
 

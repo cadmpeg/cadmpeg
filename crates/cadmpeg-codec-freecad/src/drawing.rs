@@ -246,11 +246,7 @@ fn scalar_property(
     let Some(property) = sole_named_property("drawing", properties, name)? else {
         return Ok(None);
     };
-    let Some(value) = root_value(ctx, property, name)? else {
-        return Err(CodecError::malformed(format_args!(
-            "drawing property {name} has no root value"
-        )));
-    };
+    let value = root_value(ctx, property, name)?;
     scalar_value(name, &property.type_name, value)
         .map(Some)
         .ok_or_else(|| {
@@ -268,11 +264,7 @@ fn vector_property(
     let Some(property) = sole_named_property("drawing", properties, name)? else {
         return Ok(None);
     };
-    let Some(value) = root_value(ctx, property, name)? else {
-        return Err(CodecError::malformed(format_args!(
-            "drawing property {name} has no root value"
-        )));
-    };
+    let value = root_value(ctx, property, name)?;
     vector_value(value).map(Some).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "drawing property {name} has an invalid vector value"
@@ -413,9 +405,7 @@ fn drawing_parameters(
             continue;
         };
         validate_drawing_property(ctx, name, property)?;
-        let value = root_value(ctx, property, name)?.ok_or_else(|| {
-            CodecError::malformed(format_args!("drawing property {name} has no root value"))
-        })?;
+        let value = root_value(ctx, property, name)?;
         parameters.insert((*name).to_owned(), value.raw_xml.clone());
     }
     for name in VALIDATED_ONLY_NAMES {
@@ -437,11 +427,7 @@ fn validate_drawing_property(
             property.type_name
         )));
     }
-    let Some(value) = root_value(ctx, property, name)? else {
-        return Err(CodecError::malformed(format_args!(
-            "drawing property {name} has no root value"
-        )));
-    };
+    let value = root_value(ctx, property, name)?;
     if matches!(name, "Direction" | "XDirection") {
         if vector_value(value).is_none() {
             return Err(CodecError::malformed(format_args!(
@@ -517,7 +503,9 @@ fn root_value<'a>(
     ctx: &DecodeContext<'_>,
     property: &'a PropertyRecord,
     name: &str,
-) -> Result<Option<&'a ValueRecord>, CodecError> {
+) -> Result<&'a ValueRecord, CodecError> {
+    let no_root_value =
+        || CodecError::malformed(format_args!("drawing property {name} has no root value"));
     let (expected_tag, allowed_extra_tags): (&str, &[&str]) = match name {
         "X" | "Y" | "Scale" | "Rotation" => ("Float", &[]),
         "Direction" | "XDirection" => ("PropertyVector", &[]),
@@ -526,7 +514,7 @@ fn root_value<'a>(
         }
         "ScaleType" | "MeasureType" | "Type" | "ProjectionType" => ("Integer", &["CustomEnumList"]),
         "LockPosition" | "Perspective" => ("Bool", &[]),
-        _ => return Ok(None),
+        _ => return Err(no_root_value()),
     };
     let xml = ctx
         .parse_xml(property.xml.text(), "FreeCAD XML tree")
@@ -567,20 +555,17 @@ fn root_value<'a>(
         }
         order += 1;
     }
-    match selected_order {
-        None => Ok(None),
-        Some(selected_order) => property
-            .values()
-            .iter()
-            .find(|value| value.order == selected_order)
-            .map(Some)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "drawing property {} has an unretained root value",
-                    property.id
-                ))
-            }),
-    }
+    let selected_order = selected_order.ok_or_else(no_root_value)?;
+    property
+        .values()
+        .iter()
+        .find(|value| value.order == selected_order)
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "drawing property {} has an unretained root value",
+                property.id
+            ))
+        })
 }
 
 fn scalar_value(name: &str, type_name: &str, value: &ValueRecord) -> Option<FiniteReal> {
