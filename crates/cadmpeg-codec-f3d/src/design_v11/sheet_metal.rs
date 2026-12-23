@@ -4,6 +4,7 @@
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -51,18 +52,22 @@ use crate::records::feature::sheet_metal::{
     SheetMetalHemBendPosition,
 };
 use crate::records::identity::Located;
-use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
+use crate::records::sheet_metal_settings::{DesignRuleReliefs, DesignSheetMetalSettings};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+
+mod reliefs;
 
 /// A rule record as the native record that names it repeats its values, with
 /// lengths in centimetres.
 struct StoredRule<'a> {
+    name: Option<&'a str>,
     named_by: &'a str,
     record: u64,
     thickness: Option<PositiveReal>,
     bend_radius: Option<NonNegativeReal>,
     k_factor: Option<FiniteReal>,
+    reliefs: Option<DesignRuleReliefs>,
     values_assumed: bool,
 }
 
@@ -78,21 +83,25 @@ pub(super) fn rules(
         .design_sheet_metal_settings
         .iter()
         .map(|settings| StoredRule {
+            name: settings.rule_name.as_deref(),
             named_by: settings.id(),
             record: settings.rule_record_index,
             thickness: settings.rule_thickness,
             bend_radius: settings.rule_bend_radius.map(|radius| radius.value),
             k_factor: settings.rule_k_factor.map(|factor| factor.value),
+            reliefs: settings.rule_reliefs,
             values_assumed: settings.rule_values_assumed,
         });
     let converted = records.design_parameter_scopes.iter().filter_map(|scope| {
         let rule = scope.convert_operation()?.rule.as_ref()?;
         Some(StoredRule {
+            name: rule.name.as_deref(),
             named_by: &scope.id,
             record: u64::from(rule.record_index),
             thickness: rule.thickness.map(|thickness| thickness.value),
             bend_radius: rule.bend_radius.map(|radius| radius.value),
             k_factor: rule.k_factor.map(|factor| factor.value),
+            reliefs: rule.reliefs,
             values_assumed: rule.values_assumed,
         })
     });
@@ -124,14 +133,34 @@ pub(super) fn rules(
             if stored.k_factor.is_none() {
                 retained.push("its allowance");
             }
-            retained.push("its gap, relief and corner entries");
-            let retained = retained.join(", ");
-            losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
-                "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
-            )));
+            let name = stored.name.and_then(NonBlankString::new);
+            if name.is_none() {
+                retained.push("its name");
+            }
+            let mut native_options = NativeOptions::new();
+            let relief = stored.reliefs.map(|stored| {
+                losses.push(reliefs::assumed(&id, stored));
+                reliefs::project(stored, &mut native_options, &mut retained)
+            });
+            if relief.is_none() {
+                retained.push("its gap, relief and corner entries");
+            }
+            if !retained.is_empty() {
+                let retained = retained.join(", ");
+                losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
+                    "Sheet-metal rule {id} retains {retained} in the source record (DR-93)."
+                )));
+            }
+            if !native_options.is_empty() {
+                losses.push(F3dLossCode::SheetMetalRuleControlsNative.note(format!(
+                    "Sheet-metal rule {id} keeps its gap, its bend-relief remnant and its corner reliefs as native options."
+                )));
+            }
             if stored.values_assumed {
-                let reading = if radius.is_some() || stored.k_factor.is_some() {
-                    "The bend radius and the K factor of version-0 sheet-metal rule"
+                let from_version_one =
+                    radius.is_some() || stored.k_factor.is_some() || stored.reliefs.is_some();
+                let reading = if from_version_one {
+                    "Each of the bend radius, the relief, corner and gap values and the K factor of version-0 sheet-metal rule"
                 } else {
                     "The thickness, in a record version above 1, of sheet-metal rule"
                 };
@@ -142,17 +171,17 @@ pub(super) fn rules(
             entry.insert(SheetMetalRule {
                 id,
                 scope: definition.clone(),
-                name: None,
+                name,
                 thickness: thickness.map(Dimension::Literal),
                 bend: BendSpec {
                     radius: radius.map(Dimension::Literal),
                     radius_side: radius.map(|_| RadiusSide::Inside),
-                    relief: None,
+                    relief,
                 },
                 allowance: stored
                     .k_factor
                     .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor))),
-                native_options: NativeOptions::new(),
+                native_options,
                 source_settings: NativeOptions::new(),
                 native_ref: native_record_id(stored.named_by.to_owned()),
             });
