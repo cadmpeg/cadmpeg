@@ -887,18 +887,7 @@ pub(super) fn polygon_profile(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
         .iter()
         .map(|&[x, z]| frame.point(x, 0.0, z))
         .collect();
-    let count = points.len();
-    let loop_segments = (0..count)
-        .map(|index| Segment::Line {
-            start: points[index],
-            end: points[(index + 1) % count],
-        })
-        .collect();
-    Profile {
-        origin: frame.origin,
-        normal: frame.y,
-        loops: vec![loop_segments],
-    }
+    closed_polyline(frame.origin, frame.y, &points)
 }
 
 /// The profile in the frame's xy plane through the points `(x, y)`.
@@ -907,6 +896,12 @@ pub(super) fn base_polygon(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
         .iter()
         .map(|&[x, y]| frame.point(x, y, 0.0))
         .collect();
+    closed_polyline(frame.origin, frame.z, &points)
+}
+
+/// The profile with straight segments from each of `points` to the next and
+/// from the last to the first.
+fn closed_polyline(origin: Point3, normal: Vector3, points: &[Point3]) -> Profile {
     let count = points.len();
     let loop_segments = (0..count)
         .map(|index| Segment::Line {
@@ -915,8 +910,8 @@ pub(super) fn base_polygon(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
         })
         .collect();
     Profile {
-        origin: frame.origin,
-        normal: frame.z,
+        origin,
+        normal,
         loops: vec![loop_segments],
     }
 }

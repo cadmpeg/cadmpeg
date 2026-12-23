@@ -217,11 +217,15 @@ pub(super) fn decode(
                 .iter()
                 .flat_map(|partial| &partial.parameters)
             {
-                collect_validation_references(
+                super::for_each_reference(
                     value,
-                    &validation_points,
-                    &mut referenced_validation_points,
                     ctx,
+                    "step_validation_reference_walk",
+                    &mut |id| {
+                        if validation_points.contains(&id) {
+                            referenced_validation_points.insert(id);
+                        }
+                    },
                 )?;
             }
         }
@@ -589,10 +593,7 @@ fn measure_unit(record: &RawRecord) -> Option<u64> {
 }
 
 fn derived_unit_elements(record: &RawRecord) -> Option<&Value> {
-    record
-        .partial("DERIVED_UNIT")
-        .or_else(|| record.partial("AREA_UNIT"))
-        .or_else(|| record.partial("VOLUME_UNIT"))
+    super::first_partial(record, &["DERIVED_UNIT", "AREA_UNIT", "VOLUME_UNIT"])
         .and_then(|partial| partial.parameters.first())
 }
 
@@ -616,30 +617,6 @@ fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) 
             typed.insert(base);
         }
     }
-}
-
-fn collect_validation_references(
-    value: &Value,
-    validation_points: &BTreeSet<u64>,
-    referenced: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_validation_reference_walk")?;
-    match value {
-        Value::Reference(id) if validation_points.contains(id) => {
-            referenced.insert(*id);
-        }
-        Value::List(values) => {
-            for value in values {
-                collect_validation_references(value, validation_points, referenced, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => {
-            collect_validation_references(value, validation_points, referenced, ctx)?;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 mod materials;

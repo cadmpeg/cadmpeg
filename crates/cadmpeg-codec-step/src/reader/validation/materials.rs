@@ -175,7 +175,9 @@ pub(super) fn decode(
             ));
             continue;
         };
-        let Some((item, record)) = single_item(exchange, representation) else {
+        let Some((item, record)) =
+            super::super::representation::single_item(exchange, representation)
+        else {
             losses.push(unread("its representation has no single item"));
             continue;
         };
@@ -289,21 +291,6 @@ pub(super) fn decode(
         }
     }
     Ok((claims, losses))
-}
-
-/// The one item of representation `representation` and its record: every
-/// member of its item set references that record.
-fn single_item(exchange: &Exchange, representation: u64) -> Option<(u64, &RawRecord)> {
-    let record = exchange.records().get(representation)?;
-    let values = super::super::representation::item_values(record)?;
-    let items = values
-        .iter()
-        .map(ValueExt::reference)
-        .collect::<Option<BTreeSet<_>>>()?;
-    let [item] = items.into_iter().collect::<Vec<_>>()[..] else {
-        return None;
-    };
-    Some((item, exchange.records().get(item)?))
 }
 
 /// The material name that a `DESCRIPTIVE_REPRESENTATION_ITEM` states in its

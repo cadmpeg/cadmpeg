@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::geometry::knot_domain;
 use crate::parse::Value;
 use crate::reader::geometry::{
     conic_irreducible_offset, curve_endpoint_seed, decode_pcurve_geometry,
     directrix_geometry_parameter_scale, edge_parameter_range, infer_edge_parameter_ranges,
-    nurbs_surface_parameter_domain, pcurve_trim_parameter, si_prefix,
-    surface_parameter_scales_for_step, surface_periodic_domains, trimmed_curve_parameter_range,
-    trimmed_pcurve_parameterization, unit_scale_mm, unit_scale_radians,
+    pcurve_trim_parameter, si_prefix, surface_parameter_scales_for_step, surface_periodic_domains,
+    trimmed_curve_parameter_range, trimmed_pcurve_parameterization, unit_scale_mm,
+    unit_scale_radians,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::nurbs_curve_parameter_near_point;
@@ -144,7 +145,7 @@ fn periodic_nurbs_surface_parameter_periods_keep_usize_counts() {
     )
     .expect("periodic NURBS surface");
     assert_eq!(
-        nurbs_surface_parameter_domain(1, surface.u_knots(), surface.u_count()),
+        knot_domain(1, surface.u_knots(), surface.u_count()),
         Some([0.0, 2.0])
     );
     assert_eq!(

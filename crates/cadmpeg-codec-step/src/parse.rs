@@ -2530,22 +2530,17 @@ fn is_decodable_string(value: &Value, implementation_level: ImplementationLevel)
     decoded_string(value, implementation_level).is_some()
 }
 
+fn is_nonempty_list_of(value: Option<&Value>, accepts: impl Fn(&Value) -> bool) -> bool {
+    matches!(value, Some(Value::List(values)) if !values.is_empty() && values.iter().all(accepts))
+}
+
 fn is_decodable_string_list(
     value: Option<&Value>,
     implementation_level: ImplementationLevel,
 ) -> bool {
-    let Some(Value::List(values)) = value else {
-        return false;
-    };
-    if values.is_empty() {
-        return false;
-    }
-    for value in values {
-        if !is_decodable_string(value, implementation_level) {
-            return false;
-        }
-    }
-    true
+    is_nonempty_list_of(value, |value| {
+        is_decodable_string(value, implementation_level)
+    })
 }
 
 fn is_decodable_string_or_omitted(
@@ -2571,18 +2566,9 @@ fn string_list_within_limit(
     implementation_level: ImplementationLevel,
     limit: usize,
 ) -> bool {
-    let Some(Value::List(values)) = value else {
-        return false;
-    };
-    if values.is_empty() {
-        return false;
-    }
-    for value in values {
-        if !string_within_limit(value, implementation_level, limit) {
-            return false;
-        }
-    }
-    true
+    is_nonempty_list_of(value, |value| {
+        string_within_limit(value, implementation_level, limit)
+    })
 }
 
 fn string_or_omitted_within_limit(

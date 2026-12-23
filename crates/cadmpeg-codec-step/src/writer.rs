@@ -174,6 +174,55 @@ pub(crate) trait StepEmit {
             out.push(')');
         })
     }
+    /// A `VERTEX_POINT` at the point record `point`.
+    fn vertex_point(&mut self, point: Ref) -> Ref {
+        self.emit_entity("VERTEX_POINT", |out| {
+            out.push_str("'',");
+            push_ref(out, point);
+        })
+    }
+    /// A `PCURVE` that places the parameter curve `curve` on `surface`.
+    fn pcurve(&mut self, surface: Ref, curve: Ref, context: Ref) -> Ref {
+        let representation = self.emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
+            out.push_str("'',(");
+            push_ref(out, curve);
+            out.push_str("),");
+            push_ref(out, context);
+        });
+        self.emit_entity("PCURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, surface);
+            out.push(',');
+            push_ref(out, representation);
+        })
+    }
+    /// An `EDGE_CURVE` in the sense of its curve.
+    fn edge_curve(&mut self, start: Ref, end: Ref, curve: Ref) -> Ref {
+        self.emit_entity("EDGE_CURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, start);
+            out.push(',');
+            push_ref(out, end);
+            out.push(',');
+            push_ref(out, curve);
+            out.push_str(",.T.");
+        })
+    }
+    fn edge_loop(&mut self, uses: &[Ref]) -> Ref {
+        self.emit_entity("EDGE_LOOP", |out| {
+            out.push_str("'',");
+            push_refs(out, uses);
+        })
+    }
+    /// A `FACE_BOUND`, or the subtype `kind`, over `bound`.
+    fn face_bound(&mut self, kind: &'static str, bound: Ref, flag: &str) -> Ref {
+        self.emit_entity(kind, |out| {
+            out.push_str("'',");
+            push_ref(out, bound);
+            out.push(',');
+            out.push_str(flag);
+        })
+    }
     fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref;
     fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref;
     fn pcurve_context(&mut self) -> Ref;
@@ -566,12 +615,7 @@ impl Emitter {
     }
 
     pub(crate) fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
-        self.emit_with(type_, |out| {
-            out.push_str(type_);
-            out.push('(');
-            out.push_str(params);
-            out.push(')');
-        })
+        self.emit_entity(type_, |out| out.push_str(params))
     }
 
     pub(crate) fn emit_raw(&mut self, tally: &'static str, body: &str) -> Ref {

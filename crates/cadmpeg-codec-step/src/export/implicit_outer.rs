@@ -21,7 +21,7 @@ use cadmpeg_ir::topology::{Face, LoopBoundary, LoopBoundaryRole, Sense};
 use super::face_emit::ModelTables;
 use super::{Builder, FastMap};
 use crate::geometry;
-use crate::writer::{push_ref, push_refs, Ref, StepEmit};
+use crate::writer::{push_ref, Ref, StepEmit};
 
 /// What a face's implicit outer boundary needs in STEP.
 enum ImplicitOuter<'a> {
@@ -221,8 +221,8 @@ fn parameter_rectangle(
     nurbs: &NurbsSurface,
 ) -> Result<Result<ParameterRectangle, &'static str>, ResourceLimit> {
     let (Some(u), Some(v)) = (
-        knot_domain(nurbs.u_knots(), nurbs.u_degree(), nurbs.u_count()),
-        knot_domain(nurbs.v_knots(), nurbs.v_degree(), nurbs.v_count()),
+        geometry::knot_domain(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
+        geometry::knot_domain(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
     ) else {
         return Ok(Err("the support has no knot domain"));
     };
@@ -297,10 +297,7 @@ pub(super) fn emit_parameter_rectangle(
     } = rectangle;
     let vertices = corners.map(|corner| {
         let point = geometry::point(e, corner);
-        e.emit_entity("VERTEX_POINT", |out| {
-            out.push_str("'',");
-            push_ref(out, point);
-        })
+        e.vertex_point(point)
     });
     let traces = [
         ([0.0, *v0], [1.0, 0.0]),
@@ -314,18 +311,7 @@ pub(super) fn emit_parameter_rectangle(
         let curve = geometry::curve(e, &SolvedCurveGeometry::Nurbs(side.clone()))?;
         let trace = LinePcurve::try_new(Point2::new(ou, ov), Point2::new(du, dv)).ok()?;
         let trace = geometry::pcurve(e, &PcurveGeometry::Line(trace))?;
-        let representation = e.emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
-            out.push_str("'',(");
-            push_ref(out, trace);
-            out.push_str("),");
-            push_ref(out, context);
-        });
-        let pcurve = e.emit_entity("PCURVE", |out| {
-            out.push_str("'',");
-            push_ref(out, surface);
-            out.push(',');
-            push_ref(out, representation);
-        });
+        let pcurve = e.pcurve(surface, trace, context);
         let surface_curve = e.emit_entity("SURFACE_CURVE", |out| {
             out.push_str("'',");
             push_ref(out, curve);
@@ -333,15 +319,7 @@ pub(super) fn emit_parameter_rectangle(
             push_ref(out, pcurve);
             out.push_str("),.CURVE_3D.");
         });
-        edges.push(e.emit_entity("EDGE_CURVE", |out| {
-            out.push_str("'',");
-            push_ref(out, vertices[start]);
-            out.push(',');
-            push_ref(out, vertices[end]);
-            out.push(',');
-            push_ref(out, surface_curve);
-            out.push_str(",.T.");
-        }));
+        edges.push(e.edge_curve(vertices[start], vertices[end], surface_curve));
     }
     let order: [(usize, bool); 4] = if *counterclockwise {
         [(0, true), (1, true), (2, false), (3, false)]
@@ -361,24 +339,8 @@ pub(super) fn emit_parameter_rectangle(
             })
         })
         .collect::<Vec<_>>();
-    let edge_loop = e.emit_entity("EDGE_LOOP", |out| {
-        out.push_str("'',");
-        push_refs(out, &oriented);
-    });
-    Some(e.emit_entity("FACE_OUTER_BOUND", |out| {
-        out.push_str("'',");
-        push_ref(out, edge_loop);
-        out.push(',');
-        out.push_str(bound_flag);
-    }))
-}
-
-/// The parameter interval `[knots[degree], knots[count]]` of a B-spline axis.
-fn knot_domain(knots: &[f64], degree: u32, count: usize) -> Option<[f64; 2]> {
-    let degree = usize::try_from(degree).ok()?;
-    let start = *knots.get(degree)?;
-    let end = *knots.get(count)?;
-    (start < end).then_some([start, end])
+    let edge_loop = e.edge_loop(&oriented);
+    Some(e.face_bound("FACE_OUTER_BOUND", edge_loop, bound_flag))
 }
 
 #[cfg(test)]

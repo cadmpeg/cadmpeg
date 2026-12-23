@@ -1497,18 +1497,14 @@ fn datum_references_for_compartment(
 
 fn datum_base(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "GENERAL_DATUM_REFERENCE")
+        .partial("GENERAL_DATUM_REFERENCE")
         .and_then(|partial| partial.parameters.first())
         .or_else(|| record.parameter(4))
 }
 
 fn datum_modifiers(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "GENERAL_DATUM_REFERENCE")
+        .partial("GENERAL_DATUM_REFERENCE")
         .and_then(|partial| partial.parameters.get(1))
         .or_else(|| record.parameter(5))
 }
@@ -1681,9 +1677,7 @@ fn is_datum_referenced_tolerance_name(name: &str) -> bool {
 
 fn datum_target_identification_parameter(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "DATUM_TARGET")
+        .partial("DATUM_TARGET")
         .and_then(|partial| partial.parameters.last())
         .or_else(|| record.parameter(4))
 }
