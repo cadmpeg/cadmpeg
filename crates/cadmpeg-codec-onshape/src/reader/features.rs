@@ -50,7 +50,7 @@ pub(super) fn check_symmetric_bound(feature: &Value) -> Reading<()> {
 
 fn symmetric_depth_assumed(feature: &Value, report: &mut Report) -> Reading<()> {
     report.push_coded(
-        text(feature, "name")?,
+        text(feature, "name").or_else(|_| text(feature, "featureId"))?,
         crate::loss::OnshapeLossCode::SymmetricDepthAssumed,
         "legacy SYMMETRIC depth is assumed to be the total distance between caps, half on each side of the sketch plane",
     );

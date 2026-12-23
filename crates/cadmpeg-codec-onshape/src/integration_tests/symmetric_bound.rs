@@ -50,23 +50,24 @@ fn symmetric_bound_assumes_total_depth_without_caps() {
     review::validate(result);
 }
 
+/// Turns the solid extrude of the sample into a SYMMETRIC surface extrude.
+fn as_symmetric_surface(feature: &mut serde_json::Value) {
+    let parameters = feature["parameters"].as_array_mut().unwrap();
+    parameters.retain(|row| row["parameterId"] != "bodyType");
+    for row in parameters.iter_mut() {
+        if row["parameterId"] == "entities" {
+            row["parameterId"] = json!("surfaceEntities");
+        } else if row["parameterId"] == "endBound" {
+            row["value"] = json!("SYMMETRIC");
+        }
+    }
+    parameters.push(json!({"parameterId":"bodyType","value":"SURFACE"}));
+    parameters.push(json!({"parameterId":"surfaceOperationType","value":"NEW"}));
+}
+
 #[test]
 fn a_symmetric_surface_extrude_states_the_assumed_depth_once() {
-    let bytes = changed(|response| {
-        let parameters = response["features"][1]["parameters"]
-            .as_array_mut()
-            .unwrap();
-        parameters.retain(|row| row["parameterId"] != "bodyType");
-        for row in parameters.iter_mut() {
-            if row["parameterId"] == "entities" {
-                row["parameterId"] = json!("surfaceEntities");
-            } else if row["parameterId"] == "endBound" {
-                row["value"] = json!("SYMMETRIC");
-            }
-        }
-        parameters.push(json!({"parameterId":"bodyType","value":"SURFACE"}));
-        parameters.push(json!({"parameterId":"surfaceOperationType","value":"NEW"}));
-    });
+    let bytes = changed(|response| as_symmetric_surface(&mut response["features"][1]));
     let result = review::decode(&bytes);
     let operation = review::design_operation(result.ir(), "raised-plate");
     assert_eq!(operation["kind"], "extrude");
@@ -82,6 +83,40 @@ fn a_symmetric_surface_extrude_states_the_assumed_depth_once() {
         1
     );
     review::validate(result);
+}
+
+#[test]
+fn a_symmetric_extrude_without_a_name_states_the_assumed_depth_once() {
+    for surface in [false, true] {
+        for name in [None, Some(" ")] {
+            let bytes = changed(|response| {
+                let feature = &mut response["features"][1];
+                if surface {
+                    as_symmetric_surface(feature);
+                } else {
+                    *review::parameter(feature, "endBound") =
+                        json!({"parameterId":"endBound","value":"SYMMETRIC"});
+                }
+                match name {
+                    None => {
+                        feature.as_object_mut().unwrap().remove("name");
+                    }
+                    Some(blank) => feature["name"] = json!(blank),
+                }
+            });
+            let result = review::decode(&bytes);
+            assert_eq!(
+                result
+                    .report()
+                    .losses
+                    .iter()
+                    .filter(|loss| loss.message.contains("legacy SYMMETRIC depth is assumed"))
+                    .count(),
+                1,
+                "surface {surface}, name {name:?}"
+            );
+        }
+    }
 }
 
 #[test]
