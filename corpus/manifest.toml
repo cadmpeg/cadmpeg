@@ -1202,6 +1202,30 @@ sha256 = "f5b4e003ab022946c1bb83894d3413cbc2cee38dc7e77161b15043304140e1db"
 notes = "CC0 Fusion API save. Surface Revolve of one open sketch line on the XZ plane about the Z origin axis, Symmetric, 90 deg."
 
 [[file]]
+filename = "f3d/path_pattern_oriented.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "e64825d2384a9db285a25d99eedaa5cf352c7032f08f4eed9c624e13e89ee27e"
+notes = "CC0 Fusion API save. Path pattern of a hole along a line and an arc: quantity 4, spacing 15 mm, orientation along the path, Compute Adjust."
+
+[[file]]
+filename = "f3d/path_pattern_symmetric.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "b2deec637d473ddaf6b620316d26799a59d5042f91c54e4d684e3ef6cbbc8cd0"
+notes = "CC0 Fusion API save. Symmetric path pattern of a hole along a line: quantity 3, spacing 10 mm, start point 0.5, Compute Adjust."
+
+[[file]]
 filename = "f3d/contour_flange_negative.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -460,6 +460,15 @@ Built on an `80 × 80 × 5 mm` plate with a `4 mm` hole at `(40, 40) mm`, patter
 | `suppressed_symmetric_both.f3d` | `3 × 3`, both `Symmetric` | `(−6, −6)` and `(+6, +6) mm` suppressed | `31560.18` | 13 |
 | `suppressed_direction_two_only.f3d` | `4` along `Y` only | `+6` and `+18 mm` suppressed | `31874.34` | 8 |
 
+### Path patterns
+
+Built through the Fusion API in Fusion `2706.1.17`. An `80 × 80 × 5 mm` plate has a `4 mm` hole cut at `(10, 10) mm`. A second Sketch on the top face holds a line from `(10, 10)` to `(40, 10) mm` and an arc from the end of the line to `(60, 30) mm`. The hole is patterned along these curves with `Compute Adjust`.
+
+| File | Pattern | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `path_pattern_oriented.f3d` | Quantity `4` at `15 mm` along the line and the arc, oriented along the path | `31748.67` | 10 |
+| `path_pattern_symmetric.f3d` | Quantity `3` at `10 mm` along the line, `Symmetric`, start point `0.5` | `31811.50` | 9 |
+
 ### Circular patterns
 
 #### Compute option

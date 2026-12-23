@@ -23,6 +23,10 @@ fn settings() -> DesignPathPatternSettings {
             value: false,
             offset: 1_081,
         }),
+        symmetric: Some(Located {
+            value: false,
+            offset: 1_082,
+        }),
         path_group_record_index: Some(333),
         start_record_index: Some(319),
         start_frame_end: Some(2_197),
@@ -132,6 +136,20 @@ fn path_pattern_settings_link_their_typed_records_and_offsets() {
     let mut moved_flag = settings();
     moved_flag.flipped.as_mut().unwrap().offset = 1_079;
     assert_eq!(finding_count(&native(moved_flag, vec![319, 333], 3)), 1);
+    // Two references before the controls move the distance type, and an offset
+    // between two references is no distance type.
+    for (offset, findings) in [(1_178, 0), (1_177, 1), (1_145, 1)] {
+        let mut listed = settings();
+        listed.total_extent.as_mut().unwrap().offset = offset;
+        assert_eq!(
+            finding_count(&native(listed, vec![319, 333], 3)),
+            findings,
+            "{offset}"
+        );
+    }
+    let mut moved_side = settings();
+    moved_side.symmetric.as_mut().unwrap().offset = 1_083;
+    assert_eq!(finding_count(&native(moved_side, vec![319, 333], 3)), 1);
     let mut moved_start = settings();
     moved_start.start_parameter.as_mut().unwrap().offset = 2_026;
     assert_eq!(finding_count(&native(moved_start, vec![319, 333], 3)), 1);

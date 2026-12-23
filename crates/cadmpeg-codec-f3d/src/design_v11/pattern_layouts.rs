@@ -12,9 +12,9 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, InstanceOrientation, MirrorLayout, PatternLayout, PatternRun, RunSides, Spacing,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -471,6 +471,22 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
     }
 }
 
+/// The earlier feature whose scope has the record index `identity`.
+fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
+    let seed = source
+        .read
+        .scope(source.scope, u32::try_from(identity).ok()?)?;
+    let holder = crate::record_ids::neutral_feature_id(source.scope);
+    let feature = crate::record_ids::neutral_feature_id(seed);
+    (feature != holder
+        && source
+            .read
+            .order
+            .as_ref()
+            .is_none_or(|order| order.precedes(&feature, &holder)))
+    .then(|| source.read.feature(seed))?
+}
+
 /// A path pattern stores its path in its group of role 0x5 and its seeds in
 /// its other group. Its count and its distance are the parameters of roles
 /// `countU` and `PathPatternDelta`.
@@ -488,9 +504,11 @@ pub(super) fn path(
         return None;
     };
     let mut native_options = NativeOptions::new();
-    let count = source
-        .role("countU", &ValueKind::Integer)
-        .map(|parameter| parameter.id.clone());
+    let count = source.role("countU", &ValueKind::Integer);
+    let even = count.is_some_and(|parameter| {
+        matches!(parameter.value, Some(ParameterValue::Integer(count)) if count % 2 == 0)
+    });
+    let count = count.map(|parameter| parameter.id.clone());
     let distance = source
         .role("PathPatternDelta", &ValueKind::Quantity(Quantity::LENGTH))
         .map(|parameter| parameter.id.clone());
@@ -502,8 +520,8 @@ pub(super) fn path(
     let total = read(|stored| &stored.total_extent);
     let flipped = read(|stored| &stored.flipped);
     let oriented = read(|stored| &stored.path_oriented);
-    let reordered = stored.is_some_and(|stored| stored.reordered_owners);
-    if reordered {
+    let symmetric = read(|stored| &stored.symmetric);
+    if stored.is_some_and(|stored| stored.reordered_owners) {
         source.assume(
             F3dLossCode::FeaturePathPatternReorderedSettingsAssumed,
             "the settings are read from the payload although the parameter owners of the scope are in another order",
@@ -512,84 +530,79 @@ pub(super) fn path(
     for (held, operand) in [
         (count.is_some(), "the count"),
         (distance.is_some(), "the distance"),
-        (flipped.is_some(), "the side of the instances"),
+        (
+            flipped.is_some() && symmetric.is_some(),
+            "the side of the instances",
+        ),
         (oriented.is_some(), "the orientation of the instances"),
     ] {
         if !held {
             source.unstated(operand);
         }
     }
-    let (spacing, sides, orientation) = match total.filter(|_| !reordered) {
+    let sides = if symmetric == Some(true) {
+        if flipped == Some(true) {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:path_flipped"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            );
+        }
+        if total == Some(true) {
+            source.unstated("the extent on each side of the run");
+        }
+        if even {
+            source.unstated("the side of the unpaired instance");
+        }
+        Some(RunSides::Symmetric {
+            count: Some(SymmetricMeasure::Total),
+            extent: None,
+        })
+    } else {
+        flipped.map(|flipped| {
+            if flipped {
+                RunSides::Against
+            } else {
+                RunSides::One
+            }
+        })
+    };
+    let orientation = oriented.map(|oriented| {
+        if oriented {
+            InstanceOrientation::Follow
+        } else {
+            InstanceOrientation::Fixed
+        }
+    });
+    let spacing = match total {
         Some(total) => {
             let count = count.map(Dimension::Parameter);
             let distance = distance.map(Dimension::Parameter);
-            (
-                if total {
-                    Spacing::Span {
-                        count,
-                        span: distance,
-                    }
-                } else {
-                    Spacing::Pitch {
-                        count,
-                        pitch: distance,
-                    }
-                },
-                flipped.map(|flipped| {
-                    if flipped {
-                        RunSides::Against
-                    } else {
-                        RunSides::One
-                    }
-                }),
-                oriented.map(|oriented| {
-                    if oriented {
-                        InstanceOrientation::Follow
-                    } else {
-                        InstanceOrientation::Fixed
-                    }
-                }),
-            )
+            if total {
+                Spacing::Span {
+                    count,
+                    span: distance,
+                }
+            } else {
+                Spacing::Pitch {
+                    count,
+                    pitch: distance,
+                }
+            }
         }
         None => {
-            let options = [
-                total.map(|total| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_total_extent"),
-                        NativeOption::Bool(Dimension::Literal(total)),
-                    )
-                }),
-                flipped.map(|flipped| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_flipped"),
-                        NativeOption::Bool(Dimension::Literal(flipped)),
-                    )
-                }),
-                oriented.map(|oriented| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_oriented"),
-                        NativeOption::Bool(Dimension::Literal(oriented)),
-                    )
-                }),
-                count.map(|count| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_count"),
-                        NativeOption::Integer(Dimension::Parameter(count)),
-                    )
-                }),
-                distance.map(|distance| {
-                    (
-                        cadmpeg_ir::codec_name!("f3d:path_distance"),
-                        NativeOption::Length(Dimension::Parameter(distance)),
-                    )
-                }),
-            ];
-            native_options.extend(options.into_iter().flatten());
-            (
-                Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing")),
-                None,
-                None,
-            )
+            native_options.extend(count.map(|count| {
+                (
+                    cadmpeg_ir::codec_name!("f3d:path_count"),
+                    NativeOption::Integer(Dimension::Parameter(count)),
+                )
+            }));
+            native_options.extend(distance.map(|distance| {
+                (
+                    cadmpeg_ir::codec_name!("f3d:path_distance"),
+                    NativeOption::Length(Dimension::Parameter(distance)),
+                )
+            }));
+            Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing"))
         }
     };
     if let Some(start) = stored.and_then(|stored| stored.start_parameter.as_ref()) {
@@ -626,14 +639,16 @@ pub(super) fn path(
                 F3dLossCode::FeaturePathPatternFeatureSeedAssumed,
                 "the members of the seed group are read as features",
             );
+            let picks = identities
+                .into_iter()
+                .map(|identity| {
+                    seed_feature(identity, source).unwrap_or_else(|| {
+                        read::named(PickTarget::Native { within: None }, identity)
+                    })
+                })
+                .collect();
             PatternSeeds::Features {
-                features: source.selection(
-                    identities
-                        .into_iter()
-                        .map(|identity| read::named(PickTarget::Native { within: None }, identity))
-                        .collect(),
-                    SEEDS,
-                ),
+                features: source.selection(picks, SEEDS),
                 method: None,
             }
         }

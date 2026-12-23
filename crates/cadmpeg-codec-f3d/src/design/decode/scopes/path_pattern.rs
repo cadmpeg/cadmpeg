@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed settings of `PathPattern` scopes.
 
-use super::shared_frames::marked_record_reference;
+use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
 use crate::bytes::finite_reals_at;
 use crate::layout::{
-    path_pattern_reordered_settings as reordered_layout, path_pattern_settings as settings_layout,
+    path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
     path_pattern_start as start_layout,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
@@ -12,7 +12,14 @@ use crate::records::feature::patterns::{
     self, PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
 };
 use crate::records::feature::scope::DesignParameterScope;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+
+/// Bytes of an instance entry: the instance ordinal and its identity, each a
+/// u64.
+const INSTANCE_ENTRY_LEN: usize = 16;
+/// Bytes after the element references of a settings record: three marked
+/// references and a zero word.
+const SETTINGS_TAIL_LEN: usize = 37;
 
 /// Fixed settings of a `PathPattern` scope: the settings record that the scope
 /// prefix names and the path-start record in the scope reference table.
@@ -42,35 +49,35 @@ pub(super) fn exact_path_pattern_settings(
             return None;
         };
         let index = marked_record_reference(prefix, reference_at)?;
-        if let Some(at) = typed_record_frame(
+        let at = typed_record(
             bytes,
             records,
             class_types,
             index,
             PATH_PATTERN_SETTINGS_TYPE,
-            settings_layout::LEN,
-        ) {
-            return Some((index, at, false));
-        }
-        let at = typed_record_frame(
-            bytes,
-            records,
-            class_types,
-            index,
-            PATH_PATTERN_SETTINGS_TYPE,
-            reordered_layout::LEN,
         )?;
-        let frame = bytes.get(at..at.checked_add(reordered_layout::LEN)?)?;
-        let owners = [
-            marked_record_reference(frame, reordered_layout::COUNT_OWNER_REFERENCE)?,
-            marked_record_reference(frame, reordered_layout::DISTANCE_OWNER_REFERENCE)?,
-        ];
-        scope
-            .reference_members()
-            .values_in(1..3)?
-            .copied()
-            .eq(owners)
-            .then_some((index, at, true))
+        let controls_at = settings_controls(bytes, at)?;
+        let owner = |offset: usize| marked_record_reference(bytes, at.checked_add(offset)?);
+        let reordered = match (
+            owner(settings_layout::COUNT_OWNER_REFERENCE),
+            owner(settings_layout::DISTANCE_OWNER_REFERENCE),
+        ) {
+            (Some(count), Some(distance)) => {
+                let place = |record: u32| {
+                    scope
+                        .reference_members()
+                        .values()
+                        .position(|member| *member == record)
+                };
+                let (count, distance) = (place(count)?, place(distance)?);
+                if distance <= count {
+                    return None;
+                }
+                (count, distance) == (1, 2)
+            }
+            _ => false,
+        };
+        Some((index, at, controls_at, reordered))
     })();
     let mut starts = scope.reference_members().values().filter(|record_index| {
         record_frames_of_type(
@@ -88,16 +95,9 @@ pub(super) fn exact_path_pattern_settings(
         .copied()
         .filter(|_| starts.next().is_none())
         .and_then(|index| {
-            let at = typed_record_frame(
-                bytes,
-                records,
-                class_types,
-                index,
-                PATH_PATTERN_START_TYPE,
-                start_layout::LEN,
-            )?;
+            let at = typed_record(bytes, records, class_types, index, PATH_PATTERN_START_TYPE)?;
             let end = at.checked_add(start_layout::LEN)?;
-            Some((index, at, end))
+            record_ends_at(bytes, at, end).then_some((index, at, end))
         });
     let start_parameter = start_record.and_then(|(_, start_record_at, _)| {
         let start_parameter_at = start_record_at.checked_add(start_layout::START_PARAMETER)?;
@@ -113,7 +113,7 @@ pub(super) fn exact_path_pattern_settings(
         start_parameter,
         ..Default::default()
     };
-    if let Some((index, settings_at, reordered)) = settings_frame {
+    if let Some((index, settings_at, controls_at, reordered)) = settings_frame {
         result.settings_record_index = Some(index);
         result.settings_byte_offset = Some(u64_from_index(settings_at));
         result.reordered_owners = reordered;
@@ -123,30 +123,53 @@ pub(super) fn exact_path_pattern_settings(
             if settings.get(settings_layout::SETTINGS_MARKER)
                 == Some(&settings_layout::SETTINGS_MARKER_VALUE)
             {
-                let flag = |offset: usize| {
-                    let value = match settings.get(offset)? {
+                let flag = |at: usize| {
+                    let value = match bytes.get(at)? {
                         0 => false,
                         1 => true,
                         _ => return None,
                     };
                     Some(Located {
                         value,
-                        offset: u64_from_index(settings_at.checked_add(offset)?),
+                        offset: u64_from_index(at),
                     })
                 };
-                result.total_extent = (settings
-                    .get(settings_layout::DISTANCE_TYPE_MARKER..settings_layout::DISTANCE_TYPE)
-                    == Some(&[0xff; 4]))
-                .then(|| flag(settings_layout::DISTANCE_TYPE))
+                result.total_extent = (bytes.get(
+                    controls_at + controls_layout::DISTANCE_TYPE_MARKER
+                        ..controls_at + controls_layout::DISTANCE_TYPE,
+                ) == Some(&[0xff; 4]))
+                .then(|| flag(controls_at + controls_layout::DISTANCE_TYPE))
                 .flatten();
-                result.flipped = flag(settings_layout::FLIPPED);
-                result.path_oriented = flag(settings_layout::PATH_ORIENTED);
+                result.flipped = flag(settings_at + settings_layout::FLIPPED);
+                result.path_oriented = flag(settings_at + settings_layout::PATH_ORIENTED);
+                result.symmetric = flag(settings_at + settings_layout::SYMMETRIC);
                 result.path_group_record_index =
                     marked_record_reference(settings, settings_layout::PATH_GROUP_REFERENCE);
             }
         }
     }
     (result != patterns::DesignPathPatternSettings::default()).then_some(result)
+}
+
+/// Offset of the controls of the settings record at `at`: they follow its
+/// counted references. `None` when the counted lists after the controls do not
+/// end the record at the next indexed header.
+fn settings_controls(bytes: &[u8], at: usize) -> Option<usize> {
+    let after_list = |count_at: usize, width: usize| {
+        let count = index_from_u32(View::u32_le_at(bytes, count_at)?);
+        let end = count
+            .checked_mul(width)?
+            .checked_add(count_at.checked_add(size_of::<u32>())?)?;
+        (end <= bytes.len()).then_some(end)
+    };
+    let controls_at = after_list(
+        at.checked_add(settings_layout::REFERENCE_COUNT)?,
+        MARKED_REFERENCE_LEN,
+    )?;
+    let instances_at = controls_at.checked_add(controls_layout::INSTANCE_COUNT)?;
+    let elements_at = after_list(instances_at, INSTANCE_ENTRY_LEN)?;
+    let end = after_list(elements_at, MARKED_REFERENCE_LEN)?.checked_add(SETTINGS_TAIL_LEN)?;
+    record_ends_at(bytes, at, end).then_some(controls_at)
 }
 
 /// Header offsets of the frames of `record_index` whose class tag names
@@ -172,31 +195,33 @@ fn record_frames_of_type<'a>(
 }
 
 /// Header offset of the frame of `record_index` whose class tag names the
-/// type GUID. That frame must be unique, carry `version`, and end at the next
-/// indexed header `length` bytes after its own.
-fn typed_record_frame(
+/// type GUID. That frame must be unique, carry `version`, and be the first one
+/// of its record index.
+fn typed_record(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     class_types: &std::collections::HashMap<u32, &crate::records::entity_header::SegmentType>,
     record_index: u32,
     (type_guid, version): (&str, u32),
-    length: usize,
 ) -> Option<usize> {
     let mut frames = record_frames_of_type(bytes, records, class_types, record_index, type_guid);
     let (at, row) = frames.next()?;
-    if frames.next().is_some()
-        || row.version != version
-        || !row
+    (frames.next().is_none()
+        && row.version == version
+        && row
             .entities
             .values()
             .any(|entity| *entity == u64::from(record_index))
-        || records.offsets(record_index).first() != Some(&at)
-    {
-        return None;
-    }
-    let frame_end = at.checked_add(length)?;
-    let window = bytes.get(..frame_end.checked_add(11)?.min(bytes.len()))?;
-    (next_indexed_record_offset(window, at.checked_add(11)?) == Some(frame_end)).then_some(at)
+        && records.offsets(record_index).first() == Some(&at))
+    .then_some(at)
+}
+
+/// Whether the record at `at` ends at the next indexed header, at `end`.
+fn record_ends_at(bytes: &[u8], at: usize, end: usize) -> bool {
+    (|| {
+        let window = bytes.get(..end.checked_add(11)?.min(bytes.len()))?;
+        next_indexed_record_offset(window, at.checked_add(11)?)
+    })() == Some(end)
 }
 
 #[cfg(test)]

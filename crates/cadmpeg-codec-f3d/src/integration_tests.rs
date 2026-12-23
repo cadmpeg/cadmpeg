@@ -60,6 +60,7 @@ mod fusion_joint_tail;
 mod fusion_mirror_component;
 mod fusion_mirror_remove;
 mod fusion_occurrence_placements;
+mod fusion_path_patterns;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;

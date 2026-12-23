@@ -1634,6 +1634,13 @@ pub(crate) struct DesignPathPatternSettings {
         deserialize_with = "deserialize_path_pattern_path_oriented"
     )]
     pub(crate) path_oriented: Option<Located<bool>>,
+    /// The instances lie on both sides of the pattern start point.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_symmetric"
+    )]
+    pub(crate) symmetric: Option<Located<bool>>,
     /// Path group named by the settings record.
     #[serde(
         default,
@@ -1681,6 +1688,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(deserialize_path_pattern_flipped, Located<bool>, "flipped");
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_symmetric,
+    Located<bool>,
+    "symmetric"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_path_pattern_path_oriented,

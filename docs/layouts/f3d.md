@@ -13113,52 +13113,55 @@ Parsed by:
 
 ## `path_pattern_settings`
 
-Spec §Assembly operands · layout: byte offsets · size: 267 B
+Spec §Assembly operands · layout: byte offsets · size: 136 B
 
-Offsets are relative to the record's indexed header; the next indexed header follows at offset 267.
+Offsets are relative to the record's indexed header. The counted references follow the prefix, and path_pattern_controls follows them.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 24 | 11 | `count_owner_reference` | `bytes[11]` | little | spec | marked references to the count owner at offset 24 and to the distance owner at offset 39 |
+| 39 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | marked references to the count owner at offset 24 and to the distance owner at offset 39 |
 | 55 | 24 | `seed_reference_point` | `f64[3]` | little | spec | the seed reference point as three f64 model coordinates in centimetres at offset 55 |
 | 79 | 1 | `settings_marker` | `u8` | little | spec | u8 `1` at offset 79 · value `1` |
 | 80 | 1 | `flipped` | `u8` | little | spec | the flip flag at offset 80 |
 | 81 | 1 | `path_oriented` | `u8` | little | spec | the orientation flag at offset 81 |
+| 82 | 1 | `symmetric` | `u8` | little | spec | the symmetric flag at offset 82 |
 | 83 | 11 | `path_group_reference` | `bytes[11]` | little | spec | a marked reference to the path group at offset 83 |
 | 94 | 8 | `scalar_94` | `f64` | little | spec | an f64 at offset 94 |
 | 124 | 8 | `scalar_124` | `f64` | little | spec | an f64 at offset 124 |
-| 152 | 4 | `distance_type_marker` | `bytes[4]` | little | spec | bytes `ff ff ff ff` at offset 152 |
-| 156 | 1 | `distance_type` | `u8` | little | spec | the distance-type byte at offset 156 |
+| 132 | 4 | `reference_count` | `u32` | little | spec | a u32 reference count at offset 132 |
 
 Unstated regions:
 
 - `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
-- `11..55` (44 B): The specification states no field in this range.
-- `82..83` (1 B): The specification states no field in this range.
+- `11..24` (13 B): The specification states no field in this range.
+- `35..39` (4 B): The specification states no field in this range.
+- `50..55` (5 B): The specification states no field in this range.
 - `102..124` (22 B): The specification states no field in this range.
-- `132..152` (20 B): The specification states no field in this range.
-- `157..267` (110 B): The specification states no field in this range.
 
-## `path_pattern_reordered_settings`
+## `path_pattern_controls`
 
-Spec §Assembly operands · layout: byte offsets · size: 298 B
+Spec §Assembly operands · layout: byte offsets · size: 25 B
+
+Offsets are relative to the end of the counted references of path_pattern_settings. The instance entries follow at offset 25.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_pattern.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 24 | 11 | `count_owner_reference` | `bytes[11]` | little | spec | Marked references at offsets 24 and 39 name the count owner and distance owner |
-| 39 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | Marked references at offsets 24 and 39 name the count owner and distance owner |
-| 157 | 141 | `trailing_payload` | `bytes[141]` | little | spec | Its trailing payload occupies offsets 157 through 297 |
+| 8 | 4 | `compute_option` | `u32` | little | spec | the Compute option as a u32 at offset 8 |
+| 16 | 4 | `distance_type_marker` | `bytes[4]` | little | spec | bytes `ff ff ff ff` at offset 16 |
+| 20 | 1 | `distance_type` | `u8` | little | spec | the distance-type byte at offset 20 |
+| 21 | 4 | `instance_count` | `u32` | little | spec | a u32 instance count at offset 21 |
 
 Unstated regions:
 
-- `0..24` (24 B): Shared settings prefix.
-- `35..39` (4 B): Shared settings separator.
-- `50..157` (107 B): Shared fixed controls through offset 156.
+- `0..8` (8 B): Eight zero bytes.
+- `12..16` (4 B): The specification states no field in this range.
 
 ## `path_pattern_start`
 

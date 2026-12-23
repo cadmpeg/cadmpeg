@@ -2,10 +2,16 @@
 //! Validate the record links of decoded `PathPattern` settings.
 
 use super::{design_stream, Ctx};
-use crate::layout::{path_pattern_settings as settings_layout, path_pattern_start as start_layout};
+use crate::layout::{
+    path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
+    path_pattern_start as start_layout,
+};
 use crate::records::feature::patterns::{PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::check::{Check, Finding};
+
+/// Bytes of a marked record reference.
+const MARKED_REFERENCE_LEN: usize = 11;
 
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     for scope in &ctx.native.design_parameter_scopes {
@@ -63,13 +69,21 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                         Some(value.offset) == at(base, settings_layout::FLIPPED)
                     }) && settings.path_oriented.as_ref().is_none_or(|value| {
                         Some(value.offset) == at(base, settings_layout::PATH_ORIENTED)
+                    }) && settings.symmetric.as_ref().is_none_or(|value| {
+                        Some(value.offset) == at(base, settings_layout::SYMMETRIC)
                     }) && settings.total_extent.as_ref().is_none_or(|value| {
-                        Some(value.offset) == at(base, settings_layout::DISTANCE_TYPE)
+                        // The controls follow a counted list of references.
+                        at(base, settings_layout::LEN + controls_layout::DISTANCE_TYPE)
+                            .and_then(|first| value.offset.checked_sub(first))
+                            .is_some_and(|listed| {
+                                listed.is_multiple_of(u64_from_index(MARKED_REFERENCE_LEN))
+                            })
                     })
                 }),
             (None, None) => {
                 settings.flipped.is_none()
                     && settings.path_oriented.is_none()
+                    && settings.symmetric.is_none()
                     && settings.total_extent.is_none()
                     && settings.path_group_record_index.is_none()
                     && !settings.reordered_owners
