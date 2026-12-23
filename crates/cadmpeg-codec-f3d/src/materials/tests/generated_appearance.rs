@@ -477,6 +477,17 @@ fn synthetic_rgba_f3d_with_owner_version(
     owners: &[RgbaOwnerSpec<'_>],
     protein_zip: &[u8],
 ) -> Vec<u8> {
+    synthetic_rgba_f3d_with_owner_members(owner_version, &[], maps, owners, protein_zip)
+}
+
+/// Each owner record stores `members` after its entity header.
+fn synthetic_rgba_f3d_with_owner_members(
+    owner_version: u32,
+    members: &[u8],
+    maps: &RgbaBodyMaps<'_>,
+    owners: &[RgbaOwnerSpec<'_>],
+    protein_zip: &[u8],
+) -> Vec<u8> {
     use crate::design::body::{
         BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
         GENERATED_BODY_MAP_ZERO_PREFIX_LEN, SNAPSHOT_BODY_LIST_TYPE_GUID,
@@ -538,6 +549,7 @@ fn synthetic_rgba_f3d_with_owner_version(
         bulk.extend_from_slice(&owner.entity.to_le_bytes());
         bulk.extend_from_slice(&[0; 6]);
         lp_utf16(&mut bulk, &format!("0_{}", owner.entity));
+        bulk.extend_from_slice(members);
         for c in owner.rgba {
             bulk.extend_from_slice(&c.to_le_bytes());
         }
@@ -851,6 +863,56 @@ fn presentation_owners_bind_through_the_snapshot_maps_of_an_edited_base_feature(
         edited_base_feature: Some([985, 987]),
         hidden: None,
     });
+}
+
+#[test]
+fn the_opacity_of_a_body_fades_the_appearance_that_a_snapshot_map_joins() {
+    let visual = "11111111-2222-3333-4444-555555555551";
+    let protein = synthetic_rgba_protein_zip(&[(visual, "Steel Satin", [0.2, 0.4, 0.6, 1.0])], &[]);
+    let decode = |opacity| {
+        let archive = synthetic_rgba_f3d_with_owner_members(
+            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION,
+            &crate::test_support::body_display_fixture::display_members(1, opacity),
+            &RgbaBodyMaps {
+                modern: None,
+                snapshot: Some(&[(42, 985)]),
+                edited_base_feature: None,
+                hidden: Some((985, &[985])),
+            },
+            &[RgbaOwnerSpec {
+                entity: 985,
+                rgba: [0.2, 0.4, 0.6, 1.0],
+                phys_guid: "22222222-2222-3333-4444-555555555551",
+                phys_token: "PrismMaterial-018",
+                body_name: "Plate",
+                visual_guid: visual,
+            }],
+            &protein,
+        );
+        crate::test_support::native_fixture::decode_full(&archive)
+    };
+    let color = |result: &Decoded| {
+        let mut colors = result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .filter_map(|body| body.color);
+        let color = colors.next().expect("a joined body with a colour");
+        assert_eq!(colors.next(), None);
+        color
+    };
+    let opaque = color(&decode(1.0));
+    let translucent = decode(0.5);
+    assert_eq!(
+        Some(color(&translucent)),
+        opaque.with_alpha(opaque.a() * 0.5)
+    );
+    assert!(!translucent
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::BodyOpacityNative.kind()));
 }
 
 #[test]
