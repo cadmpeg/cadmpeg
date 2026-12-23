@@ -180,6 +180,33 @@ fn rectangular_three_by_two_along_x_and_y() {
 }
 
 #[test]
+fn a_rectangular_pattern_of_one_row_has_no_second_run() {
+    let result = rectangular(
+        &XY,
+        [3, 1],
+        [0.010, 0.0],
+        [[0.005, 0.005, 0.025, 0.005], [0.005, 0.005, 0.005, 0.005]],
+    );
+    let pattern = pattern(&result);
+    assert_seed(pattern);
+    let PatternLayout::Linear(LinearLayout {
+        first,
+        second: None,
+        seed_only: None,
+    }) = &pattern.layout
+    else {
+        panic!("expected one linear run, found {:?}", pattern.layout);
+    };
+    assert!(near3(direction(&first.direction), [1.0, 0.0, 0.0]));
+    let (count, pitch) = length_run(&first.run);
+    assert_eq!(count, 3);
+    assert!(near(pitch, 10.0));
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
+}
+
+#[test]
 fn rectangular_four_by_two_through_a_turned_frame() {
     let result = rectangular(
         &TURNED,
