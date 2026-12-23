@@ -252,6 +252,8 @@ pub(crate) enum CreoLossCode {
     FeatureHoleDirectionAssumed,
     /// Shell wall direction follows linked planar surface offsets.
     FeatureShellDirectionInferred,
+    /// The face a shell removes is the one its entity table references without an offset.
+    FeatureShellRemovedFaceAssumed,
     /// A shell wall dimension, direction, or removed-face selection is unread.
     FeatureShellDefinitionIncomplete,
     /// History feature definitions retain only source-native semantics.
@@ -470,6 +472,7 @@ impl CreoLossCode {
             Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
             Self::FeatureHoleDirectionAssumed => "feature.hole-direction-assumed",
             Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
+            Self::FeatureShellRemovedFaceAssumed => "feature.shell-removed-face-assumed",
             Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
             Self::FeatureStateSelectionUnresolved => "feature.state-selection-unresolved",
@@ -630,6 +633,7 @@ impl CreoLossCode {
             | Self::FeatureChamferDistanceAssumed
             | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
+            | Self::FeatureShellRemovedFaceAssumed
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
@@ -792,6 +796,7 @@ impl CreoLossCode {
             | Self::FeatureChamferDistanceAssumed
             | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
+            | Self::FeatureShellRemovedFaceAssumed
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
             | Self::FeatureStateSelectionUnresolved
@@ -1007,6 +1012,7 @@ mod tests {
                 "feature.chamfer-distance-assumed",
                 "feature.hole-direction-assumed",
                 "feature.shell-direction-inferred",
+                "feature.shell-removed-face-assumed",
                 "feature.shell-definition-incomplete",
                 "feature.native-semantics",
                 "feature.state-selection-unresolved",
@@ -1105,6 +1111,10 @@ mod tests {
         assert_eq!(
             super::CreoLossCode::FeatureShellDirectionInferred.code(),
             "feature.shell-direction-inferred"
+        );
+        assert_eq!(
+            super::CreoLossCode::FeatureShellRemovedFaceAssumed.code(),
+            "feature.shell-removed-face-assumed"
         );
         assert_eq!(
             super::CreoLossCode::FeatureShellDefinitionIncomplete.code(),
