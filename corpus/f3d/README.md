@@ -206,6 +206,14 @@ Built through the Fusion API in Fusion `2706.1.17` for the participant bodies of
 | `P2` | `3937.1681` | 8 |
 | `P3` | `4000` | 6 |
 
+### Silhouette splits
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
+
+| File | Description |
+| --- | --- |
+| `silhouette_split_solid.f3d` | Sphere of radius `8 mm` at the origin; a Silhouette Split of type Solid Body along the X origin axis into two bodies of `1072.3303 mm³` |
+
 ### Removed bodies
 
 Built through the Fusion API in Fusion `2704.1.53` for body selections of a removed body (`mirror_remove.f3d`):

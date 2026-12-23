@@ -1142,6 +1142,18 @@ sha256 = "e97574d078fbeecb737438b1ad77761e9d818fef05f4b6d803e93e0b5fa53f8f"
 notes = "CC0 Fusion API save. Rectangular pattern, Compute Adjust, of one cut through two plate bodies; quantity 3 at 10 mm along Y; the distribution block names both bodies."
 
 [[file]]
+filename = "f3d/silhouette_split_solid.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "fe8832892a09794437cf3aff5eac57a5d0254d39ab92c3388c9b801643ca2df7"
+notes = "CC0 Fusion API save. A sphere of r8 mm at the origin and a Silhouette Split of type Solid Body along the X origin axis into two bodies of 1072.3303 mm3."
+
+[[file]]
 filename = "f3d/combine_tools_n1.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

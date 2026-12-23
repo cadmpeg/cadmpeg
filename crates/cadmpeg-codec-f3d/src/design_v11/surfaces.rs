@@ -557,6 +557,9 @@ pub(super) fn silhouette(
         1 => Some(Kept::Native(cadmpeg_core::nonblank_literal!(
             "f3d:silhouette_split_shelled_body"
         ))),
+        2 if stored.planar_cut => Some(Kept::All {
+            form: Some(PieceForm::Bodies),
+        }),
         2 => Some(Kept::Native(cadmpeg_core::nonblank_literal!(
             "f3d:silhouette_split_solid_body"
         ))),
