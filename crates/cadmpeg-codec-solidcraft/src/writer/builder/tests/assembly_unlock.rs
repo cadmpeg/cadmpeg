@@ -11,7 +11,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{
     MemberOrder, NativeOwner, OccurrencePath, SetSelection, Unordered,
 };
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::FeatureOperationKind;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::Color;
@@ -1065,6 +1065,52 @@ fn independent_component_import_keeps_root_edits_and_body_ownership() {
             && loss.message.contains(cut.trigger_feature.as_str())
     }));
     assert!(document(&ir, Encoding::Json, None).is_err());
+}
+
+/// An external document that no occurrence places has no body and no scope, so
+/// it changes neither the features nor the components of the document.
+#[test]
+fn an_unplaced_external_document_changes_no_feature_and_no_component() {
+    for base in [design::cube(), independent_component()] {
+        let mut ir = base.clone();
+        ir.model.product_definitions.push(ProductDefinition::new(
+            "synthetic:test:product#source".try_into().unwrap(),
+            Storage::External(ExternalDocument::default()),
+        ));
+        let expected = build_document(&base, Encoding::Json, Some(test_step_exporter)).unwrap();
+        let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+        // The product name in an imported STEP file is not compared.
+        let compared = |built: &BuiltDocument| {
+            let mut document = built.document.clone();
+            for feature in document["features"].as_array_mut().unwrap() {
+                feature.as_object_mut().unwrap().remove("step");
+            }
+            document
+        };
+        assert_eq!(compared(&built), compared(&expected));
+        let omitted = |built: &BuiltDocument| {
+            built
+                .losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == SolidcraftLossCode::WriterExternalDocumentOmitted.kind()
+                })
+                .count()
+        };
+        assert_eq!((omitted(&expected), omitted(&built)), (0, 1));
+        let products = |ir: &CadIr, built: &BuiltDocument| {
+            coverage(
+                ir,
+                false,
+                &built.sketches,
+                &built.omissions,
+                built.document.get("components").is_some(),
+            )
+            .product_definitions
+        };
+        assert_eq!(products(&base, &expected), ArenaDisposition::Written);
+        assert_eq!(products(&ir, &built), ArenaDisposition::Reported);
+    }
 }
 
 #[test]

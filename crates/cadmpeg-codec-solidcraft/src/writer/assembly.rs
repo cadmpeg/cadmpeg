@@ -8,7 +8,7 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::{Map, Value};
 
@@ -63,6 +63,23 @@ fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecEr
         }
     }
     Ok(())
+}
+
+/// The definitions of `ir` that a document can hold as components: every one
+/// but an external document that no occurrence places, which has no body and
+/// no occurrence.
+pub(super) fn held_definitions(ir: &CadIr) -> impl Iterator<Item = &ProductDefinition> {
+    let placed: BTreeSet<_> = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    ir.model.product_definitions.iter().filter(move |product| {
+        product.is_root()
+            || !matches!(product.storage, Storage::External(_))
+            || placed.contains(&product.id)
+    })
 }
 
 /// The definitions that the root and the unplaced definitions reach.
@@ -166,17 +183,12 @@ impl AssemblyPlan {
             .find(|product| product.is_root())
             .map(|product| &product.id)
             .or_else(|| ir.design.scopes.first().map(|scope| &scope.definition))
-            .or_else(|| {
-                ir.model
-                    .product_definitions
-                    .first()
-                    .map(|product| &product.id)
-            });
+            .or_else(|| held_definitions(ir).next().map(|product| &product.id));
         let mut components = BTreeMap::new();
         if let Some(root) = root {
             components.insert(root.clone(), 0);
         }
-        for product in &ir.model.product_definitions {
+        for product in held_definitions(ir) {
             if product.active == Some(false) || !product.instance_bodies.is_empty() {
                 return Err(cadmpeg_core::CodecError::NotImplemented(format!(
                     "unsupported assembly state for product {}",
@@ -355,8 +367,24 @@ impl AssemblyPlan {
         }
     }
 
-    /// One loss for each occurrence and each component that the document
-    /// leaves out.
+    /// Whether the document leaves out an external document that no occurrence
+    /// places.
+    pub(super) fn omits_external_document(&self, ir: &CadIr) -> bool {
+        self.external_documents(ir).next().is_some()
+    }
+
+    fn external_documents<'a>(
+        &'a self,
+        ir: &'a CadIr,
+    ) -> impl Iterator<Item = &'a ProductDefinition> {
+        ir.model
+            .product_definitions
+            .iter()
+            .filter(|product| !self.components.contains_key(&product.id))
+    }
+
+    /// One loss for each occurrence, each component, and each external
+    /// document that the document leaves out.
     pub(super) fn omission_losses(&self, ir: &CadIr, features: &[LoweredFeature]) -> Vec<LossNote> {
         let mut losses = Vec::new();
         for occurrence in &ir.model.occurrences {
@@ -376,6 +404,14 @@ impl AssemblyPlan {
             losses.push(
                 SolidcraftLossCode::WriterSuppressedOccurrenceOmitted.note(format!(
                     "The writer leaves out occurrence {id}{name}. {reason}."
+                )),
+            );
+        }
+        for product in self.external_documents(ir) {
+            let id = &product.id;
+            losses.push(
+                SolidcraftLossCode::WriterExternalDocumentOmitted.note(format!(
+                    "The writer leaves out external document {id}. No occurrence places it."
                 )),
             );
         }
@@ -535,6 +571,7 @@ mod tests {
     use super::*;
     use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
+    use cadmpeg_ir::products::ExternalDocument;
     use cadmpeg_ir::topology::Color;
     use cadmpeg_ir::{codec::Codec, codec::DecodeOptions};
     use cadmpeg_test_support::EditableDecodeResult;
@@ -594,6 +631,54 @@ mod tests {
         let plan = AssemblyPlan::build(&ir).unwrap();
         assert_eq!(plan.components[&root], 0);
         assert_ne!(plan.components[&component], 0);
+    }
+
+    #[test]
+    fn an_external_document_that_no_occurrence_places_is_no_component() {
+        let base = assembly_ir();
+        let mut ir = base.clone();
+        let id: ProductDefinitionId = "test:model:definition#source".try_into().unwrap();
+        ir.model.product_definitions.insert(
+            0,
+            ProductDefinition::new(id.clone(), Storage::External(ExternalDocument::default())),
+        );
+        let plan = AssemblyPlan::build(&ir).unwrap();
+        let expected = AssemblyPlan::build(&base).unwrap();
+        assert!(!expected.omits_external_document(&base));
+        assert!(plan.omits_external_document(&ir));
+        assert_eq!(plan.components, expected.components);
+        assert_eq!(plan.component_records, expected.component_records);
+        assert_eq!(plan.occurrence_records, expected.occurrence_records);
+        let losses = plan.omission_losses(&ir, &[]);
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert_eq!(
+            loss.code,
+            SolidcraftLossCode::WriterExternalDocumentOmitted.kind()
+        );
+        assert!(loss.message.contains(id.as_str()));
+
+        // An occurrence of the document makes it a component.
+        let placed = Occurrence::new(
+            "test:model:occurrence#source".try_into().unwrap(),
+            id.clone(),
+            Some(cadmpeg_ir::transform::Transform::default()),
+        );
+        let root = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|product| product.is_root())
+            .unwrap();
+        root.occurrences.push(placed.id.clone());
+        ir.model.occurrences.push(placed);
+        let plan = AssemblyPlan::build(&ir).unwrap();
+        assert!(!plan.omits_external_document(&ir));
+        assert_eq!(
+            plan.component_records.len(),
+            expected.component_records.len() + 1
+        );
     }
 
     #[test]

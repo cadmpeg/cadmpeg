@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -203,7 +204,21 @@ pub(super) fn plan(input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
         .enumerate()
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
+    let placed = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect::<BTreeSet<_>>();
     for definition in &ir.model.product_definitions {
+        if matches!(definition.storage, Storage::External(_)) && !placed.contains(&definition.id) {
+            dropped(
+                &mut losses,
+                definition.id.as_str(),
+                "external document that no occurrence places",
+            );
+            continue;
+        }
         let name = &definitions[&definition.id];
         builder.add_object(name, "App::Part")?;
         label(

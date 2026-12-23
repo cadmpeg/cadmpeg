@@ -874,6 +874,40 @@ fn a_geometry_document_is_written_from_its_topology() {
     ));
 }
 
+/// An external document that no occurrence places becomes no part, and the
+/// write reports it.
+#[test]
+fn an_unplaced_external_document_becomes_no_part() {
+    let decoded = decode_at(DecodeDepth::Geometry);
+    let written = |ir: &CadIr| {
+        let mut bytes = Vec::new();
+        let report = inherit(ir, None)
+            .expect("a geometry document is constructed")
+            .write_to(&mut bytes)
+            .expect("synthesized archive writes");
+        (entry_payloads(&bytes)["Document.xml"].clone(), report)
+    };
+    let mut ir = decoded.ir().clone();
+    ir.source = None;
+    let (expected, before) = written(&ir);
+    let id = "test:model:product#source";
+    ir.model
+        .product_definitions
+        .push(cadmpeg_ir::products::ProductDefinition::new(
+            id.try_into().unwrap(),
+            cadmpeg_ir::products::Storage::External(
+                cadmpeg_ir::products::ExternalDocument::default(),
+            ),
+        ));
+    let (document, after) = written(&ir);
+    assert_eq!(document, expected);
+    assert_eq!(after.losses.len(), before.losses.len() + 1);
+    assert!(after
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains(id) && loss.message.contains("no occurrence places")));
+}
+
 /// A `Geometry` document with bodies and an included-file asset retains that
 /// asset's entry record (so `fcstd.entries` is non-empty) without retaining
 /// `Document.xml`. It still constructs from topology and reports omitted

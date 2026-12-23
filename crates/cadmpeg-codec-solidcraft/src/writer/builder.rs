@@ -43,7 +43,7 @@ use serde_json::{Map, Value};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, System, ZipWriter};
 
-use super::assembly::{strings, AssemblyPlan};
+use super::assembly::{held_definitions, strings, AssemblyPlan};
 use super::lower::{LoweredDesign, LoweredFeature};
 use crate::dialect::CURRENT_FORMAT;
 use crate::loss::SolidcraftLossCode;
@@ -690,6 +690,7 @@ fn omit_marker(
 struct Omissions {
     occurrences: bool,
     components: bool,
+    external_documents: bool,
     sketches: BTreeSet<cadmpeg_ir::design::ids::SketchId>,
 }
 
@@ -1528,8 +1529,8 @@ fn independent_bodies<'a>(
         .map(|occurrence| &occurrence.prototype)
         .collect();
     if scopes.len() != design.scopes.len()
-        || scopes.len() != ir.model.product_definitions.len()
-        || ir.model.product_definitions.iter().any(|product| {
+        || scopes.len() != held_definitions(ir).count()
+        || held_definitions(ir).any(|product| {
             product.unstated.is_some()
                 || !scopes.contains(&product.id)
                 || (!product.is_root()
@@ -1874,7 +1875,10 @@ fn build_document(
             stored_imports: 0,
             feature_outcomes: None,
             sketches: std::collections::BTreeSet::new(),
-            omissions: Omissions::default(),
+            omissions: Omissions {
+                external_documents: assembly.omits_external_document(ir),
+                ..Omissions::default()
+            },
             losses,
             lowering,
         });
@@ -2286,6 +2290,7 @@ fn build_document(
         omissions: Omissions {
             occurrences: assembly.has_omissions(),
             components: !assembly.omitted_components.is_empty(),
+            external_documents: assembly.omits_external_document(ir),
             sketches: ir
                 .design
                 .sketches
@@ -2356,8 +2361,12 @@ fn coverage(
         assets: Omitted,
         product_definitions: if omissions.components {
             Reported
-        } else if assembly_written || ir.model.product_definitions.len() <= 1 {
-            Written
+        } else if assembly_written || held_definitions(ir).count() <= 1 {
+            if omissions.external_documents {
+                Reported
+            } else {
+                Written
+            }
         } else {
             Omitted
         },

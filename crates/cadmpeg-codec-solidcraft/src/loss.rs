@@ -109,6 +109,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedComponentOmitted,
     /// A `Joint` or `Place` feature that uses an omitted occurrence is left out.
     WriterSuppressedOccurrenceFeatureOmitted,
+    /// An external document that no occurrence places is left out.
+    WriterExternalDocumentOmitted,
 }
 
 impl SolidcraftLossCode {
@@ -158,6 +160,7 @@ impl SolidcraftLossCode {
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
+        Self::WriterExternalDocumentOmitted,
     ];
 
     #[must_use]
@@ -209,6 +212,7 @@ impl SolidcraftLossCode {
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
                 "writer.suppressed-occurrence-feature-omitted"
             }
+            Self::WriterExternalDocumentOmitted => "writer.external-document-omitted",
         }
     }
 
@@ -257,6 +261,7 @@ impl SolidcraftLossCode {
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
+            | Self::WriterExternalDocumentOmitted
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -306,9 +311,9 @@ impl SolidcraftLossCode {
             Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::WriterSketchTextOmitted | Self::WriterSpreadsheetLayoutOmitted => {
-                LossTaxonomy::MetadataNotTransferred
-            }
+            Self::WriterSketchTextOmitted
+            | Self::WriterSpreadsheetLayoutOmitted
+            | Self::WriterExternalDocumentOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
             Self::ModelCacheAbsent => LossTaxonomy::MissingGeometryStream,
@@ -407,6 +412,7 @@ mod tests {
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",
+                "writer.external-document-omitted",
             ]
         );
     }
