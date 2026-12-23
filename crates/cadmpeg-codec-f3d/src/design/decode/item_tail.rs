@@ -12,6 +12,8 @@ use crate::records::body_ownership::roster::OWNER_GUID;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
 use crate::records::feature::scope::DesignScopeTailFlags;
 
+mod pin;
+
 const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
 const COMPANION_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
 const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";

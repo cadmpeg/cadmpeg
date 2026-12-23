@@ -1650,7 +1650,7 @@ fn stored_parts(operand: &Operand) -> Vec<&str> {
 }
 
 /// A native name of `parts` joined by `/`.
-fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
+pub(super) fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeName> {
     Some(NativeName {
         codec: cadmpeg_ir::codec_id!("f3d"),
         value: NativeNameValue::Text(NonBlankString::new(
@@ -1659,7 +1659,7 @@ fn native_name<'s>(parts: impl IntoIterator<Item = &'s str>) -> Option<NativeNam
     })
 }
 
-fn codec_name(name: &str) -> Option<CodecName> {
+pub(super) fn codec_name(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name)
 }
 

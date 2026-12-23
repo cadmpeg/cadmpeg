@@ -3,7 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::design::feature::{FeatureOperation, TimelineMarker};
+use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picks, StepRef};
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::CadIr;
 
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};
@@ -12,9 +16,11 @@ use crate::test_support::empty_attribute_occurrences::{
     grounded_local_component_design, Grounding,
 };
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::occurrence_pin::Pin;
 
 const NEW_COMPONENT: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const PIN_LOSS: &str = "f3d/assembly.occurrence-pin-native";
+const PIN_STATE_LOSS: &str = "f3d/assembly.occurrence-pin-state-assumed";
 const PIN: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
 fn document(state: Grounding) -> Vec<u8> {
@@ -67,6 +73,7 @@ fn an_occurrence_states_whether_it_is_grounded_to_its_parent() {
         let (stated, losses) = grounding(Grounding {
             to_parent,
             item_type: NEW_COMPONENT,
+            pin: None,
         });
         for (record, grounded) in stated {
             assert_eq!(grounded, Some(to_parent.contains(&record)), "{record}");
@@ -81,12 +88,134 @@ fn a_pin_leaves_the_other_occurrences_unstated() {
     let (stated, losses) = grounding(Grounding {
         to_parent: &[401],
         item_type: PIN,
+        pin: None,
     });
     assert_eq!(
         stated,
         BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
     );
     assert_eq!(losses.iter().filter(|code| *code == PIN_LOSS).count(), 1);
+}
+
+/// The occurrence path that the one pin of `ir` states; `None` where it states
+/// no occurrence.
+fn pinned(ir: &CadIr) -> Option<Vec<StepRef>> {
+    let mut pins =
+        ir.design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Native {
+                    marker: Some(TimelineMarker::Grounding),
+                    native_options,
+                    ..
+                } => Some(native_options),
+                _ => None,
+            });
+    let options = pins.next().expect("the pin");
+    assert!(pins.next().is_none(), "one pin");
+    let (key, option) = options.iter().next()?;
+    assert_eq!(key.as_str(), "f3d:occurrence");
+    assert_eq!(options.len(), 1);
+    let NativeOption::Selection(selection) = option else {
+        panic!("a selection: {option:?}")
+    };
+    assert_eq!(selection.at, Anchor::Input);
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("a named pick: {selection:?}")
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one pick: {picks:?}")
+    };
+    assert_eq!(pick.target, PickTarget::Component);
+    let Some(PickContext::Occurrence(path)) = &pick.context else {
+        panic!("an occurrence: {pick:?}")
+    };
+    Some(path.0.iter().map(|step| step.occurrence.clone()).collect())
+}
+
+fn names(step: Option<&StepRef>, record: u32) -> bool {
+    let named = |id: &OccurrenceId| id.as_str().contains(&format!("{record:012}"));
+    matches!(step, Some(StepRef::Occurrence(id)) if named(id))
+}
+
+/// A pin grounds the occurrence it names, in the root component or in another
+/// one, and leaves the grounding of the others.
+#[test]
+fn a_pin_grounds_the_occurrence_it_names() {
+    const FIRST: &[&str] = &["00000000-0000-4000-8001-000000000404"];
+    const NESTED: &[&str] = &["00000000-0000-4000-8001-000000000403"];
+    for (keys, record, depth) in [(FIRST, 404, 1), (NESTED, 403, 2)] {
+        let state = Grounding {
+            to_parent: &[401],
+            item_type: PIN,
+            pin: Some(Pin {
+                keys,
+                suppressed: false,
+                rolled_back: false,
+            }),
+        };
+        let (stated, losses) = grounding(state);
+        let expected = (401..=404).map(|at| (at, Some(at == 401 || at == record)));
+        assert_eq!(stated, expected.collect::<BTreeMap<_, _>>());
+        for loss in [PIN_LOSS, PIN_STATE_LOSS] {
+            assert!(!losses.iter().any(|code| code == loss), "{loss}");
+        }
+        let result = super::decode(document(state));
+        let path = pinned(result.ir()).expect("the pinned occurrence");
+        assert_eq!(path.len(), depth);
+        assert!(names(path.last(), record), "{path:?}");
+    }
+}
+
+/// A suppressed or rolled-back pin keeps its occurrence and grounds nothing.
+#[test]
+fn a_pin_that_is_not_in_force_grounds_nothing() {
+    for (suppressed, rolled_back) in [(true, false), (false, true)] {
+        let state = Grounding {
+            to_parent: &[401],
+            item_type: PIN,
+            pin: Some(Pin {
+                keys: &["00000000-0000-4000-8001-000000000404"],
+                suppressed,
+                rolled_back,
+            }),
+        };
+        let (stated, losses) = grounding(state);
+        let expected = (401..=404).map(|at| (at, Some(at == 401)));
+        assert_eq!(stated, expected.collect::<BTreeMap<_, _>>());
+        let charged = |loss: &str| losses.iter().filter(|code| *code == loss).count();
+        assert_eq!((charged(PIN_LOSS), charged(PIN_STATE_LOSS)), (0, 1));
+        let result = super::decode(document(state));
+        let path = pinned(result.ir()).expect("the pinned occurrence");
+        assert!(names(path.last(), 404), "{path:?}");
+    }
+}
+
+/// The feature of a pin keeps the key of an occurrence that the document does
+/// not hold.
+#[test]
+fn a_pin_on_an_unknown_occurrence_leaves_the_others_unstated() {
+    let state = Grounding {
+        to_parent: &[401],
+        item_type: PIN,
+        pin: Some(Pin {
+            keys: &["00000000-0000-4000-8001-000000000777"],
+            suppressed: false,
+            rolled_back: false,
+        }),
+    };
+    let (stated, losses) = grounding(state);
+    assert_eq!(
+        stated,
+        BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
+    );
+    assert_eq!(losses.iter().filter(|code| *code == PIN_LOSS).count(), 1);
+    let result = super::decode(document(state));
+    assert!(matches!(
+        pinned(result.ir()).as_deref(),
+        Some([StepRef::Native(_)])
+    ));
 }
 
 /// A pin fixes an occurrence of its own document, so the other members of an
@@ -96,10 +225,12 @@ fn a_pin_leaves_the_occurrences_of_another_archive_member_stated() {
     let free = document(Grounding {
         to_parent: &[402],
         item_type: NEW_COMPONENT,
+        pin: None,
     });
     let pinned = document(Grounding {
         to_parent: &[401],
         item_type: PIN,
+        pin: None,
     });
     let root = f3d_with_identity_xrefs(
         "assembly-design",
@@ -184,29 +315,30 @@ fn a_pin_leaves_the_occurrences_of_another_archive_member_stated() {
 }
 
 /// The saves differ in the grounding of one occurrence. `isGroundToParent` is
-/// the first prefix byte of a leading-flag frame, and a pin leaves it.
+/// the first prefix byte of a leading-flag frame. A pin leaves it, and names
+/// the occurrence it fixes.
 #[test]
 fn a_leading_flag_occurrence_of_a_save_states_its_grounding() {
-    for (bytes, expected, pin_losses) in [
+    for (bytes, expected, pin) in [
         (
             &include_bytes!("../../../../corpus/f3d/occurrence_ground_default.f3d")[..],
             [Some(true), Some(false)],
-            0,
+            false,
         ),
         (
             &include_bytes!("../../../../corpus/f3d/occurrence_ground_first_off.f3d")[..],
             [Some(false), Some(false)],
-            0,
+            false,
         ),
         (
             &include_bytes!("../../../../corpus/f3d/occurrence_ground_second_on.f3d")[..],
             [Some(true), Some(true)],
-            0,
+            false,
         ),
         (
             &include_bytes!("../../../../corpus/f3d/occurrence_ground_pinned.f3d")[..],
-            [Some(true), None],
-            1,
+            [Some(true), Some(false)],
+            true,
         ),
     ] {
         let result = super::decode(bytes.to_vec());
@@ -241,13 +373,20 @@ fn a_leading_flag_occurrence_of_a_save_states_its_grounding() {
             design.and_then(|design| design.grounded)
         });
         assert_eq!(stated, expected);
-        let losses = result.report().losses.iter();
-        assert_eq!(
-            losses
-                .filter(|loss| loss.code.to_string() == PIN_LOSS)
-                .count(),
-            pin_losses
-        );
+        if pin {
+            let path = pinned(ir).expect("the pinned occurrence");
+            let [StepRef::Occurrence(target)] = path.as_slice() else {
+                panic!("an occurrence of the root component: {path:?}")
+            };
+            let mut occurrences = ir.model.occurrences.iter();
+            let target = occurrences.find(|occurrence| occurrence.id == *target);
+            let prototype = &target.expect("the pinned occurrence").prototype;
+            let mut definitions = ir.model.product_definitions.iter();
+            let definition = definitions.find(|definition| definition.id == *prototype);
+            assert_eq!(definition.unwrap().source_name.as_deref(), Some("A"));
+        }
+        let mut losses = result.report().losses.iter();
+        assert!(!losses.any(|loss| loss.code.to_string() == PIN_LOSS));
     }
 }
 
