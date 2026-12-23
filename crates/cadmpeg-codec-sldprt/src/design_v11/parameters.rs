@@ -1854,7 +1854,13 @@ fn read_text(
                     manager_rounded(shown, *stored, readings.length_unit, readings.length_places)
                 });
             match stated {
-                Some(value) => (ValueKind::Quantity(Quantity::LENGTH), Some(value)),
+                Some(value) => {
+                    // The rise of a helix is a length of the equation manager,
+                    // and the lengths of a sheet-metal template are not.
+                    let from_manager = readings.exact.get(&entry.id) == managed;
+                    decided = from_manager && unread == Some(Unvalued::ClassesDisagree);
+                    (ValueKind::Quantity(Quantity::LENGTH), Some(value))
+                }
                 None => (kind, None),
             }
         }
@@ -2397,6 +2403,7 @@ fn parameter_names(entries: &[Entry<'_>]) -> ParameterNames {
     names
 }
 
+pub(super) mod helix_pitch;
 mod holders;
 pub(super) mod repeats;
 #[derive(Debug, Clone, Copy)]
