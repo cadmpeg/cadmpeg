@@ -917,6 +917,74 @@ fn unsupported_mandatory_carriers_preserve_topology_as_unknown() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
+/// The carrier records of `source`, each of which the document must store.
+fn stored_carrier_records(source: String) -> Vec<(String, String)> {
+    let decoded = StepCodec::default()
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("decode sheet with an unread carrier");
+    let ir = decoded.ir();
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    let stored = ir.native_unknowns("step").expect("opaque records");
+    let curves = ir.geometry.curves.iter().filter_map(|curve| {
+        let CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record }) = &curve.geometry else {
+            return None;
+        };
+        Some((curve.id.as_str(), record.as_ref()?))
+    });
+    let surfaces = ir.geometry.surfaces.iter().filter_map(|surface| {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record }) = &surface.geometry
+        else {
+            return None;
+        };
+        Some((surface.id.as_str(), record.as_ref()?))
+    });
+    curves
+        .chain(surfaces)
+        .map(|(carrier, record)| {
+            assert_eq!(stored.iter().filter(|stub| stub.id == *record).count(), 1);
+            (carrier.to_owned(), record.as_str().to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn an_unread_carrier_stores_a_record_that_another_stage_claims() {
+    let source =
+        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
+            .expect("fixture is UTF-8")
+            .replace(
+                "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
+                "#19=EDGE_CURVE('',#6,#7,#16,.T.);",
+            )
+            .replace(
+                "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+                "#29=ADVANCED_FACE('',(#26),#3,.T.);",
+            );
+    assert_eq!(
+        stored_carrier_records(source),
+        [(
+            "step:data:surface#3".to_owned(),
+            "step:data:cartesian_point#3".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn an_unread_carrier_and_its_record_have_two_identities() {
+    let source =
+        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
+            .expect("fixture is UTF-8")
+            .replace("#16=LINE('',#3,#13);", "#16=CURVE('');");
+    assert_eq!(
+        stored_carrier_records(source),
+        [(
+            "step:data:curve#16".to_owned(),
+            "step:file:retained-data#16".to_owned()
+        )]
+    );
+}
+
 #[test]
 fn unsupported_surface_carrier_on_face_surface_preserves_topology_as_unknown() {
     let source =
