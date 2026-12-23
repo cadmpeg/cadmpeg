@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::records::identity::ReferenceRun;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::test_support::sheet_metal_rule::Rule;
 use crate::test_support::{indexed_header, push_reference_u64};
@@ -58,7 +59,15 @@ fn converted(
         DesignFeatureKind::ConvertToSheetMetal,
         CONVERSION,
     );
-    crate::design::test_support::name_scope_references(&mut scope, [100, 101, 110, 111, 120, 121]);
+    scope
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(vec![100, 101, 110, 111, 120, 121]);
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .expect("the reference table of a conversion");
     let mut bytes = Vec::new();
     for (index, recipe) in [101, 111, 121].into_iter().zip(recipes) {
         select(&mut bytes, index, selection_version, recipe);

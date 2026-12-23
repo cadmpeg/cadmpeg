@@ -12,7 +12,8 @@ fn values(rule: Rule, allowance_version: u32) -> Option<RuleValues> {
     let records = IndexedRecordOffsets::build(&bytes);
     let frame = |index: u32| {
         let start = *records.offsets(index).first()?;
-        View::over_retained(&bytes).child(start, bytes.len())
+        let end = records.next_offset(start + 1).unwrap_or(bytes.len());
+        View::over_retained(&bytes).child(start, end)
     };
     let types = HashMap::from([(61, (ALLOWANCE_GUID, allowance_version))]);
     read(frame(60).unwrap(), rule.version, &types, frame)

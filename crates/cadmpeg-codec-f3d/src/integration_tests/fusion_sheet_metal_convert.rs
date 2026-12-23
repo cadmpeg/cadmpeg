@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CC0 Fusion API save of a plate converted to sheet metal.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
-use crate::F3dCodec;
 
 #[test]
 fn a_converted_plate_passes_the_check_and_states_its_rule_and_fixed_face() {
-    let bytes = include_bytes!("../../../../corpus/f3d/convert_to_sheet_metal.f3d");
-    let result = F3dCodec
-        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
-        .expect("decode the corpus file");
+    let result = super::corpus_decode(include_bytes!(
+        "../../../../corpus/f3d/convert_to_sheet_metal.f3d"
+    ));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let findings = crate::test_support::with_decode_context(|ctx| {
