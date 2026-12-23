@@ -21,7 +21,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{construction, Source, MM_PER_CM};
+use super::body::{Source, MM_PER_CM};
 use crate::design::feature_project::move_owners::move_parameter_owners;
 use crate::loss::F3dLossCode;
 use crate::records::feature::align::DesignAlignEnvelope;
@@ -401,7 +401,7 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             cadmpeg_ir::design::construction::Relation::Coincident,
         )),
     );
-    let center: Construction<_> = construction(vec![reference], resolved);
+    let center: Construction<_> = Construction::new(vec![reference], resolved);
     transform_bodies(
         bodies,
         Transformation {

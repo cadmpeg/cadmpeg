@@ -35,6 +35,8 @@ use crate::native::features::draft::FeatureDraftConstructionIndexLane;
 use crate::native::features::draft::FeatureDraftConstructionReference;
 use crate::native::features::feature_operation_labels;
 use crate::native::features::surface_allocation::feature_surface_construction_payloads;
+use crate::test_support::test_bytes::FIXED_LANE_BYTES;
+use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 
 /// A container whose feature-history links exceed what the stable sort sorts
@@ -47,9 +49,7 @@ fn reference_container(
         &[(&[0xff; 4], label, payload)],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic feature reference container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn projected_curve_container() -> crate::container::Container<'static> {
@@ -83,9 +83,7 @@ fn point_lane_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "POINT", payload)],
         &blocks,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic point scalar lane container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn swp104_container() -> crate::container::Container<'static> {
@@ -293,9 +291,7 @@ fn projected_curve_payload_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "CPROJ", payload)],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic projected curve payload container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 #[test]
@@ -361,9 +357,7 @@ fn draft_index_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "DRAFT", draft_payload_bytes())],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic draft index container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn thru_curve_container() -> crate::container::Container<'static> {
@@ -458,9 +452,7 @@ fn draft_resolved_lane() -> FeatureDraftConstructionIndexLane {
 
 fn draft_small_store_container() -> crate::container::Container<'static> {
     let part = crate::test_support::test_om::composed_feature_history_payload(&[], &[b"A", b"B"]);
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic draft payload container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 #[test]
@@ -494,10 +486,7 @@ fn draft_graph_fixture_with_content(
     FeatureDraftConstructionGraphPayload,
 ) {
     let part = crate::test_support::test_om::composed_feature_history_payload(&[], &[bytes, b""]);
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container =
-        crate::container::scan_bytes(file).expect("synthetic draft graph content container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let lane = draft_resolved_lane();
     let references = draft_graph_references();
     let mut payloads = feature_draft_construction_graph_payloads(&container, &[lane], &references)
@@ -506,22 +495,9 @@ fn draft_graph_fixture_with_content(
     (container, payloads.remove(0))
 }
 
-fn draft_fixed_bytes() -> Vec<u8> {
-    let discriminator = [
-        0x25, 0x25, 0x41, 0x00, 0x04, 0x01, 0x07, 0x01, 0xc0, 0x45, 0x10, 0x00, 0x80, 0x86, 0x02,
-        0x00, 0x01, 0x00,
-    ];
-    let mut bytes = vec![0xff];
-    bytes.extend_from_slice(&discriminator);
-    bytes.extend_from_slice(&[0x30, 0x40, 0, 0, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0xb0, 0xc0, 0, 0, 0, 0, 0, 0]);
-    bytes.push(0);
-    bytes
-}
-
 #[test]
 fn draft_fixed_route_admits_fixture() {
-    let (container, payload) = draft_graph_fixture_with_content(&draft_fixed_bytes());
+    let (container, payload) = draft_graph_fixture_with_content(&FIXED_LANE_BYTES);
     let lanes = feature_draft_construction_binary64_lanes(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &container,
@@ -566,9 +542,7 @@ fn draft_string_route_admits_fixture() {
 fn draft_identity_route_admits_fixture() {
     let bytes = b"\x00A\x81\x54\xf0\x38\x02\x01abc123?A\xf0\x27\xff\x02\x01def456?\x00";
     let part = crate::test_support::test_om::composed_feature_history_payload(&[], &[bytes, b""]);
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("synthetic draft identity container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let lane = draft_resolved_lane();
     let mut payloads = feature_draft_construction_payloads(&container, &[lane])
         .expect("admitted draft construction payload");
@@ -615,19 +589,8 @@ fn draft_graph_payload_route_admits_fixture() {
 
 #[test]
 fn swp104_class_needs_the_profile_class_and_names_declared_once() {
-    let declare = |names: &[&'static str]| {
-        names
-            .iter()
-            .enumerate()
-            .map(|(offset, name)| crate::om::TypeDefinition {
-                offset,
-                name,
-                registry_tail: &[],
-            })
-            .collect::<Vec<_>>()
-    };
     let index = |value| std::num::NonZeroU8::new(value).expect("one-based index");
-    let classes = declare(&["UGS::SWEEP_swept_parms", "UGS::CM_profile"]);
+    let classes = type_definitions(["UGS::SWEEP_swept_parms", "UGS::CM_profile"]);
     assert_eq!(
         swp104_parameter_class(&classes, index(1), index(2)),
         Some("UGS::SWEEP_swept_parms")
@@ -636,7 +599,7 @@ fn swp104_class_needs_the_profile_class_and_names_declared_once() {
     assert_eq!(swp104_parameter_class(&classes, index(3), index(2)), None);
     assert_eq!(swp104_parameter_class(&classes, index(1), index(3)), None);
     // A fallback scan that keeps a reference-list run declares the names twice.
-    let shifted = declare(&[
+    let shifted = type_definitions([
         "UGS::SWEEP_revolved_parms_mbf",
         "UGS::CM_profile",
         "UGS::SWEEP_swept_parms",
@@ -644,7 +607,7 @@ fn swp104_class_needs_the_profile_class_and_names_declared_once() {
     ]);
     assert_eq!(swp104_parameter_class(&shifted, index(1), index(2)), None);
     assert_eq!(swp104_parameter_class(&shifted, index(3), index(4)), None);
-    let repeated = declare(&[
+    let repeated = type_definitions([
         "UGS::SWEEP_swept_parms",
         "UGS::SWEEP_swept_parms",
         "UGS::CM_profile",
@@ -654,19 +617,8 @@ fn swp104_class_needs_the_profile_class_and_names_declared_once() {
 
 #[test]
 fn skin_class_requires_names_declared_once() {
-    let declare = |names: &[&'static str]| {
-        names
-            .iter()
-            .enumerate()
-            .map(|(offset, name)| crate::om::TypeDefinition {
-                offset,
-                name,
-                registry_tail: &[],
-            })
-            .collect::<Vec<_>>()
-    };
     let index = |value| std::num::NonZeroU8::new(value).expect("one-based index");
-    let classes = declare(&[
+    let classes = type_definitions([
         "UGS::FF_SWEPT_PARMS",
         "UGS::FF_RULED_PARMS",
         "UGS::FF_BOUNDED_PLANE_PARMS",
@@ -685,7 +637,7 @@ fn skin_class_requires_names_declared_once() {
     );
     assert_eq!(skin_parameter_class(&classes, index(4)), None);
 
-    let repeated = declare(&["UGS::FF_SWEPT_PARMS", "UGS::FF_SWEPT_PARMS"]);
+    let repeated = type_definitions(["UGS::FF_SWEPT_PARMS", "UGS::FF_SWEPT_PARMS"]);
     assert_eq!(skin_parameter_class(&repeated, index(1)), None);
     assert_eq!(skin_parameter_class(&repeated, index(2)), None);
 }
@@ -707,9 +659,7 @@ fn skin_record_names_its_parameter_class_by_operation() {
         ],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("synthetic SKIN container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let labels = feature_operation_labels(&container).expect("SKIN labels");
     let classes = feature_skin_parameter_classes(&container).expect("SKIN classes");
     assert_eq!(

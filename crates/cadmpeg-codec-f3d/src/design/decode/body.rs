@@ -2326,6 +2326,15 @@ mod tests {
         }
     }
 
+    #[track_caller]
+    fn assert_selection_is_malformed(archive: &[u8]) {
+        let selection = with_scan(archive, super::design_model_selection);
+        assert!(matches!(
+            selection,
+            Err(cadmpeg_core::CodecError::Malformed(_))
+        ));
+    }
+
     #[test]
     fn snapshot_selection_classifies_each_archive_basename_once() {
         let archive = snapshot_selection_archive(
@@ -2370,96 +2379,65 @@ mod tests {
 
     #[test]
     fn snapshot_selection_refuses_an_absent_populated_blob() {
-        let archive = snapshot_selection_archive(&[("BREP.absent.smb", 1)], &[], false);
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        assert_selection_is_malformed(&snapshot_selection_archive(
+            &[("BREP.absent.smb", 1)],
+            &[],
+            false,
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_an_unclassified_archive_blob() {
-        let archive = snapshot_selection_archive(
+        assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.absent.smb", 0)],
             &["BREP.unclassified.smb"],
             false,
-        );
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_two_carriers_for_one_archive_basename() {
-        let archive = snapshot_selection_archive(
+        assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.synthetic.smb", 1); 2],
             &["BREP.synthetic.smb"],
             false,
-        );
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_matching_duplicate_carrier_and_archive_counts() {
-        let archive = snapshot_selection_archive(
+        assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.synthetic.smb", 1); 2],
             &["BREP.synthetic.smb", "other/BREP.synthetic.smb"],
             false,
-        );
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_a_zero_pair_duplicate_of_a_present_blob() {
-        let archive = snapshot_selection_archive(
+        assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.synthetic.smb", 1), ("BREP.synthetic.smb", 0)],
             &["BREP.synthetic.smb"],
             false,
-        );
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_a_truncated_absent_zero_pair_carrier() {
-        let archive = snapshot_selection_archive(&[("BREP.absent.smb", 0)], &[], true);
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        assert_selection_is_malformed(&snapshot_selection_archive(
+            &[("BREP.absent.smb", 0)],
+            &[],
+            true,
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_a_truncated_carrier() {
-        let archive =
-            snapshot_selection_archive(&[("BREP.synthetic.smb", 1)], &["BREP.synthetic.smb"], true);
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        assert_selection_is_malformed(&snapshot_selection_archive(
+            &[("BREP.synthetic.smb", 1)],
+            &["BREP.synthetic.smb"],
+            true,
+        ));
     }
 
     #[test]

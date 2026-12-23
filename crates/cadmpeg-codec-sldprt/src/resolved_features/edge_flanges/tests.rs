@@ -1,7 +1,10 @@
-use std::collections::BTreeMap;
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::classed_feature;
+use crate::test_support::records::{input_class, input_name};
 
 use super::*;
-use crate::records::{FeatureInputClass, FeatureInputName, FeatureSource};
+use crate::records::{FeatureInputClass, FeatureInputName};
+use crate::test_support::history::history;
 
 const FLANGE: u32 = 1;
 const BEND: u32 = 2;
@@ -12,53 +15,21 @@ const GEOMETRY_CLASS_AT: usize = 800;
 const MARK_AT: usize = 1100;
 const END: usize = 1400;
 
-fn feature(id: &str, source: u32, class: Option<&str>) -> Feature {
-    Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(source),
-        ordinal: source,
-        name: id.into(),
-        kind: "Feature".into(),
-        input_class: class.map(Into::into),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    }
-}
-
-fn history(features: Vec<Feature>) -> FeatureHistory {
-    FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features,
-    }
-}
-
 fn sheet() -> FeatureHistory {
     history(vec![
-        feature("flange", FLANGE, Some(EDGE_FLANGE_CLASS)),
-        feature("bend", BEND, Some(BEND_CLASS)),
-        feature("next", NEXT, Some("moTemplateFlatPattern_c")),
+        classed_feature("flange", FLANGE, Some(EDGE_FLANGE_CLASS)),
+        classed_feature("bend", BEND, Some(BEND_CLASS)),
+        classed_feature("next", NEXT, Some("moTemplateFlatPattern_c")),
     ])
 }
 
 fn class(name: &str, offset: usize) -> FeatureInputClass {
-    FeatureInputClass {
-        id: format!("class:{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: u64::try_from(offset).unwrap(),
-        name: name.into(),
-    }
+    input_class(
+        &format!("class:{offset}"),
+        "lane",
+        u64::try_from(offset).unwrap(),
+        name,
+    )
 }
 
 fn put_f64(payload: &mut [u8], at: usize, value: f64) {
@@ -117,8 +88,6 @@ fn lane(position: u32, datum: u32) -> FeatureInputLane {
     }
     put_mark(&mut payload, MARK_AT);
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
         classes: vec![
             class(EDGE_DATA_CLASS, DATA_CLASS_AT),
@@ -139,15 +108,7 @@ fn lane(position: u32, datum: u32) -> FeatureInputLane {
             value: format!("object-{source}"),
         })
         .collect(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 
@@ -236,21 +197,19 @@ fn a_pick_point_far_from_the_part_states_no_pick_points() {
     assert_eq!(only(&[lane]).picks, None);
 }
 
-#[test]
-fn a_flange_with_two_bend_children_names_none() {
+fn sheet_with_second_bend() -> FeatureHistory {
     let mut history = sheet();
     history
         .features
-        .insert(2, feature("second", 4, Some(BEND_CLASS)));
+        .insert(2, classed_feature("second", 4, Some(BEND_CLASS)));
+    history
+}
+
+#[test]
+fn a_flange_with_two_bend_children_names_none() {
+    let history = sheet_with_second_bend();
     let mut lane = lane(1, 1);
-    lane.names.push(FeatureInputName {
-        id: "name:4".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 200,
-        object_id: ObjectId::from_value(4),
-        value: "object-4".into(),
-    });
+    lane.names.push(child(4, 200));
     let flanges = read(&[history], &[lane]);
     assert_eq!(flanges[0].bend, None);
     assert_eq!(flanges[0].bends, ["bend", "second"]);
@@ -260,16 +219,11 @@ fn a_flange_with_two_bend_children_names_none() {
 #[test]
 fn a_bend_after_the_next_object_is_not_a_child() {
     let mut history = sheet();
-    history.features.push(feature("later", 5, Some(BEND_CLASS)));
+    history
+        .features
+        .push(classed_feature("later", 5, Some(BEND_CLASS)));
     let mut lane = lane(1, 1);
-    lane.names.push(FeatureInputName {
-        id: "name:5".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: u64::try_from(END).unwrap() + 50,
-        object_id: ObjectId::from_value(5),
-        value: "object-5".into(),
-    });
+    lane.names.push(child(5, u64::try_from(END).unwrap() + 50));
     let flanges = read(&[history], &[lane]);
     assert_eq!(flanges[0].bends, ["bend"]);
     assert_eq!(flanges[0].bend.as_deref(), Some("bend"));
@@ -285,72 +239,61 @@ fn lanes_that_disagree_on_the_bend_block_keep_the_shared_child_and_the_picks() {
     assert!(!flange.children_disagree);
 }
 
-#[test]
-fn lanes_that_differ_on_child_count_keep_the_shared_bend_block() {
-    let mut history = sheet();
-    history
-        .features
-        .insert(2, feature("second", 4, Some(BEND_CLASS)));
-    let one = lane(1, 1);
-    let mut two = lane(1, 1);
-    two.names.push(child(4, 200));
-    let flanges = read(&[history], &[one, two]);
+/// Reads lanes whose bend children differ: no bend is chosen, and the bend
+/// block and pick points stand.
+#[track_caller]
+fn assert_disputed_children(history: FeatureHistory, lanes: &[FeatureInputLane], bends: &[&str]) {
+    let flanges = read(&[history], lanes);
     assert_eq!(flanges[0].bend, None);
-    assert_eq!(flanges[0].bends, ["bend"]);
+    assert_eq!(flanges[0].bends, bends);
     assert!(flanges[0].form.is_some());
     assert!(flanges[0].picks.is_some());
     assert!(flanges[0].children_disagree);
 }
 
+#[test]
+fn lanes_that_differ_on_child_count_keep_the_shared_bend_block() {
+    let history = sheet_with_second_bend();
+    let one = lane(1, 1);
+    let mut two = lane(1, 1);
+    two.names.push(child(4, 200));
+    assert_disputed_children(history, &[one, two], &["bend"]);
+}
+
 fn child(source: u32, offset: u64) -> FeatureInputName {
     FeatureInputName {
-        id: format!("name:{source}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
         object_id: ObjectId::from_value(source),
-        value: format!("object-{source}"),
+        ..input_name(
+            &format!("name:{source}"),
+            "lane",
+            offset,
+            &format!("object-{source}"),
+        )
     }
 }
 
 #[test]
 fn lanes_that_name_different_children_keep_the_bend_block() {
-    let mut history = sheet();
-    history
-        .features
-        .insert(2, feature("second", 4, Some(BEND_CLASS)));
+    let history = sheet_with_second_bend();
     let mut two = lane(1, 1);
     two.names.push(child(4, 200));
     let mut none = lane(1, 1);
     none.names
         .retain(|name| name.object_id.and_then(ObjectId::value) != Some(BEND));
-    let flanges = read(&[history], &[two, none]);
-    assert_eq!(flanges[0].bend, None);
-    assert!(flanges[0].bends.is_empty());
-    assert!(flanges[0].form.is_some());
-    assert!(flanges[0].picks.is_some());
-    assert!(flanges[0].children_disagree);
+    assert_disputed_children(history, &[two, none], &[]);
 }
 
 #[test]
 fn lanes_that_share_one_child_keep_that_child_and_the_bend_block() {
-    let mut history = sheet();
+    let mut history = sheet_with_second_bend();
     history
         .features
-        .insert(2, feature("second", 4, Some(BEND_CLASS)));
-    history
-        .features
-        .insert(3, feature("third", 6, Some(BEND_CLASS)));
+        .insert(3, classed_feature("third", 6, Some(BEND_CLASS)));
     let mut first = lane(1, 1);
     first.names.push(child(4, 200));
     let mut second = lane(1, 1);
     second.names.push(child(6, 200));
-    let flanges = read(&[history], &[first, second]);
-    assert_eq!(flanges[0].bend, None);
-    assert_eq!(flanges[0].bends, ["bend"]);
-    assert!(flanges[0].form.is_some());
-    assert!(flanges[0].picks.is_some());
-    assert!(flanges[0].children_disagree);
+    assert_disputed_children(history, &[first, second], &["bend"]);
 }
 
 #[test]

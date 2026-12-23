@@ -1,31 +1,25 @@
 //! Assembly records: unit components, chains, faceted records, mate
 //! selections and references.
 
-use super::super::reader::Reader;
-use super::put_cstring;
-use crate::test_support::carchive::{put_f64s, put_u32, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use super::super::reader::{Ptr, V};
+use crate::test_support::carchive::{put_f64s, put_u32};
+use crate::test_support::carchive::{read_whole, read_with, read_with_classes};
+use crate::test_support::put_cstring;
 use std::collections::HashMap;
 
 #[test]
 fn a_chain_component_reads_its_chain_and_identifier() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = 2_u16.to_le_bytes().to_vec();
     body.extend_from_slice(&[0, 0]);
     body.extend_from_slice(&0x198_u32.to_le_bytes());
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::ctx::chaincomp(&mut reader).expect("chain component");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::ctx::chaincomp(reader).expect("chain component")
+    });
     assert_eq!(value.get("id").as_int(), Some(0x198));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
 fn an_assembly_unit_component_reads_its_component_and_entity() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = 2_u16.to_le_bytes().to_vec();
     body.extend_from_slice(&0_u16.to_le_bytes());
     body.extend_from_slice(&[0; 39]);
@@ -33,12 +27,13 @@ fn an_assembly_unit_component_reads_its_component_and_entity() {
     body.extend_from_slice(&0x1b_u32.to_le_bytes());
     body.extend_from_slice(&[0xff; 8]);
     body.extend_from_slice(&1_u32.to_le_bytes());
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(17000));
-    reader.st.mate = true;
-    let value = super::super::rules::feature::unitcomponent(&mut reader).expect("unit component");
-    assert_eq!(value.get("component").as_int(), Some(0x67));
-    assert_eq!(value.get("entity").as_int(), Some(0x1b));
-    assert_eq!(reader.p, body.len());
+    read_with(&body, Some(17000), |reader| {
+        reader.st.mate = true;
+        let value = super::super::rules::feature::unitcomponent(reader).expect("unit component");
+        assert_eq!(value.get("component").as_int(), Some(0x67));
+        assert_eq!(value.get("entity").as_int(), Some(0x1b));
+        assert_eq!(reader.p, body.len());
+    });
 }
 
 #[test]
@@ -85,18 +80,16 @@ fn a_faceted_record_names_its_instance_and_placement() {
     put_u32(&mut body, 0);
     put_u32(&mut body, 17_000);
     body.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0x8d, 0x27, 0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(17000));
-    let value = super::super::rules::ctx::faceted(&mut reader).expect("faceted record");
-    assert_eq!(reader.p, body.len());
-    assert_eq!(value.get("instance").as_str(), Some("Shaft-1@Assembly"));
-    assert_eq!(value.get("component").as_int(), Some(103));
-    assert_eq!(value.get("entity").as_int(), Some(27));
-    let placement = value.get("placement").as_list().expect("placement");
-    assert_eq!(placement.len(), 12);
-    assert_eq!(placement[9].as_f64(), Some(0.02));
+    read_with(&body, Some(17000), |reader| {
+        let value = super::super::rules::ctx::faceted(reader).expect("faceted record");
+        assert_eq!(reader.p, body.len());
+        assert_eq!(value.get("instance").as_str(), Some("Shaft-1@Assembly"));
+        assert_eq!(value.get("component").as_int(), Some(103));
+        assert_eq!(value.get("entity").as_int(), Some(27));
+        let placement = value.get("placement").as_list().expect("placement");
+        assert_eq!(placement.len(), 12);
+        assert_eq!(placement[9].as_f64(), Some(0.02));
+    });
 }
 
 /// The trailer of a selected mate entity, from its u16 `0` through the
@@ -120,23 +113,27 @@ fn selection_head() -> Vec<u8> {
     body
 }
 
+/// The selection `class` reads behind the u16 `0` that opens `body`, a file of
+/// `swVersion` `version`. The read ends at the end of `body`.
+#[track_caller]
+fn read_selection_trailer(body: &[u8], version: u32, class: &str, what: &str) -> V {
+    let (value, end) = read_with(body, Some(version), |reader| {
+        reader.p = 2;
+        let value = super::super::rules::ctx::mateselection(reader, class, Ptr::Null);
+        (value, reader.p)
+    });
+    let value = value.expect(what);
+    assert_eq!(end, body.len());
+    value
+}
+
 #[test]
 fn a_selected_cylinder_reads_its_axis_radius_and_direction() {
     let mut body = selection_head();
     put_f64s(&mut body, &[-0.02, 0.01, -0.03, 1.0, 0.0, 0.0, 0.002]);
     body.extend_from_slice(&[1, 0]);
     put_f64s(&mut body, &[0.0, 0.0, -1.0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &body, 2, HashMap::new(), 0, Some(17000));
-    let value = super::super::rules::ctx::mateselection(
-        &mut reader,
-        "moCylinderRef_w",
-        super::super::reader::Ptr::Null,
-    )
-    .expect("selected cylinder");
-    assert_eq!(reader.p, body.len());
+    let value = read_selection_trailer(&body, 17_000, "moCylinderRef_w", "selected cylinder");
     let geometry = value.get("geometry").as_list().expect("geometry");
     assert_eq!(geometry.len(), 7);
     assert_eq!(geometry[6].as_f64(), Some(0.002));
@@ -148,17 +145,7 @@ fn a_selected_plane_reads_its_point_normal_and_frame() {
     put_f64s(&mut body, &[0.02, 0.03, -0.02, 0.0, 0.6, 0.8]);
     put_frame(&mut body, [0.0, 0.0, 0.003]);
     put_f64s(&mut body, &[0.0, 0.002, 0.003]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &body, 2, HashMap::new(), 0, Some(17000));
-    let value = super::super::rules::ctx::mateselection(
-        &mut reader,
-        "moPlaneRef_w",
-        super::super::reader::Ptr::Null,
-    )
-    .expect("selected plane");
-    assert_eq!(reader.p, body.len());
+    let value = read_selection_trailer(&body, 17_000, "moPlaneRef_w", "selected plane");
     assert_eq!(value.get("geometry").as_list().map(<[_]>::len), Some(6));
     assert_eq!(value.get("direction").as_list().map(<[_]>::len), Some(12));
 }
@@ -186,19 +173,13 @@ fn a_composite_curve_body_reads_its_compressed_curve_and_trailer() {
     body.extend_from_slice(&[0; 8]);
     body.extend_from_slice(&[5, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
     body.extend_from_slice(&[0; 12]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    super::super::rules::feature::compositebody(&mut reader).expect("composite curve body");
-    assert_eq!(reader.p, body.len());
+    read_whole(&body, |reader| {
+        super::super::rules::feature::compositebody(reader).expect("composite curve body");
+    });
 }
 
 #[test]
 fn a_mate_operand_unit_component_can_name_a_third_identifier() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = 2_u16.to_le_bytes().to_vec();
     body.extend_from_slice(&0_u16.to_le_bytes());
     body.extend_from_slice(&[0; 39]);
@@ -207,19 +188,17 @@ fn a_mate_operand_unit_component_can_name_a_third_identifier() {
     }
     body.extend_from_slice(&[0xff; 4]);
     put_u32(&mut body, 1);
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(17000));
-    reader.st.mate = true;
-    let value = super::super::rules::feature::unitcomponent(&mut reader).expect("unit component");
-    assert_eq!(value.get("component").as_int(), Some(0x65));
-    assert_eq!(value.get("entity").as_int(), Some(0x56));
-    assert_eq!(reader.p, body.len());
+    read_with(&body, Some(17000), |reader| {
+        reader.st.mate = true;
+        let value = super::super::rules::feature::unitcomponent(reader).expect("unit component");
+        assert_eq!(value.get("component").as_int(), Some(0x65));
+        assert_eq!(value.get("entity").as_int(), Some(0x56));
+        assert_eq!(reader.p, body.len());
+    });
 }
 
 #[test]
 fn a_part_unit_component_keeps_its_part_form_outside_a_mate() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = 2_u16.to_le_bytes().to_vec();
     body.extend_from_slice(&0_u16.to_le_bytes());
     body.extend_from_slice(&[0; 39]);
@@ -228,31 +207,27 @@ fn a_part_unit_component_keeps_its_part_form_outside_a_mate() {
     put_u32(&mut body, 0x36);
     body.extend_from_slice(&[0xff; 4]);
     put_u32(&mut body, 1);
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(17000));
-    assert!(super::super::rules::feature::unitcomponent(&mut reader).is_err());
+    read_with(&body, Some(17000), |reader| {
+        assert!(super::super::rules::feature::unitcomponent(reader).is_err());
+    });
 }
 
 /// A unit component that opens with u16 `4` writes 41 bytes before its sixteen `ff` bytes.
 #[test]
 fn a_unit_component_opening_with_four_writes_41_bytes_before_its_ff_run() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = 4_u16.to_le_bytes().to_vec();
     body.extend_from_slice(&0x0401_u16.to_le_bytes());
     body.extend_from_slice(&[0; 41]);
     body.extend_from_slice(&[0xff; 16]);
     body.extend_from_slice(&[0; 20]);
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(18000));
-    super::super::rules::feature::unitcomponent(&mut reader).expect("unit component");
-    assert_eq!(reader.p, body.len());
+    read_with(&body, Some(18000), |reader| {
+        super::super::rules::feature::unitcomponent(reader).expect("unit component");
+        assert_eq!(reader.p, body.len());
+    });
 }
 
 #[test]
 fn a_component_chain_reads_its_block_and_version() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = 2_u16.to_le_bytes().to_vec();
     body.extend_from_slice(&[0, 0]);
     put_u32(&mut body, 0xcf);
@@ -263,17 +238,14 @@ fn a_component_chain_reads_its_block_and_version() {
     body.extend_from_slice(&[0xff; 16]);
     body.extend_from_slice(&[0; 20]);
     put_u32(&mut body, 17_000);
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::ctx::chaincomp(&mut reader).expect("component chain");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::ctx::chaincomp(reader).expect("component chain")
+    });
     assert_eq!(value.get("id").as_int(), Some(0xcf));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
 fn an_inline_unit_component_names_its_instance_placement_and_entity() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = 2_u16.to_le_bytes().to_vec();
     body.extend_from_slice(&0_u16.to_le_bytes());
     body.extend_from_slice(&[0; 39]);
@@ -289,23 +261,21 @@ fn an_inline_unit_component_names_its_instance_placement_and_entity() {
     put_cstring(&mut body, "Front Plane@Subframe-1@Assembly");
     put_u32(&mut body, 17_000);
     body.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0x8d, 0x27, 0]);
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(17000));
-    reader.st.mate = true;
-    let value = super::super::rules::feature::unitcomponent(&mut reader).expect("unit component");
-    assert_eq!(reader.p, body.len());
-    assert_eq!(value.get("instance").as_str(), Some("Subframe-1@Assembly"));
-    assert_eq!(
-        value.get("entity").as_str(),
-        Some("Front Plane@Subframe-1@Assembly")
-    );
-    assert_eq!(value.get("placement").as_list().map(<[_]>::len), Some(12));
+    read_with(&body, Some(17000), |reader| {
+        reader.st.mate = true;
+        let value = super::super::rules::feature::unitcomponent(reader).expect("unit component");
+        assert_eq!(reader.p, body.len());
+        assert_eq!(value.get("instance").as_str(), Some("Subframe-1@Assembly"));
+        assert_eq!(
+            value.get("entity").as_str(),
+            Some("Front Plane@Subframe-1@Assembly")
+        );
+        assert_eq!(value.get("placement").as_list().map(<[_]>::len), Some(12));
+    });
 }
 
 #[test]
 fn an_inline_unit_component_can_write_a_zero_third_word_and_a_large_kind() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = 2_u16.to_le_bytes().to_vec();
     body.extend_from_slice(&0_u16.to_le_bytes());
     body.extend_from_slice(&[0; 39]);
@@ -321,14 +291,15 @@ fn an_inline_unit_component_can_write_a_zero_third_word_and_a_large_kind() {
     put_u32(&mut body, 0);
     put_u32(&mut body, 17_000);
     body.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0x8d, 0x27, 0]);
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(17000));
-    reader.st.mate = true;
-    let value = super::super::rules::feature::unitcomponent(&mut reader).expect("unit component");
-    assert_eq!(reader.p, body.len());
-    assert_eq!(
-        value.get("instance").as_str(),
-        Some("Spring-1@MechanismTop")
-    );
+    read_with(&body, Some(17000), |reader| {
+        reader.st.mate = true;
+        let value = super::super::rules::feature::unitcomponent(reader).expect("unit component");
+        assert_eq!(reader.p, body.len());
+        assert_eq!(
+            value.get("instance").as_str(),
+            Some("Spring-1@MechanismTop")
+        );
+    });
 }
 
 #[test]
@@ -348,17 +319,7 @@ fn a_selection_without_frames_reads_two_empty_slots_and_a_negative_marker() {
     put_f64s(&mut body, &[0.02, 0.03, -0.02, 0.0, 0.6, 0.8]);
     put_frame(&mut body, [0.0, 0.0, 0.003]);
     put_f64s(&mut body, &[0.0, 0.002, 0.003]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &body, 2, HashMap::new(), 0, Some(17000));
-    let value = super::super::rules::ctx::mateselection(
-        &mut reader,
-        "moPlaneRef_w",
-        super::super::reader::Ptr::Null,
-    )
-    .expect("selection without frames");
-    assert_eq!(reader.p, body.len());
+    let value = read_selection_trailer(&body, 17_000, "moPlaneRef_w", "selection without frames");
     assert_eq!(value.get("frames").as_list().map(<[_]>::len), Some(2));
 }
 
@@ -381,17 +342,15 @@ fn a_reference_reads_hops_written_after_its_counted_hops() {
     put_u32(&mut body, 7);
     put_u32(&mut body, 1);
     body.extend_from_slice(&[0; 8]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([
         (1, std::sync::Arc::<str>::from("moSimpleSurfIdRep_c")),
         (2, std::sync::Arc::<str>::from("moFR_c")),
     ]);
-    let mut reader = Reader::new(&ctx, &body, 0, known, 3, Some(17000));
-    let value = super::super::rules::refs::ref_(&mut reader).expect("reference with an extra hop");
-    assert_eq!(value.get("cnt").as_int(), Some(0));
-    assert_eq!(reader.p, body.len());
+    read_with_classes(&body, known, 3, Some(17000), |reader| {
+        let value = super::super::rules::refs::ref_(reader).expect("reference with an extra hop");
+        assert_eq!(value.get("cnt").as_int(), Some(0));
+        assert_eq!(reader.p, body.len());
+    });
 }
 
 #[test]
@@ -412,17 +371,15 @@ fn a_faceted_record_of_an_edge_names_its_links_and_ends_after_its_placement() {
     put_u32(&mut body, 1);
     put_frame(&mut body, [0.1, 0.0, 0.0]);
     put_u32(&mut body, 0);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(17000));
-    let value = super::super::rules::ctx::faceted(&mut reader).expect("faceted record");
-    assert_eq!(reader.p, body.len());
-    assert_eq!(value.get("links").as_list().map(<[_]>::len), Some(3));
-    assert_eq!(
-        value.get("instance").as_str(),
-        Some("spacer ring-1@Assembly")
-    );
+    read_with(&body, Some(17000), |reader| {
+        let value = super::super::rules::ctx::faceted(reader).expect("faceted record");
+        assert_eq!(reader.p, body.len());
+        assert_eq!(value.get("links").as_list().map(<[_]>::len), Some(3));
+        assert_eq!(
+            value.get("instance").as_str(),
+            Some("spacer ring-1@Assembly")
+        );
+    });
 }
 
 #[test]
@@ -443,17 +400,7 @@ fn a_selection_keeps_its_lead_word_and_marker() {
     put_f64s(&mut body, &[0.004, 0.02, -0.01, -1.0, 0.0, 0.0, 0.002]);
     body.extend_from_slice(&[1, 0]);
     put_f64s(&mut body, &[-1.0, 0.0, 0.0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &body, 2, HashMap::new(), 0, Some(16000));
-    let value = super::super::rules::ctx::mateselection(
-        &mut reader,
-        "moCylinderRef_w",
-        super::super::reader::Ptr::Null,
-    )
-    .expect("selection");
-    assert_eq!(reader.p, body.len());
+    let value = read_selection_trailer(&body, 16_000, "moCylinderRef_w", "selection");
     assert_eq!(value.get("marker").as_int(), Some(3));
     assert_eq!(
         value.get("words").as_list().and_then(|w| w[0].as_int()),
@@ -483,12 +430,10 @@ fn a_reference_reads_its_version_after_two_zero_bytes() {
     body.extend_from_slice(&[0, 0]);
     put_u32(&mut body, 17_000);
     body.extend_from_slice(&[0; 4]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 0, Some(17000));
-    super::super::rules::refs::ref_(&mut reader).expect("reference");
-    assert_eq!(reader.p, body.len());
+    read_with(&body, Some(17000), |reader| {
+        super::super::rules::refs::ref_(reader).expect("reference");
+        assert_eq!(reader.p, body.len());
+    });
 }
 
 #[test]
@@ -499,14 +444,12 @@ fn a_body_chooser_reads_face_references_past_its_count() {
         body.extend(empty_face_reference());
     }
     body.extend_from_slice(&[0, 0, 1, 0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, std::sync::Arc::<str>::from("moFaceRef_c"))]);
-    let mut reader = Reader::new(&ctx, &body, 0, known, 2, Some(17000));
-    let refs = super::super::rules::feature::perbody(&mut reader).expect("body chooser");
-    assert_eq!(refs.as_list().map(<[_]>::len), Some(2));
-    assert_eq!(reader.p, body.len());
+    read_with_classes(&body, known, 2, Some(17000), |reader| {
+        let refs = super::super::rules::feature::perbody(reader).expect("body chooser");
+        assert_eq!(refs.as_list().map(<[_]>::len), Some(2));
+        assert_eq!(reader.p, body.len());
+    });
 }
 
 #[test]
@@ -518,18 +461,16 @@ fn a_body_chooser_reads_its_counted_edge_references() {
     body.extend_from_slice(&[0x02, 0x80]);
     body.extend(empty_face_reference());
     body.extend_from_slice(&[1, 0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([
         (1, std::sync::Arc::<str>::from("moFaceRef_c")),
         (2, std::sync::Arc::<str>::from("moEdgeRef_c")),
     ]);
-    let mut reader = Reader::new(&ctx, &body, 0, known, 3, Some(17000));
-    let refs = super::super::rules::feature::perbody(&mut reader).expect("body chooser");
-    assert_eq!(refs.get("faces").as_list().map(<[_]>::len), Some(1));
-    assert_eq!(refs.get("edges").as_list().map(<[_]>::len), Some(1));
-    assert_eq!(reader.p, body.len());
+    read_with_classes(&body, known, 3, Some(17000), |reader| {
+        let refs = super::super::rules::feature::perbody(reader).expect("body chooser");
+        assert_eq!(refs.get("faces").as_list().map(<[_]>::len), Some(1));
+        assert_eq!(refs.get("edges").as_list().map(<[_]>::len), Some(1));
+        assert_eq!(reader.p, body.len());
+    });
 }
 
 fn surface_id_keeper(outputs: u32, gap: usize) -> Vec<u8> {
@@ -557,16 +498,14 @@ fn surface_id_keeper(outputs: u32, gap: usize) -> Vec<u8> {
 fn a_surface_id_keeper_writes_eight_zero_bytes_after_one_output() {
     for (outputs, gap) in [(1, 8), (3, 10)] {
         let body = surface_id_keeper(outputs, gap);
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-        let mut reader = Reader::new(&ctx, &body, 0, HashMap::new(), 1, Some(17000));
-        let keeper = super::super::rules::feature::surfidkeeper(&mut reader).expect("id keeper");
-        assert_eq!(
-            keeper.get("outputs").as_list().map(<[_]>::len),
-            Some(usize::try_from(outputs).expect("outputs"))
-        );
-        assert_eq!(reader.p, body.len());
+        read_with_classes(&body, HashMap::new(), 1, Some(17000), |reader| {
+            let keeper = super::super::rules::feature::surfidkeeper(reader).expect("id keeper");
+            assert_eq!(
+                keeper.get("outputs").as_list().map(<[_]>::len),
+                Some(usize::try_from(outputs).expect("outputs"))
+            );
+            assert_eq!(reader.p, body.len());
+        });
     }
 }
 
@@ -579,14 +518,12 @@ fn a_version_13000_face_reference_ends_with_a_u32_zero() {
         body.extend_from_slice(&[0; 4]);
     }
     body.extend_from_slice(&[0, 0, 1, 0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, std::sync::Arc::<str>::from("moFaceRef_c"))]);
-    let mut reader = Reader::new(&ctx, &body, 0, known, 2, Some(13000));
-    let refs = super::super::rules::feature::perbody(&mut reader).expect("body chooser");
-    assert_eq!(refs.as_list().map(<[_]>::len), Some(2));
-    assert_eq!(reader.p, body.len());
+    read_with_classes(&body, known, 2, Some(13000), |reader| {
+        let refs = super::super::rules::feature::perbody(reader).expect("body chooser");
+        assert_eq!(refs.as_list().map(<[_]>::len), Some(2));
+        assert_eq!(reader.p, body.len());
+    });
 }
 
 #[test]
@@ -594,13 +531,10 @@ fn a_word_array_reads_its_counted_words() {
     let mut body = 2_u16.to_le_bytes().to_vec();
     put_u32(&mut body, 0x66);
     put_u32(&mut body, 0x191);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let words = super::super::rules::feature::dwordarray(&mut reader).expect("word array");
+    let words = read_whole(&body, |reader| {
+        super::super::rules::feature::dwordarray(reader).expect("word array")
+    });
     assert_eq!(words.as_list().map(<[_]>::len), Some(2));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
@@ -611,13 +545,10 @@ fn a_mirrored_component_record_names_its_source_and_mirror() {
     body.extend_from_slice(&0x13e_u16.to_le_bytes());
     body.extend_from_slice(&0x1d1_u16.to_le_bytes());
     body.extend_from_slice(&[0; 14]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::feature::mirrorcompdata(&mut reader).expect("mirror data");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::feature::mirrorcompdata(reader).expect("mirror data")
+    });
     assert_eq!(value.get("kind").as_int(), Some(2));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
@@ -630,23 +561,18 @@ fn a_faceted_tail_can_end_after_its_version() {
     put_u32(&mut body, 0x6000_0000);
     put_u32(&mut body, 1);
     put_u32(&mut body, 0);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    super::super::rules::ctx::faceted_tail(&mut reader).expect("faceted tail");
-    assert_eq!(reader.p, end);
+    read_with(&body, None, |reader| {
+        super::super::rules::ctx::faceted_tail(reader).expect("faceted tail");
+        assert_eq!(reader.p, end);
+    });
 }
 
 #[test]
 fn a_mate_analysis_object_reads_its_zero_bytes() {
     let body = [0_u8; 28];
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    super::super::rules::feature::mateanalysis(&mut reader).expect("mate analysis");
-    assert_eq!(reader.p, body.len());
+    read_whole(&body, |reader| {
+        super::super::rules::feature::mateanalysis(reader).expect("mate analysis")
+    });
 }
 
 #[test]
@@ -655,13 +581,10 @@ fn a_pattern_instance_record_reads_its_index_and_tail() {
     put_u32(&mut body, 4);
     put_u32(&mut body, u32::MAX);
     body.extend_from_slice(&[0; 9]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::feature::patternitem(&mut reader).expect("pattern item");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::feature::patternitem(reader).expect("pattern item")
+    });
     assert_eq!(value.get("index").as_int(), Some(4));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
@@ -685,18 +608,11 @@ fn a_selected_line_reads_its_range_line_and_direction() {
     body.extend_from_slice(&[1, 0]);
     body.extend_from_slice(&[0; 6]);
     put_f64s(&mut body, &[0.0, 0.0, -1.0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::ctx::mateselection(
-        &mut reader,
-        "moLineRef_w",
-        super::super::reader::Ptr::Null,
-    )
-    .expect("line selection");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::ctx::mateselection(reader, "moLineRef_w", Ptr::Null)
+            .expect("line selection")
+    });
     assert_eq!(value.get("geometry").as_list().map(<[_]>::len), Some(6));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
@@ -718,18 +634,11 @@ fn a_selected_cylinder_can_omit_its_marker() {
     put_f64s(&mut body, &[0.06, 0.02, -0.01, -1.0, 0.0, 0.0, 0.015]);
     body.extend_from_slice(&[1, 0]);
     put_f64s(&mut body, &[0.0, 0.0, -1.0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::ctx::mateselection(
-        &mut reader,
-        "moCylinderRef_w",
-        super::super::reader::Ptr::Null,
-    )
-    .expect("cylinder selection");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::ctx::mateselection(reader, "moCylinderRef_w", Ptr::Null)
+            .expect("cylinder selection")
+    });
     assert_eq!(value.get("marker").as_int(), Some(0));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
@@ -750,13 +659,10 @@ fn a_reference_line_data_reads_its_ends_handle_block_and_line() {
     body.extend_from_slice(&[0; 8]);
     put_f64s(&mut body, &[0.3, 0.2, 0.5, 0.1, 0.0, 0.0, -1.0]);
     body.push(0);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::feature::reflinedata(&mut reader).expect("line data");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::feature::reflinedata(reader).expect("line data")
+    });
     assert_eq!(value.get("line").as_list().map(<[_]>::len), Some(7));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
@@ -776,18 +682,11 @@ fn a_selected_point_reads_its_position_after_the_marker() {
     body.extend_from_slice(&[0; 12]);
     put_u32(&mut body, u32::MAX);
     put_f64s(&mut body, &[0.5, 0.75, 1.25]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::ctx::mateselection(
-        &mut reader,
-        "moPointRef_w",
-        super::super::reader::Ptr::Null,
-    )
-    .expect("point selection");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::ctx::mateselection(reader, "moPointRef_w", Ptr::Null)
+            .expect("point selection")
+    });
     assert_eq!(value.get("geometry").as_list().map(<[_]>::len), Some(3));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
@@ -805,13 +704,10 @@ fn a_reference_point_data_reads_its_handle_block_and_point() {
     body.extend_from_slice(&[0; 12]);
     put_u32(&mut body, u32::MAX);
     put_f64s(&mut body, &[0.05, -0.2, 0.2]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::feature::refpointdata(&mut reader).expect("point data");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::feature::refpointdata(reader).expect("point data")
+    });
     assert_eq!(value.as_list().map(<[_]>::len), Some(3));
-    assert_eq!(reader.p, body.len());
 }
 
 #[test]
@@ -835,16 +731,9 @@ fn a_selected_cone_ends_after_its_geometry() {
         &mut body,
         &[-0.002, 0.01, -0.02, 0.0, 0.0, -1.0, 0.785, 0.002],
     );
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::ctx::mateselection(
-        &mut reader,
-        "moConeRef_w",
-        super::super::reader::Ptr::Null,
-    )
-    .expect("cone selection");
+    let value = read_whole(&body, |reader| {
+        super::super::rules::ctx::mateselection(reader, "moConeRef_w", Ptr::Null)
+            .expect("cone selection")
+    });
     assert_eq!(value.get("geometry").as_list().map(<[_]>::len), Some(8));
-    assert_eq!(reader.p, body.len());
 }

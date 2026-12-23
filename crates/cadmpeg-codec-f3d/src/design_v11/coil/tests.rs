@@ -556,10 +556,7 @@ fn a_long_coil_takes_its_target_group_before_or_after_the_other_references() {
             .try_edit(|draft| {
                 draft.reference_members =
                     crate::records::identity::ReferenceRun::unlocated(members.clone());
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
             })
             .unwrap();
         assert!(document.records.design_parameter_scopes[0].coil_has_ten_reference_target());

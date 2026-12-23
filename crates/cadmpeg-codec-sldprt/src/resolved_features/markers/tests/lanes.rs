@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::test_support::assert_edit_declined;
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::history::resolved_features_payload_with_names;
@@ -118,58 +119,32 @@ fn decode_resolves_each_marker_link_by_trailing_local_id() {
 
 #[test]
 fn semantic_writer_patch_declines_edited_sketch_marker_local_id() {
-    let source = sldprt_with_body_and_resolved_features(&triangle_body(), &[0, 1]);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    update_sldprt_native(&mut decoded.ir_mut(), |native| {
-        native.feature_input_lanes[0].sketch_entities[0] =
-            native.feature_input_lanes[0].sketch_entities[0].with_test_identity(
-                native.feature_input_lanes[0].sketch_entities[0].object_index(),
-                Some(7),
-            );
-    });
-    assert!(crate::resolved_features::validate::validate_native(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-        decoded.ir()
-    )
-    .unwrap()
-    .iter()
-    .any(|finding| finding.message.contains("local object id does not match")));
-
-    let error =
-        crate::test_support::plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
-    assert!(error.contains("local object id does not match"));
+    assert_edit_declined(
+        sldprt_with_body_and_resolved_features(&triangle_body(), &[0, 1]),
+        |native| {
+            native.feature_input_lanes[0].sketch_entities[0] =
+                native.feature_input_lanes[0].sketch_entities[0].with_test_identity(
+                    native.feature_input_lanes[0].sketch_entities[0].object_index(),
+                    Some(7),
+                );
+        },
+        "local object id does not match",
+    );
 }
 
 #[test]
 fn semantic_writer_patch_declines_edited_sketch_marker_object_index() {
-    let source = sldprt_with_body_and_resolved_features(&triangle_body(), &[0, 1]);
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let mut decoded = EditableDecodeResult::from(decoded);
-    update_sldprt_native(&mut decoded.ir_mut(), |native| {
-        native.feature_input_lanes[0].sketch_entities[0] =
-            native.feature_input_lanes[0].sketch_entities[0].with_test_identity(
-                Some(77),
-                native.feature_input_lanes[0].sketch_entities[0].local_id(),
-            );
-    });
-    assert!(crate::resolved_features::validate::validate_native(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
-        decoded.ir()
-    )
-    .unwrap()
-    .iter()
-    .any(|finding| finding.message.contains("object index does not match")));
-
-    let error =
-        crate::test_support::plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
-    assert!(error.contains("object index does not match"));
+    assert_edit_declined(
+        sldprt_with_body_and_resolved_features(&triangle_body(), &[0, 1]),
+        |native| {
+            native.feature_input_lanes[0].sketch_entities[0] =
+                native.feature_input_lanes[0].sketch_entities[0].with_test_identity(
+                    Some(77),
+                    native.feature_input_lanes[0].sketch_entities[0].local_id(),
+                );
+        },
+        "object index does not match",
+    );
 }
 
 #[test]

@@ -9,6 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_test_support::losses::charged_kind;
 
 use super::super::tests::{history, operation, project_history};
 use super::*;
@@ -50,11 +51,7 @@ fn projected(operation: Operation) -> (CadIr, Vec<LossNote>) {
 }
 
 fn unprojected(losses: &[LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == NxLossCode::SketchDesignUnprojected.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    charged_kind(losses, &NxLossCode::SketchDesignUnprojected.kind())
 }
 
 #[test]

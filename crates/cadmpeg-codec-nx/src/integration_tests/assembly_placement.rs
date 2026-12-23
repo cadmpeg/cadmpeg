@@ -1,128 +1,74 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codec-native validation composes placement frame admission.
 
+use crate::test_support::nx_arena;
+use crate::test_support::{assert_native_link_error, set_nx_arena};
+use crate::test_support::{decode_prt, native_findings};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::CodecBackend;
-use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use std::io::Cursor;
 
-#[test]
-fn placement_native_validator_rejects_matrix_that_disagrees_with_source_bytes() {
+/// The source bytes of placement `A`, whose first translation byte is `x`.
+fn placement_frame(x: u8) -> Vec<u8> {
     let mut bytes = vec![0x45, 1, 4, 1];
-    bytes.extend([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+    bytes.extend([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]);
     bytes.extend([0, 0, 0, 1, 63, 0xf0, 0, 0, 0]);
     bytes.extend(b"\x03\x03A\0\x03\x2601234567-89ab-cdef-0123-456789abcdef\0");
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut wire = cadmpeg_core::json!({
-        "id":"nx:assembly:placement#123", "raw_frame":NativeBytes::new(bytes.as_slice()),
+    bytes
+}
+
+/// The record of the identity placement that `raw_frame` states, at offset 123.
+fn placement_record(raw_frame: &[u8]) -> serde_json::Value {
+    cadmpeg_core::json!({
+        "id":"nx:assembly:placement#123", "raw_frame":NativeBytes::new(raw_frame),
         "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
         "weight":1.0, "part_reference":0,
         "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
         "source_entry":"/Root/UG_PART/UG_PART", "source_offset":123,
-    });
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-        .set_arena(&ctx, "assembly_placements", &[&wire])
-        .unwrap();
-    assert!(crate::NxCodec::validate_native(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-        &ir,
-        None
-    )
-    .unwrap()
-    .is_empty());
-    wire["matrix"][3] = cadmpeg_core::json!(1.0);
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-        .set_arena(&ctx, "assembly_placements", &[&wire])
-        .unwrap();
-    let findings = crate::NxCodec::validate_native(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-        &ir,
-        None,
-    )
-    .unwrap();
-    assert_eq!(findings.len(), 1);
-    assert_eq!(
-        findings[0].check,
-        cadmpeg_ir::report::check::Check::NativeLinks
-    );
-    assert_eq!(findings[0].severity, cadmpeg_ir::report::Severity::Error);
-    assert!(findings[0].message.contains("fields must match"));
+    })
 }
 
 #[test]
-fn placement_native_validator_checks_its_bounded_object_reference() {
-    let mut bytes = vec![0x45, 1, 4, 1];
-    bytes.extend([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
-    bytes.extend([0, 0, 0, 1, 63, 0xf0, 0, 0, 0]);
-    bytes.extend(b"\x03\x03A\0\x03\x2601234567-89ab-cdef-0123-456789abcdef\0");
+fn placement_native_validator_rejects_matrix_that_disagrees_with_source_bytes() {
+    let bytes = placement_frame(0);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    let placement = cadmpeg_core::json!({
-        "id":"nx:assembly:placement#123", "raw_frame":NativeBytes::new(bytes.as_slice()),
-        "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
-        "weight":1.0, "part_reference":0,
-        "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
-        "object_record":"nx:om-record:entry#1", "source_entry":"/Root/UG_PART/UG_PART", "source_offset":123,
-    });
+    let mut wire = placement_record(&bytes);
+    set_nx_arena(&ctx, &mut ir, "assembly_placements", &[&wire]);
+    assert!(native_findings(&ctx, &ir).is_empty());
+    wire["matrix"][3] = cadmpeg_core::json!(1.0);
+    set_nx_arena(&ctx, &mut ir, "assembly_placements", &[&wire]);
+    let findings = native_findings(&ctx, &ir);
+    assert_native_link_error(&findings, "fields must match");
+}
+
+#[test]
+fn placement_native_validator_checks_its_bounded_object_reference() {
+    let bytes = placement_frame(0);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut placement = placement_record(&bytes);
+    placement["object_record"] = "nx:om-record:entry#1".into();
     let mut object = cadmpeg_core::json!({
         "id":"nx:om-record:entry#1", "object_id":17, "object_id_source_offset":16,
         "section_ordinal":0, "record_ordinal":0, "section_offset":0,
         "byte_len":bytes.len(), "sha256":"0000000000000000000000000000000000000000000000000000000000000000",
         "source_entry":"/Root/UG_PART/UG_PART", "source_offset":123,
     });
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-        .set_arena(&ctx, "assembly_placements", &[&placement])
-        .unwrap();
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-        .set_arena(&ctx, "object_records", &[&object])
-        .unwrap();
-    assert!(crate::NxCodec::validate_native(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-        &ir,
-        None
-    )
-    .unwrap()
-    .is_empty());
+    set_nx_arena(&ctx, &mut ir, "assembly_placements", &[&placement]);
+    set_nx_arena(&ctx, &mut ir, "object_records", &[&object]);
+    assert!(native_findings(&ctx, &ir).is_empty());
     object["source_offset"] = cadmpeg_core::json!(124);
-    ir.native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-        .set_arena(&ctx, "object_records", &[&object])
-        .unwrap();
-    assert_eq!(
-        crate::NxCodec::validate_native(
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None
-        )
-        .unwrap()
-        .len(),
-        1
-    );
+    set_nx_arena(&ctx, &mut ir, "object_records", &[&object]);
+    assert_eq!(native_findings(&ctx, &ir).len(), 1);
 }
 
 #[test]
 fn decode_binds_distinct_placements_to_their_bounded_object_records() {
-    let frame = |x: u8| {
-        let mut bytes = vec![0xff, 0, 0x45, 1, 4, 1];
-        bytes.extend([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]);
-        bytes.extend([0, 0, 0, 1, 63, 0xf0, 0, 0, 0]);
-        bytes.extend(b"\x03\x03A\0\x03\x2601234567-89ab-cdef-0123-456789abcdef\0");
-        bytes
-    };
+    let frame = |x: u8| [vec![0xff, 0], placement_frame(x)].concat();
     let mut section = vec![
         0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, b'O', b'M', 1, 1,
     ];
@@ -149,15 +95,9 @@ fn decode_binds_distinct_placements_to_their_bounded_object_records() {
         "/Root/UG_PART/UG_PART",
         section,
     )]);
-    let result = cadmpeg_ir::codec::Codec::decode(
-        &crate::NxCodec,
-        &mut Cursor::new(file),
-        &DecodeOptions::default(),
-    )
-    .unwrap();
-    let namespace = result.ir().native.namespace_any("nx").unwrap();
-    let placements: Vec<serde_json::Value> = namespace.arena_as("assembly_placements").unwrap();
-    let records: Vec<serde_json::Value> = namespace.arena_as("object_records").unwrap();
+    let result = decode_prt(file);
+    let placements: Vec<serde_json::Value> = nx_arena(result.ir(), "assembly_placements");
+    let records: Vec<serde_json::Value> = nx_arena(result.ir(), "object_records");
     assert_eq!(placements.len(), 2);
     for (expected_id, expected_x) in [(73_u64, 0.0), (42, 1.0)] {
         let record = records
@@ -174,12 +114,5 @@ fn decode_binds_distinct_placements_to_their_bounded_object_records() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    assert!(crate::NxCodec::validate_native(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-        result.ir(),
-        None
-    )
-    .unwrap()
-    .is_empty());
+    assert!(native_findings(&ctx, result.ir()).is_empty());
 }

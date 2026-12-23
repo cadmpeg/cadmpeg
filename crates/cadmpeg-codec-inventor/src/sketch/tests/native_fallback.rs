@@ -8,28 +8,14 @@ use crate::record_identity::Located;
 use crate::sketch::read;
 use crate::sketch::{project, project_constraint, NativeFallback, SketchProjection};
 use crate::sketch::{PmDcSketchConstraint, SKETCH_TYPE};
+use crate::test_support::sketch_relations::as_distance;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
 
-/// The hinted relation read as a distance dimension driven by parameter
-/// reference 5.
-fn as_distance(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-    let mut wire = json::to_value(relation).expect("relation wire");
-    wire["kind"] = cadmpeg_core::json!({
-        "form": "distance",
-        "first": wire["kind"]["first"].clone(),
-        "second": wire["kind"]["second"].clone(),
-        "value": 0,
-        "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    });
-    wire["header"]["parameter"] = cadmpeg_core::json!({"index": 5, "qualified": true});
-    json::from_value(wire).expect("distance wire")
-}
-
 /// Projects the closed square with the relation listed by the sketch,
 /// against no projected parameters.
-fn project_square_with(relation: PmDcSketchConstraint) -> SketchProjection {
+pub(super) fn project_square_with(relation: PmDcSketchConstraint) -> SketchProjection {
     let (mut inventory, sketch) = closed_square_inventory();
     inventory.constraints.push(relation);
     let (marker, metadata, mut references) = sketch.entities.clone().into_parts();

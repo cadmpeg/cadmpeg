@@ -20,107 +20,21 @@ impl Walk for AssemblyContext {
     }
 }
 
-impl Walk for ComponentPattern {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            seeds,
-            layout,
-            instances,
-            native_options,
-            source_settings,
-        } = self;
-        instances.walk(into)?;
-        seeds.walk(into)?;
-        layout.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+collect_fields! {
+    struct ComponentPattern { instances, seeds, layout, native_options, source_settings }
+    struct MirrorComponents { results, seeds, plane, native_options, source_settings }
+    struct Place {
+        occurrence,
+        placement,
+        scale,
+        base: _,
+        constraints,
+        packaged: _,
+        native_options,
+        source_settings,
     }
-}
-
-impl Walk for MirrorComponents {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            seeds,
-            plane,
-            results,
-            native_options,
-            source_settings,
-        } = self;
-        results.walk(into)?;
-        seeds.walk(into)?;
-        plane.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Place {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            occurrence,
-            placement,
-            scale,
-            base: _,
-            constraints,
-            packaged: _,
-            native_options,
-            source_settings,
-        } = self;
-        occurrence.walk(into)?;
-        placement.walk(into)?;
-        scale.walk(into)?;
-        constraints.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for PlaceSet {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            occurrences,
-            native_options,
-            source_settings,
-        } = self;
-        occurrences.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for RigidGroup {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            members: _,
-            native_options,
-            source_settings,
-        } = self;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ComponentInstance {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            index: _,
-            occurrences,
-        } = self;
-        occurrences.walk(into)
-    }
-}
-
-impl Walk for MirrorResult {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            occurrence,
-            orientation: _,
-        } = self;
-        occurrence.walk(into)
-    }
+    struct PlaceSet { occurrences, native_options, source_settings }
+    struct RigidGroup { members: _, native_options, source_settings }
+    struct ComponentInstance { index: _, occurrences }
+    struct MirrorResult { occurrence, orientation: _ }
 }

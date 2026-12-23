@@ -870,16 +870,21 @@ fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     bytes
 }
 
-#[test]
-fn f3z_unreadable_redirections_entry_does_not_resolve_by_lineage() {
-    let root = api_export_build_placed(
+/// A placed root whose child reference names a cache path that no member has.
+fn root_with_a_cached_child_path() -> Vec<u8> {
+    api_export_build_placed(
         true,
         None,
         None,
         false,
         "cache/original-child.f3d",
         lineage_placement(),
-    );
+    )
+}
+
+#[test]
+fn f3z_unreadable_redirections_entry_does_not_resolve_by_lineage() {
+    let root = root_with_a_cached_child_path();
     let root = with_unreadable_redirections(&root);
     let child = include_bytes!("../../tests/golden/fixtures/generated_unit_cube.f3d");
     let description = cadmpeg_core::json!({"designDescription":{"designGraphs":[{"designObjects":[
@@ -907,14 +912,7 @@ fn f3z_unreadable_redirections_entry_does_not_resolve_by_lineage() {
 fn f3z_lineage_candidate_with_an_unreadable_payload_keeps_the_ambiguity() {
     // Two listed members state the pair. One payload fails to inflate, so the
     // archive has two candidates and the reference keeps its path.
-    let root = api_export_build_placed(
-        true,
-        None,
-        None,
-        false,
-        "cache/original-child.f3d",
-        lineage_placement(),
-    );
+    let root = root_with_a_cached_child_path();
     let child = include_bytes!("../../tests/golden/fixtures/generated_unit_cube.f3d");
     let description = cadmpeg_core::json!({"designDescription":{"designGraphs":[{"designObjects":[
         {"relativePath":"child.f3d","lineage":CHILD_LINEAGE,"about":CHILD_VERSION},

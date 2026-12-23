@@ -2,15 +2,14 @@
 //! The committed scenes against the STEP files that `IronCAD` exported from
 //! them: the same bodies, placed at the same transforms.
 
+use cadmpeg_measure::test_support::round_trip::measured;
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::compare::{compare, CompareOptions, Verdict};
 use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::value::Quantity;
-use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::test_support::corpus;
 use crate::IronCadCodec;
@@ -46,31 +45,15 @@ fn twin(name: &str) -> CadIr {
         .clone()
 }
 
-fn measured(ir: &CadIr) -> MeasureReport {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let input = MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
-    let report = Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &Selection::default())
-        .unwrap();
-    ctx.finish_session().unwrap();
-    report
-}
-
 #[test]
 fn assembly_scenes_agree_with_their_step_exports() {
     for name in ["Assembly_moved", "Assembly_nested", "Assembly_nested_moved"] {
         let (native, step) = (scene(name), twin(name));
         let comparison = compare(
             &native,
-            &measured(&native),
+            &measured("step twin", &native).unwrap(),
             &step,
-            &measured(&step),
+            &measured("step twin", &step).unwrap(),
             &CompareOptions::default(),
         )
         .unwrap();
@@ -84,7 +67,10 @@ fn assembly_scenes_agree_with_their_step_exports() {
 fn each_part_of_the_mixed_scene_is_placed_where_its_step_export_places_it() {
     let name = "Ironcad_2025_simple_test_parts";
     let (native, step) = (scene(name), twin(name));
-    let (native_measures, step_measures) = (measured(&native), measured(&step));
+    let (native_measures, step_measures) = (
+        measured("step twin", &native).unwrap(),
+        measured("step twin", &step).unwrap(),
+    );
     let volume = |ir: &CadIr, report: &MeasureReport, prototype| {
         let definition = ir
             .model

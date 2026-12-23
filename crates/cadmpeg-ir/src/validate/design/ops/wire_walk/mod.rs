@@ -5,6 +5,31 @@
 //! Field traversal preserves the exact LIFO reverse-alphabetical-key,
 //! reverse-sequence, and nearest-`"id"`-owner order of the legacy JSON walk.
 
+/// Implements [`WireWalk`] for each listed type. An entry states the type's
+/// fields, or its variants, as the patterns that destructure it: the walk
+/// visits every name a pattern binds, in written order, and `_` skips a field.
+/// That order decides the order of the findings, so do not sort the names.
+///
+/// `by_id` makes the value's `id` the owner of what it walks. `recorded` first
+/// records the value's native options under the owner.
+macro_rules! wire_fields {
+    (@by_id $value:ident, $owner:ident, $out:ident) => {
+        // discarded-value: the identity of the value replaces the owner that reached it.
+        let _ = $owner;
+        let $owner = $value.id.as_str();
+    };
+    (@recorded $value:ident, $owner:ident, $out:ident) => {
+        $out.record_native_options($owner, &$value.native_options, &$value.source_settings);
+    };
+    ($($shape:ident $type:ty $(, $option:ident)* $(where $param:ident $(: $bound:path)?)? { $($body:tt)* })*) => {$(
+        impl<$($param $(: $bound)?)?> WireWalk for $type {
+            fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
+                $(wire_fields!(@$option self, owner, out);)*
+                crate::walk_bound::walk_bound!(self, walk_wire(owner, out), $shape { $($body)* });
+            }
+        }
+    )*};
+}
 mod ops;
 #[cfg(test)]
 mod tests;
@@ -157,49 +182,10 @@ impl<K, V: WireWalk> WireWalk for BTreeMap<K, V> {
     }
 }
 
-impl<O: MemberOrder> WireWalk for Selection<O> {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            at: _,
-            picks,
-            native: _,
-        } = self;
-        picks.walk_wire(owner, out);
-    }
-}
-
-impl<O: MemberOrder> WireWalk for Picks<O> {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Unread => {}
-            Self::Named(picks) => picks.walk_wire(owner, out),
-            Self::Rule {
-                terms,
-                resolved,
-                excluded,
-            } => {
-                terms.walk_wire(owner, out);
-                resolved.walk_wire(owner, out);
-                excluded.walk_wire(owner, out);
-            }
-        }
-    }
-}
-
-impl WireWalk for Picked {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            witness: _,
-            target,
-            resolved: _,
-            resolution: _,
-            native: _,
-            domain,
-            context: _,
-        } = self;
-        target.walk_wire(owner, out);
-        domain.walk_wire(owner, out);
-    }
+wire_fields! {
+    struct Selection<O> where O: MemberOrder { at: _, picks, native: _ }
+    enum Picks<O> where O: MemberOrder { Unread, Named(picks), Rule { terms, resolved, excluded } }
+    struct Picked { witness: _, target, resolved: _, resolution: _, native: _, domain, context: _ }
 }
 
 impl WireWalk for PickTarget {
@@ -246,38 +232,16 @@ impl<R> WireWalk for Neutral<R> {
     }
 }
 
-impl WireWalk for Measure {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            of,
-            kind: _,
-            cached: _,
-        } = self;
-        of.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for MeasureTarget {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Model => {}
-            Self::Selection(selection) => selection.walk_wire(owner, out),
-        }
-    }
-}
-
-impl<K: ConstructionKind> WireWalk for Construction<K> {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            solution: _,
-            resolved_in: _,
-            resolved: _,
-            mode,
-            inputs,
-            after: _,
-        } = self;
-        mode.walk_wire(owner, out);
-        inputs.walk_wire(owner, out);
+wire_fields! {
+    struct Measure { of, kind: _, cached: _ }
+    enum MeasureTarget { Model, Selection(selection) }
+    struct Construction<K> where K: ConstructionKind {
+        solution: _,
+        resolved_in: _,
+        resolved: _,
+        mode,
+        inputs,
+        after: _,
     }
 }
 
@@ -350,93 +314,32 @@ impl<S: SketchSpaceIds> WireWalk for SketchConstraint<S> {
 
 impl<S: SketchSpace> WireWalk for AngleOperands<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Between(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Sweep(_) => {}
-            Self::Points(_) => {}
-        }
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), enum {
+            Between(v0),
+            Sweep(_),
+            Points(_),
+        });
     }
 }
 
-impl WireWalk for AnyConstruction {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Point(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Direction(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Axis(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Plane(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Frame(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Curve(v0) => {
-                v0.walk_wire(owner, out);
-            }
-        }
+wire_fields! {
+    enum AnyConstruction { Point(v0), Direction(v0), Axis(v0), Plane(v0), Frame(v0), Curve(v0) }
+    struct Arrangement, by_id {
+        scope: _,
+        overrides,
+        nested: _,
+        native_ref: _,
+        name: _,
+        moves,
+        kind: _,
+        id: _,
+        configuration: _,
+        appearances: _,
+        unstated: _,
     }
-}
-
-impl WireWalk for Arrangement {
-    fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            scope: _,
-            overrides,
-            nested: _,
-            native_ref: _,
-            name: _,
-            moves,
-            kind: _,
-            id,
-            configuration: _,
-            appearances: _,
-            unstated: _,
-        } = self;
-        let owner = id.as_str();
-        overrides.walk_wire(owner, out);
-        moves.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for ArrangementMove {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            step,
-            occurrences: _,
-        } = self;
-        step.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for Boolean {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::NewBody => {}
-            Self::Apply { targets, op: _ } => {
-                targets.walk_wire(owner, out);
-            }
-        }
-    }
-}
-
-impl WireWalk for ConstructionInput {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            value: _,
-            role: _,
-            reversed: _,
-            reference,
-        } = self;
-        reference.walk_wire(owner, out);
-    }
+    struct ArrangementMove { step, occurrences: _ }
+    enum Boolean { NewBody, Apply { targets, op: _ } }
+    struct ConstructionInput { value: _, role: _, reversed: _, reference }
 }
 
 impl WireWalk for Container {
@@ -465,207 +368,110 @@ impl WireWalk for Container {
     }
 }
 
-impl WireWalk for Datum {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            source_settings,
-            native_options,
-            link,
-            element,
-        } = self;
-        out.record_native_options(owner, native_options, source_settings);
-        source_settings.walk_wire(owner, out);
-        native_options.walk_wire(owner, out);
-        link.walk_wire(owner, out);
-        element.walk_wire(owner, out);
+wire_fields! {
+    struct Datum, recorded { source_settings, native_options, link, element }
+    enum DatumElement { Points(v0), Axis(v0), Plane(v0), Frame(v0) }
+    struct Derivation { source, piece: _, mode, link: _ }
+    enum DerivationMode {
+        Project,
+        Include,
+        Intersect,
+        Silhouette,
+        Offset { distance: _ },
+        OntoFaces { faces, direction },
+        Native(_),
     }
-}
-
-impl WireWalk for DatumElement {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Points(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Axis(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Plane(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Frame(v0) => {
-                v0.walk_wire(owner, out);
-            }
-        }
+    struct DesignConfiguration, by_id {
+        scope: _,
+        parent: _,
+        overrides,
+        native_ref: _,
+        name: _,
+        position: _,
+        materials,
+        id: _,
+        comment: _,
+        active_arrangements: _,
+        unstated: _,
     }
-}
-
-impl WireWalk for Derivation {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            source,
-            piece: _,
-            mode,
-            link: _,
-        } = self;
-        source.walk_wire(owner, out);
-        mode.walk_wire(owner, out);
+    struct DesignParameter, by_id, recorded {
+        value: _,
+        unit: _,
+        tolerance: _,
+        decimals: _,
+        source_settings,
+        scope: _,
+        owner: _,
+        position: _,
+        native_ref: _,
+        native_options,
+        name: _,
+        kind: _,
+        id: _,
+        display: _,
+        definition,
+        comment: _,
     }
-}
-
-impl WireWalk for DerivationMode {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Project => {}
-            Self::Include => {}
-            Self::Intersect => {}
-            Self::Silhouette => {}
-            Self::Offset { distance: _ } => {}
-            Self::OntoFaces { faces, direction } => {
-                faces.walk_wire(owner, out);
-                direction.walk_wire(owner, out);
-            }
-            Self::Native(_) => {}
-        }
-    }
-}
-
-impl WireWalk for DesignConfiguration {
-    fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            scope: _,
-            parent: _,
-            overrides,
-            native_ref: _,
-            name: _,
-            position: _,
-            materials,
-            id,
-            comment: _,
-            active_arrangements: _,
-            unstated: _,
-        } = self;
-        let owner = id.as_str();
-        overrides.walk_wire(owner, out);
-        materials.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for DesignParameter {
-    fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            value: _,
-            unit: _,
-            tolerance: _,
-            decimals: _,
-            source_settings,
-            scope: _,
-            owner: _,
-            position: _,
-            native_ref: _,
-            native_options,
-            name: _,
-            kind: _,
-            id,
-            display: _,
-            definition,
-            comment: _,
-        } = self;
-        let owner = id.as_str();
-        out.record_native_options(owner, native_options, source_settings);
-        source_settings.walk_wire(owner, out);
-        native_options.walk_wire(owner, out);
-        definition.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for DesignScope {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            unproduced: _,
-            roots: _,
-            occurrences,
-            definition: _,
-            current: _,
-            active_configuration: _,
-            active_arrangements: _,
-            unstated: _,
-        } = self;
-        occurrences.walk_wire(owner, out);
+    struct DesignScope {
+        unproduced: _,
+        roots: _,
+        occurrences,
+        definition: _,
+        current: _,
+        active_configuration: _,
+        active_arrangements: _,
+        unstated: _,
     }
 }
 
 impl<S: SketchSpace> WireWalk for DistanceAxis<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Aligned => {}
-            Self::Horizontal => {}
-            Self::Vertical => {}
-            Self::Along(v0) => {
-                v0.walk_wire(owner, out);
-            }
-        }
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), enum {
+            Aligned,
+            Horizontal,
+            Vertical,
+            Along(v0),
+        });
     }
 }
 
 impl<S: SketchSpace> WireWalk for EntityDefinition<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Free(_) => {}
-            Self::Defined { solved: _, form } => {
-                form.walk_wire(owner, out);
-            }
-        }
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), enum {
+            Free(_),
+            Defined { solved: _, form },
+        });
     }
 }
 
 impl<S: SketchSpace> WireWalk for EntityForm<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Interpolated(_) => {}
-            Self::Conic { rho: _ } => {}
-            Self::Derived(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Text(_) => {}
-            Self::BlockInstance(_) => {}
-            Self::Instanced { of: _, instance: _ } => {}
-            Self::Frame => {}
-            Self::Native(_) => {}
-        }
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), enum {
+            Interpolated(_),
+            Conic { rho: _ },
+            Derived(v0),
+            Text(_),
+            BlockInstance(_),
+            Instanced { of: _, instance: _ },
+            Frame,
+            Native(_),
+        });
     }
 }
 
-impl WireWalk for Feature {
-    fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            suppressed: _,
-            placement,
-            native_ref: _,
-            name: _,
-            id,
-            definition,
-            component: _,
-            driven_by: _,
-            unstated: _,
-        } = self;
-        let owner = id.as_str();
-        placement.walk_wire(owner, out);
-        definition.walk_wire(owner, out);
+wire_fields! {
+    struct Feature, by_id {
+        suppressed: _,
+        placement,
+        native_ref: _,
+        name: _,
+        id: _,
+        definition,
+        component: _,
+        driven_by: _,
+        unstated: _,
     }
-}
-
-impl WireWalk for FeatureDefinition {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            refine: _,
-            operation,
-            fuzzy_tolerance: _,
-            assembly,
-        } = self;
-        operation.walk_wire(owner, out);
-        assembly.walk_wire(owner, out);
-    }
+    struct FeatureDefinition { refine: _, operation, fuzzy_tolerance: _, assembly }
 }
 
 impl WireWalk for FeatureOperation {
@@ -850,52 +656,19 @@ impl WireWalk for FeatureOperation {
     }
 }
 
-impl WireWalk for FeatureStateOverride {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            suppressed: _,
-            definition,
-        } = self;
-        definition.walk_wire(owner, out);
+wire_fields! {
+    struct FeatureStateOverride { suppressed: _, definition }
+    enum InputReference { Picks(v0), Built(v0) }
+    struct Link {
+        transform: _,
+        state: _,
+        source,
+        scale: _,
+        native_ref: _,
+        document: _,
+        associative: _,
     }
-}
-
-impl WireWalk for InputReference {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Picks(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Built(v0) => {
-                v0.walk_wire(owner, out);
-            }
-        }
-    }
-}
-
-impl WireWalk for Link {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            transform: _,
-            state: _,
-            source,
-            scale: _,
-            native_ref: _,
-            document: _,
-            associative: _,
-        } = self;
-        source.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for MaterialOverride {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            target,
-            material: _,
-        } = self;
-        target.walk_wire(owner, out);
-    }
+    struct MaterialOverride { target, material: _ }
 }
 
 impl WireWalk for NativeOption {
@@ -921,301 +694,118 @@ impl WireWalk for NativeOption {
     }
 }
 
-impl WireWalk for OccurrenceDesign {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            parameters,
-            grounded: _,
-            flexible: _,
-            configuration: _,
-            arrangements: _,
-        } = self;
-        parameters.walk_wire(owner, out);
+wire_fields! {
+    struct OccurrenceDesign {
+        parameters,
+        grounded: _,
+        flexible: _,
+        configuration: _,
+        arrangements: _,
     }
 }
 
 impl<S: SketchSpace> WireWalk for Operand<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Entity(_) => {}
-            Self::Frame(_) => {}
-            Self::Model(v0) => {
-                v0.walk_wire(owner, out);
-            }
-        }
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), enum {
+            Entity(_),
+            Frame(_),
+            Model(v0),
+        });
     }
 }
 
-impl WireWalk for Overrides {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            parameters,
-            occurrences: _,
-            features,
-            definitions: _,
-        } = self;
-        parameters.walk_wire(owner, out);
-        features.walk_wire(owner, out);
+wire_fields! {
+    struct Overrides { parameters, occurrences: _, features, definitions: _ }
+    enum ParameterDefinition { Expression(v0), Driven, Assigned(_), Unset }
+    struct ParameterOverride { value: _, expression }
+    struct ParameterProgram, by_id { stage: _, scope: _, owner: _, name: _, id: _, body }
+    enum PickDomain {
+        EdgeInterval { start: _, end: _ },
+        Limits { start, end },
+        Fragment(_),
+        Containing(_),
     }
-}
-
-impl WireWalk for ParameterDefinition {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Expression(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Driven => {}
-            Self::Assigned(_) => {}
-            Self::Unset => {}
-        }
+    enum ProgramBody { Neutral(v0), Source { tokens: _, dialect: _ } }
+    enum ProjectionDirection { SurfaceNormal, SketchNormal, Along(v0), Native(_) }
+    struct Publication, by_id { target, scope: _, name: _, id: _ }
+    struct RuleTerm<O> where O: MemberOrder { seeds, rule, propagation: _ }
+    enum SectionCondition {
+        Free { support },
+        Default,
+        Direction { weight: _, direction, angle: _ },
+        NormalToProfile { weight: _, angle: _ },
+        Tangent { weight: _, support, flip: _ },
+        Curvature { weight: _, support, flip: _ },
+        Native(_),
     }
-}
-
-impl WireWalk for ParameterOverride {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            value: _,
-            expression,
-        } = self;
-        expression.walk_wire(owner, out);
+    enum SelectionRule {
+        Explicit,
+        All { kind: _ },
+        Of { kind: _ },
+        LoopEdges,
+        Boundary,
+        Chain { end },
+        Region { boundary },
+        Intersection { with },
+        Affected,
+        Native(_),
     }
-}
-
-impl WireWalk for ParameterProgram {
-    fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            stage: _,
-            scope: _,
-            owner: _,
-            name: _,
-            id,
-            body,
-        } = self;
-        let owner = id.as_str();
-        body.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for PickDomain {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::EdgeInterval { start: _, end: _ } => {}
-            Self::Limits { start, end } => {
-                start.walk_wire(owner, out);
-                end.walk_wire(owner, out);
-            }
-            Self::Fragment(_) => {}
-            Self::Containing(_) => {}
-        }
-    }
-}
-
-impl WireWalk for ProgramBody {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Neutral(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Source {
-                tokens: _,
-                dialect: _,
-            } => {}
-        }
-    }
-}
-
-impl WireWalk for ProjectionDirection {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::SurfaceNormal => {}
-            Self::SketchNormal => {}
-            Self::Along(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Native(_) => {}
-        }
-    }
-}
-
-impl WireWalk for Publication {
-    fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            target,
-            scope: _,
-            name: _,
-            id,
-        } = self;
-        let owner = id.as_str();
-        target.walk_wire(owner, out);
-    }
-}
-
-impl<O: MemberOrder> WireWalk for RuleTerm<O> {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            seeds,
-            rule,
-            propagation: _,
-        } = self;
-        seeds.walk_wire(owner, out);
-        rule.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for SectionCondition {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Free { support } => {
-                support.walk_wire(owner, out);
-            }
-            Self::Default => {}
-            Self::Direction {
-                weight: _,
-                direction,
-                angle: _,
-            } => {
-                direction.walk_wire(owner, out);
-            }
-            Self::NormalToProfile {
-                weight: _,
-                angle: _,
-            } => {}
-            Self::Tangent {
-                weight: _,
-                support,
-                flip: _,
-            } => {
-                support.walk_wire(owner, out);
-            }
-            Self::Curvature {
-                weight: _,
-                support,
-                flip: _,
-            } => {
-                support.walk_wire(owner, out);
-            }
-            Self::Native(_) => {}
-        }
-    }
-}
-
-impl WireWalk for SelectionRule {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Explicit => {}
-            Self::All { kind: _ } => {}
-            Self::Of { kind: _ } => {}
-            Self::LoopEdges => {}
-            Self::Boundary => {}
-            Self::Chain { end } => {
-                end.walk_wire(owner, out);
-            }
-            Self::Region { boundary } => {
-                boundary.walk_wire(owner, out);
-            }
-            Self::Intersection { with } => {
-                with.walk_wire(owner, out);
-            }
-            Self::Affected => {}
-            Self::Native(_) => {}
-        }
-    }
-}
-
-impl WireWalk for SheetOutput {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self { solid: _, boolean } = self;
-        boolean.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for Sketch {
-    fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            source_settings,
-            solve: _,
-            loops: _,
-            plane,
-            origin: _,
-            owner: _,
-            native_ref: _,
-            native_options,
-            name: _,
-            id,
-        } = self;
-        let owner = id.as_str();
-        out.record_native_options(owner, native_options, source_settings);
-        source_settings.walk_wire(owner, out);
-        plane.walk_wire(owner, out);
-        native_options.walk_wire(owner, out);
+    struct SheetOutput { solid: _, boolean }
+    struct Sketch, by_id, recorded {
+        source_settings,
+        solve: _,
+        loops: _,
+        plane,
+        origin: _,
+        owner: _,
+        native_ref: _,
+        native_options,
+        name: _,
+        id: _,
     }
 }
 
 impl<S: SketchSpace> WireWalk for SketchPattern<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), struct {
             seeds: _,
             layout,
             instances: _,
-        } = self;
-        layout.walk_wire(owner, out);
+        });
     }
 }
 
 impl<S: SketchSpace> WireWalk for SketchPatternAxis<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), struct {
             spacing,
             sides,
             direction,
-        } = self;
-        spacing.walk_wire(owner, out);
-        sides.walk_wire(owner, out);
-        direction.walk_wire(owner, out);
+        });
     }
 }
 
 impl<S: SketchSpace> WireWalk for SketchPatternDirection<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Along { reversed: _, line } => {
-                line.walk_wire(owner, out);
-            }
-            Self::Angle(_) => {}
-        }
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), enum {
+            Along { reversed: _, line },
+            Angle(_),
+        });
     }
 }
 
 impl<S: SketchSpace> WireWalk for SketchPatternLayout<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Linear { directions } => {
-                directions.walk_wire(owner, out);
-            }
-            Self::Circular {
-                spacing,
-                sides,
-                center,
-            } => {
-                spacing.walk_wire(owner, out);
-                sides.walk_wire(owner, out);
-                center.walk_wire(owner, out);
-            }
-            Self::Native(_) => {}
-        }
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), enum {
+            Linear { directions },
+            Circular { spacing, sides, center },
+            Native(_),
+        });
     }
 }
 
-impl WireWalk for SketchPlane {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Placed(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Block => {}
-        }
-    }
+wire_fields! {
+    enum SketchPlane { Placed(v0), Block }
 }
 
 impl WireWalk for SketchRegion {
@@ -1226,197 +816,52 @@ impl WireWalk for SketchRegion {
 
 impl<S: SketchSpace> WireWalk for SketchRelation<S> {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Coincident { b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Concentric { b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Collinear { b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Parallel { b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Perpendicular { b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Tangent { contact: _, b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Curvature { contact: _, b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Horizontal { b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Vertical { b, a } => {
-                b.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Midpoint { point: _, of } => {
-                of.walk_wire(owner, out);
-            }
-            Self::Symmetric { b, about, a } => {
-                b.walk_wire(owner, out);
-                about.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Equal { members } => {
-                members.walk_wire(owner, out);
-            }
-            Self::EqualDistance { second, first } => {
-                second.walk_wire(owner, out);
-                first.walk_wire(owner, out);
-            }
-            Self::Fixed { of } => {
-                of.walk_wire(owner, out);
-            }
-            Self::Distance {
-                value: _,
-                doubled: _,
-                b,
-                along,
-                a,
-            } => {
-                b.walk_wire(owner, out);
-                along.walk_wire(owner, out);
-                a.walk_wire(owner, out);
-            }
-            Self::Angle {
-                value: _,
-                sector: _,
-                between,
-            } => {
-                between.walk_wire(owner, out);
-            }
-            Self::Radial {
-                value: _,
-                of: _,
-                measure: _,
-            } => {}
-            Self::Length { value: _, of: _ } => {}
-            Self::Offset(_) => {}
-            Self::Pattern(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Polygon(_) => {}
-            Self::Slot(_) => {}
-            Self::Pierce { point: _, curve } => {
-                curve.walk_wire(owner, out);
-            }
-            Self::Weight { value: _, pole: _ } => {}
-            Self::FixedLength { of: _ } => {}
-            Self::FixedAngle { of: _ } => {}
-            Self::Native {
-                values: _,
-                operands,
-                kind: _,
-            } => {
-                operands.walk_wire(owner, out);
-            }
-        }
+        crate::walk_bound::walk_bound!(self, walk_wire(owner, out), enum {
+            Coincident { b, a },
+            Concentric { b, a },
+            Collinear { b, a },
+            Parallel { b, a },
+            Perpendicular { b, a },
+            Tangent { contact: _, b, a },
+            Curvature { contact: _, b, a },
+            Horizontal { b, a },
+            Vertical { b, a },
+            Midpoint { point: _, of },
+            Symmetric { b, about, a },
+            Equal { members },
+            EqualDistance { second, first },
+            Fixed { of },
+            Distance { value: _, doubled: _, b, along, a },
+            Angle { value: _, sector: _, between },
+            Radial { value: _, of: _, measure: _ },
+            Length { value: _, of: _ },
+            Offset(_),
+            Pattern(v0),
+            Polygon(_),
+            Slot(_),
+            Pierce { point: _, curve },
+            Weight { value: _, pole: _ },
+            FixedLength { of: _ },
+            FixedAngle { of: _ },
+            Native { values: _, operands, kind: _ },
+        });
     }
 }
 
-impl WireWalk for SolidOutput {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self { boolean, body: _ } = self;
-        boolean.walk_wire(owner, out);
+wire_fields! {
+    struct SolidOutput { boolean, body: _ }
+    struct SourceMode, recorded { source_settings, native_options, method: _, codec: _ }
+    struct SpatialSketch, by_id, recorded {
+        source_settings,
+        solve: _,
+        owner: _,
+        native_ref: _,
+        native_options,
+        name: _,
+        id: _,
     }
-}
-
-impl WireWalk for SourceMode {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            source_settings,
-            native_options,
-            method: _,
-            codec: _,
-        } = self;
-        out.record_native_options(owner, native_options, source_settings);
-        source_settings.walk_wire(owner, out);
-        native_options.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for SpatialSketch {
-    fn walk_wire<'a>(&'a self, _owner: &'a str, out: &mut WireFound<'a>) {
-        let Self {
-            source_settings,
-            solve: _,
-            owner: _,
-            native_ref: _,
-            native_options,
-            name: _,
-            id,
-        } = self;
-        let owner = id.as_str();
-        out.record_native_options(owner, native_options, source_settings);
-        source_settings.walk_wire(owner, out);
-        native_options.walk_wire(owner, out);
-    }
-}
-
-impl WireWalk for Statement {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Assign { value, target: _ } => {
-                value.walk_wire(owner, out);
-            }
-            Self::If {
-                then,
-                otherwise,
-                condition,
-            } => {
-                then.walk_wire(owner, out);
-                otherwise.walk_wire(owner, out);
-                condition.walk_wire(owner, out);
-            }
-        }
-    }
-}
-
-impl WireWalk for StoredOrigin {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Base {} => {}
-            Self::Imported {} => {}
-            Self::Snapshot {} => {}
-            Self::Linked(v0) => {
-                v0.walk_wire(owner, out);
-            }
-        }
-    }
-}
-
-impl WireWalk for Support {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::Faces(v0) => {
-                v0.walk_wire(owner, out);
-            }
-            Self::Computed => {}
-        }
-    }
-}
-
-impl WireWalk for Targets {
-    fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
-        match self {
-            Self::All => {}
-            Self::Selected(v0) => {
-                v0.walk_wire(owner, out);
-            }
-        }
-    }
+    enum Statement { Assign { value, target: _ }, If { then, otherwise, condition } }
+    enum StoredOrigin { Base {}, Imported {}, Snapshot {}, Linked(v0) }
+    enum Support { Faces(v0), Computed }
+    enum Targets { All, Selected(v0) }
 }

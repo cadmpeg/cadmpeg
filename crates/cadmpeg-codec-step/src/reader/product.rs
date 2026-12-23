@@ -92,10 +92,13 @@ pub(super) fn decode(
     let mut losses = Vec::new();
     let mut formations = BTreeMap::new();
     for (id, record) in exchange.entities_any(PRODUCT_DEFINITION_FORMATION_TYPES) {
-        let Some(product) = product_definition_formation_parameters(record)
-            .and_then(|parameters| parameters.get(2))
-            .and_then(ValueExt::reference)
-        else {
+        let Some(product) = subtype_parameters(
+            record,
+            "PRODUCT_DEFINITION_FORMATION",
+            PRODUCT_DEFINITION_FORMATION_TYPES,
+        )
+        .and_then(|parameters| parameters.get(2))
+        .and_then(ValueExt::reference) else {
             continue;
         };
         formations.insert(id, product);
@@ -817,7 +820,9 @@ fn drawing_owned_items(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                collect_references(value, &mut pending, ctx)?;
+                super::for_each_reference(value, ctx, "step_drawing_reference_walk", &mut |id| {
+                    pending.push(id);
+                })?;
             }
         }
     }
@@ -853,32 +858,13 @@ fn drawing_owned_items(
                 continue;
             };
             for value in values {
-                collect_references(value, &mut pending, ctx)?;
+                super::for_each_reference(value, ctx, "step_drawing_reference_walk", &mut |id| {
+                    pending.push(id);
+                })?;
             }
         }
     }
     Ok(items)
-}
-
-fn collect_references(
-    value: &Value,
-    references: &mut Vec<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_drawing_reference_walk")?;
-    match value {
-        Value::Reference(id) => {
-            references.push(*id);
-        }
-        Value::List(values) => {
-            for value in values {
-                collect_references(value, references, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => collect_references(value, references, ctx)?,
-        _ => {}
-    }
-    Ok(())
 }
 
 struct Usage {
@@ -1490,28 +1476,24 @@ fn product_definition_ir_id(
     }
 }
 
-fn product_definition_formation_parameters(record: &RawRecord) -> Option<&[Value]> {
-    if let Some(partial) = record.partial("PRODUCT_DEFINITION_FORMATION") {
+/// The parameters of the `keyword` partial, or of a simple instance of one of
+/// its `subtypes`.
+fn subtype_parameters<'a>(
+    record: &'a RawRecord,
+    keyword: &str,
+    subtypes: &[&str],
+) -> Option<&'a [Value]> {
+    if let Some(partial) = record.partial(keyword) {
         return Some(partial.parameters.as_slice());
     }
-    match record.simple_name() {
-        Some("PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE" | "FINAL_SOLUTION") => {
-            Some(record.partials.first().parameters.as_slice())
-        }
-        _ => None,
-    }
+    record
+        .simple_name()
+        .filter(|name| subtypes.contains(name))
+        .map(|_| record.partials.first().parameters.as_slice())
 }
 
 fn product_definition_parameters(record: &RawRecord) -> Option<&[Value]> {
-    if let Some(partial) = record.partial("PRODUCT_DEFINITION") {
-        return Some(partial.parameters.as_slice());
-    }
-    match record.simple_name() {
-        Some(name) if PRODUCT_DEFINITION_TYPES.contains(&name) => {
-            Some(record.partials.first().parameters.as_slice())
-        }
-        _ => None,
-    }
+    subtype_parameters(record, "PRODUCT_DEFINITION", PRODUCT_DEFINITION_TYPES)
 }
 
 #[cfg(test)]

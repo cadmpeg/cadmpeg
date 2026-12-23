@@ -30,7 +30,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId, SpatialSketchId};
@@ -50,7 +50,6 @@ use cadmpeg_ir::ids::{Identity, IdentityKeyTail, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
 
 use self::points::Points;
 use self::relations::{Measure, Value};
@@ -139,13 +138,13 @@ pub(super) fn outside(
             continue;
         }
         let member = match stored {
-            Some(stored) => owner(stored, operation),
+            Some(stored) => timeline::stated_item(stored, operation),
             None => Feature {
                 unstated: None,
                 id: minted(id, &operation),
                 name: name.cloned(),
                 suppressed: None,
-                definition: definition(operation),
+                definition: timeline::definition(operation),
                 placement: None,
                 component: None,
                 driven_by: None,
@@ -166,7 +165,7 @@ pub(super) fn outside(
     }) {
         out.entry(prefix(Some(&stored.scope.id)))
             .or_default()
-            .push(owner(
+            .push(timeline::stated_item(
                 stored,
                 FeatureOperation::unresolved(OperationFamily::Datum),
             ));
@@ -180,30 +179,6 @@ fn prefix(native: Option<&str>) -> String {
         .and_then(crate::ids::native_stream)
         .map_or("", crate::ids::document_prefix)
         .to_owned()
-}
-
-/// The member that `stored` states, with `operation`.
-fn owner(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: stored.id.clone(),
-        name: Some(stored.name.clone()),
-        suppressed: Some(Dimension::Literal(stored.suppressed)),
-        definition: definition(operation),
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: native_record_id(stored.scope.id.clone()),
-    }
-}
-
-fn definition(operation: FeatureOperation) -> FeatureDefinition {
-    FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    }
 }
 
 /// Whether `stored` is a construction plane, axis, point, or joint origin.
@@ -996,7 +971,11 @@ fn restate(
                 value: None,
                 reversed: None,
             }],
-            resolved: frame(&record.frame),
+            resolved: FrameValue::from_normal_and_u_axis(
+                record.frame.origin,
+                record.frame.normal,
+                record.frame.u_axis,
+            ),
             after: Vec::new(),
             solution: None,
             mode: None,
@@ -1118,18 +1097,6 @@ pub(crate) fn restate_derivation_sources(
         }
     }
     *losses = updated;
-}
-
-fn frame(stored: &sketches::SketchFrame) -> Option<FrameValue> {
-    let z_axis = UnitVector3::normalized_nonzero(stored.normal)?;
-    let x_axis = UnitVector3::normalized_nonzero(stored.u_axis)?;
-    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
-    Some(FrameValue {
-        origin: stored.origin,
-        x_axis,
-        y_axis,
-        z_axis,
-    })
 }
 
 /// The relation that states `constraint` of the sketch of `owner`, and

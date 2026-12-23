@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use crate::sketch::read::CurveUse;
+use crate::sketch::read::ReadCurve;
+use crate::sketch::read::ReadEntity;
+use crate::sketch::read::ReadSketch;
+use crate::test_support::origin_plane_sketch;
+use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -19,14 +23,11 @@ fn point(value: (f64, f64)) -> FinitePoint2 {
 }
 
 fn entity(ordinal: u32, curve: ReadCurve) -> ReadEntity {
-    ReadEntity {
-        id: SketchEntityId::mint(format!("test:model:sketch-entity#{ordinal}")).expect("entity id"),
-        sketch: sketch_id(),
+    read_entity(
+        format!("test:model:sketch-entity#{ordinal}"),
+        sketch_id(),
         curve,
-        construction: false,
-        native_ref: None,
-        endpoint_refs: Vec::new(),
-    }
+    )
 }
 
 fn line(ordinal: u32, start: (f64, f64), end: (f64, f64)) -> ReadEntity {
@@ -72,21 +73,14 @@ fn use_of(entity: &ReadEntity) -> CurveUse {
 }
 
 fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
-    let axes = SketchAxes::new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    )
-    .expect("placement");
     ReadSketch {
-        id: sketch_id(),
-        owner: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#sketch")
-            .expect("owner"),
-        name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
-        axes,
         profiles,
-        native_ref: None,
+        ..origin_plane_sketch(
+            sketch_id(),
+            "test:design:feature#sketch",
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
     }
 }
 

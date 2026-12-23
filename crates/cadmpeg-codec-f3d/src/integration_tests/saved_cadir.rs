@@ -4,15 +4,12 @@
 //! edit.
 
 use std::io::Cursor;
-use std::num::NonZeroI8;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
-use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
@@ -20,6 +17,7 @@ use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
+use cadmpeg_test_support::design::millimetres;
 
 use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_geometry_with_history_smbh,
@@ -48,16 +46,6 @@ fn write(ir: &CadIr, decoded: &DecodeResult) -> (Vec<u8>, ExportReport) {
     let mut bytes = Vec::new();
     let report = plan.write_to(&mut bytes).expect("write");
     (bytes, report)
-}
-
-fn millimetres(value: f64) -> Literal {
-    Literal::Number {
-        value: FiniteReal::new(value).expect("finite"),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: NonZeroI8::new(1).expect("power"),
-        }]),
-    }
 }
 
 fn parameter(ir: &CadIr, name: &str) -> ParameterId {

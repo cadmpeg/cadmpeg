@@ -7,6 +7,7 @@ use crate::feature::operation::{
     Termination, TrimSide,
 };
 use crate::feature::result::FeatureResult;
+use crate::test_support::design_node;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Vector3;
@@ -870,16 +871,10 @@ fn plain_feature(name: &str, ordinal: u64, suppressed: Option<bool>) -> Node {
     Node {
         id: FeatureId::mint(format!("test:model:feature#{name}")).expect("feature"),
         record: format!("test:model:feature#{name}"),
-        ordinal,
         name: None,
         suppressed,
         placed: suppressed.is_some(),
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
-        kind: NodeKind::Feature("InventorFeature".into()),
+        ..design_node(name, ordinal)
     }
 }
 

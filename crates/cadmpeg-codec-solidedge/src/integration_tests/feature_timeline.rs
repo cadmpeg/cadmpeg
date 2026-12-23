@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::decode;
 use crate::test_support;
+use crate::test_support::decode;
 
 fn loss_codes(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     result

@@ -239,7 +239,7 @@ impl DesignMovePrefix {
                     DesignMoveReference::Null => 1,
                     DesignMoveReference::Local { .. } => 11,
                     DesignMoveReference::Typed { type_guid, .. } => {
-                        if !crate::bytes::is_guid_hyphenated(type_guid) {
+                        if !cadmpeg_core::text::is_guid_hyphenated(type_guid) {
                             return None;
                         }
                         crate::bytes::TYPED_LOCAL_REFERENCE_LEN
