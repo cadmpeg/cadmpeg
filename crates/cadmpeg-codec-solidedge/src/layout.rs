@@ -2581,3 +2581,19 @@ pub(crate) mod part_owner_function_end {
     /// Stated value of `reference_count` (`u32`). Spec §12.3.
     pub(crate) const REFERENCE_COUNT_VALUE: u32 = 0x0000_0002;
 }
+
+/// Byte offsets for the `spline_edge` record.
+///
+/// Spec §7.6. Record length 5 B.
+///
+/// ```text
+/// Offsets are relative to the kind byte. The poles follow the record.
+/// ```
+pub(crate) mod spline_edge {
+    /// Record length in bytes. Spec §7.6.
+    pub(crate) const LEN: usize = 5;
+    /// Stated value of `kind` (`u8`). Spec §7.6.
+    pub(crate) const KIND_VALUE: u8 = 27;
+    /// Offset of `pole_count` (`u32`, little-endian). Spec §7.6.
+    pub(crate) const POLE_COUNT: usize = 1;
+}

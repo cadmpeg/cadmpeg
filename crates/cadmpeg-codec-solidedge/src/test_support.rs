@@ -1277,6 +1277,27 @@ pub(crate) fn multi_profile_extent_document(
     profile_side: Slot,
     depth: Slot,
 ) -> Vec<u8> {
+    let circle = |x| Member2d::Circle([x, 0.0, 0.001]);
+    multi_profile_document_of(
+        function,
+        count,
+        duplicate,
+        broken,
+        [profile_side, depth],
+        circle,
+    )
+}
+
+/// The document of [`multi_profile_extent_document`] with the slots
+/// `[profile side, depth]`, where profile `n` holds `member` at `n` centimetres.
+pub(crate) fn multi_profile_document_of(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    broken: Option<usize>,
+    [profile_side, depth]: [Slot; 2],
+    member: fn(f64) -> Member2d,
+) -> Vec<u8> {
     let profiles = (0..count)
         .map(|index| {
             let frame = ProfileFrame {
@@ -1288,8 +1309,8 @@ pub(crate) fn multi_profile_extent_document(
                 },
                 x_axis: [1.0, 0.0, 0.0],
             };
-            let centre = f64::from(u32::try_from(index).unwrap()) * 0.01;
-            (frame, vec![Member2d::Circle([centre, 0.0, 0.001])])
+            let at = f64::from(u32::try_from(index).unwrap()) * 0.01;
+            (frame, vec![member(at)])
         })
         .collect::<Vec<_>>();
     profile_run_document(function, &profiles, duplicate, profile_side, depth)
@@ -1439,8 +1460,16 @@ pub(crate) enum Dress {
     Edges(&'static [([f64; 3], [f64; 3], f64)]),
     /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
     Vertex([f64; 3]),
+    /// A `CLSID_JMTopologyProxy` that holds one polynomial spline edge, with
+    /// its poles in metres and its knots.
+    Spline {
+        poles: &'static [[f64; 3]],
+        knots: &'static [f64],
+    },
     /// A `CLSID_JMHolePropData`.
     Props(HoleProps),
+    /// The object that the bytes hold, from its 8-byte frame.
+    Proxied(fn() -> Vec<u8>),
 }
 
 /// The body of a synthetic topology proxy up to its geometry record: leading
@@ -1536,6 +1565,12 @@ fn slotted_document(
                     body: bytes,
                 })
             }
+            Dress::Spline { poles, knots } => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: spline_edge_record(0, poles, knots),
+            }),
             Dress::Vertex(point) => {
                 let mut bytes = proxy_geometry_prefix();
                 for value in point {
@@ -1548,6 +1583,12 @@ fn slotted_document(
                     body: bytes,
                 })
             }
+            Dress::Proxied(bytes) => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: bytes().split_off(8),
+            }),
             Dress::Props(props) => {
                 let mut bytes = vec![0_u8; 80 - 8];
                 put_words(&mut bytes, 8, &[props.kind]);
@@ -1589,6 +1630,9 @@ pub(crate) mod pattern_profile;
 pub(crate) mod sweep;
 
 pub(crate) mod loft;
+
+mod spline_edge;
+pub(crate) use spline_edge::spline_edge_record;
 
 mod container;
 use container::name;

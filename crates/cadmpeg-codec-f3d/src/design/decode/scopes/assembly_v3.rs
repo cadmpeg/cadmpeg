@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assemble field grammar for registered scope versions.
 
+pub(super) mod separate_joint;
+
 use super::assembly_operand_paths::{exact_assembly_operand_paths, StreamTypes};
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::bytes::{local_reference_target, lp_ascii_filtered_view};
@@ -225,10 +227,14 @@ impl VersionLayout {
     }
 }
 
-fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
+fn version(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> Option<u32> {
     types
         .get(&u64::from(scope.record_index))
-        .is_some_and(|(_, version)| *version == 5)
+        .map(|(_, version)| *version)
+}
+
+fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
+    version(scope, types) == Some(5)
 }
 
 /// Whether a scope's joint binds its feature only after archive merge, which
@@ -270,6 +276,13 @@ impl ScopeGrammar {
     /// Whether state byte 0 or 1 marks the feature suppressed.
     fn suppressed(&self) -> bool {
         self.state[..2].contains(&1)
+    }
+
+    /// Whether the occurrence paths of a scope of `version` name the operands
+    /// of its connectors. A suppressed feature has no current result.
+    fn paths_name_operands(&self, version: u32) -> bool {
+        self.tail_state == [0, 0]
+            || self.tail_state == [1, 0] && (self.suppressed() || version == 5)
     }
 
     /// Whether the state bytes and the no-result flag are a stored form of
@@ -706,9 +719,8 @@ pub(super) fn alignment(
         lanes.push(owner);
     }
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
-    // A suppressed feature has no current result.
-    let plain_state = grammar.tail_state == [0, 0]
-        || grammar.tail_state == [1, 0] && (grammar.suppressed() || version_five(scope, types));
+    let plain_state =
+        version(scope, types).is_some_and(|version| grammar.paths_name_operands(version));
     let form = match paths {
         Some(paths) if grammar.joint.checked_add(1) == Some(scope.record_index) && plain_state => {
             DesignAssemblyAlignmentForm::qualified(
@@ -1030,9 +1042,26 @@ pub(crate) fn valid_alignment(
     }) {
         return false;
     }
-    let Some((locators, _)) = alignment_layout(scope, alignment, types) else {
+    let Some((locators, stride)) = alignment_layout(scope, alignment, types) else {
         return false;
     };
+    if alignment.joint_reference.as_ref().is_some_and(|joint| {
+        version(scope, types) != Some(3)
+            || alignment.operand_path_refs().is_none()
+            || joint.value.checked_add(1) == Some(scope.record_index)
+            || Some(joint.offset)
+                != scope
+                    .byte_offset()
+                    .checked_add(u64_from_index(locators[1] + stride))
+            || !types
+                .get(&u64::from(joint.value))
+                .is_some_and(|(guid, version)| {
+                    guid.eq_ignore_ascii_case(JOINT_TYPE_GUID)
+                        && *version == separate_joint::JOINT_VERSION
+                })
+    }) {
+        return false;
+    }
     let scalars = [
         alignment.angle(),
         alignment.offset()[0],
