@@ -2856,7 +2856,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Which selectors of the modern body maps of a Design stream change with the ASM body key of one body, when bodies in several BREP blobs have that key?
 
-**Known.** `f3d.md` §3.1 "**Body appearance join:**" makes the BREP basename part of the body identity. Two modern body maps of one stream can name two blobs and store the same nonnegative selector, each for a body of its own blob. Each pair can join a body-presentation owner with a material assignment.
+**Known.** `f3d.md` §3.1 "A paired-library envelope is face-scoped" makes the BREP basename part of the body identity. Two modern body maps of one stream can name two blobs and store the same nonnegative selector, each for a body of its own blob. Each pair can join a body-presentation owner with a material assignment.
 
 **Need.** A design with two bodies that have the same ASM body key in two `.smbh` blobs, saved before and after an edit that changes the key of one of them, with the pairs of both body maps.
 
