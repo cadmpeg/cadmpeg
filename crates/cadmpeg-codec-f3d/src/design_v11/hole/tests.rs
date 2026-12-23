@@ -1103,7 +1103,7 @@ fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConst
         "profile": "ISO Metric profile", "major_diameter": major,
         "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
         "modeled": false, "angle": 60.0, "full_length": true,
-        "hand": "right", "face_group_record_indices": []
+        "layout_assumed": false, "hand": "right", "face_group_record_indices": []
     }))
     .unwrap();
     thread.hole = Some(located(std::num::NonZeroU32::new(SCOPE).unwrap()));
@@ -1174,7 +1174,7 @@ fn a_hole_thread_length_is_its_thread_depth_parameter() {
             "minor_diameter": 0.3332, "pitch_diameter": 0.3645, "pitch": 0.07,
             "modeled": false, "angle": 60.0, "full_length": false,
             "owners": {"length_record_index": 41, "offset_record_index": 42},
-            "hand": "right", "face_group_record_indices": []
+            "layout_assumed": false, "hand": "right", "face_group_record_indices": []
         }))
         .unwrap();
     thread.hole = Some(located(std::num::NonZeroU32::new(SCOPE).unwrap()));

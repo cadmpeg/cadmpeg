@@ -80,7 +80,8 @@ pub(super) enum ThreadRefusal {
     Prefix,
     /// The members after the side byte read in no layout.
     Members,
-    /// The scope reference table does not list each named group once.
+    /// The scope reference table does not list a named group, or the record
+    /// names a group twice.
     References,
 }
 
@@ -140,9 +141,6 @@ pub(super) struct StoredThread {
     pub(super) construction: DesignThreadConstruction,
     /// `None` in a record without that member.
     pub(super) entries: Option<usize>,
-    /// Whether a member is read as in type version `5` in a record that does not
-    /// settle it (DR-142).
-    pub(super) assumed_layout: bool,
 }
 
 /// Which of the members that depend on the type version a Thread record stores.
@@ -369,14 +367,14 @@ fn thread_members(
             full_length,
             hole,
             owners,
+            layout_assumed: typed
+                || !zero_block
+                || !(layout.entries && layout.designation_copy && layout.hole)
+                || (external && full_length && hole.is_some()),
             hand,
             face_group_record_indices,
         },
         entries,
-        assumed_layout: typed
-            || !zero_block
-            || !(layout.entries && layout.designation_copy && layout.hole)
-            || (external && full_length && hole.is_some()),
     })
 }
 
@@ -431,7 +429,7 @@ pub(super) fn thread_losses(
     stored: &StoredThread,
     owners: &[crate::records::parameters::DesignParameterOwner],
 ) -> impl Iterator<Item = LossNote> {
-    let layout = stored.assumed_layout.then(|| {
+    let layout = stored.construction.layout_assumed.then(|| {
         crate::loss::F3dLossCode::ThreadLayoutAssumed.note(format!(
             "Thread scope {} has another layout than type version 5, or is external with a Hole and the full-length flag; its members, with its side, hand, full-length and modeled flags, are read with the assumption that they have the order and the meaning of that version (DR-142).",
             scope.id
@@ -466,7 +464,7 @@ fn thread_modeled_flag_loss(
     scope: &DesignParameterScope,
     stored: &StoredThread,
 ) -> Option<LossNote> {
-    (stored.assumed_layout
+    (stored.construction.layout_assumed
         && !stored.construction.modeled
         && scope.history_state_id().is_none())
     .then(|| {

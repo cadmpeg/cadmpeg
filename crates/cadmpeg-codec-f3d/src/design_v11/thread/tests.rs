@@ -23,7 +23,7 @@ pub(super) fn construction() -> DesignThreadConstruction {
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
         "modeled": true, "angle": 60.0, "full_length": true,
-        "hand": "left", "face_group_record_indices": [100]
+        "layout_assumed": false, "hand": "left", "face_group_record_indices": [100]
     }))
     .unwrap()
 }
@@ -171,7 +171,7 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
         "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
         "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
         "modeled": false, "angle": 60.0, "full_length": true,
-        "hand": "right", "face_group_record_indices": [10]
+        "layout_assumed": false, "hand": "right", "face_group_record_indices": [10]
     }))
     .unwrap();
     let projected = spec(&construction, None);

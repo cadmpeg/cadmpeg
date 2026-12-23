@@ -641,7 +641,11 @@ pub(crate) fn project_with_states(
         records,
         &ir.model.assets,
         walk.map(|walk| walk.scope_histories),
-        (&ir.geometry.bodies, &ir.geometry.subds),
+        (
+            &ir.geometry.bodies,
+            &ir.geometry.subds,
+            &ir.geometry.procedural_surfaces,
+        ),
         &ir.design.features,
     );
     // A merged native namespace has no single archive that supplies `records`.

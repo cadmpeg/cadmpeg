@@ -20,6 +20,8 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::thread::DesignThreadConstruction;
 
+mod helix_hand;
+
 pub(super) fn result_scope<'a>(
     hole: &'a DesignParameterScope,
     scopes: &'a [DesignParameterScope],
@@ -73,7 +75,7 @@ pub(super) fn thread(
     Some(FeatureOperation::Thread(Box::new(Thread {
         face,
         start: None,
-        spec: spec(stored, length),
+        spec: spec(stored, length, source.read),
         native_options: options(stored),
         source_settings: NativeOptions::new(),
     })))
@@ -101,7 +103,7 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         let literal = PositiveLength::new(value)?;
         Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
     });
-    let thread = spec(stored, extent(stored, length));
+    let thread = spec(stored, extent(stored, length), source.read);
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
             diameter.clone_from(&thread.minor_diameter);
@@ -207,7 +209,11 @@ fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
         .collect()
 }
 
-fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> ThreadSpec {
+fn spec(
+    stored: &DesignThreadConstruction,
+    length: Option<ThreadLength>,
+    read: &Read<'_>,
+) -> ThreadSpec {
     let millimetres = |value| PositiveLength::new(value * MM_PER_CM).map(Dimension::Literal);
     ThreadSpec {
         standard: Some(StandardSize {
@@ -220,7 +226,9 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
         minor_diameter: millimetres(stored.diameters.minor()),
         pitch_diameter: millimetres(stored.diameters.pitch()),
         pitch: millimetres(stored.pitch.get()),
-        hand: Some(stored.hand),
+        hand: Some(helix_hand::stated(stored, || {
+            helix_hand::paths(read.procedural_surfaces())
+        })),
         length,
         modeled: Some(Dimension::Literal(stored.modeled)),
     }

@@ -1906,7 +1906,7 @@ A `Thread` scope record has the type `584D9526-EF22-4F6F-9FE1-5FCF1F3CE575`. The
 
 A null reference is one zero byte. A reference is a same-segment reference: byte `01`, a u32 record index, and six zero bytes.
 
-[DR-142](f3d-open-items.md#dr-142-thread-construction-option-bytes) holds the other type versions, a record with typed references, and the full-length flag of an external thread with a Hole.
+[DR-142](f3d-open-items.md#dr-142-thread-construction-option-bytes) holds the other type versions, a record with typed references, and full-length flag `1` of an external thread with a Hole.
 
 The thread class, such as `6g`, `4g6g`, `6H`, `2A`, or `3B`, has 1 through 16 units; [DR-142](f3d-open-items.md#dr-142-thread-construction-option-bytes) holds a thread with an empty class. The class supplies the class of the thread specification. A cosmetic thread stores face-entry count `0`. A modeled thread stores one entry for each face-selection group; [DR-205](f3d-open-items.md#dr-205-face-entries-of-a-modeled-thread) holds one that stores count `0`. Each entry is two u64 values; the second values of one thread are consecutive.
 

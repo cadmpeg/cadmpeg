@@ -60,7 +60,10 @@ pub(crate) struct DesignThreadConstruction {
     pub(crate) hole: Option<Located<NonZeroU32>>,
     /// The length and offset owners.
     pub(crate) owners: Option<DesignThreadOwners>,
-    /// The turning sense of the thread.
+    /// Whether a member is read as in type version `5` in a record that does not
+    /// settle it (DR-142).
+    pub(crate) layout_assumed: bool,
+    /// The turning sense that the record stores.
     pub(crate) hand: Hand,
     /// The face-selection groups, in selection order.
     pub(crate) face_group_record_indices: Vec<u32>,
@@ -234,7 +237,7 @@ impl Serialize for DesignThreadConstruction {
             .ok_or_else(|| serde::ser::Error::custom("nominal_size_text is not a positive size"))?;
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            16 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
+            17 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
         )?;
         fields.serialize_field("external", &self.external)?;
         fields.serialize_field("class", self.class.as_str())?;
@@ -257,6 +260,7 @@ impl Serialize for DesignThreadConstruction {
         if let Some(owners) = &self.owners {
             fields.serialize_field("owners", owners)?;
         }
+        fields.serialize_field("layout_assumed", &self.layout_assumed)?;
         fields.serialize_field("hand", &self.hand)?;
         fields.serialize_field("face_group_record_indices", &self.face_group_record_indices)?;
         fields.end()
@@ -314,7 +318,10 @@ struct DesignThreadConstructionWire {
         deserialize_with = "deserialize_owners"
     )]
     owners: Option<DesignThreadOwners>,
-    /// The turning sense of the thread.
+    /// Whether a member is read as in type version `5` in a record that does not
+    /// settle it (DR-142).
+    layout_assumed: bool,
+    /// The turning sense that the record stores.
     hand: Hand,
     /// The face-selection groups, in selection order.
     face_group_record_indices: Vec<u32>,
@@ -365,6 +372,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             full_length: value.full_length,
             hole,
             owners: value.owners,
+            layout_assumed: value.layout_assumed,
             hand: value.hand,
             face_group_record_indices: value.face_group_record_indices,
         })

@@ -676,7 +676,7 @@ fn a_member_that_type_version_five_does_not_settle_charges_an_assumed_layout() {
         (Record::entries_without_copy(), true),
     ] {
         let stored = record.decode().ok().unwrap();
-        assert_eq!(stored.assumed_layout, assumed, "{record:?}");
+        assert_eq!(stored.construction.layout_assumed, assumed, "{record:?}");
         let codes = thread_losses(&scope(&record.table()), &stored, &owners(0.0, 2.0))
             .map(|loss| loss.code)
             .collect::<Vec<_>>();

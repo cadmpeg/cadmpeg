@@ -18,7 +18,7 @@ fn holds(table: &[u32], edit: impl Fn(&mut serde_json::Value)) -> bool {
         "minor_diameter": 0.6, "pitch_diameter": 0.7, "pitch": 0.1, "modeled": false,
         "angle": 60.0, "full_length": true,
         "trailing_reference_record_index": 101, "trailing_reference_offset": 3160,
-        "hand": "right", "face_group_record_indices": [100]
+        "layout_assumed": false, "hand": "right", "face_group_record_indices": [100]
     });
     edit(&mut wire);
     let construction: DesignThreadConstruction = json::from_value(wire).unwrap();
@@ -84,7 +84,7 @@ fn a_thread_links_its_hole_and_its_face_groups() {
 #[test]
 fn a_thread_group_stands_at_its_ordinal_in_the_reference_table() {
     assert!(!holds(&[101, 100], |_| {}));
-    assert!(holds(&[100, 102, 101], |_| {}));
+    assert!(holds(&[100, 10, 101], |_| {}));
     for groups in [cadmpeg_core::json!([101]), cadmpeg_core::json!([100, 100])] {
         assert!(!holds(&[100, 101], |wire| {
             wire["face_group_record_indices"] = groups.clone();

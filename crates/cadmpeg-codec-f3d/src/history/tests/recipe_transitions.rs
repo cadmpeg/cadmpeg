@@ -251,6 +251,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             full_length: true,
             hole: None,
             owners: None,
+            layout_assumed: false,
             hand: cadmpeg_ir::design::options::Hand::Right,
         });
     }
@@ -473,7 +474,7 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
                     "nominal_size": 8.0, "profile": "ISO Metric profile",
                     "major_diameter": 0.7866, "minor_diameter": 0.6466,
                     "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
-                    "angle": 60.0, "full_length": true, "hand": "right",
+                    "angle": 60.0, "full_length": true, "layout_assumed": false, "hand": "right",
                     "face_group_record_indices": [100]
                 }))
                 .unwrap();
