@@ -797,6 +797,23 @@ pub(super) fn plan_with_expressions<'a>(
                 None => feature.to_string(),
             }),
     ));
+    losses.extend(named_loss(
+        F3dLossCode::WriterDesignRecordOmitted,
+        "native option",
+        "the F3D Revolve item has no carrier for these options",
+        item.items()
+            .iter()
+            .chain(&rolled_items)
+            .filter_map(|item| records.get(item.feature()))
+            .flat_map(|record| match &record.definition.operation {
+                FeatureOperation::Revolve(revolve) => revolve
+                    .native_options
+                    .keys()
+                    .map(|name| format!("{} {name}", record.id))
+                    .collect(),
+                _ => Vec::new(),
+            }),
+    ));
     losses.extend(unwritten_records(
         target,
         scope,

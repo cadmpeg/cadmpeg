@@ -15,7 +15,6 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -111,8 +110,8 @@ pub(super) fn plan<'a>(
         region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&revolve.profile, revolve.loops)?;
-    if !matches!(revolve.loops, None | Some(LoopNesting::EveryLevel)) || revolve.fit.is_some() {
-        return Err("its profile states a loop nesting or a fit, which the writer does not write");
+    if revolve.fit.is_some() {
+        return Err("its profile states a fit, which the writer does not write");
     }
     let construction = revolve.axis.as_ref().ok_or("its axis is not established")?;
     let frame = Frame::of(planned).ok_or("its sketch lies on a construction plane")?;

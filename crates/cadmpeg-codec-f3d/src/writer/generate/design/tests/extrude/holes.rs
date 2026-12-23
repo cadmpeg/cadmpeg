@@ -4,7 +4,11 @@
 //! profile with circular holes" and "Sketch links of the start cap").
 
 use cadmpeg_ir::attributes::AttributeTarget;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::swept::Extrude;
+use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::units::UnitSymbol;
@@ -614,6 +618,58 @@ fn a_square_with_a_round_hole_is_written_as_an_extrude() {
         "{:#?}",
         report.losses
     );
+}
+
+#[test]
+fn an_extrude_that_states_the_default_nesting_and_side_is_written() {
+    for (loops, outside) in [
+        (Some(LoopNesting::Alternate), None),
+        (Some(LoopNesting::OneLevel), Some(false)),
+        (None, Some(false)),
+    ] {
+        let mut ir = plate();
+        let extrude = extrude_of(&mut ir);
+        extrude.loops = loops;
+        extrude.outside = outside.map(Dimension::Literal);
+        let (report, decoded) = write(&ir);
+        assert_eq!(
+            kinds(&decoded),
+            ["sketch", "extrude"],
+            "{loops:?} {outside:?}: {:#?}",
+            report.losses
+        );
+    }
+}
+
+#[test]
+fn an_extrude_that_states_another_nesting_or_the_outside_is_not_written() {
+    for (loops, outside) in [
+        (Some(LoopNesting::Independent), None),
+        (Some(LoopNesting::EveryLevel), None),
+        (None, Some(true)),
+    ] {
+        let mut ir = plate();
+        let extrude = extrude_of(&mut ir);
+        extrude.loops = loops;
+        extrude.outside = outside.map(Dimension::Literal);
+        let (_, decoded) = write(&ir);
+        assert!(
+            !kinds(&decoded).contains(&"extrude"),
+            "{loops:?} {outside:?}"
+        );
+    }
+}
+
+/// The `Extrude` operation of `ir`.
+fn extrude_of(ir: &mut CadIr) -> &mut Extrude {
+    ir.design
+        .features
+        .iter_mut()
+        .find_map(|feature| match &mut feature.definition.operation {
+            FeatureOperation::Extrude(extrude) => Some(&mut **extrude),
+            _ => None,
+        })
+        .expect("an extrude")
 }
 
 /// Each side entry of the tracked-results table of the `Extrude` scope

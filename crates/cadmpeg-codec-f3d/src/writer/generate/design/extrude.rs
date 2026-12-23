@@ -11,7 +11,6 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
@@ -226,11 +225,10 @@ fn direction(extrude: &Extrude) -> Result<bool, &'static str> {
         Some(ExtrudeDirection::Along { .. }) => None,
     };
     let established = matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
-        && matches!(extrude.loops, None | Some(LoopNesting::EveryLevel))
         && extrude.draft.is_none()
         && extrude.native_options.is_empty()
         && extrude.fit.is_none()
-        && extrude.outside.is_none()
+        && matches!(extrude.outside, None | Some(Dimension::Literal(false)))
         && extrude.sheet_cut.is_none();
     match reversed {
         Some(reversed) if established => Ok(reversed),
