@@ -2797,7 +2797,7 @@ impl<'r> Reader<'r, '_> {
             }
             Some((tail, Some(state))) => bind(histories, &tail, state),
         };
-        let owned = self.owned.get(stream, *record);
+        let owned = self.owned.get(stream, *record).filter(|_| !stateless);
         let kind = match owned {
             Some(owned) => self.owned.kind(kind, owned, histories, self.body_states),
             None => kind,

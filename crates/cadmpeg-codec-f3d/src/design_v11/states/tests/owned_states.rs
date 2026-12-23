@@ -892,6 +892,56 @@ fn a_body_that_the_item_of_its_component_ends_and_no_state_holds_charges_a_loss(
 }
 
 #[test]
+fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
+    let mut design = design(&["a", "pcb"], "pcb", Vec::new());
+    design
+        .scope
+        .items
+        .insert(feature_id("pcb"), (STREAM.to_owned(), 11));
+    let records = document(vec![component(80, (7, 9), 11, 40)], &[11]);
+    let bindings = HashMap::from([(
+        records.design_parameter_scopes[0].id.clone(),
+        "f3d:Breps/BREP.z:asm-history".to_owned(),
+    )]);
+    let items = Items::new(&records, &bindings);
+    let mut entry = |suppressed| {
+        design.ir.design.features[1].suppressed = Some(
+            cadmpeg_ir::design::dimension::Dimension::Literal(suppressed),
+        );
+        crate::test_support::with_decode_context(|ctx| {
+            let reader = Reader {
+                workers: 1,
+                projected_ends: 0,
+                ctx,
+                ir: &design.ir,
+                fidelity: &no_fidelity(),
+                scope: &design.scope,
+                tails: &Tails::new(),
+                owned: &items,
+                unread: &mut BTreeMap::new(),
+                pairs: &HashMap::new(),
+                bindings: &[],
+                body_states: &BTreeSet::new(),
+                shared_ids: &crate::design_v11::states::SharedDocumentIds::new(
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                ),
+                digests: crate::design_v11::states::DigestCache::default(),
+                losses: &mut Vec::new(),
+                head_consumed: &mut BTreeMap::new(),
+            };
+            let member = &design.scope.members[1];
+            let entry = reader
+                .entry(member, 1, &histories(&STORED), None)
+                .unwrap()
+                .unwrap();
+            (entry.stateless, entry.kind)
+        })
+    };
+    assert_eq!(entry(false), (false, owned(&[part(2, 9, 7)])));
+    assert_eq!(entry(true), (true, Kind::Tailless));
+}
+
+#[test]
 fn an_item_creates_components_whether_or_not_it_takes_their_states() {
     let records = document(vec![component(80, (2, 2), 50, 40)], &[50]);
     let bindings = HashMap::new();
