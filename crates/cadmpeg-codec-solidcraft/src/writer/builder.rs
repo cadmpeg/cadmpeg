@@ -1143,6 +1143,7 @@ fn serialize_features(
             } else {
                 match explicit_body_names(&record).as_slice() {
                     [body] if lowered.lineage.omits_bodies => Some(body.clone()),
+                    [_, _, ..] if lowered.lineage.omits_bodies => None,
                     _ => lowered.lineage.sole_active_body()?.cloned(),
                 }
             };

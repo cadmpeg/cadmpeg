@@ -190,9 +190,7 @@ impl Lineage {
                 "SolidCraft body set is untracked after a pattern that allocates bodies",
             ));
         }
-        if self.active_bodies.len() <= 1 {
-            self.refuse_omitted_candidate()?;
-        }
+        self.refuse_omitted_candidate()?;
         let [body] = self.active_bodies.as_slice() else {
             return Ok(None);
         };

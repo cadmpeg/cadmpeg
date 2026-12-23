@@ -1807,6 +1807,54 @@ fn fillet(pick: PickTarget) -> FeatureOperation {
 }
 
 #[test]
+fn a_cut_with_an_unread_target_after_an_omitted_body_is_refused_beside_two_kept_bodies() {
+    let unread = || Some(Targets::unread(Anchor::Input));
+    let named = || Some(Targets::Selected(design::picked(body_pick("RootExtrude"))));
+    for (targets, part_first, native) in [
+        (None, true, false),
+        (unread(), true, false),
+        (named(), true, true),
+        (unread(), false, true),
+    ] {
+        let (mut ir, part) = assembly_cube(false);
+        if part_first {
+            add_cube_features(&mut ir, Some(part.clone()), 10.0);
+        }
+        add_root_features(&mut ir);
+        for (key, boolean) in [
+            ("SecondExtrude", Boolean::NewBody),
+            (
+                "Change",
+                Boolean::Apply {
+                    op: BooleanOp::Cut,
+                    targets,
+                },
+            ),
+        ] {
+            design::push_extrusion(&mut ir, key, "RootSketch", boolean, 1.0);
+        }
+        if !part_first {
+            add_cube_features(&mut ir, Some(part), 10.0);
+        }
+        suppress_all(&mut ir);
+        drop_geometry(&mut ir);
+        let result = document(&ir, Encoding::Json, None);
+        if native {
+            assert_eq!(
+                names_of(&result.unwrap().0),
+                ["RootSketch", "RootExtrude", "SecondExtrude", "Change"]
+            );
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("an omitted component has a body that it can be"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_blend_without_a_body_after_an_omitted_body_is_refused_beside_two_kept_bodies() {
     for part_first in [true, false] {
         let (mut ir, part) = assembly_cube(false);
