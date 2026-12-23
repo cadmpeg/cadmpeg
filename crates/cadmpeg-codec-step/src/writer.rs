@@ -1097,9 +1097,10 @@ impl Emitter {
                     .iter()
                     .filter(|(_, answered)| !*answered)
                     .map(|(index, _)| *index);
-                cascade(&self.arena, &self.lines, unanswered).dropped
+                cascade(&self.arena, &self.lines, &self.overflow_names, unanswered).dropped
             });
-        let Cascade { dropped, kept } = cascade(&self.arena, &self.lines, all);
+        let Cascade { dropped, kept } =
+            cascade(&self.arena, &self.lines, &self.overflow_names, all);
         self.non_finite.clear();
         let mut span_overflow = false;
         for (index, line) in kept {
@@ -1394,7 +1395,12 @@ struct Cascade {
 ///
 /// An instance references only instances emitted before it, so one pass in
 /// emission order finds them all.
-fn cascade(arena: &str, lines: &[Line], seeds: impl Iterator<Item = usize>) -> Cascade {
+fn cascade(
+    arena: &str,
+    lines: &[Line],
+    overflow_names: &[&'static str],
+    seeds: impl Iterator<Item = usize>,
+) -> Cascade {
     let mut dropped: BTreeSet<usize> = seeds.collect();
     let mut kept = BTreeMap::new();
     let Some(&first) = dropped.first() else {
@@ -1412,10 +1418,11 @@ fn cascade(arena: &str, lines: &[Line], seeds: impl Iterator<Item = usize>) -> C
         {
             continue;
         }
-        let tally_name = if usize::from(tally.0) < N_TALLIES {
-            TALLY_NAMES[usize::from(tally.0)]
+        let idx = usize::from(tally.0);
+        let tally_name = if idx < N_TALLIES {
+            TALLY_NAMES[idx]
         } else {
-            ""
+            overflow_names.get(idx - N_TALLIES).copied().unwrap_or("")
         };
         match lists_members(tally_name)
             .then(|| without_members(line, &dropped))
@@ -1757,5 +1764,22 @@ mod part21_real_parity_tests {
             );
             assert_eq!(fast, reference, "mismatch on f64 {v:?}");
         }
+    }
+
+    #[test]
+    fn cascade_keeps_overflow_member_listing_entity_with_surviving_member() {
+        let mut emitter = super::Emitter::new();
+        let bad = emitter.coordinates(false, &[f64::NAN, 0.0, 0.0]);
+        let good = emitter.coordinates(false, &[1.0, 2.0, 3.0]);
+        let invisibility = emitter.emit("INVISIBILITY", &format!("({bad},{good})"));
+        let dropped = emitter.drop_non_finite();
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].name, bad);
+        let mut out = Vec::new();
+        assert!(emitter.write_data(&mut out).is_ok());
+        let text = String::from_utf8(out).ok();
+        assert!(text
+            .as_deref()
+            .is_some_and(|s| s.contains(&format!("{invisibility} = INVISIBILITY(({good}));"))));
     }
 }

@@ -1131,6 +1131,7 @@ impl<'ir> Writer<'ir> {
                 for chunk in chunked.chunks {
                     sink.write_shared(std::sync::Arc::new(chunk.into_bytes()));
                 }
+                self.unwritten.solver_properties += self.physics.unwritten_settings;
                 self.unwritten.past_range_values.extend(initial.values);
                 return (None, Some(sink.finish()), chunked.meta.stored, holds_prims);
             }

@@ -34,7 +34,7 @@ use crate::writer::{
 };
 
 const WAVE_REGIONS: usize = 256;
-const WAVE_FACES: usize = 131_072;
+const WAVE_FACES: usize = 65_536;
 
 impl<'a> Builder<'a> {
     /// Emit all shape items in deterministic document order.
