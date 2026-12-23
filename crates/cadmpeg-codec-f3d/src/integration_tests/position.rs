@@ -97,12 +97,11 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
 }
 
 #[test]
-fn position_reports_an_unread_record_an_unread_envelope_another_version_and_an_assumed_joint_order()
-{
+fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each_assumed_frame() {
     use crate::layout::captured_position_prefix as prefix;
-    use crate::loss::F3dLossCode::{PositionEnvelopeUnparsed, PositionPrefixAssumed};
+    use crate::loss::F3dLossCode::{PositionEnvelopeUnparsed, PositionFrameAssumed};
     let unparsed = PositionEnvelopeUnparsed.kind();
-    let assumed = PositionPrefixAssumed.kind();
+    let assumed = PositionFrameAssumed.kind();
     let cases: [(u32, u32, Change, bool, Option<_>); 9] = [
         (6, 4, |_, _| {}, true, None),
         // Another class version has no known layout.
@@ -117,7 +116,7 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_an_a
                 bulk.splice(prefix::ZERO_WORD..prefix::ZERO_WORD, [0; 4]);
             },
             true,
-            None,
+            Some(&assumed),
         ),
         // Without its reference count, the record has no scope.
         (
@@ -151,7 +150,7 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_an_a
             1,
             |bulk, count_at| drop(bulk.drain(count_at - 2..count_at)),
             true,
-            None,
+            Some(&assumed),
         ),
         (6, 1, |_, _| {}, true, None),
     ];

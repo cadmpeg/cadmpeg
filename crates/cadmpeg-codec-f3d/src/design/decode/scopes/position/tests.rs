@@ -385,11 +385,13 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                     read(&bytes, &scope, &types).unwrap_or_else(|| panic!("no rows: {context}"));
                 let prefix = positions.prefix.as_ref().unwrap();
                 assert_eq!(prefix.flag, flag, "{context}");
-                assert_eq!(
-                    assumed_joints(&scope, &positions).is_some(),
-                    version == 6 && joint_count != 0,
-                    "{context}"
-                );
+                let assumed = assumptions(&bytes, &scope, &positions);
+                assert_eq!(assumed.is_some(), flag || joint_count != 0, "{context}");
+                if let Some(assumed) = assumed {
+                    assert_eq!(assumed.message.contains("the set flag byte"), flag);
+                    assert_eq!(assumed.message.contains("the joints"), joint_count != 0);
+                    assert!(!assumed.message.contains("suffix"));
+                }
                 assert_eq!(
                     positions
                         .rows
@@ -547,6 +549,11 @@ fn position_suffix_can_end_with_one_zero_byte_for_operation_base_version_one() {
         })
         .unwrap();
         assert_eq!(positions.operation_base_version, base);
+        assert_eq!(
+            assumptions(bytes, &scope, &positions)
+                .is_some_and(|note| note.message.contains("suffix")),
+            bytes == &short
+        );
         assert_eq!(positions.rows[0].target.value, 700);
         scope.captured_positions = Some(Box::new(positions));
         let decoded: DesignParameterScope =
@@ -682,7 +689,8 @@ fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_lis
         let positions = read(&changed, &scope, &types).unwrap();
         assert!(positions.prefix.is_none());
         assert_eq!(positions.rows, stored.rows);
-        assert!(assumed_joints(&scope, &positions).is_none());
+        let assumed = assumptions(&changed, &scope, &positions).unwrap();
+        assert!(assumed.message.contains("fixed place"));
         let mut scope = scope.clone();
         scope.captured_positions = Some(Box::new(positions));
         let decoded: DesignParameterScope =

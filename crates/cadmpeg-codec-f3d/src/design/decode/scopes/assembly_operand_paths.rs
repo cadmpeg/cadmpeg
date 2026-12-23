@@ -203,12 +203,12 @@ pub(super) fn exact_rigid_group_member_paths(
 }
 
 pub(super) fn exact_position_operand_path(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     target: &crate::records::identity::Located<u32>,
-    retain: impl Fn(u64) -> Result<(), CodecError>,
 ) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
     let Some(position) = super::position::registered(scope, types) else {
         return Ok(None);
@@ -242,7 +242,7 @@ pub(super) fn exact_position_operand_path(
             target.value,
             target.offset,
             at,
-            &retain,
+            |retained| ctx.retain_bytes(retained, "retain F3D Position locator path"),
         ) {
             Ok(path) => path,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),

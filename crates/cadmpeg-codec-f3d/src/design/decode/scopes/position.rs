@@ -11,7 +11,7 @@ use crate::records::feature::position::{
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -56,20 +56,48 @@ pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u
     }
 }
 
-/// The loss for the assumption that reads the joints of `positions`.
-pub(super) fn assumed_joints(
+/// The zero bytes that end the suffix of a Position, except with version 1 of the
+/// operation base type.
+const LONG_SUFFIX_ZEROS: usize = suffix::ZERO_TAIL_VALUE.len();
+
+/// The loss for the assumptions that read `positions` (DR-4471).
+pub(super) fn assumptions(
+    bytes: &[u8],
     scope: &DesignParameterScope,
     positions: &DesignCapturedPositions,
 ) -> Option<LossNote> {
-    (matches!(positions.class_version, DesignPositionVersion::V6)
-        && positions
-            .prefix
-            .as_ref()
-            .is_some_and(|prefix| !prefix.joints.is_empty()))
-    .then(|| {
-        crate::loss::F3dLossCode::PositionPrefixAssumed.note(format!(
-            "Position scope {}: the joint count of version 6 is read from the last u32 before the joints, and the joints in the field order of version 5.",
-            scope.id
+    let version = u32::from(positions.class_version);
+    let mut assumed = Vec::new();
+    match &positions.prefix {
+        None => assumed.push(
+            "the one row is read at its fixed place, after bytes that do not read as a joint list with its rows".to_owned(),
+        ),
+        Some(prefix) => {
+            if prefix.flag {
+                assumed.push("the set flag byte adds a zero word before the joint count".to_owned());
+            }
+            if !prefix.joints.is_empty() {
+                assumed.push(match positions.class_version {
+                    DesignPositionVersion::V6 => "the last word before the joints counts them, and they have the field order of version 5".to_owned(),
+                    DesignPositionVersion::V4 | DesignPositionVersion::V5 => format!(
+                        "the joints before the rows have the field order of class version {version}"
+                    ),
+                });
+            }
+        }
+    }
+    let long_suffix = usize::try_from(scope.reference_count_offset())
+        .is_ok_and(|end| identity_before_zeros(bytes, end, LONG_SUFFIX_ZEROS).is_some());
+    if !long_suffix {
+        assumed.push(
+            "one zero byte ends the suffix with version 1 of the operation base type".to_owned(),
+        );
+    }
+    (!assumed.is_empty()).then(|| {
+        crate::loss::F3dLossCode::PositionFrameAssumed.note(format!(
+            "Position scope {}: {}.",
+            scope.id,
+            assumed.join("; ")
         ))
     })
 }
@@ -92,40 +120,22 @@ pub(super) fn records_without_scope(
     )))
 }
 
-/// The retained bytes of one reading of a Position. The session is charged once,
-/// when the reading is complete, so a reading that fails costs nothing.
-struct Cost<'a, 'b> {
-    ctx: &'a DecodeContext<'b>,
-    bytes: std::cell::Cell<u64>,
-}
-
-impl<'a, 'b> Cost<'a, 'b> {
-    fn new(ctx: &'a DecodeContext<'b>) -> Self {
-        Self {
-            ctx,
-            bytes: std::cell::Cell::new(0),
-        }
-    }
-
-    /// Add `bytes` before they are allocated.
-    fn add(&self, bytes: u64) -> Result<(), ResourceLimit> {
-        let total = self.bytes.get() + bytes;
-        if total > self.ctx.retained_bytes_available() {
-            return self.admit(total);
-        }
-        self.bytes.set(total);
-        Ok(())
-    }
-
-    /// Add one record of a joint list and the text of its `encoded` bytes.
-    fn record<T>(&self, encoded: usize) -> Option<()> {
-        self.add(u64_from_index(std::mem::size_of::<T>() + 2 * encoded))
-            .ok()
-    }
-
-    fn admit(&self, bytes: u64) -> Result<(), ResourceLimit> {
-        self.ctx
-            .admit_optional(bytes, 0, "retain an F3D captured Position")
+/// The result of `reading`, whose charges stay only when it reads the rows. A
+/// budget that refuses a charge leaves the Position unread.
+fn attempt(
+    ctx: &DecodeContext<'_>,
+    reading: impl FnOnce(&DecodeContext<'_>) -> Result<Option<DesignCapturedPositions>, CodecError>,
+) -> Result<Option<DesignCapturedPositions>, CodecError> {
+    let arena = DecodeArena::new();
+    let read = ctx.try_transaction(&arena, |task| match reading(task) {
+        Ok(Some(positions)) => Ok(positions),
+        Ok(None) => Err(None),
+        Err(error) => Err(Some(error)),
+    });
+    match read {
+        Ok(positions) => Ok(Some(positions)),
+        Err(Rollback::Unfit | Rollback::Failed(None)) => Ok(None),
+        Err(Rollback::Failed(Some(error))) => Err(error),
     }
 }
 
@@ -151,8 +161,8 @@ pub(in crate::design) fn decode(
     else {
         return Ok(None);
     };
-    let read = |cost: &Cost<'_, '_>, prefix: Option<DesignCapturedPrefix>, view, count| {
-        let Some(rows) = read_rows(cost, bounded, view, count)? else {
+    let read = |ctx: &DecodeContext<'_>, prefix, view: View<'_>, count| {
+        let Some(rows) = read_rows(ctx, bounded, view, count)? else {
             return Ok(None);
         };
         let positions = DesignCapturedPositions {
@@ -162,24 +172,25 @@ pub(in crate::design) fn decode(
             rows,
             paths: Vec::new(),
         };
-        with_paths(cost, bytes, records, scope, types, positions)
+        with_paths(ctx, bytes, records, scope, types, positions)
     };
-    let cost = Cost::new(ctx);
-    if let Some((prefix, view, count)) = read_prefix(&cost, bounded, scope, version) {
-        if let Some(positions) = read(&cost, Some(prefix), view, count)? {
-            return Ok(Some(positions));
-        }
+    let general = attempt(ctx, |ctx| match read_prefix(ctx, bounded, scope, version) {
+        Some((prefix, view, count)) => read(ctx, Some(prefix), view, count),
+        None => Ok(None),
+    })?;
+    if general.is_some() {
+        return Ok(general);
     }
     match single_row(bounded, end, scope, version) {
-        Some((view, count)) => read(&Cost::new(ctx), None, view, count),
+        Some((view, count)) => attempt(ctx, |ctx| read(ctx, None, view, count)),
         None => Ok(None),
     }
 }
 
-/// `positions` with the operand path of each row target; `None` when a budget
-/// refuses a path or the record does not fill its scope.
+/// `positions` with the operand path of each row target; `None` when the record
+/// does not fill its scope.
 fn with_paths(
-    cost: &Cost<'_, '_>,
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
@@ -191,18 +202,14 @@ fn with_paths(
         position.path_index = match by_target.entry(position.target.value) {
             std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                let path = match exact_position_operand_path(
+                let path = exact_position_operand_path(
+                    ctx,
                     bytes,
                     records,
                     scope,
                     types,
                     &position.target,
-                    |retained| cost.add(retained).map_err(CodecError::from),
-                ) {
-                    Ok(path) => path,
-                    Err(CodecError::ResourceLimit(_)) => return Ok(None),
-                    Err(error) => return Err(error),
-                };
+                )?;
                 let index = path.map(|path| {
                     let index = positions.paths.len();
                     positions.paths.push(path);
@@ -213,15 +220,12 @@ fn with_paths(
             }
         };
     }
-    Ok(
-        (positions.valid_for_scope(scope) && cost.admit(cost.bytes.get()).is_ok())
-            .then_some(positions),
-    )
+    Ok(positions.valid_for_scope(scope).then_some(positions))
 }
 
-/// The `count` rows that fill `view`; `None` also when a budget refuses them.
+/// The `count` rows that fill `view`.
 fn read_rows(
-    cost: &Cost<'_, '_>,
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     mut view: View<'_>,
     count: usize,
@@ -241,12 +245,8 @@ fn read_rows(
     let retained = u64_from_index(count)
         .checked_mul(u64_from_index(retained_per_row))
         .ok_or_else(|| CodecError::malformed("F3D captured-position storage size overflows"))?;
-    if cost.add(retained).is_err() {
-        return Ok(None);
-    }
-    let mut rows = cost
-        .ctx
-        .alloc_filled(count, empty, "decode F3D captured positions")?;
+    ctx.retain_bytes(retained, "retain F3D captured positions")?;
+    let mut rows = ctx.alloc_filled(count, empty, "decode F3D captured positions")?;
     for position in &mut rows {
         let Some(parsed) = read_row(bytes, &mut view) else {
             return Ok(None);
@@ -308,7 +308,7 @@ fn rows_end(
 
 /// The prefix, the view that starts at the first row, and the row count.
 fn read_prefix<'a>(
-    cost: &Cost<'_, '_>,
+    ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
     scope: &DesignParameterScope,
     version: DesignPositionVersion,
@@ -316,7 +316,7 @@ fn read_prefix<'a>(
     let (mut view, flag, joint_count) = joint_list(bytes, scope, version)?;
     let mut joints = Vec::new();
     for _ in 0..joint_count {
-        joints.push(read_joint(cost, bytes, &mut view, version)?);
+        joints.push(read_joint(ctx, bytes, &mut view, version)?);
     }
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), row::LEN)?.get();
@@ -377,7 +377,7 @@ const JOINT_MIN_LEN: usize = 2 + 4 + 4;
 const FREEDOM_MIN_LEN: usize = FREEDOM_FIXED_LEN + 1;
 
 fn read_joint(
-    cost: &Cost<'_, '_>,
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     view: &mut View<'_>,
     version: DesignPositionVersion,
@@ -386,15 +386,15 @@ fn read_joint(
     let leading = if matches!(version, DesignPositionVersion::V4) {
         None
     } else {
-        Some(read_freedoms(cost, bytes, view)?)
+        Some(read_freedoms(ctx, bytes, view)?)
     };
     let references = [read_reference(bytes, view)?, read_reference(bytes, view)?];
     let selector = view.u32_le()?;
     let freedoms = match leading {
         Some(freedoms) => freedoms,
-        None => read_freedoms(cost, bytes, view)?,
+        None => read_freedoms(ctx, bytes, view)?,
     };
-    cost.record::<DesignCapturedJoint>(view.position() - start)?;
+    keep::<DesignCapturedJoint>(ctx, view.position() - start)?;
     Some(DesignCapturedJoint {
         references,
         selector,
@@ -402,8 +402,17 @@ fn read_joint(
     })
 }
 
+/// Charge one record of a joint list and the text of its `encoded` bytes.
+fn keep<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Option<()> {
+    ctx.retain_bytes(
+        u64_from_index(std::mem::size_of::<T>() + 2 * encoded),
+        "retain an F3D captured-position joint",
+    )
+    .ok()
+}
+
 fn read_freedoms(
-    cost: &Cost<'_, '_>,
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     view: &mut View<'_>,
 ) -> Option<Vec<DesignCapturedFreedom>> {
@@ -413,7 +422,7 @@ fn read_freedoms(
     for _ in 0..count {
         let start = view.position();
         let freedom = read_freedom(bytes, view)?;
-        cost.record::<DesignCapturedFreedom>(view.position() - start)?;
+        keep::<DesignCapturedFreedom>(ctx, view.position() - start)?;
         freedoms.push(freedom);
     }
     Some(freedoms)
