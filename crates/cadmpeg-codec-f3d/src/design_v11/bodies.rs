@@ -351,26 +351,27 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             .chain(stored.further_body_group_record_indices.iter().copied()),
         "the scaled bodies",
     );
-    if stored.matrix_offset.is_some() {
-        let unlisted = source
-            .read
-            .groups(source.scope)
-            .iter()
-            .filter(|group| group.role() == DesignOperandRole::BODIES_A)
-            .map(|group| group.record_index)
-            .filter(|record| {
-                *record != stored.body_group_record_index
-                    && !stored.further_body_group_record_indices.contains(record)
-            })
-            .collect::<Vec<_>>();
-        if !unlisted.is_empty() {
-            source.assume(
-                F3dLossCode::FeatureScaleUnlistedGroupsAssumed,
-                format_args!(
-                    "the body groups {unlisted:?} that the operation does not list are assumed to select the scaled bodies"
-                ),
-            );
-        }
+    let unlisted = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::BODIES_A)
+        .map(|group| group.record_index)
+        .filter(|record| {
+            *record != stored.body_group_record_index
+                && !stored.further_body_group_record_indices.contains(record)
+        })
+        .collect::<Vec<_>>();
+    if !unlisted.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureScaleUnlistedGroupsAssumed,
+            format_args!(
+                "the body groups {unlisted:?} that the operation does not list are assumed to select the scaled bodies"
+            ),
+        );
+    }
+    if stored.center_position.is_none() {
+        source.unstated("the position of the center");
     }
     let factor = |value, role, source: &Source<'_>| match source
         .role(role, &ValueKind::Quantity(Quantity::REAL))

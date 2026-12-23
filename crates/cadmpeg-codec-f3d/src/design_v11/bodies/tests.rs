@@ -420,15 +420,15 @@ fn a_face_move_states_the_faces_of_the_group_that_it_names() {
     assert_eq!(moved.transformation.resolved.unwrap().affine_rows(), MOVED);
 }
 
-fn scaled(factors: DesignScaleFactors) -> Stated {
+fn scaled(factors: DesignScaleFactors, further: &[u32], center: Option<[f64; 3]>) -> Stated {
     let scope = holding(DesignFeatureKind::Scale, |payload| {
         if let DesignScopePayloadMut::Scale(stored) = payload {
             *stored = Some(DesignScaleOperation {
                 body_group_record_index: 100,
-                further_body_group_record_indices: vec![110],
+                further_body_group_record_indices: further.to_vec(),
                 center_record_index: 120,
-                center_position: Some(Located {
-                    value: [1.0, 2.0, 3.0].map(crate::test_support::real),
+                center_position: center.map(|center| Located {
+                    value: center.map(crate::test_support::real),
                     offset: 0,
                 }),
                 factors,
@@ -464,8 +464,9 @@ fn a_scale_states_its_bodies_its_center_and_its_factors() {
             },
         ),
     ] {
-        let stated = scaled(stored);
+        let stated = scaled(stored, &[110], Some([1.0, 2.0, 3.0]));
         assert!(stated.complete());
+        assert!(!stated.noted(F3dLossCode::FeatureScaleUnlistedGroupsAssumed));
         let transform = transformed(&stated);
         assert_eq!(names(&transform.bodies), [101, 111]);
         let [TransformStep::Scale {
@@ -485,6 +486,19 @@ fn a_scale_states_its_bodies_its_center_and_its_factors() {
         };
         assert_eq!(names(reference(input)), [120]);
     }
+}
+
+#[test]
+fn a_scale_reports_an_unlisted_body_group_and_a_center_without_a_position() {
+    let factors = DesignScaleFactors::Uniform {
+        factor: cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap(),
+        offset: 0,
+    };
+    let unlisted = scaled(factors, &[], Some([1.0, 2.0, 3.0]));
+    assert!(unlisted.noted(F3dLossCode::FeatureScaleUnlistedGroupsAssumed));
+    let unplaced = scaled(factors, &[110], None);
+    assert!(unplaced.lost("the position of the center"));
+    assert_eq!(names(&transformed(&unplaced).bodies), [101, 111]);
 }
 
 #[test]

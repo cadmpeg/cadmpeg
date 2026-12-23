@@ -10,6 +10,7 @@ use super::shared_frames::marked_record_reference;
 use super::thicken_shell::exact_shell_wall_slots;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::{take_reference, Reference};
+use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -1200,12 +1201,12 @@ fn counted_group_scale(
     })
 }
 
-const SCALE_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
+const SCALE_SCOPE_TYPE_GUID: &str = "D45FD6C4-161B-4240-BFAC-83A7C2C97A0C";
 
 /// The parameter owners that a Scale record names for its factors.
 #[derive(Debug, Clone, Copy)]
 enum ScaleOwners {
-    Uniform(u32),
+    Uniform,
     PerAxis([u32; 3]),
 }
 
@@ -1217,18 +1218,16 @@ struct ScaleRecord {
     owners: ScaleOwners,
     groups: Vec<u32>,
     /// Whether the record has a typed reference, another GUID than the null
-    /// GUID, or several body groups (DR-273).
+    /// GUID, several body groups, or a factor beside axis owners (DR-273).
     assumed_layout: bool,
 }
 
-/// Take one null or same-segment reference of `scope`, advancing `at` past it.
-/// An inline type GUID must be `type_guid`, and the reference table of the
-/// scope must list the target. A typed reference sets `typed`.
+/// Take one null or same-segment reference, advancing `at` past it.
+/// An inline type GUID must be `type_guid`. A typed reference sets `typed`.
 fn take_scale_reference(
     record: &[u8],
     at: &mut usize,
     type_guid: &str,
-    scope: &DesignParameterScope,
     typed: &mut bool,
 ) -> Option<Option<u32>> {
     match take_reference(record, at)? {
@@ -1238,12 +1237,7 @@ fn take_scale_reference(
             inline_type_guid,
         } if inline_type_guid.is_none_or(|guid| guid.eq_ignore_ascii_case(type_guid)) => {
             *typed |= inline_type_guid.is_some();
-            let target = u32::try_from(target).ok()?;
-            scope
-                .reference_members()
-                .values()
-                .any(|member| *member == target)
-                .then_some(Some(target))
+            u32::try_from(target).ok().map(Some)
         }
         _ => None,
     }
@@ -1265,21 +1259,22 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     let mut at = factor_at + 8;
     let mut typed = false;
     let mut take =
-        |at: &mut usize, type_guid| take_scale_reference(record, at, type_guid, scope, &mut typed);
+        |at: &mut usize, type_guid| take_scale_reference(record, at, type_guid, &mut typed);
     let center = take(&mut at, POINT_DATA_TYPE_GUID)??;
-    let uniform_owner = take(&mut at, SCALE_OWNER_TYPE_GUID)?;
+    let uniform_owner = take(&mut at, PARAMETER_OWNER_TYPE_GUID)?;
     if View::u32_le_at(record, at)? != 1 || record.get(at + 4) != Some(&0) {
         return None;
     }
     let uniform = *record.get(at + 5)?;
     at += 6;
     let axis_owners = [
-        take(&mut at, SCALE_OWNER_TYPE_GUID)?,
-        take(&mut at, SCALE_OWNER_TYPE_GUID)?,
-        take(&mut at, SCALE_OWNER_TYPE_GUID)?,
+        take(&mut at, PARAMETER_OWNER_TYPE_GUID)?,
+        take(&mut at, PARAMETER_OWNER_TYPE_GUID)?,
+        take(&mut at, PARAMETER_OWNER_TYPE_GUID)?,
     ];
+    let named_owners = [uniform_owner].into_iter().chain(axis_owners).flatten();
     let owners = match (uniform, uniform_owner, axis_owners) {
-        (1, Some(owner), [None, None, None]) => ScaleOwners::Uniform(owner),
+        (1, Some(_), [None, None, None]) => ScaleOwners::Uniform,
         (0, None, [Some(x), Some(y), Some(z)]) => ScaleOwners::PerAxis([x, y, z]),
         _ => return None,
     };
@@ -1291,8 +1286,18 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     let groups = (0..group_count)
         .map(|_| take(&mut at, CONSTRUCTION_OPERAND_GROUP_TYPE_GUID)?)
         .collect::<Option<Vec<_>>>()?;
+    let mut table = scope.reference_members().values().copied();
+    if table.next_back() != Some(center)
+        || !named_owners
+            .chain(groups.iter().copied())
+            .all(|named| table.next() == Some(named))
+    {
+        return None;
+    }
     let (guid, end) = crate::bytes::lp_utf16_bounded(record, at, 36..=36)?;
-    let assumed_layout = typed || group_count > 1 || guid != "00000000-0000-0000-0000-000000000000";
+    let unused_factor = matches!(owners, ScaleOwners::PerAxis(_)) && factor != 0.0;
+    let assumed_layout =
+        typed || unused_factor || group_count > 1 || guid != "00000000-0000-0000-0000-000000000000";
     (crate::records::mesh::DesignRelaxedGuidText::try_from(guid).is_ok()
         && record.get(end..)? == [0; 3])
         .then_some(ScaleRecord {
@@ -1315,7 +1320,7 @@ fn owner_scale(
 ) -> Option<DesignScaleOperation> {
     let record = scale_record(bytes, scope)?;
     let factors = match record.owners {
-        ScaleOwners::Uniform(_) => DesignScaleFactors::Uniform {
+        ScaleOwners::Uniform => DesignScaleFactors::Uniform {
             factor: PositiveReal::new(record.factor.1)?,
             offset: u64_from_index(record.factor.0),
         },
@@ -1326,9 +1331,12 @@ fn owner_scale(
     let center = exact_point_data_construction(bytes, records, [&record.center], stream_types);
     let mut groups = record.groups.into_iter();
     let body_group_record_index = groups.next()?;
-    if record.assumed_layout {
+    let other_type = stream_types
+        .get(&u64::from(scope.record_index))
+        .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(SCALE_SCOPE_TYPE_GUID));
+    if record.assumed_layout || other_type {
         losses.push(crate::loss::F3dLossCode::FeatureScaleLayoutAssumed.note(format!(
-            "{} stores a typed reference, a GUID other than the null GUID, or several body groups; its members are read with the assumption that they have the order of a record with marked references, the null GUID, and one body group (DR-273).",
+            "{} stores a typed reference, a GUID other than the null GUID, several body groups, or a factor beside axis owners, or has another record type; its members are read with the assumption that they have the order and the meaning of a uniform or per-axis record without these (DR-273).",
             scope.id
         )));
     }
