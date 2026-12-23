@@ -16,7 +16,8 @@ use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::dressup::{ChamferSize, Cone, HoleBottom, HoleHead, ThreadSpec};
 use cadmpeg_ir::design::ops::shared::{Limit, PatternRun, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{SheetMetalKind, SheetMetalRule};
-use cadmpeg_ir::design::options::Thickness;
+use cadmpeg_ir::design::options::{NativeOptions, Thickness};
+use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::scalar::{Angle, Length, SlopeAngle};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -61,6 +62,10 @@ pub(crate) struct OwnedScalar {
     pub(crate) kind: ScalarKind,
     /// The stored magnitude. An angle is in degrees.
     pub(crate) stored: f64,
+    /// The tolerance deviations of the scalar in canonical units.
+    pub(crate) tolerance: Option<Tolerance>,
+    /// Native options retained when the tolerance cannot be stated neutrally.
+    pub(crate) options: NativeOptions,
 }
 
 /// What the label of a selection record names.

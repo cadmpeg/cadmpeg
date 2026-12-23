@@ -582,6 +582,8 @@ impl<'r, 'a> Reader<'r, 'a> {
             return Ok(());
         };
         if self.reached.insert(record.entity.entity_id) {
+            let tolerance =
+                crate::formula::domain::scalar_tolerance(record.properties(), value.kind);
             values.push(Found {
                 scalar: OwnedScalar {
                     id: value.id,
@@ -592,6 +594,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                         .unwrap_or_else(|| record.class().to_owned()),
                     kind: value.kind,
                     stored: value.stored,
+                    tolerance: tolerance.tolerance,
+                    options: tolerance.option.into_iter().collect(),
                 },
                 object_offset: record.object.byte_offset,
                 entity_offset: record.entity.byte_offset,

@@ -299,6 +299,19 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_unselected_bodies_retained(&mut self, excluded: usize, stream_kind: &str) {
+        if excluded == 0 {
+            return;
+        }
+        let mut note = crate::loss::CatiaLossCode::TopologyUnselectedBodiesRetained.note(format!(
+            "{excluded} {stream_kind} body group(s) are not named by the visible-body list and were omitted (assumed to be an earlier state or a hidden body); the native records stay retained."
+        ));
+        if let Ok(count) = u64::try_from(excluded) {
+            note = note.with_count(count);
+        }
+        self.notes.push(note);
+    }
+
     /// Retain the identity that prevented a carrier population from merging.
     pub(crate) fn push_annotation_collision(
         &mut self,

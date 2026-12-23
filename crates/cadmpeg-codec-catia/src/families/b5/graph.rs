@@ -6838,6 +6838,8 @@ pub(in crate::families) enum ObjectStreamSelection {
         records: Vec<B5Record>,
         /// Bodies that the visible-body list selects in the population.
         groups: Vec<B5BodyGroup>,
+        /// Closed class-`5b` body groups omitted because the visible-body list does not name them.
+        excluded_groups: usize,
         /// Records scanned across every run for census.
         census_records: Vec<B5Record>,
         /// Number of object runs in the reconstructed streams.
@@ -7104,7 +7106,8 @@ pub(in crate::families) fn select_object_stream_population(
         source,
         frames,
         records,
-        groups,
+        groups: groups.groups,
+        excluded_groups: groups.excluded,
         census_records,
         run_count,
     }

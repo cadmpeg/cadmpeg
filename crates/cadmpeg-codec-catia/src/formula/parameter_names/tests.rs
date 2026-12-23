@@ -16,6 +16,7 @@ fn parameter(id: &str, native_ref: &str) -> Parameter {
         definition: ParameterDefinition::Unset,
         user: false,
         options: std::collections::BTreeMap::new(),
+        tolerance: None,
         native_ref: Some(native_ref.to_string()),
         feature: None,
     }

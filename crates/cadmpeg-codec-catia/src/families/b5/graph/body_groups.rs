@@ -51,6 +51,13 @@ fn groups(frames: &[ObjectFrame]) -> impl Iterator<Item = &ObjectFrame> {
         .filter(|frame| frame.family == 0xb5 && frame.class == 0x5b)
 }
 
+/// Body groups selected from an object stream and the count of closed groups
+/// omitted because the visible-body list does not name them.
+pub(super) struct BodyGroups {
+    pub(super) groups: Vec<B5BodyGroup>,
+    pub(super) excluded: usize,
+}
+
 /// The groups of `shown` that own result faces. When `shown` names groups of
 /// `frames` and none of them owns a result face, the one group whose faces a
 /// class-`65` roster owns is the body, and it is hidden.
@@ -59,9 +66,12 @@ pub(super) fn body_groups(
     frames: &[ObjectFrame],
     datum_faces: &HashSet<u32>,
     shown: &HashSet<u32>,
-) -> Vec<B5BodyGroup> {
+) -> BodyGroups {
     if !holds_group(frames, shown) {
-        return Vec::new();
+        return BodyGroups {
+            groups: Vec::new(),
+            excluded: 0,
+        };
     }
     let mut by_id = HashMap::<u32, Option<&ObjectFrame>>::new();
     for frame in frames {
@@ -121,9 +131,15 @@ pub(super) fn body_groups(
         }
     }
     if bodies.is_empty() && hidden.len() == 1 {
-        bodies = hidden;
+        return BodyGroups {
+            groups: hidden,
+            excluded: 0,
+        };
     }
-    bodies
+    BodyGroups {
+        groups: bodies,
+        excluded: hidden.len(),
+    }
 }
 
 fn members<'a>(

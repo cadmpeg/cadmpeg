@@ -34,7 +34,7 @@ use knowledge::{Drivers, Knowledge};
 use record::{Parameter, Program, Table};
 use value::ValueType;
 
-mod domain;
+pub(crate) mod domain;
 mod expression;
 mod knowledge;
 mod parameter_names;
@@ -197,6 +197,7 @@ pub(crate) fn transfer_parameters<'a>(
                 expression: reading.expression.clone(),
                 inputs: reading.inputs.clone(),
                 checked,
+                dropped_references: reading.dropped_references,
                 records: [
                     Some(relation_entity),
                     Some(expression_entity),
@@ -231,6 +232,7 @@ pub(crate) fn transfer_parameters<'a>(
     transfer.untransferred_formula_count -= drivers.definitions.len();
     for (output, definition) in std::mem::take(&mut drivers.definitions) {
         transfer.unchecked_formula_count += usize::from(!definition.checked);
+        transfer.dropped_reference_count += definition.dropped_references;
         consumed.extend(
             definition
                 .records
@@ -325,6 +327,9 @@ pub(crate) struct FormulaTransfer {
     pub(crate) unread_value_count: usize,
     /// Parameters whose stored number has an assumed unit.
     pub(crate) assumed_unit_count: usize,
+    /// Resolved parameter references in source expressions dropped because their
+    /// byte offset did not slice cleanly.
+    pub(crate) dropped_reference_count: usize,
     pub(crate) legacy: LegacyParameterTransfer,
     pub(crate) consumed_object_records: HashSet<String>,
     /// The expression entities that relations other than formulas select.
@@ -343,6 +348,8 @@ struct Definition<'a> {
     inputs: Vec<ParameterId>,
     /// Its evaluated result is the stored value, or no value is stored.
     checked: bool,
+    /// Resolved parameter references omitted from source expression tokens.
+    dropped_references: usize,
     /// The records that state the formula.
     records: [Option<&'a CatiaEntityRecord>; 3],
 }
@@ -399,6 +406,7 @@ impl Candidates {
                     definition: ParameterDefinition::Expression(expression),
                     user: false,
                     options: NativeOptions::new(),
+                    tolerance: None,
                     native_ref: Some(native_ref.to_owned()),
                     feature: None,
                 },
@@ -434,8 +442,12 @@ impl Candidates {
             (&entity.id, entity.byte_offset, true),
         )?;
         if let Some(candidate) = self.0.get_mut(id) {
-            candidate.parameter.options = domain::options(&properties, value_type);
-            candidate.bounded = !candidate.parameter.options.is_empty();
+            let mut options = domain::options(&properties, value_type);
+            candidate.bounded = !options.is_empty();
+            let tol = domain::tolerance(&properties, value_type);
+            candidate.parameter.tolerance = tol.tolerance;
+            options.extend(tol.option);
+            candidate.parameter.options = options;
         }
         Ok(())
     }
@@ -473,6 +485,11 @@ impl Candidates {
                 };
                 parameter.definition =
                     ParameterDefinition::Expression(source_expression(Vec::new(), Vec::new()));
+                if let Some(tolerance) = parameter.tolerance.take() {
+                    parameter
+                        .options
+                        .extend(domain::tolerance_native(tolerance));
+                }
             }
         }
         Ok(self.0.get_mut(&id))
@@ -616,6 +633,8 @@ struct RelationReading {
     inputs: Vec<ParameterId>,
     /// `None` where an operand or a function has no value here.
     result: Option<Value>,
+    /// Resolved parameter references omitted from source expression tokens.
+    dropped_references: usize,
 }
 
 /// The inputs of a relation, and the reading of its expression with them.
@@ -709,14 +728,15 @@ fn read_text(
             (exact.then_some(tree), value)
         }
     };
-    let expression = neutral.map_or_else(
-        || source_text(text, occurrences, symbols),
-        |tree| Expression::Neutral(Neutral(tree)),
-    );
+    let (expression, dropped_references) = match neutral {
+        Some(tree) => (Expression::Neutral(Neutral(tree)), 0),
+        None => source_text(text, occurrences, symbols),
+    };
     Some(RelationReading {
         expression,
         inputs: read,
         result: value,
+        dropped_references,
     })
 }
 
@@ -738,23 +758,29 @@ fn source_text(
     text: &str,
     occurrences: &[(u64, String)],
     symbols: &HashMap<&str, &Operand>,
-) -> Expression {
-    let tokens = reference_tokens(text, occurrences, symbols);
+) -> (Expression, usize) {
+    let (tokens, dropped) = reference_tokens(text, occurrences, symbols);
     if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
         let unplaced = vec![reference.clone()];
-        return source_expression(vec![ExpressionToken::Text(text.to_owned())], unplaced);
+        return (
+            source_expression(vec![ExpressionToken::Text(text.to_owned())], unplaced),
+            dropped,
+        );
     }
-    source_expression(tokens, Vec::new())
+    (source_expression(tokens, Vec::new()), dropped)
 }
 
-/// `text` as tokens, with each symbol of a parameter as a reference.
+/// `text` as tokens, with each symbol of a parameter as a reference, and the
+/// count of resolved parameter references omitted because their byte offset
+/// did not slice cleanly.
 fn reference_tokens(
     text: &str,
     occurrences: &[(u64, String)],
     symbols: &HashMap<&str, &Operand>,
-) -> Vec<ExpressionToken<ParameterRef>> {
+) -> (Vec<ExpressionToken<ParameterRef>>, usize) {
     let mut tokens = Vec::new();
     let mut at = 0;
+    let mut dropped = 0;
     for (offset, symbol) in occurrences {
         let Some(Operand::Parameter(reference, _)) = symbols.get(symbol.as_str()) else {
             continue;
@@ -763,6 +789,7 @@ fn reference_tokens(
             .ok()
             .and_then(|start| text.get(at..start))
         else {
+            dropped += 1;
             continue;
         };
         if !before.is_empty() {
@@ -774,7 +801,7 @@ fn reference_tokens(
     if let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
         tokens.push(ExpressionToken::Text(rest.to_owned()));
     }
-    tokens
+    (tokens, dropped)
 }
 
 /// The native option `catia:<name>`.

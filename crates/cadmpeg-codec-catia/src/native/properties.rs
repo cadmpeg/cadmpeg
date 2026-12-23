@@ -104,6 +104,11 @@ impl<'a> Properties<'a> {
         self.lacks(name) || self.one(name) == Some(&PropertyValue::One(Item::Null))
     }
 
+    /// Whether property `name` is an empty list.
+    pub(crate) fn has_empty_list(&self, name: &str) -> bool {
+        matches!(self.one(name), Some(PropertyValue::List(items)) if items.is_empty())
+    }
+
     /// Whether the payload has one property `name`.
     pub(crate) fn states(&self, name: &str) -> bool {
         self.one(name).is_some()

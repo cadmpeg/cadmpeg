@@ -1399,6 +1399,7 @@ pub(super) fn patches(
     let mut selected_face_count = 0usize;
     let mut unresolved_selected_groups = 0usize;
     let mut selected_wire_count = 0usize;
+    let mut excluded_groups = 0usize;
     let mut wires = Vec::new();
     for ((source, start), group_position) in groups {
         let extents = &sources[source];
@@ -1410,6 +1411,25 @@ pub(super) fn patches(
         if selected.as_ref().is_some_and(|selected| {
             !selected.all_hidden && selected.source == source && !selected.groups.contains(&start)
         }) {
+            if let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len()) {
+                let journal = selected
+                    .as_ref()
+                    .filter(|s| s.source == source)
+                    .map_or(Journal::Compact, |s| s.allocation.journal);
+                let identity = journal == Journal::Identity;
+                let distant = selected
+                    .as_ref()
+                    .filter(|s| s.source == source && !s.all_hidden)
+                    .and_then(|s| s.allocation.distant_faces(bytes, &group));
+                if distant.is_some()
+                    || root(&group, bytes)
+                    || backward_root(&group, bytes)
+                    || (identity
+                        && (identity_root(&group, bytes) || identity_backward_root(&group, bytes)))
+                {
+                    excluded_groups += 1;
+                }
+            }
             continue;
         }
         let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
@@ -1973,6 +1993,7 @@ pub(super) fn patches(
             refusal.extend(notes);
         }
     }
+    refusal.push_unselected_bodies_retained(excluded_groups, "consolidated class-5b flag-13");
     Ok(Sheets {
         patches: output,
         wires,
@@ -2627,5 +2648,83 @@ mod tests {
         let _ = (wire_start, &mut ir);
         assert_eq!(sheets.selected_wire_count, 0);
         assert_eq!(sheets.unresolved_selected_groups, 1);
+    }
+
+    #[test]
+    fn omitted_valid_consolidated_body_root_charges_unselected_bodies_retained() {
+        use crate::layout::surface_terminal_span_tail as layout;
+
+        fn b5_group(reference: u8) -> Vec<u8> {
+            let mut payload = vec![0x81, reference, 5, 1];
+            for value in [-1.0_f32, 1.0, -1.0, 1.0, -1.0, 1.0] {
+                payload.extend(value.to_le_bytes());
+            }
+            payload.push(3);
+            let mut bytes = vec![
+                0xb2,
+                0x13,
+                0x5b,
+                u8::try_from(payload.len()).expect("short root"),
+                5,
+            ];
+            bytes.extend(payload);
+            bytes
+        }
+
+        let mut tail = crate::test_support::test_a5a8::a5_surface_tail();
+        tail[layout::PARAMETERS + 8..layout::PARAMETERS + 16]
+            .copy_from_slice(&2.0_f64.to_le_bytes());
+        let mut a5_record = crate::test_support::test_a5a8::a5_surface_stream_with_tail(&tail);
+        a5_record[7] = 0x05;
+
+        let mut data = Vec::new();
+        let add_sheet_unit = |bytes: &mut Vec<u8>| {
+            bytes.extend_from_slice(&a5_record);
+            bytes.extend([0xb2, 0x03, 0x5f, 4, 0x05, 0x82, 0x05, 0x03, 0x05]);
+            bytes.extend([0xb2, 0x03, 0x61, 5, 0x05, 0x81, 0x05, 0x00, 0x13, 0x03]);
+            bytes.extend(b5_group(0x05));
+        };
+        add_sheet_unit(&mut data);
+        add_sheet_unit(&mut data);
+
+        let extents = vec![vec![crate::wire::records::SourceExtent::within(
+            &data,
+            0,
+            data.len(),
+        )
+        .expect("extent")]];
+        let records = crate::wire::records::consolidated_records_in_sources(&data, &extents)
+            .expect("records");
+        let selection = crate::container::body_selection::BodySelection {
+            source: 0,
+            allocation_ends: vec![4],
+        };
+        let ir = CadIr::empty();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        crate::test_support::with_service_context(|ctx| {
+            patches(
+                ctx,
+                &ir,
+                &super::super::Stream {
+                    data: &data,
+                    sources: &extents,
+                    records: &records,
+                    selection: Some(&selection),
+                },
+                &BTreeMap::new(),
+                &mut refusal,
+            )
+        })
+        .expect("sheets scan");
+        let notes = refusal.take_notes();
+        let note = notes
+            .iter()
+            .find(|note| {
+                note.code == crate::loss::CatiaLossCode::TopologyUnselectedBodiesRetained.kind()
+            })
+            .expect("expected unselected bodies loss note");
+        assert_eq!(note.count, Some(1));
+        assert!(note.message.contains("earlier state or a hidden body"));
+        assert!(note.message.starts_with("1 "));
     }
 }

@@ -7,7 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, ParameterProgramId};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue, Tolerance};
 use cadmpeg_ir::design::program::ProgramBody;
 use cadmpeg_ir::design::units::ValueKind;
 
@@ -24,6 +24,8 @@ pub(crate) struct Parameter {
     /// The relation that drives the parameter, or the literal of its stored
     /// value. It has no tokens where neither is read.
     pub(crate) definition: ParameterDefinition,
+    /// The tolerance deviations of the parameter in canonical units.
+    pub(crate) tolerance: Option<Tolerance>,
     /// A parameter set lists the parameter, so no feature owns it.
     pub(crate) user: bool,
     pub(crate) options: NativeOptions,

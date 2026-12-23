@@ -62,6 +62,7 @@ pub(super) struct Rule<'a> {
     closed: bool,
     checked: bool,
     law: bool,
+    dropped_references: usize,
     /// The records that state the rule.
     pub(super) records: [&'a CatiaEntityRecord; 2],
 }
@@ -243,6 +244,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                     expression: Expression::Neutral(Neutral(Node::Reference(value.clone()))),
                     inputs: vec![input.clone()],
                     checked,
+                    dropped_references: 0,
                     records: [Some(record.entity), None, None],
                 },
             );
@@ -327,6 +329,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 expression: reading.expression,
                 inputs: reading.inputs,
                 checked,
+                dropped_references: reading.dropped_references,
                 records: [Some(record.entity), Some(expression), None],
             },
         );
@@ -398,7 +401,8 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 let assigned = read.assigned();
                 outputs.iter().all(|(id, _)| assigned.contains(id))
             });
-        let tokens = reference_tokens(source, &relation_symbols(source), &operands);
+        let (tokens, dropped_references) =
+            reference_tokens(source, &relation_symbols(source), &operands);
         let body = read
             .and_then(Statements::into_statements)
             .map_or_else(|| source_body(tokens.clone()), ProgramBody::Neutral);
@@ -418,6 +422,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             closed,
             checked,
             law,
+            dropped_references,
             records: [record.entity, expression],
         }))
     }
@@ -477,6 +482,7 @@ impl Rule<'_> {
             closed,
             checked,
             law,
+            dropped_references,
             records: _,
         } = self;
         let assigned = outputs
@@ -494,6 +500,7 @@ impl Rule<'_> {
         }
         transfer.unchecked_rule_count += usize::from(!checked);
         transfer.law_count += usize::from(law);
+        transfer.dropped_reference_count += dropped_references;
         transfer.programs.push(program);
     }
 }

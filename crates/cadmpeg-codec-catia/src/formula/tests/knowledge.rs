@@ -712,3 +712,125 @@ fn the_text_of_each_relation_is_charged_before_it_is_read() {
         );
     }
 }
+
+#[test]
+fn tolerance_transfers_deviations_and_keeps_other_values_native() {
+    use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+
+    let mut stream = FormulaStream::new();
+    stream.record(
+        ("ParameterSet", "ParameterSet"),
+        &[("Components", Field::List(&[2, 3, 4, 5, 6, 7, 8, 9]))],
+        &[("CkeAliasName", Stored::Text("Toleranced"))],
+    );
+    stream.quantity(
+        ("LENGTH", "LENGTH"),
+        22.225,
+        &[
+            ("name", Stored::Text("Radius")),
+            ("Tolerance", Stored::Reals(&[-0.05, 0.05])),
+        ],
+    );
+    stream.quantity(
+        ("ANGLE", "ANGLE"),
+        82.0,
+        &[
+            ("name", Stored::Text("Swing")),
+            ("Tolerance", Stored::Reals(&[-1.0, 2.0])),
+        ],
+    );
+    stream.quantity(
+        ("LENGTH", "LENGTH"),
+        10.0,
+        &[
+            ("name", Stored::Text("Zero")),
+            ("Tolerance", Stored::Reals(&[0.0, 0.0])),
+        ],
+    );
+    stream.quantity(
+        ("LENGTH", "LENGTH"),
+        11.5,
+        &[
+            ("name", Stored::Text("Reversed")),
+            ("Tolerance", Stored::Reals(&[0.1, -0.1])),
+        ],
+    );
+    stream.quantity(
+        ("LENGTH", "LENGTH"),
+        12.0,
+        &[
+            ("name", Stored::Text("Equal")),
+            ("Tolerance", Stored::Reals(&[0.1, 0.1])),
+        ],
+    );
+    stream.quantity(
+        ("Real", "Real"),
+        3.0,
+        &[
+            ("name", Stored::Text("Factor")),
+            ("Tolerance", Stored::Reals(&[-1.0, 1.0])),
+        ],
+    );
+    stream.string("Grade", "B", &[("Tolerance", Stored::Reals(&[-1.0, 1.0]))]);
+    stream.quantity(
+        ("VOLTAGE", "Supply"),
+        24.0,
+        &[("Tolerance", Stored::Reals(&[-0.5, 0.5]))],
+    );
+    let decoded = decode(stream);
+
+    let radius = parameter(&decoded, "Radius");
+    assert_eq!(
+        radius.tolerance,
+        Some(Tolerance::Deviations(Deviations {
+            lower: FiniteReal::new(-0.05).unwrap(),
+            upper: FiniteReal::new(0.05).unwrap(),
+        }))
+    );
+    let swing = parameter(&decoded, "Swing");
+    let Some(Tolerance::Deviations(dev)) = &swing.tolerance else {
+        panic!("expected angle deviations: {:?}", swing.tolerance);
+    };
+    assert!((dev.lower.get() - (-1.0_f64).to_radians()).abs() < 1e-12);
+    assert!((dev.upper.get() - 2.0_f64.to_radians()).abs() < 1e-12);
+
+    assert_eq!(parameter(&decoded, "Zero").tolerance, None);
+    assert_eq!(parameter(&decoded, "Reversed").tolerance, None);
+    assert_eq!(parameter(&decoded, "Equal").tolerance, None);
+    assert_eq!(
+        parameter(&decoded, "Factor").tolerance,
+        Some(Tolerance::Deviations(Deviations {
+            lower: FiniteReal::new(-1.0).unwrap(),
+            upper: FiniteReal::new(1.0).unwrap(),
+        }))
+    );
+    assert_eq!(parameter(&decoded, "Grade").tolerance, None);
+    assert_eq!(parameter(&decoded, "Supply").tolerance, None);
+
+    let tol_key =
+        CodecName::new(&cadmpeg_ir::codec_id!("catia"), "tolerance").expect("tolerance option");
+    assert!(parameter(&decoded, "Reversed")
+        .native_options
+        .contains_key(&tol_key));
+    assert!(parameter(&decoded, "Equal")
+        .native_options
+        .contains_key(&tol_key));
+    assert!(parameter(&decoded, "Grade")
+        .native_options
+        .contains_key(&tol_key));
+    assert!(parameter(&decoded, "Supply")
+        .native_options
+        .contains_key(&tol_key));
+    let loss = decoded
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == CatiaLossCode::HistoryParameterToleranceNative.kind())
+        .expect("expected history.parameter-tolerance-native");
+    assert_eq!(loss.count, Some(4));
+    assert!(loss.message.contains("DI-18"));
+    assert!(!charges(
+        &decoded,
+        CatiaLossCode::HistoryParameterDomainsNative
+    ));
+}

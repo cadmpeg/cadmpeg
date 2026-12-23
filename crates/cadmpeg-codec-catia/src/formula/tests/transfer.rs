@@ -1599,3 +1599,33 @@ fn a_mass_formula_uses_units_of_the_metre_and_the_kilogram() {
         Some(3)
     );
 }
+
+#[test]
+fn reference_tokens_counts_dropped_parameter_references() {
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+    use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    use std::collections::HashMap;
+
+    let id = ParameterId::mint("catia:test:id#p1".to_owned()).expect("id");
+    let operand = Operand::Parameter(
+        ParameterRef {
+            target: RefTarget::Parameter(id),
+            through: None,
+        },
+        ValueKind::Quantity(Quantity::LENGTH),
+    );
+    let symbols = HashMap::from([("#1_", &operand)]);
+    let (_, dropped) = super::super::reference_tokens(
+        "#1_ + #1_",
+        &[(0, "#1_".to_owned()), (2, "#1_".to_owned())],
+        &symbols,
+    );
+    assert_eq!(dropped, 1);
+    let (_, dropped_oob) =
+        super::super::reference_tokens("#1_", &[(99, "#1_".to_owned())], &symbols);
+    assert_eq!(dropped_oob, 1);
+    let (_, dropped_ok) =
+        super::super::reference_tokens("#1_ + 1", &[(0, "#1_".to_owned())], &symbols);
+    assert_eq!(dropped_ok, 0);
+}

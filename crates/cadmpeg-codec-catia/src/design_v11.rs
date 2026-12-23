@@ -154,6 +154,28 @@ pub(crate) fn project<'n>(
         owners,
     );
     parameters::own(&mut ir.design, records.parameters);
+    let tolerance_option = cadmpeg_ir::design::names::CodecName::new(
+        &cadmpeg_ir::codec_id!("catia"),
+        crate::formula::domain::TOLERANCE_OPTION,
+    );
+    let native_tolerances = tolerance_option.as_ref().map_or(0, |name| {
+        ir.design
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.native_options.contains_key(name))
+            .count()
+    });
+    if native_tolerances != 0 {
+        losses.push(
+            CatiaLossCode::HistoryParameterToleranceNative
+                .note(format!(
+                    "{native_tolerances} parameter(s) hold a Tolerance property that cannot be \
+                     stated as neutral lower-below-upper deviations on a quantity parameter, so \
+                     it stays native under catia:tolerance (DI-18)."
+                ))
+                .with_count(cadmpeg_core::decode::u64_from_index(native_tolerances)),
+        );
+    }
     if roots.is_empty() && ir.design.parameters.is_empty() {
         return Ok(selected);
     }

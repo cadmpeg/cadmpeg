@@ -52,7 +52,7 @@ pub(super) fn project(
             kind: Some(parameter.kind.clone()),
             unit: None,
             display: None,
-            tolerance: None,
+            tolerance: parameter.tolerance.clone(),
             decimals: None,
             comment: None,
             native_options: parameter.options.clone(),
