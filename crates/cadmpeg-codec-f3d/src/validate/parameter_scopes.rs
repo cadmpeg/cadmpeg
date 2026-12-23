@@ -611,6 +611,9 @@ pub(super) fn validate_parameter_scopes(
                     .any(|carrier| {
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)
+                            && (!carrier.is_identity
+                                || origin.joint_origin_transform
+                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
                             && carrier.has_registered_types(target, stream_types)
                             && carrier
                                 .construction_index(
