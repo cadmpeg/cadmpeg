@@ -1114,6 +1114,25 @@ pub struct ProceduralCurve {
 }
 
 impl ProceduralCurve {
+    /// The sides of the support context that keep a native parameter curve
+    /// with no neutral surface.
+    pub fn unmapped_support_sides(&self) -> impl Iterator<Item = usize> + '_ {
+        use procedural_curves::ProceduralCurveDefinition as Definition;
+        let context = match self.definition() {
+            Definition::Intersection { context, .. } => Some(context),
+            Definition::SurfaceCurve { family, .. } => Some(family.context()),
+            Definition::SurfaceOffset(offset) => Some(offset.context()),
+            Definition::Deformable(deformable) => Some(deformable.context()),
+            Definition::Spring(spring) => Some(spring.support_context()),
+            _ => None,
+        };
+        context
+            .into_iter()
+            .flat_map(|context| context.sides().iter().enumerate())
+            .filter(|(_, support)| support.surface.is_none() && support.pcurve.is_some())
+            .map(|(side, _)| side)
+    }
+
     /// Build a procedural curve from its construction definition.
     pub fn new(id: ProceduralCurveId, definition: ProceduralCurveDefinition) -> Self {
         Self { id, definition }

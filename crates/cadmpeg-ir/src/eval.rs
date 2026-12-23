@@ -1708,6 +1708,15 @@ pub(crate) fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f6
     }
 }
 
+/// The knots at index `degree` and at index `pole_count`, which bound the
+/// domain of a NURBS carrier. `None` when the knot vector holds neither; the
+/// pair is not checked to increase.
+#[must_use]
+pub fn nurbs_domain_knots(degree: u32, knots: &[f64], pole_count: usize) -> Option<[f64; 2]> {
+    let degree = usize::try_from(degree).ok()?;
+    Some([*knots.get(degree)?, *knots.get(pole_count)?])
+}
+
 /// Effective knot domain of a structurally evaluable NURBS curve.
 pub fn nurbs_curve_parameter_domain(
     curve: &NurbsCurve,

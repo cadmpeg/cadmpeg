@@ -706,8 +706,7 @@ fn decode_exchange_mode(
             .map(|span| (span, false))
             .chain(omitted_spans.iter().map(|span| (span, true)))
         {
-            let bytes = retained_source_copy(
-                session.ctx,
+            let bytes = session.ctx.retained_copy(
                 &input[span.clone()],
                 if omitted {
                     "step_omitted_record"
@@ -732,11 +731,9 @@ fn decode_exchange_mode(
         }
         for source in opaque_sources {
             untyped_ids.push(source.unknown_id.clone());
-            let bytes = retained_source_copy(
-                session.ctx,
-                &input[source.span.clone()],
-                "step_opaque_record",
-            )?;
+            let bytes = session
+                .ctx
+                .retained_copy(&input[source.span.clone()], "step_opaque_record")?;
             let mut links = Vec::new();
             for id in source.links {
                 if let Some(unknown_id) = opaque_ids.get(&id) {
@@ -756,11 +753,9 @@ fn decode_exchange_mode(
             ));
         }
         for (index, signature) in signature_spans.into_iter().enumerate() {
-            let bytes = retained_source_copy(
-                session.ctx,
-                &input[signature.clone()],
-                "step_signature_record",
-            )?;
+            let bytes = session
+                .ctx
+                .retained_copy(&input[signature.clone()], "step_signature_record")?;
             counts
                 .entry(String::from("SIGNATURE"))
                 .or_default()
@@ -1123,16 +1118,6 @@ fn give_up_instances(
         });
     }
     Ok((parts, losses))
-}
-
-/// Copy source bytes that the decoded document keeps as an opaque record.
-fn retained_source_copy(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    operation: &'static str,
-) -> Result<Vec<u8>, CodecError> {
-    ctx.retain_bytes(u64_from_index(bytes.len()), operation)?;
-    Ok(bytes.to_vec())
 }
 
 fn insert_retained_identity(identities: &mut BTreeSet<String>, identity: &str) {

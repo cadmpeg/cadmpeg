@@ -4520,7 +4520,7 @@ fn scalar_link(property: &PropertyRecord) -> Option<&crate::native::LinkTarget> 
     link.as_ref()
 }
 
-fn is_link_property_type(type_name: &str) -> bool {
+pub(crate) fn is_link_property_type(type_name: &str) -> bool {
     matches!(
         type_name,
         "App::PropertyLink"

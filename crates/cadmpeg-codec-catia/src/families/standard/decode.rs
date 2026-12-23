@@ -5,6 +5,7 @@ mod planar_domains;
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::eval::nurbs_domain_knots;
 
 type StandardProcedureOutputs = Result<
     (
@@ -9429,19 +9430,9 @@ fn nurbs_surface_control_bounds(surface: &NurbsSurface) -> Option<[[f64; 2]; 3]>
 }
 
 fn nurbs_surface_parameter_domain(surface: &NurbsSurface) -> Option<[[f64; 2]; 2]> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
     let domains = [
-        [
-            *surface.u_knots().get(u_degree)?,
-            *surface.u_knots().get(u_count)?,
-        ],
-        [
-            *surface.v_knots().get(v_degree)?,
-            *surface.v_knots().get(v_count)?,
-        ],
+        nurbs_domain_knots(surface.u_degree(), surface.u_knots(), surface.u_count())?,
+        nurbs_domain_knots(surface.v_degree(), surface.v_knots(), surface.v_count())?,
     ];
     domains
         .into_iter()

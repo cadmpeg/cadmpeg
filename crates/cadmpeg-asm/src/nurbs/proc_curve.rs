@@ -25,6 +25,7 @@ use crate::nurbs::subtypes::{
 use crate::nurbs::support_chart::{cone_axis_reversed, cone_is_circular_cylinder, SupportChart};
 use crate::nurbs::toks::{Cur, SubtypeTable};
 use crate::sab::Token;
+use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -4040,11 +4041,7 @@ pub fn record_trailing_surface_bounds(toks: &[Token]) -> Option<[Option<f64>; 4]
 }
 
 pub(crate) fn nurbs_curve_parameter_domain(curve: &NurbsCurve) -> Option<[f64; 2]> {
-    let degree = usize::try_from(curve.degree()).ok()?;
-    Some([
-        *curve.knots().get(degree)?,
-        *curve.knots().get(curve.pole_rows().count())?,
-    ])
+    nurbs_domain_knots(curve.degree(), curve.knots(), curve.pole_rows().count())
 }
 
 #[cfg(test)]

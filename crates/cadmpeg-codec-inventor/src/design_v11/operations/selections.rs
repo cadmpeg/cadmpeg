@@ -16,6 +16,7 @@ use cadmpeg_ir::design::regions;
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::maps::{BodyDecision, BodyOperand, ProfileRead, RegionRead};
 use crate::feature::operation::operands::{EdgeRead, FaceRead};
+use crate::feature::PmDcFeatureProperty;
 use crate::sketch::read::{ReadEntity, ReadSketch};
 
 /// The sketches read from the part and their entities, and the arrangements
@@ -83,10 +84,18 @@ pub(in crate::design_v11) fn named(text: &str, within: Option<NativeOwner>) -> P
 pub(in crate::design_v11) fn selection<O: MemberOrder>(
     items: Vec<Picked>,
 ) -> Projected<Selection<O>> {
-    Ok(Selection {
+    Selection::named(Anchor::Input, items)
+}
+
+/// A selection whose members the decoder does not read, kept by the name of
+/// the feature property that states it.
+pub(in crate::design_v11) fn unread_feature(
+    record: &PmDcFeatureProperty,
+) -> Option<OrderedSelection> {
+    Some(Selection {
         at: Anchor::Input,
-        picks: Picks::Named(Members::new(items)?),
-        native: None,
+        picks: Picks::Unread,
+        native: Some(vec![record.id()].try_into().ok()?),
     })
 }
 

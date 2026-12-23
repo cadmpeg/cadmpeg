@@ -11,9 +11,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
-};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
 
 use crate::operation::Record;
 
@@ -54,11 +52,7 @@ pub(super) fn named<O: MemberOrder>(
     at: Anchor,
     picks: Vec<Picked>,
 ) -> Result<Selection<O>, CodecError> {
-    Ok(Selection {
-        at,
-        picks: Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
-        native: None,
-    })
+    Selection::named(at, picks).map_err(CodecError::malformed)
 }
 
 pub(super) const fn picked(target: PickTarget) -> Picked {

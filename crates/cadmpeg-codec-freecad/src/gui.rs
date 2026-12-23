@@ -1864,31 +1864,7 @@ fn is_visual_layer_list(property_name: &str, type_name: &str) -> bool {
 }
 
 fn is_gui_link_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "App::PropertyLink"
-            | "App::PropertyLinkChild"
-            | "App::PropertyLinkGlobal"
-            | "App::PropertyLinkHidden"
-            | "App::PropertyLinkSub"
-            | "App::PropertyLinkSubChild"
-            | "App::PropertyLinkSubGlobal"
-            | "App::PropertyLinkSubHidden"
-            | "App::PropertyLinkList"
-            | "App::PropertyLinkListChild"
-            | "App::PropertyLinkListGlobal"
-            | "App::PropertyLinkListHidden"
-            | "App::PropertyLinkSubList"
-            | "App::PropertyLinkSubListChild"
-            | "App::PropertyLinkSubListGlobal"
-            | "App::PropertyLinkSubListHidden"
-            | "App::PropertyXLink"
-            | "App::PropertyXLinkSub"
-            | "App::PropertyXLinkSubHidden"
-            | "App::PropertyXLinkSubList"
-            | "App::PropertyXLinkList"
-            | "App::PropertyPlacementLink"
-    )
+    crate::design::is_link_property_type(type_name) || type_name == "App::PropertyPlacementLink"
 }
 
 fn is_gui_custom_type(type_name: &str) -> bool {

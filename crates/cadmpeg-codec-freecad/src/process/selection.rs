@@ -8,8 +8,7 @@ use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
-    SetSelection,
+    Anchor, NativeOwner, OrderedSelection, PickTarget, Picked, Selection, SetSelection,
 };
 use cadmpeg_ir::process::operation::GeometrySource;
 use cadmpeg_ir::process::{ProcessConstruction, WorkpieceSelection};
@@ -112,17 +111,9 @@ pub(super) fn points(points: Vec<FinitePoint3>) -> GeometrySource {
 }
 
 fn ordered_selection(picks: Vec<Picked>) -> Option<OrderedSelection> {
-    Some(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
+    Selection::named(Anchor::Current, picks).ok()
 }
 
 pub(super) fn set_selection(picks: Vec<Picked>) -> Option<SetSelection> {
-    Some(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
+    Selection::named(Anchor::Current, picks).ok()
 }

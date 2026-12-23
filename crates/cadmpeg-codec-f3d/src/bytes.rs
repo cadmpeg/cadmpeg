@@ -151,12 +151,7 @@ pub(crate) fn take_lp_utf8(bytes: &[u8], at: &mut usize) -> Option<String> {
 /// truncation moves `at` nowhere and is a refusal rather than a short read
 /// every following offset inherits.
 pub(crate) fn skip_lp_u32_bytes(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let mut view = View::over_retained(bytes);
-    view.seek(*at)?;
-    let length = usize::try_from(view.u32_le()?).ok()?;
-    view.skip(length)?;
-    *at = view.position();
-    Some(())
+    take_lp_u32_bytes(bytes, at).map(|_| ())
 }
 
 /// One reference member of a Fusion segment record

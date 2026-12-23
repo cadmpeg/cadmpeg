@@ -7,7 +7,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
+    Anchor, MemberOrder, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 
@@ -29,11 +29,7 @@ pub(in super::super) fn picked(target: PickTarget) -> Picked {
 }
 
 pub(in super::super) fn named<O: MemberOrder>(picks: Vec<Picked>) -> Option<Selection<O>> {
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks).ok()
 }
 
 /// A selection whose members the decoder does not read.

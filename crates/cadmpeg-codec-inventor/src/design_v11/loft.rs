@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Partial Loft definitions with source selections and parameter bindings.
 
+use super::operations::selections::unread_feature;
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -9,7 +10,7 @@ use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionFor
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, SectionCondition, SolidOutput, Targets,
 };
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -379,7 +380,7 @@ fn profile_selection(
             return Some((selection, true));
         }
     }
-    unread(record).map(|selection| (selection, false))
+    unread_feature(record).map(|selection| (selection, false))
 }
 
 /// The guide or centre-line selection of a partial loft: the resolved sketch
@@ -394,15 +395,7 @@ fn path_selection(
             return Some((selection, true));
         }
     }
-    unread(record).map(|selection| (selection, false))
-}
-
-fn unread(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: Some(vec![record.id()].try_into().ok()?),
-    })
+    unread_feature(record).map(|selection| (selection, false))
 }
 
 /// One decoded mapped point of a loft point map.

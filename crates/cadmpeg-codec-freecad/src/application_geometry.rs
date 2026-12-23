@@ -153,11 +153,11 @@ fn validate_value_root(
         .map(str::to_owned))
 }
 
-fn association(property: &PropertyRecord) -> Result<SourceObjectAssociation, CodecError> {
+pub(crate) fn association(owner: &str) -> Result<SourceObjectAssociation, CodecError> {
     Ok(SourceObjectAssociation {
         geometry_role: None,
         format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(property.owner.clone())
+        object_id: cadmpeg_core::text::NonBlankString::new(owner.to_owned())
             .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
         instance_path: Vec::new(),
     })
@@ -230,7 +230,7 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
     )
     .map_err(|err| CodecError::Malformed(err.to_string()))?
     .with_of(Meshed::definition(crate::product::document_definition_id()?))
-    .with_source_object(Some(association(property)?)))
+    .with_source_object(Some(association(&property.owner)?)))
 }
 
 fn parse_points(
@@ -265,7 +265,7 @@ fn parse_points(
             ))
             .map_err(CodecError::malformed)?,
             transform_point(transform, position)?,
-            Some(association(property)?),
+            Some(association(&property.owner)?),
         ));
     }
     reader.finish("point-cloud payload")?;

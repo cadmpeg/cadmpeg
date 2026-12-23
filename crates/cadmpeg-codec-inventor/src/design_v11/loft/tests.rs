@@ -4,6 +4,7 @@ use super::*;
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
+use cadmpeg_ir::design::selection::Picks;
 
 #[test]
 fn partial_projection_keeps_options_and_other_native_families() {

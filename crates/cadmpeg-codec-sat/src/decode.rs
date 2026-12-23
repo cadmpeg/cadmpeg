@@ -851,25 +851,13 @@ fn standalone_face_children(records: &[sab::Record]) -> BTreeMap<u64, Vec<Identi
 }
 
 fn unmapped_support_chart_losses(ir: &CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-
     let mut losses = Vec::new();
     for curve in &ir.geometry.procedural_curves {
-        let context = match curve.definition() {
-            ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
-            ProceduralCurveDefinition::SurfaceOffset(offset) => offset.context(),
-            ProceduralCurveDefinition::Deformable(deformable) => deformable.context(),
-            ProceduralCurveDefinition::Spring(spring) => spring.support_context(),
-            _ => continue,
-        };
-        for (side, support) in context.sides().iter().enumerate() {
-            if support.surface.is_none() && support.pcurve.is_some() {
-                losses.push(SatLossCode::GeometrySupportChartUnresolved.note(format!(
-                    "Curve {} support side {side} retains its native pcurve without a neutral surface chart",
-                    curve.id
-                )));
-            }
+        for side in curve.unmapped_support_sides() {
+            losses.push(SatLossCode::GeometrySupportChartUnresolved.note(format!(
+                "Curve {} support side {side} retains its native pcurve without a neutral surface chart",
+                curve.id
+            )));
         }
     }
     losses

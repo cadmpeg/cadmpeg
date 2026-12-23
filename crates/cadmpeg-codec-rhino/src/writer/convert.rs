@@ -8,6 +8,7 @@
 //! (see [`super::exact`]). A face whose carriers have no such form is left
 //! out with the reason; its records go with it.
 
+use cadmpeg_ir::eval::nurbs_domain_knots;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -76,11 +77,7 @@ fn solved_surface(geometry: &SurfaceGeometry) -> Option<&SolvedSurfaceGeometry> 
 }
 
 fn knot_domain(curve: &NurbsCurve) -> Option<[f64; 2]> {
-    let degree = usize::try_from(curve.degree()).ok()?;
-    Some([
-        *curve.knots().get(degree)?,
-        *curve.knots().get(curve.pole_count())?,
-    ])
+    nurbs_domain_knots(curve.degree(), curve.knots(), curve.pole_count())
 }
 
 /// The NURBS curve that equals `curve` over `range`.
@@ -720,11 +717,7 @@ fn pcurve_knot_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
-    let degree = usize::try_from(nurbs.degree()).ok()?;
-    Some([
-        *nurbs.knots().get(degree)?,
-        *nurbs.knots().get(nurbs.pole_rows().count())?,
-    ])
+    nurbs_domain_knots(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
 }
 
 /// `interval` with its ends in increasing order.

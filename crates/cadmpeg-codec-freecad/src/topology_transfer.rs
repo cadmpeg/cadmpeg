@@ -478,15 +478,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     }
 
     fn source_association(&self) -> Result<SourceObjectAssociation, CodecError> {
-        Ok(SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("fcstd"),
-            object_id: cadmpeg_core::text::NonBlankString::new(
-                self.source_object.as_str().to_owned(),
-            )
-            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-            instance_path: Vec::new(),
-        })
+        crate::application_geometry::association(self.source_object.as_str())
     }
 
     fn bind_topology(
