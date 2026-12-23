@@ -31,6 +31,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -240,8 +241,9 @@ pub(crate) fn project_dimension_constraints(
     Vec<crate::design::sketches::SketchConstraint>,
     TypedFrameConflicts,
 ) {
+    let spatial = planar_ids_of_spatial_sketches(inputs.placements, spatial_sketches);
     let (constraints, conflicts) =
-        project_read_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+        project_read_dimension_constraints(inputs, presentation_frames, &spatial, linear_tolerance);
     (
         retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints),
         conflicts,
@@ -306,9 +308,11 @@ impl std::fmt::Display for MeasuredMembers {
 /// Project the dimension constraints of `inputs`. The plain frames project as
 /// in a document whose typed-reference frames are not read. The constraints of
 /// the typed frames are then merged ([`merge_typed_frame_constraints`]).
+/// `spatial` holds the planar identities of the spatial sketches.
 fn project_read_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    spatial: &HashSet<SketchId>,
     linear_tolerance: f64,
 ) -> (
     Vec<crate::design::sketches::SketchConstraint>,
@@ -376,8 +380,7 @@ fn project_read_dimension_constraints(
                 .iter()
                 .filter_map(|operand| operand.geometry_record_index)
                 .filter_map(|index| geometry_owners.get(&(native_stream(&frame.id), index.get())))
-                .flatten()
-                .any(|owner| *owner != frame.owner_reference)
+                .any(|owner| *owner != Some(frame.owner_reference))
         })
         .map(|frame| frame.id.as_str())
         .collect::<HashSet<_>>();
@@ -389,6 +392,7 @@ fn project_read_dimension_constraints(
             searched,
             foreign,
         },
+        spatial,
     )
 }
 
@@ -398,7 +402,7 @@ struct TypedFrames<'a> {
     ids: HashSet<&'a str>,
     /// The frames that name one member at most.
     searched: HashSet<&'a str>,
-    /// The frames that name a member of a sketch other than their container.
+    /// The frames that name a member that their container does not own.
     foreign: HashSet<&'a str>,
 }
 
@@ -421,20 +425,22 @@ fn repeated_measure_members(
     }
 }
 
-/// Add to `constraints` the constraint of each frame of `typed` in `read` whose parameters have no constraint in `constraints` other than
-/// native ones and repeated measures, which it replaces. An offset of a frame of
-/// `searched`, which names one curve and not the other, a constraint of another
-/// sketch, and a constraint of a frame of `foreign` replace no repeated measure
-/// by themselves. Typed constraints
-/// that share an identity and differ, these included, are not added.
-/// A kept constraint with no driving state takes the driving state that `read`
-/// gives its parameter. Also returns the typed frames whose constraint differs
-/// from every kept constraint of its parameter, and those whose constraint
-/// replaces a repeated measure.
+/// Add to `constraints` the constraint of each frame of `typed` in `read` whose
+/// parameters have no constraint in `constraints` other than native ones and
+/// repeated measures, which it replaces. These constraints replace no repeated
+/// measure by themselves: an offset of a frame of `searched`, which names one
+/// curve and not the other, a constraint in another sketch than the repeated
+/// measure or in a sketch of `spatial`, and a constraint of a frame of
+/// `foreign`. Typed constraints that share an identity and differ, these
+/// included, are not added. A kept constraint with no driving state takes the
+/// driving state that `read` gives its parameter. Also returns the typed frames
+/// whose constraint differs from every kept constraint of its parameter, and
+/// those whose constraint replaces a repeated measure.
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
     typed: &TypedFrames<'_>,
+    spatial: &HashSet<SketchId>,
 ) -> (
     Vec<crate::design::sketches::SketchConstraint>,
     TypedFrameConflicts,
@@ -535,6 +541,7 @@ fn merge_typed_frame_constraints(
         sketches.peek().is_none()
             || !is_searched_offset(constraint)
                 && !is_of(constraint, &typed.foreign)
+                && !spatial.contains(&constraint.sketch)
                 && sketches.all(|sketch| *sketch == constraint.sketch)
     };
     let replacing = added
@@ -600,14 +607,25 @@ fn merge_typed_frame_constraints(
 fn retain_planar_dimension_constraints(
     placements: &[DesignSketchPlacement],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
-    constraints: Vec<crate::design::sketches::SketchConstraint>,
+    mut constraints: Vec<crate::design::sketches::SketchConstraint>,
 ) -> Vec<crate::design::sketches::SketchConstraint> {
+    let spatial = planar_ids_of_spatial_sketches(placements, spatial_sketches);
+    constraints.retain(|constraint| !spatial.contains(&constraint.sketch));
+    constraints
+}
+
+/// The planar identities of the placements that give a sketch of
+/// `spatial_sketches`.
+fn planar_ids_of_spatial_sketches(
+    placements: &[DesignSketchPlacement],
+    spatial_sketches: &[crate::design::sketches::SpatialSketch],
+) -> HashSet<SketchId> {
     let mut spatial_sketch_ids = HashSet::new();
     for sketch in spatial_sketches {
         spatial_sketch_ids.insert(&sketch.id);
     }
     if spatial_sketch_ids.is_empty() {
-        return constraints;
+        return HashSet::new();
     }
     let mut spatial_by_planar = HashMap::new();
     for placement in placements {
@@ -618,9 +636,9 @@ fn retain_planar_dimension_constraints(
                     .contains(&crate::record_ids::neutral_spatial_sketch_id(placement))
             });
     }
-    constraints
+    spatial_by_planar
         .into_iter()
-        .filter(|constraint| spatial_by_planar.get(&constraint.sketch) != Some(&true))
+        .filter_map(|(planar, spatial)| spatial.then_some(planar))
         .collect()
 }
 
@@ -3196,7 +3214,12 @@ pub(crate) fn project_spatial_dimension_constraints(
             parameter,
         );
     }
-    let (source_constraints, _) = project_read_dimension_constraints(inputs, &[], linear_tolerance);
+    let (source_constraints, _) = project_read_dimension_constraints(
+        inputs,
+        &[],
+        &planar_ids_of_spatial_sketches(placements, spatial_sketches),
+        linear_tolerance,
+    );
     let mut parameter_constraint_counts = HashMap::new();
     for parameter in source_constraints
         .iter()

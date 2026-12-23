@@ -386,7 +386,7 @@ mod merge {
         kept: Vec<SketchConstraint>,
         read: Vec<SketchConstraint>,
     ) -> (Vec<SketchConstraint>, TypedFrameConflicts) {
-        merge_typed_frame_constraints(kept, read, &frames(&[]))
+        merge_typed_frame_constraints(kept, read, &frames(&[]), &HashSet::new())
     }
 
     #[test]
@@ -551,6 +551,26 @@ mod merge {
         assert_eq!(conflicts, kept(&[TYPED]));
     }
 
+    #[test]
+    fn a_typed_constraint_of_one_of_two_sketches_replaces_no_repeated_measure() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let other = SketchConstraint {
+            sketch: SketchId::mint("synthetic:test:sketch#2").unwrap(),
+            ..constraint("other", COMPANION, repeated_length())
+        };
+        for repeated in [
+            [companion.clone(), other.clone()],
+            [other.clone(), companion.clone()],
+        ] {
+            let (constraints, conflicts) = merge(
+                repeated.to_vec(),
+                vec![constraint("typed", TYPED, diameter("second", "d2"))],
+            );
+            assert_eq!(constraints, repeated);
+            assert_eq!(conflicts, kept(&[TYPED]));
+        }
+    }
+
     /// No search gives the diameter of the one member that the frame names.
     #[test]
     fn a_frame_of_one_member_that_gives_no_offset_replaces_the_repeated_measure() {
@@ -560,6 +580,7 @@ mod merge {
                 vec![constraint("companion", COMPANION, repeated_length())],
                 vec![typed.clone()],
                 &frames(&[TYPED]),
+                &HashSet::new(),
             ),
             (vec![typed], replaced(&[TYPED], MeasuredMembers::Lines(2)))
         );
@@ -575,6 +596,7 @@ mod merge {
                 vec![stated.clone()],
                 vec![typed.clone()],
                 &frames(searched),
+                &HashSet::new(),
             )
         };
         assert_eq!(
@@ -606,6 +628,7 @@ mod merge {
                     vec![companion.clone()],
                     read,
                     &frames(&[OTHER_TYPED]),
+                    &HashSet::new(),
                 ),
                 (vec![companion.clone()], kept(&[TYPED, OTHER_TYPED]))
             );
@@ -626,6 +649,7 @@ mod merge {
                     vec![companion.clone()],
                     read,
                     &frames(&[OTHER_TYPED]),
+                    &HashSet::new(),
                 ),
                 (
                     vec![named.clone()],
@@ -643,6 +667,7 @@ mod merge {
             vec![companion.clone(), other.clone()],
             vec![constraint("typed", TYPED, offset("third"))],
             &frames(&[TYPED]),
+            &HashSet::new(),
         );
         assert_eq!(constraints, [companion, other]);
         assert_eq!(conflicts, TypedFrameConflicts::default());

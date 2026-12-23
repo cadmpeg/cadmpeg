@@ -19,7 +19,9 @@ use crate::records::parameters::{
 };
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::references::DesignClassTag;
-use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use crate::records::sketch_geometry::{
+    SketchCurveGeometry, SketchCurveIdentity, SketchSurface, SketchSurfaceGeometry,
+};
 use crate::records::sketch_placement::DesignSketchPlacement;
 
 const STREAM: &str = "f3d:A";
@@ -138,6 +140,18 @@ fn dimensions(
     frames: &[DesignDimensionAnnotationFrame],
     recipes: &[DesignDimensionRecipeRecord],
 ) -> (Vec<SketchConstraint>, Vec<LossNote>) {
+    let (sketches, losses) = sketches(curves, &[], frames, recipes);
+    (sketches.constraints, losses)
+}
+
+/// The sketches `SKETCH_ENTITY`, which owns the dimension `d4`, and
+/// `OTHER_SKETCH_ENTITY`, with the typed-frame losses.
+fn sketches(
+    curves: &[SketchCurveIdentity],
+    surfaces: &[SketchSurface],
+    frames: &[DesignDimensionAnnotationFrame],
+    recipes: &[DesignDimensionRecipeRecord],
+) -> (super::super::Sketches, Vec<LossNote>) {
     let foot_origin = BTreeSet::new();
     let owning_placement = DesignSketchPlacement {
         scope_record_index: Some(10),
@@ -158,7 +172,7 @@ fn dimensions(
         points: &[],
         curves,
         texts: &[],
-        surfaces: &[],
+        surfaces,
         relations: &[],
         parameters: &[parameter()],
         owners: &[owner()],
@@ -181,7 +195,7 @@ fn dimensions(
         ]
         .contains(&loss.code)
     });
-    (sketches.constraints, losses)
+    (sketches, losses)
 }
 
 /// The entity of the line `record_index`, whose secondary identity is
@@ -295,6 +309,53 @@ fn a_typed_frame_of_lines_of_another_sketch_keeps_the_repeated_length() {
     ));
     let (constraints, losses) = dimensions(&curves, std::slice::from_ref(&frame), &[]);
     assert_eq!(constraints, unread);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::DimensionCompanionRelationAssumed.kind()
+    );
+}
+
+/// A surface of the sketch gives it a spatial sketch, which takes the
+/// dimensions of the planar one.
+#[test]
+fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation() {
+    let curves = [
+        horizontal(40, 0.0, 2.0),
+        horizontal(41, 2.0, 2.0),
+        horizontal(42, 9.0, 2.0),
+    ];
+    let surface = SketchSurface {
+        id: format!("{STREAM}:sketch-surface#60"),
+        record_index: 60,
+        owner_reference: Some(SKETCH_ENTITY),
+        class_tag: class_tag("376"),
+        byte_offset: 0,
+        entity_genesis: None,
+        persistent_id: std::num::NonZeroU64::new(60).unwrap(),
+        geometry: SketchSurfaceGeometry::from_parts(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+        )
+        .unwrap(),
+    };
+    let frame = typed_annotation_of(STREAM, vec![0; 148]);
+    let surfaces = std::slice::from_ref(&surface);
+    let (unread, losses) = sketches(&curves, surfaces, &[], &[]);
+    assert_eq!(unread.spatial.len(), 1);
+    assert_eq!(unread.spatial_constraints.len(), 1);
+    assert!(losses.is_empty());
+    let (read, losses) = sketches(&curves, surfaces, std::slice::from_ref(&frame), &[]);
+    assert!(read.constraints.is_empty());
+    assert_eq!(read.spatial_constraints, unread.spatial_constraints);
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}");
     };
