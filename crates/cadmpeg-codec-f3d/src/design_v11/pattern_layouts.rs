@@ -270,12 +270,16 @@ fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> 
                 .is_some_and(|keys| !keys.value.is_empty()))
 }
 
-/// Whether the read payload settles equal spacing: a one-sided full turn
-/// whose placements do not depend on the axis separator byte.
+/// Whether the read payload settles equal spacing: a one-sided full turn or a
+/// symmetric partial turn whose placements do not depend on the axis separator
+/// byte.
 fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) -> bool {
-    full && !separator_decides(stored, full)
+    !separator_decides(stored, full)
         && stored.suppressed.is_some()
-        && stored.symmetric.as_ref().is_some_and(|value| !value.value)
+        && stored
+            .symmetric
+            .as_ref()
+            .is_some_and(|symmetric| symmetric.value != full)
 }
 
 fn circle(
