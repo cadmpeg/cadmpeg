@@ -331,7 +331,7 @@ fn read_relation(
             continue;
         };
         match relation_frame(ctx, frame, scope.record_index, SCOPE_TYPE_GUID) {
-            Ok(value) => {
+            Ok((value, _)) => {
                 if found.is_some() {
                     return Ok(None);
                 }
@@ -383,29 +383,58 @@ fn read_relation(
     Ok(Some(relation))
 }
 
+/// The relation of `frame`, with whether it stores the scope-member byte.
+/// The item's no-result and rolled-back flags follow that byte, or the carrier
+/// reference where the frame stores none.
 fn relation_frame(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
     scope_record_index: u32,
     owner_type: &str,
-) -> ReadResult<DesignDerivedInstanceRelation> {
+) -> ReadResult<(DesignDerivedInstanceRelation, bool)> {
     if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
         return Err(ReadError::Form);
     }
     let mut at = prefix_layout::REFERENCE_MARKER;
     let carrier_reference = read_reference(ctx, frame, &mut at)?;
-    match frame.get(at) {
-        Some(0) => {
-            if take(frame, &mut at, 2)? != [0; 2] {
-                return Err(ReadError::Form);
-            }
+    // The end of the frame tells the scope-member byte from a set flag.
+    for member_byte in [false, true] {
+        let mut at = at;
+        if member_byte && take(frame, &mut at, 1)? != [1] {
+            break;
         }
-        Some(1) => {
-            if take(frame, &mut at, 3)? != [1, 0, 0] {
-                return Err(ReadError::Form);
+        match relation_closing(ctx, frame, at, scope_record_index, owner_type) {
+            Ok((middle_reference, scope_reference)) => {
+                return Ok((
+                    DesignDerivedInstanceRelation {
+                        carrier_reference,
+                        middle_reference,
+                        scope_reference,
+                        carrier: None,
+                    },
+                    member_byte,
+                ));
             }
+            Err(ReadError::Form) => {}
+            Err(error) => return Err(error),
         }
-        _ => return Err(ReadError::Form),
+    }
+    Err(ReadError::Form)
+}
+
+/// The middle and the scope reference of a relation whose flags start at `at`.
+fn relation_closing(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+    mut at: usize,
+    scope_record_index: u32,
+    owner_type: &str,
+) -> ReadResult<(
+    DesignDerivedInstanceReference,
+    DesignDerivedInstanceReference,
+)> {
+    if take(frame, &mut at, 2)?.iter().any(|flag| *flag > 1) {
+        return Err(ReadError::Form);
     }
     let middle_reference = read_reference(ctx, frame, &mut at)?;
     if take(frame, &mut at, 1)? != [0] {
@@ -418,16 +447,11 @@ fn relation_frame(
     {
         return Err(ReadError::Form);
     }
-    Ok(DesignDerivedInstanceRelation {
-        carrier_reference,
-        middle_reference,
-        scope_reference,
-        carrier: None,
-    })
+    Ok((middle_reference, scope_reference))
 }
 
-/// The plain relation of a creation step, with whether its carrier reference
-/// is followed by the flagged separator `01 00 00` of the 58-byte form.
+/// The plain relation of a creation step, with whether it has the 58-byte form,
+/// which stores the scope-member byte.
 pub(in crate::design::decode) fn group_relation(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
@@ -435,14 +459,12 @@ pub(in crate::design::decode) fn group_relation(
     group_type: &str,
 ) -> Result<Option<(DesignDerivedInstanceRelation, bool)>, CodecError> {
     match relation_frame(ctx, frame, group_record_index, group_type) {
-        Ok(relation)
+        Ok((relation, member_byte))
             if relation.carrier_reference.type_guid.is_none()
                 && relation.middle_reference.type_guid.is_none()
                 && relation.scope_reference.type_guid.is_none() =>
         {
-            let flagged =
-                frame.get(prefix_layout::REFERENCE_MARKER + reference_layout::LEN) == Some(&1);
-            Ok(Some((relation, flagged)))
+            Ok(Some((relation, member_byte)))
         }
         Ok(_) => Ok(None),
         Err(ReadError::Form) => Ok(None),

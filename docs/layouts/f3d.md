@@ -13578,7 +13578,9 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | have an eleven-byte indexed header and ten zero bytes |
 | 21 | 11 | `carrier_reference` | `bytes[11]` | little | spec | The marked carrier reference starts at offset 21 |
-| 32 | 3 | `separator` | `bytes[3]` | little | spec | bytes `01 00 00` follow the carrier reference |
+| 32 | 1 | `scope_member_byte` | `u8` | little | spec | the scope-member byte `01` and the two state flags follow the carrier reference · value `1` |
+| 33 | 1 | `no_result_flag` | `u8` | little | spec | The state flags are the no-result flag `s0` and the rolled-back flag `s1` |
+| 34 | 1 | `rolled_back_flag` | `u8` | little | spec | The state flags are the no-result flag `s0` and the rolled-back flag `s1` |
 | 35 | 11 | `middle_reference` | `bytes[11]` | little | spec | the middle reference starts at offset 35 |
 | 47 | 11 | `scope_reference` | `bytes[11]` | little | spec | the scope reference starts at offset 47 |
 

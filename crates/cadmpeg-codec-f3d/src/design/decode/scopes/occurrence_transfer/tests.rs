@@ -615,6 +615,36 @@ fn the_58_byte_relation_is_admitted_for_copy_and_cut() {
     }
 }
 
+/// The relation of a suppressed or rolled-back paste stores the state flags of
+/// the item before its companion reference.
+#[test]
+fn a_suppressed_or_rolled_back_paste_names_its_occurrence() {
+    for member_byte in [false, true] {
+        for flags in [[1, 0], [0, 1], [1, 1], [2, 0]] {
+            let (mut bytes, scope) = fixture(false, false, 0);
+            let relation_at = IndexedRecordOffsets::build(&bytes)
+                .first_at_or_after(0, 14)
+                .unwrap();
+            bytes[relation_at + 32..relation_at + 34].copy_from_slice(&flags);
+            if member_byte {
+                bytes.insert(relation_at + 32, 1);
+            }
+            let start = scope.byte_offset() + u64::from(member_byte);
+            let scope = parse(&bytes, start, false).unwrap();
+            let records = IndexedRecordOffsets::build(&bytes);
+            let admitted = flags[0] < 2;
+            let transfer = exact_occurrence_transfer(&bytes, &records, &scope, &types());
+            assert_eq!(transfer.is_some(), admitted, "{flags:?}");
+            let intent = occurrence_transfer_intent(&bytes, &records, &scope, &types()).unwrap();
+            assert_eq!(
+                intent.occurrence_record_index,
+                admitted.then_some(10),
+                "{flags:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_cut_source_world_locator_reads_identity_and_checks_its_scope_backlink() {
     let (mut bytes, scope) = fixture(true, false, 0);
