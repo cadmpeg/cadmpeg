@@ -258,6 +258,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the endpoint clauses of a
 | --- | --- | ---: | ---: |
 | `fillet_three_edges_at_corner.f3d` | `(20, 0, 10)`, `(40, 15, 10)`, `(40, 0, 5)` | `11932.6666` | 10 |
 
+### Directions along origin axes
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
+
+| File | Description |
+| --- | --- |
+| `split_face_origin_axis.f3d` | `40 × 30 × 10 mm` block; a Split Face of the top face with a Sketch circle of radius `5 mm` on a plane `20 mm` above `XY`, projected along the Z origin axis |
+| `ruled_origin_axis.f3d` | Surface over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`; a Ruled Surface of `5 mm` along the Y origin axis on its edge at `z = 20 mm` |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.

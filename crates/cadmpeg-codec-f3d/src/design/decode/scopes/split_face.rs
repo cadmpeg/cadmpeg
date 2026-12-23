@@ -5,6 +5,7 @@ use super::point_direction::{
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{take_reference_lossless, Reference};
 use crate::design::decode::meta::DesignPrimaryFrame;
+use crate::design::decode::operands::entity_selections::sole_identity_selection;
 use crate::layout::split_face_method_flags as flags;
 use crate::layout::split_face_scope_prefix as prefix;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -75,6 +76,8 @@ pub(super) fn split_face_operation(
         inputs: Vec::new(),
         input_count: None,
         inputs_complete: false,
+        carrier_tail_length: 0,
+        input_selections: Vec::new(),
     };
     if let Some((carrier, frame)) = carrier {
         operation.carrier_frame = Some(frame);
@@ -84,6 +87,7 @@ pub(super) fn split_face_operation(
         });
         operation.input_count = carrier.input_count;
         operation.inputs_complete = carrier.inputs_complete;
+        operation.carrier_tail_length = u64_from_index(carrier.tail_length);
         let retained = carrier
             .inputs
             .len()
@@ -110,6 +114,18 @@ pub(super) fn split_face_operation(
                 offset: input.offset,
             };
         }
+        operation.input_selections = inputs
+            .iter()
+            .filter(|_| operation.inputs_complete)
+            .filter_map(|input| {
+                let record = input.value.local_record_index()?;
+                let mut matching = frames
+                    .iter()
+                    .filter(|frame| frame.entity_id == u64::from(record));
+                let frame = matching.next().filter(|_| matching.next().is_none())?;
+                sole_identity_selection(bytes, record, frame.start)
+            })
+            .collect();
         operation.inputs = inputs;
     }
     Ok(Some(operation))

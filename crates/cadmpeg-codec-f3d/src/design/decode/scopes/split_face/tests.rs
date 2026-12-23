@@ -301,6 +301,22 @@ fn along_vector_reads_the_registered_non_unit_vector_despite_fake_same_id_header
 }
 
 #[test]
+fn along_vector_inputs_are_complete_before_the_tail_of_their_carrier() {
+    let mut bytes = carrier_bytes(false);
+    bytes.splice(228..228, [0_u8; 5]);
+    let meta = carrier_metadata(
+        crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+        1,
+        &[(55, 233)],
+    );
+    let operation = decode_registered_carrier(&bytes, &meta);
+    assert_eq!(operation.inputs.len(), 1);
+    assert!(operation.inputs_complete);
+    assert_eq!(operation.carrier_tail_length, 5);
+    assert!(operation.input_selections.is_empty());
+}
+
+#[test]
 fn along_vector_retains_its_reference_for_missing_or_conflicting_carrier_metadata() {
     let bytes = carrier_bytes(true);
     let guid = crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;

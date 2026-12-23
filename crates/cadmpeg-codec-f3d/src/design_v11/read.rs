@@ -56,7 +56,9 @@ use crate::records::feature::derived_base::{
 };
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignWorkPlaneInputSelection,
+};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSelectedRegions};
 use crate::records::feature::thread::DesignThreadConstruction;
@@ -1952,6 +1954,40 @@ impl<'a> Read<'a> {
             .scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
         self.datum(plane)
+    }
+
+    /// The pick of the selector at `record` of a direction whose solved vector
+    /// is `vector`. `selection` is its one persistent identity: an origin axis
+    /// along the vector, an origin plane normal to it, or a Work Plane. Another
+    /// selector is a pick of its record.
+    pub(super) fn direction_pick(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+        selection: Option<&DesignWorkPlaneInputSelection>,
+        vector: Option<UnitVector3>,
+    ) -> Picked {
+        let target = selection.and_then(|selection| {
+            let identity = selection.primary_identity;
+            if let Some(entity) = self.origin_entity(scope, identity) {
+                let axis = match entity {
+                    OriginEntity::Axis(axis) => axis,
+                    // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
+                    OriginEntity::Plane(plane) => 2_usize.checked_sub(plane)?,
+                };
+                let vector = Vector3::from(vector?);
+                let mut unit = [0.0; 3];
+                *unit.get_mut(axis)? = 1.0;
+                let across = vector.cross(Vector3::new(unit[0], unit[1], unit[2]));
+                return (across.norm() <= self.tolerances.angular.get()).then(|| principal(entity));
+            }
+            let plane = self.work_plane_for_identity(scope, identity)?;
+            self.datum(plane).map(|pick| pick.target)
+        });
+        match target {
+            Some(target) => named(target, record),
+            None => self.pick(scope, record),
+        }
     }
 
     /// The sketch id, feature id, and resolved frame of the planar sketch

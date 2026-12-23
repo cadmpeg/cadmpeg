@@ -431,14 +431,22 @@ fn direction(
     source: &mut Source<'_>,
 ) -> Construction<kinds::Direction> {
     let direction = stored.direction.as_ref();
-    let selector = source.records(
-        direction.map(|direction| direction.selector_record_index),
-        "the direction",
-    );
     let resolved = direction.and_then(|direction| {
         let [x, y, z] = direction.vector.map(FiniteReal::get);
         UnitVector3::normalized(Vector3::new(x, y, z))
     });
+    let picks = direction
+        .map(|direction| {
+            source.read.direction_pick(
+                source.scope,
+                direction.selector_record_index,
+                direction.selection.as_ref(),
+                resolved,
+            )
+        })
+        .into_iter()
+        .collect();
+    let selector = source.selection(picks, "the direction");
     if resolved.is_none() {
         source.unstated("the vector of the direction");
     }
@@ -545,11 +553,23 @@ pub(super) fn silhouette(
         .filter(|group| group.scope_reference_ordinal == 2);
     let targets = source.members(group, "the split body");
     let selector = source.scope.reference_members().values().nth(1).copied();
-    let selector = source.records(selector, "the direction");
     let resolved = stored.carrier.as_ref().and_then(|carrier| {
         let [x, y, z] = carrier.direction.map(FiniteReal::get);
         UnitVector3::normalized(Vector3::new(x, y, z))
     });
+    let selection = stored
+        .carrier
+        .as_ref()
+        .and_then(|carrier| carrier.selection.as_ref());
+    let picks = selector
+        .map(|record| {
+            source
+                .read
+                .direction_pick(source.scope, record, selection, resolved)
+        })
+        .into_iter()
+        .collect();
+    let selector = source.selection(picks, "the direction");
     let kept = match stored.mode_word {
         0 => Some(Kept::All {
             form: Some(PieceForm::Faces),

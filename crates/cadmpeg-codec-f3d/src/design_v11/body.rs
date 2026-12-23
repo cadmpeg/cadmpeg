@@ -1338,16 +1338,36 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
             .and_then(|[x, y, z]| {
                 UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x.get(), y.get(), z.get()))
             });
+        // A complete input run gives the selections of the direction. Otherwise
+        // the carrier of the vector stands beside the inputs that are read.
+        let selected = stored.inputs_complete
+            && stored
+                .inputs
+                .iter()
+                .any(|input| !matches!(input.value, DesignSplitFaceDirectionReference::Null));
         let references = std::iter::once(&stored.direction_reference)
+            .filter(|_| !selected)
             .chain(stored.inputs.iter().map(|input| &input.value))
             .filter(|reference| !matches!(reference, DesignSplitFaceDirectionReference::Null));
+        let role = selected.then_some((Subject::Whole, Relation::Parallel));
         let inputs = references
             .map(|reference| {
                 let selection = match reference.local_record_index() {
+                    Some(record) if selected => {
+                        let selection = stored
+                            .input_selections
+                            .iter()
+                            .find(|selection| selection.record_index == record);
+                        let pick =
+                            source
+                                .read
+                                .direction_pick(source.scope, record, selection, resolved);
+                        source.selection(vec![pick], "the split direction")
+                    }
                     Some(record) => read::record(record),
                     None => source.unread("a reference of the split direction"),
                 };
-                input(selection, None)
+                input(selection, role.clone())
             })
             .collect();
         Some(SplitMethod::Project(Box::new(ProjectionDirection::Along(

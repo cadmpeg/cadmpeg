@@ -15,9 +15,9 @@ use crate::layout::{
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
-use crate::metastream::next_indexed_record_offset;
+use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
 use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignParameterScope, DesignWorkPlaneInputSelection};
 use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::{
@@ -490,6 +490,31 @@ pub(in crate::design::decode) fn parse_entity_selection_frame(
     class_tag: &str,
 ) -> Option<EntitySelectionFrame> {
     parse_entity_selection_frame_with(bytes, record_index, byte_offset, class_tag, false)
+}
+
+/// The entity selection at `record_index`, whose primary header is at `start`,
+/// when it stores one persistent identity alone.
+pub(in crate::design::decode) fn sole_identity_selection(
+    bytes: &[u8],
+    record_index: u32,
+    start: usize,
+) -> Option<DesignWorkPlaneInputSelection> {
+    let header = indexed_record_header_at(bytes, start)
+        .filter(|header| header.record_index == record_index)?;
+    let frame = parse_entity_selection_frame(
+        bytes,
+        record_index,
+        u64::try_from(start).ok()?,
+        header.class_tag.as_str(),
+    )?;
+    frame
+        .secondary
+        .is_none()
+        .then_some(DesignWorkPlaneInputSelection {
+            record_index,
+            primary_identity: frame.primary_identity,
+            primary_identity_offset: frame.primary_identity_offset,
+        })
 }
 
 /// `parse_entity_selection_frame`; `sketch_point` also admits the compact

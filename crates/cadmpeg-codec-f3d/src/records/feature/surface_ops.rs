@@ -2,6 +2,7 @@
 //! Surface operations: stitch, extend, offset, trim, rule and patch.
 
 use crate::records::{
+    feature::scope::DesignWorkPlaneInputSelection,
     feature::work_geometry::POINT_DIRECTION_TYPE_GUID, identity::NonEmptyVec,
     mesh::DesignRelaxedGuidText, references::DesignClassTag,
     topology::construction::DesignConstructionOperandGroup,
@@ -616,6 +617,12 @@ cadmpeg_core::named_optional_field!(
     "direction"
 );
 
+cadmpeg_core::named_optional_field!(
+    deserialize_direction_selection,
+    DesignWorkPlaneInputSelection,
+    "selection"
+);
+
 /// Direction of a `SurfaceRuled` operation, read from its carrier record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -626,6 +633,14 @@ pub(crate) struct DesignRuledSurfaceDirection {
     pub(crate) selector_record_index: u32,
     /// Direction vector in model space.
     pub(crate) vector: [FiniteReal; 3],
+    /// Selection record of the direction, when it stores one persistent identity
+    /// alone.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_direction_selection"
+    )]
+    pub(crate) selection: Option<DesignWorkPlaneInputSelection>,
 }
 
 impl DesignRuledSurfaceDirection {

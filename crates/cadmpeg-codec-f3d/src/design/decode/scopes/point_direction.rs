@@ -30,6 +30,8 @@ pub(super) struct PointDirectionCarrier<'a> {
     pub(super) direction_at: usize,
     pub(super) point_parameters: Option<[FiniteReal; 2]>,
     pub(super) point_parameters_at: usize,
+    /// Bytes between the complete input run and the end of the carrier.
+    pub(super) tail_length: usize,
     pub(super) reference_type: Option<u32>,
     pub(super) reference_type_at: usize,
     pub(super) tangent_point_data: Option<DesignHoleTangentPoint>,
@@ -136,12 +138,13 @@ pub(super) fn point_direction_carrier_at<'a>(
         };
     }
     carrier.inputs_complete = u64_from_index(read) == u64::from(count)
-        && match boundary {
-            PointDirectionBoundary::Registered(_) => cursor == paired_at,
-            PointDirectionBoundary::Indexed(_) => {
-                cursor == paired_at || next_indexed_record_offset(bytes, cursor) == Some(paired_at)
-            }
+        && (cursor == paired_at || next_indexed_record_offset(bytes, cursor) == Some(paired_at));
+    if carrier.inputs_complete {
+        let Some(tail_length) = paired_at.checked_sub(cursor) else {
+            return Ok(None);
         };
+        carrier.tail_length = tail_length;
+    }
     carrier.inputs = inputs;
     Ok(Some(carrier))
 }
@@ -203,6 +206,7 @@ fn point_direction_prefix_at(
         direction_at,
         point_parameters: finite_reals_at(body, point_parameters_at),
         point_parameters_at,
+        tail_length: 0,
         reference_type,
         reference_type_at,
         tangent_point_data: None,

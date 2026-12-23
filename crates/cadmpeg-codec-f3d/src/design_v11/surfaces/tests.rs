@@ -492,6 +492,7 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
             carrier_record_index: 130,
             selector_record_index: 131,
             vector: [0.0, 2.0, 0.0].map(crate::test_support::real),
+            selection: None,
         }),
     }
 }
@@ -632,6 +633,52 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
     );
     let stored = ruling(DesignRuledSurfaceMethod::Direction, false);
     assert!(ruled_surface(stored, true).lost("the direction"));
+}
+
+/// The target of the direction pick of a ruled surface along Y whose selector
+/// stores the persistent identity `identity`. The origin has its axes at the
+/// identities 40 to 42 and its planes at 43 to 45.
+fn direction_target(identity: u64) -> PickTarget {
+    use crate::records::feature::scope::DesignWorkPlaneInputSelection;
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+    stored.direction.as_mut().unwrap().selection = Some(DesignWorkPlaneInputSelection {
+        record_index: 131,
+        primary_identity: identity,
+        primary_identity_offset: 0,
+    });
+    let mut document = Document::new([scope(DesignScopePayload::SurfaceRuled(stored))]);
+    let meta_stream = "f3d:Design/MetaStream.dat";
+    document.records.design_types = origin_design_types(meta_stream, 40);
+    document
+        .records
+        .design_types
+        .push(component_row(meta_stream, [1]));
+    let stated = document.stated();
+    let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+        panic!("expected a direction")
+    };
+    let [pick] = picks(reference(&direction.inputs[0])) else {
+        panic!("expected one pick")
+    };
+    pick.target.clone()
+}
+
+#[test]
+fn a_direction_selector_names_an_origin_entity_that_agrees_with_the_vector() {
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    let principal = |entity| PickTarget::Principal {
+        entity,
+        container: None,
+    };
+    assert_eq!(direction_target(41), principal(PrincipalEntity::YAxis));
+    assert_eq!(direction_target(44), principal(PrincipalEntity::XzPlane));
+    for across in [40, 43] {
+        assert_eq!(
+            direction_target(across),
+            PickTarget::Native { within: None }
+        );
+    }
 }
 
 #[test]
@@ -823,6 +870,7 @@ fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
                 position: [FiniteReal::ZERO; 3],
                 direction: [0.0, 0.0, 2.0].map(real),
                 reference_type: 7,
+                selection: None,
             }),
         });
     }

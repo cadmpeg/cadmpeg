@@ -1490,6 +1490,30 @@ sha256 = "eff0d3f93379294dee1569b3d813419d989aef02c39e7c3bc7bc10d7abff8024"
 notes = "CC0 Fusion API save. Rectangular pattern of a cut, 4 x 5, Extent 20 mm; both directions Symmetric on."
 
 [[file]]
+filename = "f3d/split_face_origin_axis.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "3c6e5263640817c4057bf2e3271e1b4e0a7d58ffce36d3813e13dc9b254b09ca"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block; a Split Face of its top face with a Sketch circle of r5 mm on a plane 20 mm above XY, projected along the Z origin axis."
+
+[[file]]
+filename = "f3d/ruled_origin_axis.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "8f9546ccdf104b8f50a7ca3eb3eac9be447c13415311a11b95dcda99f2e290d1"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ and a Ruled Surface of 5 mm along the Y origin axis on its free top edge."
+
+[[file]]
 filename = "f3d/combine_keep_tools.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
