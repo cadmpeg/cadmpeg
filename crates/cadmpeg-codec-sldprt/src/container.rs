@@ -391,11 +391,15 @@ pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> b
 /// file. The `ISolidWorksInformation` stream identifies one. A document without
 /// that stream is identified by the root `Header2` stream together with a
 /// `Contents/*-ResolvedFeatures` stream or an `_MO_VERSION_<n>` storage.
-pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+/// `visit` calls its argument with each path until the argument accepts one,
+/// and returns whether it did.
+pub(crate) fn compound_paths_are_sldprt(
+    visit: impl FnOnce(&mut dyn FnMut(&str) -> bool) -> bool,
+) -> bool {
     let mut header = false;
     let mut resolved_features = false;
     let mut model_version = false;
-    for path in paths {
+    let information = visit(&mut |path| {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         if name.eq_ignore_ascii_case("ISolidWorksInformation") {
             return true;
@@ -413,8 +417,9 @@ pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a 
             .is_some_and(|version| {
                 !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
             });
-    }
-    header && (resolved_features || model_version)
+        false
+    });
+    information || (header && (resolved_features || model_version))
 }
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
@@ -430,7 +435,7 @@ pub(crate) fn looks_like_sldprt(
         let probe = CompoundPrefixProbe::inspect(ctx, View::over_retained(prefix))?;
         return Ok(probe
             .paths()
-            .is_some_and(compound_paths_identify_solidworks));
+            .is_some_and(|paths| compound_paths_are_sldprt(|test| paths.any(test))));
     }
     if prefix.len() < outer_hdr::LEN + MARKER.len() {
         return Ok(false);
@@ -446,12 +451,6 @@ pub(crate) fn looks_like_sldprt(
     Ok(prefix[outer_hdr::LEN..]
         .windows(MARKER.len())
         .any(|w| w == MARKER))
-}
-
-/// Test whether compound-document directory paths identify a `SolidWorks`
-/// document; [`compound_paths_are_sldprt`] states the streams.
-fn compound_paths_identify_solidworks(paths: &[String]) -> bool {
-    compound_paths_are_sldprt(paths.iter().map(String::as_str))
 }
 
 fn completed_scan<'a>(
