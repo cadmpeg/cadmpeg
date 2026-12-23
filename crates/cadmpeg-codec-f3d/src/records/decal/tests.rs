@@ -199,7 +199,8 @@ fn decal_image_wire_refuses_an_asset_frame_of_another_layout() {
 fn decal_image_wire_admits_a_placement_frame_before_the_asset_record() {
     let placement = cadmpeg_core::json!({
         "byte_offset": 40, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
-        "u_axis": [0.5, 0.0, 0.0], "v_axis": [0.0, -0.5, 0.0], "flag_bytes": "010000", "reference_separator": 1, "normal_gap": 4,
+        "u_axis": [0.5, 0.0, 0.0], "v_axis": [0.0, -0.5, 0.0], "flag_bytes": "010000",
+        "scalar_separator": 1, "reference_separator": 1, "normal_gap": 4,
         "normal": [0.0, 0.0, -1.0], "origin": [1.0, 2.0, 0.0], "image_name": "mark",
         "triangle_index_count": 3
     });
@@ -214,6 +215,7 @@ fn decal_image_wire_admits_a_placement_frame_before_the_asset_record() {
         ("class_tag", cadmpeg_core::json!("")),
         ("image_name", cadmpeg_core::json!("")),
         ("normal", cadmpeg_core::json!([0.0, 0.0, 2.0])),
+        ("scalar_separator", cadmpeg_core::json!(2)),
         ("reference_separator", cadmpeg_core::json!(2)),
         ("normal_gap", cadmpeg_core::json!(3)),
         ("normal_gap", cadmpeg_core::json!(6)),
@@ -243,7 +245,7 @@ fn placement_normal_is_parallel_to_the_axes_within_the_tolerance() {
         json::from_value::<crate::records::decal::DesignDecalPlacement>(cadmpeg_core::json!({
             "byte_offset": 40, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
             "u_axis": u_axis, "v_axis": v, "flag_bytes": "010000",
-            "reference_separator": 1, "normal_gap": 4,
+            "scalar_separator": 1, "reference_separator": 1, "normal_gap": 4,
             "normal": normal, "origin": [1.0, 2.0, 0.0], "image_name": "mark",
             "triangle_index_count": 3
         }))

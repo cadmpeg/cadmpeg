@@ -14,6 +14,17 @@ pub(crate) const PLACEMENT_UNIT_NORMAL_TOLERANCE: f64 = 1.0e-9;
 /// Largest deviation from one of the absolute cosine between the placement normal and `U x V`.
 pub(crate) const PLACEMENT_NORMAL_PARALLEL_TOLERANCE: f64 = 1.0e-6;
 
+/// Zero-byte counts of the placement-record layouts: before the f32 value,
+/// between the two trailing references, and before the normal.
+pub(crate) const PLACEMENT_LAYOUTS: [[u8; 3]; 6] = [
+    [1, 1, 4],
+    [0, 1, 4],
+    [0, 0, 4],
+    [1, 0, 4],
+    [1, 1, 5],
+    [1, 0, 5],
+];
+
 /// Placement frame stored by a Decal placement record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +43,8 @@ pub(crate) struct DesignDecalPlacement {
     pub(crate) v_axis: [f64; 3],
     /// The three bytes that follow `V`.
     pub(crate) flag_bytes: cadmpeg_ir::native::bytes::NativeBytes<[u8; 3]>,
+    /// Count of the zero bytes before the f32 value.
+    pub(crate) scalar_separator: u8,
     /// Count of the zero bytes between the two trailing references.
     pub(crate) reference_separator: u8,
     /// Count of the zero bytes between the second trailing reference and the normal.
@@ -61,9 +74,22 @@ impl DesignDecalPlacement {
             && (projection.abs() / length - 1.0).abs() <= PLACEMENT_NORMAL_PARALLEL_TOLERANCE
     }
 
-    /// Whether one zero byte separates the trailing references and four precede the normal.
-    pub(crate) fn has_stated_layout(&self) -> bool {
-        (self.reference_separator, self.normal_gap) == (1, 4)
+    fn layout(&self) -> [u8; 3] {
+        [
+            self.scalar_separator,
+            self.reference_separator,
+            self.normal_gap,
+        ]
+    }
+
+    /// Whether a type version stores this layout with references of this form.
+    fn has_stated_layout(&self, typed: bool) -> bool {
+        match self.layout() {
+            [0, 1, 4] => true,
+            [0, 0, 4] => typed,
+            [1, 1, 4] => !typed,
+            _ => false,
+        }
     }
 
     /// Admit a frame that precedes the image-asset record at `asset_byte_offset`.
@@ -78,11 +104,11 @@ impl DesignDecalPlacement {
         if self.image_name.is_empty() {
             return Err("placement image_name must be nonempty".into());
         }
-        if self.reference_separator > 1 {
-            return Err("placement reference_separator must be 0 or 1".into());
-        }
-        if !matches!(self.normal_gap, 4 | 5) {
-            return Err("placement normal_gap must be 4 or 5".into());
+        if !PLACEMENT_LAYOUTS.contains(&self.layout()) {
+            return Err(
+                "placement scalar_separator, reference_separator and normal_gap must state one record layout"
+                    .into(),
+            );
         }
         if [self.u_axis, self.v_axis, self.normal, self.origin]
             .iter()
@@ -352,6 +378,12 @@ impl DesignDecalImage {
     }
     pub(crate) fn scope_byte_offset(&self) -> u64 {
         self.scope.offset
+    }
+    /// Whether no type version stores the layout of the placement record.
+    pub(crate) fn placement_layout_is_assumed(&self) -> bool {
+        self.placement
+            .as_ref()
+            .is_some_and(|placement| !placement.has_stated_layout(self.layout.typed()))
     }
     #[cfg(test)]
     pub(crate) fn layout(&self) -> DesignDecalScopeLayout {

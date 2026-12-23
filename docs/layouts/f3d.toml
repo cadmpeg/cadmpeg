@@ -978,6 +978,44 @@ anchor = "A u32 vertex count at offset 32"
 
 
 [[record]]
+name = "design_decal_placement_typed_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/decal.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The image-asset record index also names a Decal placement record"
+size = 76
+note = "Fixed prefix through the vertex count of a record with typed references. The counted f32 pairs start at byte 76."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The image-asset record index also names a Decal placement record"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "Ten zero bytes occupy placement offsets 11 through 20"
+
+[[record.field]]
+name = "leading_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "Type version `5` stores each reference of the record as a 51-byte typed local reference"
+
+[[record.field]]
+name = "vertex_count"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "or at offset 72 after a typed reference"
+
+
+[[record]]
 name = "design_decal_image_asset_record"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/decal.rs"
 kind = "byte"

@@ -124,7 +124,12 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
             AssetContent::Embedded { data } => pixel_size(data.as_bytes()),
             AssetContent::External { .. } => None,
         };
-        place(placement, pixels, source)
+        place(
+            placement,
+            stored.placement_layout_is_assumed(),
+            pixels,
+            source,
+        )
     });
     if placement.is_none() {
         source.unstated("the placement");
@@ -142,11 +147,12 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
 
 fn place(
     stored: &DesignDecalPlacement,
+    layout_is_assumed: bool,
     pixels: Option<[u32; 2]>,
     source: &mut Source<'_>,
 ) -> Option<DecalPlacement> {
     let [u, v, normal] = [stored.u_axis, stored.v_axis, stored.normal].map(Vector3::from);
-    if !stored.has_stated_layout() {
+    if layout_is_assumed {
         source.assume(
             F3dLossCode::DecalPlacementLayoutAssumed,
             "the frame is read at the one position that closes the placement record (DR-484)",
