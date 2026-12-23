@@ -234,20 +234,58 @@ pub(crate) fn stated_sketch(
     }
 }
 
-fn entity_id(member: u32) -> SketchEntityId {
-    SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
-        member,
-    )
+/// A curve that a stated sketch lists.
+struct ListedCurve {
+    /// The profile object of the sketch.
+    profile: u32,
+    /// The member identifier of the curve.
+    member: u32,
+    /// Whether the profile is a pattern profile (§5.4).
+    pattern: bool,
+    curve: PlanarCurve,
 }
 
-/// The entity of `member` in the sketch of pattern profile `profile`. Several
-/// profiles list the same member (§5.4), so the profile is part of the key.
-fn pattern_entity_id(profile: u32, member: u32) -> SketchEntityId {
-    SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
-        IdentityKey::from(profile).dash(member),
-    )
+/// The identity of the curve `member` in the sketch of `profile`. A curve of a
+/// pattern profile, and a curve that several stated sketches list, is one
+/// entity in each sketch, so its key names the profile too (§5.1, §5.4).
+fn entity_id(profile: u32, member: u32, per_profile: bool) -> SketchEntityId {
+    let namespace = cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity");
+    if per_profile {
+        SketchEntityId::compose(&namespace, IdentityKey::from(profile).dash(member))
+    } else {
+        SketchEntityId::compose(&namespace, member)
+    }
+}
+
+/// The entities of `curves`, and the number of curve objects that several
+/// sketches list, pattern profiles aside.
+fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usize) {
+    let mut seen = BTreeSet::new();
+    let shared: BTreeSet<u32> = curves
+        .iter()
+        .filter(|listed| !listed.pattern && !seen.insert(listed.member))
+        .map(|listed| listed.member)
+        .collect();
+    let entities = curves
+        .into_iter()
+        .map(|listed| SketchEntity::<Planar> {
+            id: entity_id(
+                listed.profile,
+                listed.member,
+                listed.pattern || shared.contains(&listed.member),
+            ),
+            sketch: sketch_id(listed.profile),
+            definition: EntityDefinition::Free(listed.curve),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        })
+        .collect();
+    (entities, shared.len())
 }
 
 /// The curves of `members` that the sketch of `profile` states, in the order
@@ -259,7 +297,7 @@ pub(crate) fn written_members(
 ) -> Vec<u32> {
     let keys = members
         .flat_map(|member| {
-            [entity_id(member), pattern_entity_id(profile, member)].map(|id| (id, member))
+            [false, true].map(|per_profile| (entity_id(profile, member, per_profile), member))
         })
         .collect::<BTreeMap<_, _>>();
     let sketch = sketch_id(profile);
@@ -805,7 +843,7 @@ pub(crate) fn project(
         .collect::<std::collections::BTreeMap<_, _>>();
     let mut claimed = BTreeSet::new();
     let mut sketches = Vec::new();
-    let mut entities = Vec::new();
+    let mut curves = Vec::new();
     let mut unstated = 0_usize;
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
@@ -958,7 +996,6 @@ pub(crate) fn project(
                 .checked_add(profile.unstated)
                 .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
             ctx.charge_entities(1, "project Solid Edge sketch")?;
-            let id = sketch_id(profile_id);
             let mut native_options = BTreeMap::new();
             if let Some(plane) = profile.plane_reference {
                 if let Some(key) =
@@ -983,7 +1020,7 @@ pub(crate) fn project(
             }
             sketches.push(Sketch {
                 loops: Vec::new(),
-                id: id.clone(),
+                id: sketch_id(profile_id),
                 owner: feature_id(entry.object),
                 name: None,
                 plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
@@ -1001,21 +1038,11 @@ pub(crate) fn project(
             });
             for (member_id, curve) in profile.curves {
                 ctx.charge_entities(1, "project Solid Edge sketch entity")?;
-                entities.push(SketchEntity::<Planar> {
-                    id: if profile.pattern_sources.is_some() {
-                        pattern_entity_id(profile_id, member_id)
-                    } else {
-                        entity_id(member_id)
-                    },
-                    sketch: id.clone(),
-                    definition: EntityDefinition::Free(curve),
-                    roles: Vec::new(),
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
+                curves.push(ListedCurve {
+                    profile: profile_id,
+                    member: member_id,
+                    pattern: profile.pattern_sources.is_some(),
+                    curve,
                 });
             }
         }
@@ -1027,6 +1054,15 @@ pub(crate) fn project(
         )));
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    let (mut entities, shared) = sketch_entities(curves);
+    if shared > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchSharedCurveLinkNotTransferred.note(format!(
+                "{shared} curve object(s) are members of several stated sketches; each sketch \
+                 states a copy, and an edit of one sketch does not change the others"
+            )),
+        );
+    }
     entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);

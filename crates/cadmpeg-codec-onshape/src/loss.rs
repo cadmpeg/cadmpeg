@@ -7,8 +7,10 @@ cadmpeg_ir::loss_codes! {
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
     SheetMetalControlsAssumed,
+    SheetMetalFlangePlacementAssumed,
     ExtrudeBodyFaceUnsupported,
     ExtrudeFaceOrientationAssumed,
+    SymmetricDepthAssumed,
     HistoryNotSupported,
     SketchFaceProducerUnresolved,
     HoleVersionUnsupported,
@@ -94,6 +96,7 @@ pub(super) enum OnshapeLossCode {
     MateLimitsUnresolved,
     AssemblyFeatureUnsupported,
     MateFrameAssumed,
+    MateLimitsAssumed,
     MateFrameUnresolved,
     MateWorkLimited,
     MateDiagnosticsAggregated,
@@ -102,10 +105,12 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::SymmetricDepthAssumed => "history.symmetric-depth-assumed",
             Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
             Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
             Self::SheetMetalControlsAssumed => "sheet-metal.controls-assumed",
+            Self::SheetMetalFlangePlacementAssumed => "sheet-metal.flange-placement-assumed",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",
             Self::EncloseCellsUnresolved => "enclose.cells-unresolved",
@@ -192,6 +197,7 @@ impl OnshapeLossCode {
             Self::MateUnsupported => "assembly.mate-unsupported",
             Self::MateLimitsUnresolved => "assembly.mate-limits-unresolved",
             Self::AssemblyFeatureUnsupported => "assembly.feature-unsupported",
+            Self::MateLimitsAssumed => "assembly.mate-limits-assumed",
             Self::MateFrameAssumed => "assembly.mate-frame-assumed",
             Self::MateFrameUnresolved => "assembly.mate-frame-unresolved",
             Self::MateWorkLimited => "assembly.mate-work-limited",

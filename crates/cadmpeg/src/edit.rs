@@ -24,7 +24,7 @@ use serde::Serialize;
 
 use crate::application::document::{DocumentEdit, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
-use crate::design_projection;
+use crate::design_projection::{self, DesignIndex};
 
 /// The power of the unit that `--set` states.
 const UNIT_POWER: NonZeroI8 = match NonZeroI8::new(1) {
@@ -203,6 +203,7 @@ fn edit_parameters(
         }
     }
     let before = parameter_caches(original, false, true).map_err(|error| rejected(&error))?;
+    let index = DesignIndex::new(original);
     let mut document = set_parameters(original, edits.iter())?;
     let trial = parameter_caches(&document, false, false).map_err(|error| rejected(&error))?;
     let changed: BTreeSet<&ParameterId> = edits
@@ -213,12 +214,12 @@ fn edit_parameters(
     if changed.is_empty() {
         let applied = edits
             .iter()
-            .map(|edit| applied_parameter(original, edit, &before, &before, false))
+            .map(|edit| applied_parameter(&index, edit, &before, &before, false))
             .collect::<Vec<_>>();
         let summary = edits
             .iter()
             .map(|edit| {
-                let value = report_value(original, &edit.id, before.get(&edit.id))
+                let value = report_value(&index, &edit.id, before.get(&edit.id))
                     .map_or_else(|| "unset".to_owned(), |value| value.text());
                 format!("edit: {} is already {value}; nothing changed", edit.name)
             })
@@ -234,12 +235,13 @@ fn edit_parameters(
     let after = parameter_caches(&document, false, false).map_err(|error| rejected(&error))?;
     let applied = edits
         .iter()
-        .map(|edit| applied_parameter(original, edit, &before, &after, changed.contains(&edit.id)))
+        .map(|edit| applied_parameter(&index, edit, &before, &after, changed.contains(&edit.id)))
         .collect::<Vec<_>>();
+    let edited = DesignIndex::new(&document);
     let mut summary = Vec::new();
     for edit in edits {
-        let old = report_value(original, &edit.id, before.get(&edit.id));
-        let new = report_value(&document, &edit.id, after.get(&edit.id));
+        let old = report_value(&index, &edit.id, before.get(&edit.id));
+        let new = report_value(&edited, &edit.id, after.get(&edit.id));
         let text = |value: Option<ReportValue>| {
             value.map_or_else(|| "unset".to_owned(), |value| value.text())
         };
@@ -263,15 +265,7 @@ fn edit_parameters(
         .map(|id| DependencyNode::Parameter((*id).clone()))
         .collect::<Vec<_>>();
     let edited_ids: BTreeSet<&ParameterId> = edits.iter().map(|edit| &edit.id).collect();
-    let impact = Impact::of(
-        original,
-        &document,
-        &before,
-        &after,
-        &edited_ids,
-        seeds,
-        None,
-    )?;
+    let impact = Impact::of(&index, &edited, &before, &after, &edited_ids, seeds, None)?;
     let (report, summary, affected) = impact.report(applied, summary);
     Ok((Some(document), outcome(&report, summary, affected)?))
 }
@@ -288,7 +282,7 @@ fn set_parameters<'a>(
     for edit in &edits {
         editor
             .set_dimension(&edit.id, edit.literal.clone())
-            .map_err(|error| parameter_refusal(original, edit, &error))?;
+            .map_err(|error| parameter_refusal(&DesignIndex::new(original), edit, &error))?;
     }
     Ok(document)
 }
@@ -354,8 +348,8 @@ fn edit_configuration(
         new: configuration,
     };
     let impact = Impact::of(
-        original,
-        &document,
+        &DesignIndex::new(original),
+        &DesignIndex::new(&document),
         &before,
         &after,
         &BTreeSet::new(),
@@ -391,7 +385,7 @@ fn empty_report(applied: Vec<AppliedEdit>) -> EditReport {
 }
 
 fn applied_parameter(
-    document: &CadIr,
+    index: &DesignIndex<'_>,
     edit: &ParameterEdit,
     before: &Caches,
     after: &Caches,
@@ -401,8 +395,8 @@ fn applied_parameter(
         parameter: edit.id.as_str().to_owned(),
         name: edit.name.clone(),
         requested: edit.value.clone(),
-        old_value: report_value(document, &edit.id, before.get(&edit.id)),
-        new_value: report_value(document, &edit.id, after.get(&edit.id)),
+        old_value: report_value(index, &edit.id, before.get(&edit.id)),
+        new_value: report_value(index, &edit.id, after.get(&edit.id)),
         changed,
     }
 }
@@ -424,8 +418,8 @@ struct Impact {
 
 impl Impact {
     fn of(
-        before: &CadIr,
-        after: &CadIr,
+        before: &DesignIndex<'_>,
+        after: &DesignIndex<'_>,
         before_caches: &Caches,
         after_caches: &Caches,
         edited: &BTreeSet<&ParameterId>,
@@ -452,6 +446,7 @@ impl Impact {
             }
         }
         let mut feature_ids: BTreeSet<FeatureId> = after
+            .ir
             .design_dependencies()
             .map_err(|error| rejected(&error))?
             .dependents(seeds)
@@ -459,21 +454,21 @@ impl Impact {
             .into_iter()
             .collect();
         if let Some(switched) = switched {
-            feature_ids.extend(switched_features(before, after, switched)?);
+            feature_ids.extend(switched_features(before.ir, after.ir, switched)?);
         }
         let features = feature_ids
             .iter()
             .map(|id| NamedRecord {
                 id: id.as_str().to_owned(),
-                name: feature_name(after, id),
+                name: after.feature_name(id).map(str::to_owned),
             })
             .collect();
         Ok(Self {
             recomputed,
             cleared,
-            removed: removed_overrides(before, after),
+            removed: removed_overrides(before, after.ir),
             features,
-            states: invalidated_states(before, after)?,
+            states: invalidated_states(before.ir, after.ir)?,
         })
     }
 
@@ -631,7 +626,7 @@ fn active_override(document: &CadIr, parameter: &ParameterId) -> Option<String> 
 /// The parameter overrides of configurations and arrangements that the edit
 /// removed: an override that states no expression holds a cache only, and an
 /// edit of the value it depends on clears and removes it.
-fn removed_overrides(before: &CadIr, after: &CadIr) -> Vec<RemovedOverride> {
+fn removed_overrides(before: &DesignIndex<'_>, after: &CadIr) -> Vec<RemovedOverride> {
     let mut removed = Vec::new();
     let mut compare =
         |holder: &'static str,
@@ -653,7 +648,7 @@ fn removed_overrides(before: &CadIr, after: &CadIr) -> Vec<RemovedOverride> {
                 });
             }
         };
-    for configuration in &before.design.configurations {
+    for configuration in &before.ir.design.configurations {
         let new = after
             .design
             .configurations
@@ -671,7 +666,7 @@ fn removed_overrides(before: &CadIr, after: &CadIr) -> Vec<RemovedOverride> {
             new,
         );
     }
-    for arrangement in &before.design.arrangements {
+    for arrangement in &before.ir.design.arrangements {
         let new = after
             .design
             .arrangements
@@ -820,32 +815,15 @@ fn evaluation_statuses(document: &CadIr) -> BTreeMap<EvaluationId, EvaluationSta
         .collect()
 }
 
-fn parameter_kind<'a>(document: &'a CadIr, id: &ParameterId) -> Option<&'a ValueKind> {
-    document
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| &parameter.id == id)
-        .and_then(|parameter| parameter.kind.as_ref())
+fn parameter_kind<'a>(index: &DesignIndex<'a>, id: &ParameterId) -> Option<&'a ValueKind> {
+    index.parameter(id)?.kind.as_ref()
 }
 
-fn parameter_name(document: &CadIr, id: &ParameterId) -> String {
-    document
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| &parameter.id == id)
+fn parameter_name(index: &DesignIndex<'_>, id: &ParameterId) -> String {
+    index
+        .parameter(id)
         .and_then(|parameter| parameter.name.as_ref())
         .map_or_else(|| id.as_str().to_owned(), |name| name.as_str().to_owned())
-}
-
-fn feature_name(document: &CadIr, id: &FeatureId) -> Option<String> {
-    document
-        .design
-        .features
-        .iter()
-        .find(|feature| &feature.id == id)
-        .and_then(|feature| feature.name.clone())
 }
 
 fn configuration_name(document: &CadIr, id: &ConfigurationId) -> Option<String> {
@@ -873,7 +851,7 @@ fn scope_name(document: &CadIr, id: &ProductDefinitionId) -> Option<String> {
 }
 
 fn report_value(
-    document: &CadIr,
+    index: &DesignIndex<'_>,
     id: &ParameterId,
     value: Option<&Option<ParameterValue>>,
 ) -> Option<ReportValue> {
@@ -881,7 +859,7 @@ fn report_value(
     Some(match value {
         ParameterValue::Number(number) => ReportValue {
             value: cadmpeg_core::json!(number.get()),
-            unit: match parameter_kind(document, id) {
+            unit: match parameter_kind(index, id) {
                 Some(ValueKind::Quantity(quantity)) => canonical_unit(*quantity),
                 _ => None,
             },
@@ -952,7 +930,7 @@ fn set_unit(quantity: Quantity) -> Option<&'static str> {
 }
 
 fn parameter_refusal(
-    document: &CadIr,
+    index: &DesignIndex<'_>,
     edit: &ParameterEdit,
     error: &EditError,
 ) -> ApplicationError {
@@ -961,10 +939,10 @@ fn parameter_refusal(
         EditError::KindMismatch { .. } => format!(
             "{set}: {} {}",
             edit.name,
-            kind_advice(parameter_kind(document, &edit.id), &edit.literal)
+            kind_advice(parameter_kind(index, &edit.id), &edit.literal)
         ),
         EditError::DrivenParameter { drivers, .. } => {
-            format!("{set}: {} {}", edit.name, driver_advice(document, drivers))
+            format!("{set}: {} {}", edit.name, driver_advice(index, drivers))
         }
         error => format!("{set}: {error}"),
     };
@@ -1000,7 +978,7 @@ fn kind_advice(kind: Option<&ValueKind>, literal: &Literal) -> String {
     format!("has the kind {name}; {advice}")
 }
 
-fn driver_advice(document: &CadIr, drivers: &ParameterDrivers) -> String {
+fn driver_advice(index: &DesignIndex<'_>, drivers: &ParameterDrivers) -> String {
     match drivers {
         ParameterDrivers::Geometry => {
             "is a reference dimension that geometry drives; it takes no value".to_owned()
@@ -1012,7 +990,7 @@ fn driver_advice(document: &CadIr, drivers: &ParameterDrivers) -> String {
             let names = references
                 .iter()
                 .map(|reference| match &reference.target {
-                    RefTarget::Parameter(id) => parameter_name(document, id),
+                    RefTarget::Parameter(id) => parameter_name(index, id),
                     RefTarget::External { name, .. } => format!("{name} (external)"),
                 })
                 .collect::<BTreeSet<_>>()
@@ -1058,12 +1036,13 @@ fn resolve_parameters(
     document: &CadIr,
     sets: &[String],
 ) -> Result<Vec<ParameterEdit>, ApplicationError> {
+    let index = DesignIndex::new(document);
     let mut edits = Vec::with_capacity(sets.len());
     let mut seen = BTreeSet::new();
     for token in sets {
         let (parameter, value) = split_set(token)?;
         let id = resolve_parameter(document, parameter)?;
-        let name = parameter_name(document, &id);
+        let name = parameter_name(&index, &id);
         if !seen.insert(id.clone()) {
             return Err(operational(format!("duplicate --set target {name}")));
         }

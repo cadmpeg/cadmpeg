@@ -36,6 +36,7 @@ use crate::native::features::FeatureDatumPlaneDescriptor;
 use crate::native::features::FeatureExtrudeProfileReference;
 use crate::native::features::FeatureInputBlock;
 use crate::native::features::FeatureOperationLabel;
+use crate::native::features::OperationStores;
 use crate::test_support::test_bytes::shifted_f64_bytes;
 use crate::test_support::test_om::multi_section_feature_history_payload;
 use crate::test_support::test_om::segment_om_record_area_payload;
@@ -1022,7 +1023,13 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
         stream_role: 0,
         source_offset: 0,
     }];
-    let operands = feature_operation_body_operands(&members, &references, &[], &[], &bindings);
+    let operands = feature_operation_body_operands(
+        &members,
+        &references,
+        &OperationStores::new(&[]),
+        &[],
+        &bindings,
+    );
     assert_eq!(
         operands
             .iter()
@@ -1062,10 +1069,14 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
         block("nx:om-data-blocks-1:block#30", 1),
         block("nx:om-data-blocks-2:block#20", 2),
     ];
-    assert!(
-        feature_operation_body_operands(&members, &references, &inputs, &blocks, &bindings,)
-            .is_empty()
-    );
+    assert!(feature_operation_body_operands(
+        &members,
+        &references,
+        &OperationStores::new(&inputs),
+        &blocks,
+        &bindings,
+    )
+    .is_empty());
 
     let same_store_reference = FeatureBodyReference {
         operation_label: "same-store".to_string(),
@@ -1077,7 +1088,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
         feature_operation_body_operands(
             &members,
             &[same_store_reference],
-            &same_store_inputs,
+            &OperationStores::new(&same_store_inputs),
             &blocks,
             &bindings,
         )
@@ -1101,7 +1112,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
                 operation_label: "same-store".to_string(),
                 ..references[0].clone()
             }],
-            &same_store_inputs,
+            &OperationStores::new(&same_store_inputs),
             &blocks,
             &bindings,
         )
@@ -1118,8 +1129,18 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
             operation_label: "same-store".to_string(),
             ..references[0].clone()
         }],
-        &same_store_inputs,
+        &OperationStores::new(&same_store_inputs),
         &blocks[2..],
+        &bindings,
+    )
+    .is_empty());
+
+    same_store_inputs.push(input("operation", "nx:om-data-blocks-2:block#2"));
+    assert!(feature_operation_body_operands(
+        &members,
+        &references,
+        &OperationStores::new(&same_store_inputs),
+        &blocks,
         &bindings,
     )
     .is_empty());
