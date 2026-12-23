@@ -6,10 +6,11 @@ use crate::native::om::state_status::OmOperationStateStatus;
 use crate::om::roll_forward::OperationStateGroupRow;
 use crate::om::state_message::{StateMessage, StateMessageSeverity};
 use crate::om::state_status::StateStatusPayload;
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
+use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
+use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::container;
 use crate::native::features::FeatureOperationStateJournalUse;
@@ -24,8 +25,7 @@ use crate::test_support::test_om::composed_feature_history_payload_with_state_jo
 use crate::test_support::test_om::segment_om_record_area_with_state_counter_map;
 use crate::test_support::test_om::segment_om_record_area_with_state_groups_and_counter_map;
 use crate::test_support::test_om::size_framed_audit_trail_section_with_record_area;
-use crate::test_support::test_prt::prt_with_named_payloads;
-use crate::NxCodec;
+use crate::test_support::test_prt::ug_part_prt;
 
 #[test]
 fn operation_state_message_severity_uses_only_known_high_bytes() {
@@ -42,10 +42,7 @@ fn operation_state_message_severity_uses_only_known_high_bytes() {
 
 #[test]
 fn native_catalog_emits_feature_history_state_counter_rows() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
-        segment_om_record_area_with_state_counter_map(),
-    )]);
+    let file = ug_part_prt(segment_om_record_area_with_state_counter_map());
     let container = container::scan_bytes(file).expect("required invariant");
 
     let rows = operation_state_counters(&crate::native::om::OmLinkIndex::new(&container).unwrap());
@@ -61,29 +58,15 @@ fn native_catalog_emits_feature_history_state_counter_rows() {
     assert_eq!(rows[1].ordinal, 1);
     assert_eq!(rows[0].section_link, rows[1].section_link);
 
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_named_payloads(&[(
-                "/Root/UG_PART/UG_PART",
-                segment_om_record_area_with_state_counter_map(),
-            )])),
-            &DecodeOptions::default(),
-        )
-        .expect("native decode");
-    let emitted = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<OmOperationStateCounter>("om_operation_state_counters")
-        .expect("state-counter arena");
+    let result = decode_prt(ug_part_prt(segment_om_record_area_with_state_counter_map()));
+    let emitted = nx_arena::<OmOperationStateCounter>(result.ir(), "om_operation_state_counters");
     assert_eq!(emitted, rows.as_slice());
 }
 
 #[test]
 fn native_catalog_emits_role_gated_audit_trail_rows() {
     let payload = audit_trail_test_payload();
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    let file = ug_part_prt(payload);
     let container = container::scan_bytes(file).expect("required invariant");
 
     let rows = audit_trail_rows(&crate::native::om::OmLinkIndex::new(&container).unwrap());
@@ -96,22 +79,8 @@ fn native_catalog_emits_role_gated_audit_trail_rows() {
     assert_eq!(rows[1].record().value.marker(), 0xc0);
     assert!(rows[1].source_offset() > rows[0].source_offset());
 
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_named_payloads(&[(
-                "/Root/UG_PART/UG_PART",
-                audit_trail_test_payload(),
-            )])),
-            &DecodeOptions::default(),
-        )
-        .expect("native decode");
-    let emitted = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<OmAuditTrailRow>("om_audit_trail_rows")
-        .expect("audit-trail row arena");
+    let result = decode_prt(ug_part_prt(audit_trail_test_payload()));
+    let emitted = nx_arena::<OmAuditTrailRow>(result.ir(), "om_audit_trail_rows");
     assert_eq!(emitted, rows.as_slice());
 }
 
@@ -129,21 +98,11 @@ fn audit_trail_test_payload() -> Vec<u8> {
 fn assembly_registry_keeps_complete_audit_rows() {
     let mut section = size_framed_audit_trail_section_with_record_area();
     let product = b"\x05\x01\x0eNX 2027.3102\0";
-    let product_at = section
-        .windows(product.len())
-        .position(|window| window == product)
-        .unwrap();
+    let product_at = find(&section, product).unwrap();
     let record_area = product_at - 12;
     let pointer = u32::try_from(record_area).unwrap().to_le_bytes();
-    let pointer_at = section
-        .windows(pointer.len())
-        .position(|window| window == pointer)
-        .unwrap();
-    let insertion = section
-        .windows(b"m_target".len())
-        .position(|window| window == b"m_target")
-        .unwrap()
-        - 1;
+    let pointer_at = find(&section, &pointer).unwrap();
+    let insertion = find(&section, b"m_target").unwrap() - 1;
     let name = b"UGS::OCC_instance";
     let mut declaration = vec![u8::try_from(name.len() + 1).unwrap()];
     declaration.extend_from_slice(name);
@@ -160,7 +119,7 @@ fn assembly_registry_keeps_complete_audit_rows() {
     }
     payload.resize(32, 0);
     payload.extend(section);
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    let file = ug_part_prt(payload);
     let container = container::scan_bytes(file).unwrap();
 
     let links = crate::native::segments::segment_om_links(&container).unwrap();
@@ -176,7 +135,7 @@ fn assembly_registry_keeps_complete_audit_rows() {
 #[test]
 fn native_catalog_emits_anchored_operation_state_journal_groups() {
     let payload = composed_feature_history_payload_with_state_journal();
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload.clone())]);
+    let file = ug_part_prt(payload.clone());
     let container = container::scan_bytes(file).expect("required invariant");
 
     let groups =
@@ -194,31 +153,15 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
     assert_eq!(groups[1].frame.rows().first().ordinal().value(), 3);
     assert!(groups[1].frame.offset() > groups[0].frame.offset());
 
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_named_payloads(&[(
-                "/Root/UG_PART/UG_PART",
-                payload,
-            )])),
-            &DecodeOptions::default(),
-        )
-        .expect("native decode");
-    let emitted = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<OmOperationStateJournalGroup>("om_operation_state_journal_groups")
-        .expect("state-journal arena");
+    let result = decode_prt(ug_part_prt(payload));
+    let emitted =
+        nx_arena::<OmOperationStateJournalGroup>(result.ir(), "om_operation_state_journal_groups");
     assert_eq!(emitted, groups.as_slice());
 
-    let uses = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<FeatureOperationStateJournalUse>("feature_operation_state_journal_uses")
-        .expect("operation-state journal use arena");
+    let uses = nx_arena::<FeatureOperationStateJournalUse>(
+        result.ir(),
+        "feature_operation_state_journal_uses",
+    );
     assert_eq!(uses.len(), 1);
     assert_eq!(json::to_value(&uses[0]).unwrap()["state_ordinal"], 2);
     assert_eq!(uses[0].journal_row_ordinal, 0);
@@ -226,10 +169,7 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
 
 #[test]
 fn native_catalog_emits_field_declared_roll_forward_groups() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
-        segment_om_record_area_with_state_groups_and_counter_map(),
-    )]);
+    let file = ug_part_prt(segment_om_record_area_with_state_groups_and_counter_map());
     let container = container::scan_bytes(file).expect("required invariant");
 
     let tables = crate::test_support::with_decode_context(|ctx| {
@@ -266,31 +206,16 @@ fn native_catalog_emits_field_declared_roll_forward_groups() {
     assert_eq!(tables[0].table_footer().bytes(), [0x01, 0x01]);
     assert!(tables[0].table_end_offset() > groups[0].frame.offset());
 
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_named_payloads(&[(
-                "/Root/UG_PART/UG_PART",
-                segment_om_record_area_with_state_groups_and_counter_map(),
-            )])),
-            &DecodeOptions::default(),
-        )
-        .expect("native decode");
-    let emitted = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<OmRollForwardStateGroup>("om_roll_forward_state_groups")
-        .expect("roll-forward group arena");
+    let result = decode_prt(ug_part_prt(
+        segment_om_record_area_with_state_groups_and_counter_map(),
+    ));
+    let emitted = nx_arena::<OmRollForwardStateGroup>(result.ir(), "om_roll_forward_state_groups");
     assert_eq!(emitted.iter().collect::<Vec<_>>(), groups);
 }
 
 #[test]
 fn native_catalog_emits_bounded_operation_state_messages() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
-        segment_om_record_area_with_state_groups_and_counter_map(),
-    )]);
+    let file = ug_part_prt(segment_om_record_area_with_state_groups_and_counter_map());
     let container = container::scan_bytes(file).expect("required invariant");
 
     let messages = crate::test_support::with_decode_context(|ctx| {
@@ -310,29 +235,17 @@ fn native_catalog_emits_bounded_operation_state_messages() {
         Some(StateMessageSeverity::Alert)
     );
 
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_named_payloads(&[(
-                "/Root/UG_PART/UG_PART",
-                segment_om_record_area_with_state_groups_and_counter_map(),
-            )])),
-            &DecodeOptions::default(),
-        )
-        .expect("native decode");
-    let emitted = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace")
-        .arena_as::<OmOperationStateMessage>("om_operation_state_messages")
-        .expect("state-message arena");
+    let result = decode_prt(ug_part_prt(
+        segment_om_record_area_with_state_groups_and_counter_map(),
+    ));
+    let emitted = nx_arena::<OmOperationStateMessage>(result.ir(), "om_operation_state_messages");
     assert_eq!(emitted, messages.as_slice());
 }
 
 #[test]
 fn native_catalog_emits_bounded_operation_state_statuses_and_slot_lanes() {
     let payload = composed_feature_history_payload_with_operation_state_statuses();
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload.clone())]);
+    let file = ug_part_prt(payload.clone());
     let container = container::scan_bytes(file).expect("required invariant");
 
     let (statuses, lanes) = crate::test_support::with_decode_context(|ctx| {
@@ -376,26 +289,11 @@ fn native_catalog_emits_bounded_operation_state_statuses_and_slot_lanes() {
         None
     );
 
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_named_payloads(&[(
-                "/Root/UG_PART/UG_PART",
-                payload,
-            )])),
-            &DecodeOptions::default(),
-        )
-        .expect("native decode");
-    let namespace = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace");
-    let emitted_statuses = namespace
-        .arena_as::<OmOperationStateStatus>("om_operation_state_statuses")
-        .expect("state-status arena");
-    let emitted_lanes = namespace
-        .arena_as::<OmOperationStateSlotLane>("om_operation_state_slot_lanes")
-        .expect("state-slot-lane arena");
+    let result = decode_prt(ug_part_prt(payload));
+    let emitted_statuses =
+        nx_arena::<OmOperationStateStatus>(result.ir(), "om_operation_state_statuses");
+    let emitted_lanes =
+        nx_arena::<OmOperationStateSlotLane>(result.ir(), "om_operation_state_slot_lanes");
     assert_eq!(emitted_statuses, statuses.as_slice());
     assert_eq!(emitted_lanes, lanes.as_slice());
 }
@@ -403,14 +301,8 @@ fn native_catalog_emits_bounded_operation_state_statuses_and_slot_lanes() {
 #[test]
 fn message_body_preserves_flat_tagged_value_wire() {
     let json = r#"{"declared_length":3,"text":"A","value_marker":160,"value":0,"raw_value":"a00000","count_or_severity":0}"#;
-    let body: StateMessage<String> = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&body).unwrap(), json);
-    let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-    wire["value"] = 1.into();
-    assert!(json::from_value::<StateMessage<String>>(wire)
-        .unwrap_err()
-        .to_string()
-        .contains("value"));
+    assert_canonical_wire::<StateMessage<String>>(json);
+    assert_rejects_edit::<StateMessage<String>>(json, "/value", 1, "value");
 }
 
 #[test]
@@ -441,25 +333,13 @@ fn roll_forward_groups_preserve_zero_row_headers_and_reject_count_mismatch() {
 #[test]
 fn roll_forward_group_derives_row_ordinals() {
     let json = r#"{"id":"group","opener":"0100","count_prefix":1,"declared_count":2,"rows":[{"List":{"ordinal":0,"object_index":1,"raw_object_index":"01","position":1,"raw_position":"01","source_offset":4}}],"source_offset":0}"#;
-    let group: OmRollForwardStateGroup = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&group).unwrap(), json);
-    let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-    wire["rows"][0]["List"]["ordinal"] = 1.into();
-    assert!(json::from_value::<OmRollForwardStateGroup>(wire)
-        .unwrap_err()
-        .to_string()
-        .contains("rows.ordinal"));
+    assert_canonical_wire::<OmRollForwardStateGroup>(json);
+    assert_rejects_edit::<OmRollForwardStateGroup>(json, "/rows/0/List/ordinal", 1, "rows.ordinal");
 }
 
 #[test]
 fn state_slot_lane_derives_ordinals_and_preserves_null_tokens() {
     let json = r#"{"id":"lane","section_link":"section","ordinal":0,"slots":[{"ordinal":0,"object_index":null,"raw_object_index":"ff"},{"ordinal":1,"object_index":255,"raw_object_index":"9000ff"}],"source_entry":"om","source_offset":0,"end_offset":9}"#;
-    let lane: OmOperationStateSlotLane = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&lane).unwrap(), json);
-    let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-    wire["slots"][1]["ordinal"] = 0.into();
-    assert!(json::from_value::<OmOperationStateSlotLane>(wire)
-        .unwrap_err()
-        .to_string()
-        .contains("slots.ordinal"));
+    assert_canonical_wire::<OmOperationStateSlotLane>(json);
+    assert_rejects_edit::<OmOperationStateSlotLane>(json, "/slots/1/ordinal", 0, "slots.ordinal");
 }

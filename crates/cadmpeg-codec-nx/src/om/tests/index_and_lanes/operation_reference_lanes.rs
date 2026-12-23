@@ -5,7 +5,9 @@ use crate::om::pattern::{PatternRows, PatternScalarEncoding};
 use crate::om::pattern_references::{PatternPayloadReferenceLayout, PatternReferences};
 use crate::om::projected_references::ProjectedCurveReferences;
 use crate::om::surface_payload_strings;
+use crate::om::tests::with_payload;
 use crate::om::PatternPayloadTransformLane;
+use crate::test_support::test_bytes::with_byte;
 
 fn pattern_lane_for_test(
     record: crate::om::operation_record::OperationPayload<'_>,
@@ -104,28 +106,13 @@ fn om_projected_curve_references_require_one_complete_field() {
         [(712, 251), (713, 254), (714, 262)]
     );
 
-    let mut malformed = payload.clone();
-    malformed[59] = 0xff;
-    assert!(projected_references_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        projected_references_for_test(with_payload(record, &with_byte(&payload, 59, 0xff)))
+            .is_none()
+    );
 
     let ambiguous = [payload.as_slice(), payload.as_slice()].concat();
-    assert!(projected_references_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &ambiguous,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(projected_references_for_test(with_payload(record, &ambiguous)).is_none());
 }
 
 #[test]
@@ -154,40 +141,18 @@ fn om_combined_projected_curve_references_require_the_complete_graph() {
         ]
     );
 
-    let mut inconsistent = payload.to_vec();
-    inconsistent[35] = 0x19;
-    assert!(projected_references_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &inconsistent,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        projected_references_for_test(with_payload(record, &with_byte(payload, 35, 0x19)))
+            .is_none()
+    );
 
-    let mut malformed = payload.to_vec();
-    malformed[84] = 0x00;
-    assert!(projected_references_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        projected_references_for_test(with_payload(record, &with_byte(payload, 84, 0x00)))
+            .is_none()
+    );
 
     let ambiguous = [payload.as_slice(), payload.as_slice()].concat();
-    assert!(projected_references_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &ambiguous,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(projected_references_for_test(with_payload(record, &ambiguous)).is_none());
 }
 
 #[test]
@@ -223,28 +188,13 @@ fn om_pattern_reference_graph_preserves_nullable_terminal_slot() {
     assert_eq!(references.len(), 10);
     assert_eq!(references[9].token.value(), 6929);
 
-    let mut malformed = nullable.to_vec();
-    malformed[18] = 0x60;
-    assert!(PatternReferences::read(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        PatternReferences::read(with_payload(record, &with_byte(nullable, 18, 0x60))).is_none()
+    );
 
     let compact = b"\x3b\xf1\x1b\x20\xff\x00\x01\xf1\x1b\x21\xf1\x1b\x22\x3b\xf1\x1b\x23\xff\x00\x01\xf1\x1b\x24\xf1\x1b\x25\xff\x3c\xf1\x1b\x26\xf1\x1b\x27\xff\x00\x00\x01\xf1\x1b\x28\xff\xff\xff\x01";
-    let field = PatternReferences::read(
-        crate::om::operation_record::OperationPayload::new(
-            compact,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .expect("complete compact graph");
+    let field =
+        PatternReferences::read(with_payload(record, compact)).expect("complete compact graph");
     assert_eq!(field.layout(), PatternPayloadReferenceLayout::CompactGraph);
     assert_eq!(
         field
@@ -367,15 +317,8 @@ fn om_pattern_transform_lanes_require_counted_family_rows() {
         \x3d\x01\x00\x00\x50\xae\x00\x00\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\x00\x01\x01\x03\x03\x01\x02\x00\x00\xff\x00\x00\
         \x3d\x01\x00\x00\x30\xb6\x80\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x01\x00\x00\x00\x00\x01\x01\x03\x04\x01\x03\x00\x00\xff\x00\x00\
         \x3c\x00\x00\x01";
-    let relative_lane = pattern_lane_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            schema_relative_payload,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .expect("schema-relative feature lane");
+    let relative_lane = pattern_lane_for_test(with_payload(record, schema_relative_payload))
+        .expect("schema-relative feature lane");
     assert_eq!(relative_lane.row_schema_index.get(), 0x3d);
     assert!(matches!(relative_lane.rows, PatternRows::Scalar(_)));
     assert_eq!(relative_lane.rows().count() + 1, 4);
@@ -404,15 +347,8 @@ fn om_pattern_transform_lanes_require_counted_family_rows() {
         \x35\x2f\xf3\xc6\xef\x37\x2f\xe9\x60\xb0\x0e\x6f\x0e\x13\x44\x54\xfd\x00\x00\x30\x0e\x6f\x0e\x13\x44\x54\xfd\x2f\xf3\xc6\xef\x37\x2f\xe9\x60\x00\x00\x00\x00\x01\x00\x00\x00\x00\x01\x01\x03\x02\x01\x01\x00\x00\xff\x00\x00\
         \x35\xb0\x09\xe3\x77\x9b\x97\xf4\xb9\x30\x02\xcf\x23\x04\x75\x5a\x46\x00\x00\xb0\x02\xcf\x23\x04\x75\x5a\x46\xb0\x09\xe3\x77\x9b\x97\xf4\xb9\x00\x00\x00\x00\x50\x0f\xff\xff\x00\x00\x00\x00\x01\x01\x03\x03\x01\x02\x00\x00\xff\x00\x00\
         \x34\x00\x00\x02";
-    let wide_lane = pattern_lane_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            wide_payload,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .expect("wide feature lane");
+    let wide_lane =
+        pattern_lane_for_test(with_payload(record, wide_payload)).expect("wide feature lane");
     assert_eq!(wide_lane.row_schema_index.get(), 0x35);
     assert!(matches!(wide_lane.rows, PatternRows::Wide(_)));
     assert_eq!(wide_lane.rows().count() + 1, 3);
@@ -463,15 +399,7 @@ fn om_pattern_transform_lanes_require_counted_family_rows() {
         .expect("exact-one terminal value")
         + 4;
     zero_terminal_value[terminal_value] = 0x00;
-    assert!(pattern_lane_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &zero_terminal_value,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(pattern_lane_for_test(with_payload(record, &zero_terminal_value)).is_none());
 
     let mut changed_schema = feature_payload.to_vec();
     let second_row = changed_schema
@@ -481,34 +409,14 @@ fn om_pattern_transform_lanes_require_counted_family_rows() {
         .nth(1)
         .expect("second row");
     changed_schema[second_row] = 0x61;
-    assert!(pattern_lane_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &changed_schema,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(pattern_lane_for_test(with_payload(record, &changed_schema)).is_none());
 
-    let mut wrong_ordinal = feature_payload.to_vec();
-    wrong_ordinal[29] = 2;
-    assert!(pattern_lane_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &wrong_ordinal,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
-    assert!(pattern_lane_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &feature_payload[..feature_payload.len() - 1],
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
+    assert!(
+        pattern_lane_for_test(with_payload(record, &with_byte(feature_payload, 29, 2))).is_none()
+    );
+    assert!(pattern_lane_for_test(with_payload(
+        record,
+        &feature_payload[..feature_payload.len() - 1]
+    ))
     .is_none());
 }

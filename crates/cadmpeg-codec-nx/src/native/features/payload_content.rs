@@ -225,6 +225,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::{FeaturePayloadBlock, FeaturePayloadContent};
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -258,9 +259,7 @@ mod tests {
             serde_json::from_str(TWO_BLOCKS).unwrap();
         assert_eq!(content.byte_len(), 8);
         assert_eq!(json::to_string(&content).unwrap(), TWO_BLOCKS);
-        let variable: FeaturePayloadContent<Vec<FeaturePayloadBlock>> =
-            serde_json::from_str(TWO_BLOCKS).unwrap();
-        assert_eq!(json::to_string(&variable).unwrap(), TWO_BLOCKS);
+        assert_canonical_wire::<FeaturePayloadContent<Vec<FeaturePayloadBlock>>>(TWO_BLOCKS);
     }
 
     #[test]

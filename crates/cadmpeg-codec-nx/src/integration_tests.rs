@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized NX PRT byte images.
 
+use crate::test_support::decode_prt;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -52,7 +53,7 @@ use crate::test_support::test_streams::topology_partition_stream;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, Confidence};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -81,11 +82,17 @@ mod symbolic_thread;
 mod topology;
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
-    EditableDecodeResult::from(
-        NxCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("synthesized NX part should decode"),
-    )
+    EditableDecodeResult::from(decode_prt(bytes))
+}
+
+/// Decode a part whose feature history holds one operation with `record`.
+#[track_caller]
+fn decode_single_operation(label: &str, record: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
+    let part = crate::test_support::test_om::composed_feature_history_payload(
+        &[(&[0xff; 4], label, record)],
+        &[],
+    );
+    crate::test_support::decode_prt(crate::test_support::test_prt::ug_part_prt(part))
 }
 
 fn assert_valid(result: &EditableDecodeResult) {

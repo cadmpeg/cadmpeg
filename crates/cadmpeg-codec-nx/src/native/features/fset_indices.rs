@@ -173,6 +173,7 @@ pub(in crate::native) fn feature_fset_index_lanes(
 #[cfg(test)]
 mod tests {
     use super::FeatureFsetIndexLane;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     const COUNTED: &str = r#"{"id":"nx:feature:fset-index-lane#0-0000000001","operation_label":"nx:feature:operation-label#0-0000000001","parameter_class_index":49,"source_offset":100,"layout":{"kind":"counted","declared_count":3,"members":[{"value":1303,"raw_index":"8517","source_offset":123},{"value":94,"raw_index":"5e","source_offset":125}]}}"#;
@@ -181,8 +182,7 @@ mod tests {
     #[test]
     fn fset_lane_wire_roundtrips_and_obeys_retained_serialization_limits() {
         for json in [COUNTED, EMPTY] {
-            let record: FeatureFsetIndexLane = serde_json::from_str(json).unwrap();
-            assert_eq!(json::to_string(&record).unwrap(), json);
+            let record = assert_canonical_wire::<FeatureFsetIndexLane>(json);
             cadmpeg_test_support::native_serialization::assert_native_limit(
                 &record,
                 serde_json::from_str::<serde_json::Value>(json).unwrap(),

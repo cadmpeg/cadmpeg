@@ -5,6 +5,8 @@ use super::{
     FeatureSimpleHoleRepeatedScalarLaneBlockReferences,
 };
 use crate::native::features::operation_record::FeatureOperationRecord;
+use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
 use crate::native::features::test_support::check_lane_wire;
@@ -48,9 +50,7 @@ fn threaded_hole_templates(
 #[test]
 fn symbolic_thread_text_frame_derives_marker() {
     let json = r#"{"id":"frame","symbolic_thread":"thread","ordinal":0,"marker":3,"value":"CUT","source_offset":10}"#;
-    let frame: crate::native::features::holes::FeatureSymbolicThreadTextFrame =
-        serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&frame).unwrap(), json);
+    assert_canonical_wire::<crate::native::features::holes::FeatureSymbolicThreadTextFrame>(json);
     for marker in [0, 4, 255] {
         let invalid = json.replace("\"marker\":3", &format!("\"marker\":{marker}"));
         let error = serde_json::from_str::<
@@ -869,9 +869,7 @@ fn simple_hole_reference_pairs_preserve_wire_and_reject_wrong_witness_wrappers()
     use crate::om::simple_hole_references::{FIRST_PREFIX, SECOND_PREFIX};
     let json = r#"{"id":"references","operation_label":"operation","first_data_blocks":["a","b"],"second_data_blocks":["c","d"],"first_reference_offsets":[10,13],"second_reference_offsets":[30,32]}"#;
     let base: serde_json::Value = serde_json::from_str(json).unwrap();
-    let record: FeatureSimpleHoleRepeatedScalarLaneBlockReferences =
-        serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&record).unwrap(), json);
+    assert_canonical_wire::<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>(json);
     for first in [false, true] {
         for second in [false, true] {
             let mut wire = base.clone();
@@ -893,9 +891,12 @@ fn simple_hole_reference_pairs_preserve_wire_and_reject_wrong_witness_wrappers()
         ("first_reference_prefix", SECOND_PREFIX),
         ("second_reference_prefix", FIRST_PREFIX),
     ] {
-        let mut wire = base.clone();
-        wire[field] = cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(prefix));
-        let error = json::from_value::<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>(wire)
+        let error =
+            json::from_value::<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>(with_member(
+                &base,
+                field,
+                cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(prefix)),
+            ))
             .unwrap_err();
         assert!(error.to_string().contains(field));
     }

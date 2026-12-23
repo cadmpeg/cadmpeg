@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `EXTRACT_FACE` extraction and composed neutral, fidelity, and native admission.
 
+use super::decode_single_operation;
+use crate::test_support::native_findings;
+use crate::test_support::set_nx_arena;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
 
 fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
     let mut prefix = vec![selector, 0, 0, 1, 0];
@@ -13,15 +15,7 @@ fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
     // Zero is a required endpoint, and duplicate relation keys remain ordered.
     prefix.extend([1, 3, 7, 0, 0x80, 1, 7, 0, 0x80, 1]);
     prefix.extend([1, 1, 255, 0, 0, 0, 0, 0, 0, 3, 4, 0xc3, 0xa9, 0]);
-    let part = crate::test_support::test_om::composed_feature_history_payload(
-        &[(&[0xff; 4], "EXTRACT_FACE", prefix)],
-        &[],
-    );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
+    decode_single_operation("EXTRACT_FACE", prefix)
 }
 
 #[test]
@@ -52,31 +46,16 @@ fn extract_face_pipeline_retains_relations_without_inventing_authored_face_roles
     let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
-        assert!(<crate::NxCodec as CodecBackend>::validate_native(
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None
-        )
-        .unwrap()
-        .is_empty());
+        assert!(native_findings(ctx, &ir).is_empty());
         let mut invalid = wire;
         invalid["lanes"][0][0]["right"]["object_index"] = cadmpeg_core::json!(2);
-        ir.native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
-            .set_arena(
-                ctx,
-                "feature_extract_face_construction_envelopes",
-                &[invalid],
-            )
-            .unwrap();
-        let findings = <crate::NxCodec as CodecBackend>::validate_native(
+        set_nx_arena(
             ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-            &ir,
-            None,
-        )
-        .unwrap();
+            &mut ir,
+            "feature_extract_face_construction_envelopes",
+            &[&invalid],
+        );
+        let findings = native_findings(ctx, &ir);
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("value or width mismatch"));
     });

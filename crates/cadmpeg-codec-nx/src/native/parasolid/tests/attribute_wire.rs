@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_wire::assert_borrowed_wire;
+use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::assert_wire_native_limit;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -9,8 +12,7 @@ fn value_relation_positions_preserve_wire_and_reject_leading_slots() {
     };
 
     fn check<T: serde::Serialize + serde::de::DeserializeOwned>(wire: &str) {
-        let relation: T = serde_json::from_str(wire).unwrap();
-        assert_eq!(json::to_string(&relation).unwrap(), wire);
+        assert_canonical_wire::<T>(wire);
         let invalid = wire.replace("\"reference_ordinal\":5", "\"reference_ordinal\":4");
         assert!(serde_json::from_str::<T>(&invalid).is_err());
         for target in [0, 1] {
@@ -38,12 +40,7 @@ fn attribute_definition_wire_preserves_codes_and_rejects_invalid_domains() {
     };
 
     let wire = r#"{"id":"definition","stream_ordinal":0,"xmt":2,"next_definition_xmt":1,"identifier_xmt":3,"identifier_inflated_offset":4,"name":"CLASS","type_id":8000,"action_codes":[0,1,2,3,4,5,6,0],"field_names_xmt":1,"legal_owner_flags":"00000000000000000000000000000000","field_count":2,"field_codes":[0,10],"inflated_offset":8}"#;
-    let definition: ParasolidAttributeDefinition = serde_json::from_str(wire).unwrap();
-    assert_eq!(json::to_string(&definition).unwrap(), wire);
-    assert_eq!(
-        json::to_vec(&definition).unwrap(),
-        json::to_vec(&ParasolidAttributeDefinitionWire::from(definition.clone())).unwrap()
-    );
+    assert_borrowed_wire::<ParasolidAttributeDefinition, ParasolidAttributeDefinitionWire>(wire);
     for target in [0, 1, 2, u32::MAX] {
         let wire = wire
             .replace(
@@ -76,11 +73,7 @@ fn attribute_definition_wire_preserves_codes_and_rejects_invalid_domains() {
 fn attribute_definition_native_limit_refuses_before_field_code_copy() {
     use crate::native::parasolid::ParasolidAttributeDefinition;
     let wire = r#"{"id":"nx:parasolid:attribute-definition#0","stream_ordinal":0,"xmt":2,"next_definition_xmt":1,"identifier_xmt":3,"identifier_inflated_offset":4,"name":"CLASS","type_id":8000,"action_codes":[0,1,2,3,4,5,6,0],"field_names_xmt":1,"legal_owner_flags":"00000000000000000000000000000000","field_count":2,"field_codes":[0,10],"inflated_offset":8}"#;
-    let definition: ParasolidAttributeDefinition = serde_json::from_str(wire).unwrap();
-    cadmpeg_test_support::native_serialization::assert_native_limit(
-        &definition,
-        serde_json::from_str::<serde_json::Value>(wire).unwrap(),
-    );
+    assert_wire_native_limit::<ParasolidAttributeDefinition>(wire);
 }
 
 #[test]
@@ -95,13 +88,14 @@ fn attribute_class_use_borrowed_wire_matches_owned_bytes() {
         attribute_definition: "definition".into(),
         inflated_offset: 8,
     };
-    let old = json::to_vec(&ParasolidAttributeClassUseWire::from(record.clone())).unwrap();
-    assert_eq!(json::to_vec(&record).unwrap(), old);
+    crate::test_support::test_wire::assert_borrowed_matches_owned::<
+        _,
+        ParasolidAttributeClassUseWire,
+    >(&record);
 }
 
 #[test]
 fn attribute_class_use_retained_limit_refuses_borrowed_serialization() {
-    use cadmpeg_core::decode::ResourceDimension;
     use cadmpeg_ir::NativeNamespace;
 
     use crate::native::parasolid::{ParasolidAttributeClassUse, ATTRIBUTE_CLASS_USE_CLONE_COUNT};
@@ -123,29 +117,10 @@ fn attribute_class_use_retained_limit_refuses_borrowed_serialization() {
     });
     let needed = json::to_string(&stored.arenas()["a"][0]).unwrap().len();
 
-    crate::test_support::with_decode_context_over(
-        &[],
-        |policy| {
-            policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        },
-        |limited| {
-            ATTRIBUTE_CLASS_USE_CLONE_COUNT.with(|count| count.set(0));
-            let error = NativeNamespace::default()
-                .set_arena(limited, "a", std::slice::from_ref(&record))
-                .unwrap_err();
-            ATTRIBUTE_CLASS_USE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-            assert!(matches!(cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"));
-
-            crate::test_support::with_decode_context(|service| {
-                NativeNamespace::default()
-                    .set_arena(service, "a", &[record])
-                    .unwrap();
-                ATTRIBUTE_CLASS_USE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-            });
-        },
+    crate::test_support::test_wire::assert_retained_refusal_without_clone(
+        record,
+        needed,
+        &ATTRIBUTE_CLASS_USE_CLONE_COUNT,
     );
 }
 
@@ -165,18 +140,14 @@ fn topology_attribute_class_use_borrowed_wire_matches_owned_bytes() {
         stream_ordinal: 3,
         inflated_offset: 8,
     };
-    let old = json::to_vec(&ParasolidTopologyAttributeClassUseWire::from(
-        record.clone(),
-    ))
-    .unwrap();
-    assert_eq!(json::to_vec(&record).unwrap(), old);
+    crate::test_support::test_wire::assert_borrowed_matches_owned::<
+        _,
+        ParasolidTopologyAttributeClassUseWire,
+    >(&record);
 }
 
 #[test]
 fn topology_attribute_class_use_retained_limit_refuses_borrowed_serialization() {
-    use cadmpeg_core::decode::ResourceDimension;
-    use cadmpeg_ir::NativeNamespace;
-
     use crate::native::parasolid::{
         ParasolidTopologyAttributeClassUse, TOPOLOGY_ATTRIBUTE_CLASS_USE_CLONE_COUNT,
     };
@@ -193,28 +164,9 @@ fn topology_attribute_class_use_retained_limit_refuses_borrowed_serialization() 
     };
     let json = json::to_vec(&record).unwrap();
 
-    crate::test_support::with_decode_context_over(
-        &[],
-        |policy| {
-            policy.limits.max_retained_bytes = u64::try_from(json.len()).unwrap() - 1;
-        },
-        |limited| {
-            TOPOLOGY_ATTRIBUTE_CLASS_USE_CLONE_COUNT.with(|count| count.set(0));
-            let error = NativeNamespace::default()
-                .set_arena(limited, "a", std::slice::from_ref(&record))
-                .unwrap_err();
-            TOPOLOGY_ATTRIBUTE_CLASS_USE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-            assert!(matches!(cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"));
-
-            crate::test_support::with_decode_context(|service| {
-                NativeNamespace::default()
-                    .set_arena(service, "a", &[record])
-                    .unwrap();
-                TOPOLOGY_ATTRIBUTE_CLASS_USE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-            });
-        },
+    crate::test_support::test_wire::assert_retained_refusal_without_clone(
+        record,
+        json.len(),
+        &TOPOLOGY_ATTRIBUTE_CLASS_USE_CLONE_COUNT,
     );
 }

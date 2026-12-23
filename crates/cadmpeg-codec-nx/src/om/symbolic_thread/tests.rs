@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::SymbolicThreadWitness;
 use crate::om::operation_record::OperationPayload;
+use crate::test_support::test_bytes::with_byte;
 
 fn payload(sentinel: bool) -> (Vec<u8>, usize) {
     let mut bytes = vec![3, 1, 2];
@@ -43,10 +44,8 @@ fn symbolic_thread_witness_preserves_zero_widths_references_and_duplicate_bytes(
                     .unwrap()
                     .is_none());
             }
-            let mut different = bytes.clone();
-            different[12] = 1;
             assert!(SymbolicThreadWitness::read(
-                OperationPayload::new(&different, 100, "SYMBOLIC_THREAD").unwrap(),
+                OperationPayload::new(&with_byte(&bytes, 12, 1), 100, "SYMBOLIC_THREAD").unwrap(),
                 cut + 100
             )
             .unwrap()

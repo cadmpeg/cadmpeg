@@ -2432,6 +2432,8 @@ pub(super) struct StringValue {
 #[cfg(test)]
 mod printable_value_wire_tests {
     use super::StringValue;
+    use crate::test_support::test_wire::with_member;
+    use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -2444,12 +2446,14 @@ mod printable_value_wire_tests {
         let record: super::ObjectRecord = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(record).unwrap(), wire);
         for field in ["object_id", "object_id_source_offset"] {
-            let mut invalid = wire.clone();
-            invalid[field] = serde_json::Value::Null;
-            assert!(json::from_value::<super::ObjectRecord>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert!(json::from_value::<super::ObjectRecord>(with_member(
+                &wire,
+                field,
+                serde_json::Value::Null
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains(field));
         }
         let mut invalid = wire;
         invalid["object_id"] = serde_json::Value::Null;
@@ -2460,15 +2464,9 @@ mod printable_value_wire_tests {
     #[test]
     fn retained_printable_value_preserves_spaces_and_rejects_invalid_text() {
         let json = r#"{"id":"value","record":"record","object_id":1,"ordinal":0,"value":"  A ~ ","source_entry":"entry","source_offset":10}"#;
-        let value: StringValue = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&value).unwrap(), json);
+        assert_canonical_wire::<StringValue>(json);
         for invalid in ["", "\n", "μ"] {
-            let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-            wire["value"] = invalid.into();
-            assert!(json::from_value::<StringValue>(wire)
-                .unwrap_err()
-                .to_string()
-                .contains("value"));
+            assert_rejects_edit::<StringValue>(json, "/value", invalid, "value");
         }
     }
 }

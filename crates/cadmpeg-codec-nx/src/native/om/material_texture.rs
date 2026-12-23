@@ -214,6 +214,7 @@ pub(in crate::native) fn material_texture_assets(
 mod tests {
     use super::{material_texture_assets, MaterialTextureAsset};
     use crate::container::{Container, DirEntry, DirEntryBody, Region};
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
     use std::sync::OnceLock;
 
@@ -254,10 +255,7 @@ mod tests {
         let value: MaterialTextureAsset = serde_json::from_str(json).unwrap();
         assert_eq!(value.storage_path(), "materialsTif/Steel");
         assert_eq!(json::to_string(&value).unwrap(), json);
-        assert_eq!(
-            json::to_vec(&value).unwrap(),
-            json::to_vec(&super::TextureWire::from(value.clone())).unwrap()
-        );
+        assert_borrowed_matches_owned::<_, super::TextureWire>(&value);
         for (field, invalid) in [
             ("name", cadmpeg_core::json!("Other")),
             ("version", cadmpeg_core::json!(43)),

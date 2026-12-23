@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the active-body selection.
 
+use crate::test_support::decode_prt;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::{BodyId, LoopId, VertexId};
@@ -47,15 +48,12 @@ fn pruning_keeps_the_vertex_of_a_vertex_loop() {
 
 #[test]
 fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::ids::{BodyId, PointId, RegionId, ShellId, VertexId};
     use cadmpeg_ir::topology::{Body, BodyKind, Point, Region, Shell, Vertex};
 
     let stream = crate::test_support::test_streams::vertex_loop_topology_partition_stream(40);
     let file = crate::test_support::test_prt::prt_with_partition(&stream);
-    let decoded = crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .expect("decode");
+    let decoded = decode_prt(file);
     let mut ir = decoded.ir().clone();
     let kept = ir.geometry.bodies[0].id.clone();
     let (vertex, _) = ir

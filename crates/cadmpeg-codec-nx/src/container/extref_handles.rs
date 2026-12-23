@@ -106,6 +106,7 @@ impl TryFrom<HandlesWire> for ExtrefHandles {
 #[cfg(test)]
 mod tests {
     use super::{ExtrefHandles, HANDLES_INTO_WIRE_COUNT};
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -123,10 +124,7 @@ mod tests {
                 "handles": handles, "closing_duplicate": closing, "prefix_byte_len": length,
             });
             assert_eq!(json::to_value(&value).unwrap(), wire);
-            assert_eq!(
-                json::to_vec(&value).unwrap(),
-                json::to_vec(&super::HandlesWire::from(value.clone())).unwrap()
-            );
+            assert_borrowed_matches_owned::<_, super::HandlesWire>(&value);
             assert_eq!(json::from_value::<ExtrefHandles>(wire).unwrap(), value);
         }
     }
@@ -151,9 +149,11 @@ mod tests {
             "closing_duplicate": false,
             "prefix_byte_len": 41,
         });
-        HANDLES_INTO_WIRE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(&record, expected);
-        HANDLES_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
+        crate::test_support::test_wire::assert_native_limit_without_copy(
+            &record,
+            expected,
+            &HANDLES_INTO_WIRE_COUNT,
+        );
     }
 
     #[test]

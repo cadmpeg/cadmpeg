@@ -157,6 +157,7 @@ pub(in crate::native) fn feature_enlarge_construction_envelopes(
 #[cfg(test)]
 mod tests {
     use super::FeatureEnlargeConstructionEnvelope;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     fn wire() -> serde_json::Value {
@@ -185,9 +186,12 @@ mod tests {
             ("byte_len", cadmpeg_core::json!(62)),
             ("source_offset", cadmpeg_core::json!(u64::MAX)),
         ] {
-            let mut invalid = wire.clone();
-            invalid[field] = value;
-            assert!(json::from_value::<FeatureEnlargeConstructionEnvelope>(invalid).is_err());
+            assert!(
+                json::from_value::<FeatureEnlargeConstructionEnvelope>(with_member(
+                    &wire, field, value
+                ))
+                .is_err()
+            );
         }
         let mut invalid = wire.clone();
         invalid["scalars"][0] = cadmpeg_core::json!(2.0);

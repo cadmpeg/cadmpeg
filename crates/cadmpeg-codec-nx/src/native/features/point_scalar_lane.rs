@@ -141,30 +141,23 @@ impl TryFrom<FeaturePointConstructionScalarLaneWire> for FeaturePointConstructio
 #[cfg(test)]
 mod tests {
     use super::{FeaturePointConstructionScalarLane, FeaturePointConstructionScalarLaneWire};
+    use crate::test_support::test_wire::with_member;
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
 
     const WIRE: &str = r#"{"id":"nx:feature:point-scalar#0","operation_label":"operation","construction_header":"header","data_blocks":["first","second"],"values":[1.0,2.0,3.0,4.0,5.0,6.0],"raw_values":["2ff0000000000000","3000000000000000","3008000000000000","3010000000000000","3014000000000000","3018000000000000"],"source_offsets":[100,110,118,126,134,142]}"#;
 
     #[test]
     fn point_scalar_borrowed_wire_preserves_bytes() {
-        let record: FeaturePointConstructionScalarLane = serde_json::from_str(WIRE).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), WIRE.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&FeaturePointConstructionScalarLaneWire::from(
-                record.clone()
-            ))
-            .unwrap()
-        );
+        assert_borrowed_wire::<
+            FeaturePointConstructionScalarLane,
+            FeaturePointConstructionScalarLaneWire,
+        >(WIRE);
     }
 
     #[test]
     fn point_scalar_native_limit_refuses_before_clone() {
-        let record: FeaturePointConstructionScalarLane = serde_json::from_str(WIRE).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(WIRE).unwrap(),
-        );
+        assert_wire_native_limit::<FeaturePointConstructionScalarLane>(WIRE);
     }
 
     #[test]
@@ -197,10 +190,12 @@ mod tests {
                 u64::MAX - 26,
             ],
         ] {
-            let mut invalid = wire.clone();
-            invalid["source_offsets"] = cadmpeg_core::json!(offsets);
-            let error =
-                json::from_value::<FeaturePointConstructionScalarLane>(invalid).unwrap_err();
+            let error = json::from_value::<FeaturePointConstructionScalarLane>(with_member(
+                &wire,
+                "source_offsets",
+                cadmpeg_core::json!(offsets),
+            ))
+            .unwrap_err();
             assert!(error.to_string().contains("source_offsets"));
         }
         let mut boundary = wire;

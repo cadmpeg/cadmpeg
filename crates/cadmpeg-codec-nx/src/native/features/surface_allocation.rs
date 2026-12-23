@@ -498,6 +498,9 @@ pub(in crate::native) fn admit_surface_allocations(
 #[cfg(test)]
 mod tests {
     use super::{feature_surface_construction_payloads, FeatureSurfaceConstructionPayload};
+    use crate::test_support::decode_prt;
+    use crate::test_support::native_findings;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     fn allocation(bytes: Vec<u8>, expected_blocks: usize, kind: &str) {
@@ -556,9 +559,14 @@ mod tests {
             }
             bad["byte_len"] = cadmpeg_core::json!(expected_blocks - 1);
             assert!(json::from_value::<FeatureSurfaceConstructionPayload>(bad).is_err());
-            let mut bad = value.clone();
-            bad["construction_branches"] = cadmpeg_core::json!([]);
-            assert!(json::from_value::<FeatureSurfaceConstructionPayload>(bad).is_err());
+            assert!(
+                json::from_value::<FeatureSurfaceConstructionPayload>(with_member(
+                    &value,
+                    "construction_branches",
+                    cadmpeg_core::json!([])
+                ))
+                .is_err()
+            );
             if kind == "studio_surface" {
                 let mut bad = value.clone();
                 bad.as_object_mut()
@@ -581,23 +589,10 @@ mod tests {
 
     #[test]
     fn native_surface_admission_checks_complete_graph_and_physical_metadata() {
-        use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
-        let result = crate::NxCodec
-            .decode(
-                &mut std::io::Cursor::new(crate::test_support::studio_surface::prt()),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode_prt(crate::test_support::studio_surface::prt());
         let (mut ir, _, _) = result.into_parts();
         crate::test_support::with_decode_context(|ctx| {
-            assert!(<crate::NxCodec as CodecBackend>::validate_native(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-                &ir,
-                None
-            )
-            .unwrap()
-            .is_empty());
+            assert!(native_findings(ctx, &ir).is_empty());
             let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx"));
             let original =
                 json::to_value(&namespace.arenas()["feature_surface_construction_payloads"][0])
@@ -646,14 +641,7 @@ mod tests {
             namespace
                 .set_arena(ctx, "feature_surface_construction_payloads", &[original])
                 .unwrap();
-            assert!(<crate::NxCodec as CodecBackend>::validate_native(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
-                &ir,
-                None
-            )
-            .unwrap()
-            .is_empty());
+            assert!(native_findings(ctx, &ir).is_empty());
         });
     }
 

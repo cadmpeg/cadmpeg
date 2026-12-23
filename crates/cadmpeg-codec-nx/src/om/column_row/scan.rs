@@ -205,6 +205,7 @@ mod linked_row_color_index_tests {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_bytes::with_byte;
 
     #[test]
     fn om_offset_store_index_rows_require_complete_exact_frames() {
@@ -246,12 +247,8 @@ mod tests {
             [vec![0x80, 0x18], vec![0x20], vec![0x80, 0x4d], vec![0x41]]
         );
 
-        let mut null = first.to_vec();
-        null[3] = 0xff;
-        assert!(crate::om::column_row::scan::index_rows(&null).is_empty());
-        let mut other_flag = first.to_vec();
-        other_flag[6] = 0x04;
-        assert!(crate::om::column_row::scan::index_rows(&other_flag).is_empty());
+        assert!(crate::om::column_row::scan::index_rows(&with_byte(first, 3, 0xff)).is_empty());
+        assert!(crate::om::column_row::scan::index_rows(&with_byte(first, 6, 0x04)).is_empty());
         let mut overlong = first.to_vec();
         overlong.insert(12, 0x01);
         assert!(crate::om::column_row::scan::index_rows(&overlong).is_empty());
@@ -293,22 +290,14 @@ mod tests {
         assert_eq!(u8::from(rows[0].flag()), 3);
         assert_eq!(u8::from(rows[0].mode()), 4);
 
-        let mut null = row.to_vec();
-        null[7] = 0xff;
-        assert!(crate::om::column_row::scan::linked_rows(&null).is_empty());
-        let mut discriminator = row.to_vec();
-        discriminator[6] = 0x15;
-        assert!(crate::om::column_row::scan::linked_rows(&discriminator).is_empty());
-        let mut flag = row.to_vec();
-        flag[17] = 0x04;
-        assert!(crate::om::column_row::scan::linked_rows(&flag).is_empty());
+        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 7, 0xff)).is_empty());
+        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 6, 0x15)).is_empty());
+        assert!(crate::om::column_row::scan::linked_rows(&with_byte(row, 17, 0x04)).is_empty());
         let mut mode = row.to_vec();
         mode[18] = 0x06;
         assert!(crate::om::column_row::scan::linked_rows(&mode).is_empty());
-        let mut mode_seven = row.to_vec();
-        mode_seven[18] = 0x07;
         assert_eq!(
-            u8::from(crate::om::column_row::scan::linked_rows(&mode_seven)[0].mode()),
+            u8::from(crate::om::column_row::scan::linked_rows(&with_byte(row, 18, 0x07))[0].mode()),
             7
         );
         assert!(crate::om::column_row::scan::linked_rows(&row[..row.len() - 1]).is_empty());
@@ -340,19 +329,11 @@ mod tests {
         );
         assert_eq!(u8::from(rows[0].mode()), 7);
 
-        let mut null = row.to_vec();
-        null[5] = 0xff;
-        assert!(crate::om::column_row::scan::target_rows(&null).is_empty());
-        let mut discriminator = row.to_vec();
-        discriminator[4] = 0x17;
-        assert!(crate::om::column_row::scan::target_rows(&discriminator).is_empty());
-        let mut suffix = row.to_vec();
-        suffix[16] = 0x03;
-        assert!(crate::om::column_row::scan::target_rows(&suffix).is_empty());
-        let mut mode_four = row.to_vec();
-        mode_four[16] = 0x04;
+        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 5, 0xff)).is_empty());
+        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 4, 0x17)).is_empty());
+        assert!(crate::om::column_row::scan::target_rows(&with_byte(row, 16, 0x03)).is_empty());
         assert_eq!(
-            u8::from(crate::om::column_row::scan::target_rows(&mode_four)[0].mode()),
+            u8::from(crate::om::column_row::scan::target_rows(&with_byte(row, 16, 0x04))[0].mode()),
             4
         );
         assert!(crate::om::column_row::scan::target_rows(&row[..row.len() - 1]).is_empty());

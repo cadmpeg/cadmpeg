@@ -592,6 +592,9 @@ mod tests {
     use crate::container::Container;
     use crate::container::{DirEntry, Region};
     use crate::native::om::object_uuid::ObjectUuidValue;
+    use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
+    use cadmpeg_core::bytes::find;
+    use cadmpeg_core::bytes::rfind;
     use cadmpeg_core::serde_erase::json;
 
     fn string(bytes: &mut Vec<u8>, value: &str) {
@@ -911,10 +914,8 @@ mod tests {
     fn rejects_mismatched_occurrence_counts_atomically() {
         let mut bytes = payload(&["plate", "bolt"], &[1, 2]);
         let count_frame = [1, 3];
-        let offset = bytes
-            .windows(count_frame.len())
-            .rposition(|window| window == count_frame)
-            .expect("fixture contains terminal occurrence count");
+        let offset =
+            rfind(&bytes, &count_frame).expect("fixture contains terminal occurrence count");
         bytes[offset + 1] = 2;
         assert_eq!(
             fast_load_component_roster(&container(bytes)).unwrap(),
@@ -925,11 +926,7 @@ mod tests {
     #[test]
     fn rejects_unterminated_string_atomically() {
         let mut bytes = payload(&["plate"], &[1]);
-        let terminator = bytes
-            .windows(5)
-            .position(|window| window == b"MODEL")
-            .expect("fixture contains MODEL")
-            + 5;
+        let terminator = find(&bytes, b"MODEL").expect("fixture contains MODEL") + 5;
         bytes[terminator] = b'X';
         assert_eq!(
             fast_load_component_roster(&container(bytes)).unwrap(),
@@ -1001,13 +998,12 @@ mod tests {
     #[test]
     fn uuid_group_preserves_flat_wire_and_rejects_missing_members() {
         let json = r#"{"id":"group","component_uuid":"component","uuid":"00000000-0000-0000-0000-000000000000","occurrences":["use"],"object_uuid_values":["value"],"source_entry":"om","source_offset":12}"#;
-        let group: FastLoadComponentObjectGroup = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&group).unwrap(), json);
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["object_uuid_values"] = cadmpeg_core::json!([]);
-        assert!(json::from_value::<FastLoadComponentObjectGroup>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains("occurrences/object_uuid_values"));
+        assert_canonical_wire::<FastLoadComponentObjectGroup>(json);
+        assert_rejects_edit::<FastLoadComponentObjectGroup>(
+            json,
+            "/object_uuid_values",
+            cadmpeg_core::json!([]),
+            "occurrences/object_uuid_values",
+        );
     }
 }

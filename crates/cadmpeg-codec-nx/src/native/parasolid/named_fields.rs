@@ -111,6 +111,8 @@ impl TryFrom<FieldNamesWire> for ParasolidAttributeFieldNames {
 #[cfg(test)]
 mod tests {
     use super::ParasolidAttributeFieldNames;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_wire_native_limit;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -121,10 +123,7 @@ mod tests {
             );
             let relation: ParasolidAttributeFieldNames = serde_json::from_str(&json).unwrap();
             assert_eq!(json::to_string(&relation).unwrap(), json);
-            assert_eq!(
-                json::to_vec(&relation).unwrap(),
-                json::to_vec(&super::FieldNamesWire::from(relation.clone())).unwrap()
-            );
+            assert_borrowed_matches_owned::<_, super::FieldNamesWire>(&relation);
             for field in ["value_records", "names"] {
                 let mut wire = json::to_value(&relation).unwrap();
                 wire[field].as_array_mut().unwrap().push("extra".into());
@@ -137,10 +136,6 @@ mod tests {
     #[test]
     fn field_names_native_limit_refuses_before_column_copy() {
         let json = r#"{"id":"nx:parasolid:attribute-field-names#0","stream_ordinal":3,"attribute_definition":"definition","field_names_record":"list","value_records":["record-a","record-b"],"names":["","μ"]}"#;
-        let relation: ParasolidAttributeFieldNames = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &relation,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<ParasolidAttributeFieldNames>(json);
     }
 }

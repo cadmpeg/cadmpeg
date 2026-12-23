@@ -2,6 +2,7 @@
 
 use crate::om::counted_pattern_references::CountedPatternReferences;
 use crate::om::operation_record::OperationPayload;
+use crate::om::tests::with_payload;
 
 fn read_counted_pattern_test(record: OperationPayload<'_>) -> Option<CountedPatternReferences<()>> {
     CountedPatternReferences::read(record)
@@ -49,13 +50,7 @@ fn om_pattern_counted_reference_lane_requires_exact_terminator() {
 
     let mut malformed = payload.clone();
     malformed.pop();
-    assert!(read_counted_pattern_test(
-        OperationPayload::new(&malformed, record.payload_offset(), record.name()).unwrap()
-    )
-    .is_none());
+    assert!(read_counted_pattern_test(with_payload(record, &malformed)).is_none());
     let ambiguous = [payload.as_slice(), payload.as_slice()].concat();
-    assert!(read_counted_pattern_test(
-        OperationPayload::new(&ambiguous, record.payload_offset(), record.name()).unwrap()
-    )
-    .is_none());
+    assert!(read_counted_pattern_test(with_payload(record, &ambiguous)).is_none());
 }

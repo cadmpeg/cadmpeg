@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode_prt;
 use crate::test_support::{test_prt, with_decode_context};
 use crate::NxCodec;
 use cadmpeg_core::json;
-use cadmpeg_ir::codec::{Codec, CodecBackend, DecodeOptions};
+use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -50,13 +51,7 @@ fn decoded(
     SourceFidelity,
 ) {
     let refs = streams.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    NxCodec
-        .decode(
-            &mut std::io::Cursor::new(test_prt::prt_with_streams(&refs)),
-            &DecodeOptions::default(),
-        )
-        .expect("Deltas source fixture decodes")
-        .into_parts()
+    decode_prt(test_prt::prt_with_streams(&refs)).into_parts()
 }
 
 fn findings(ir: &CadIr, source: Option<&SourceFidelity>) -> Vec<Finding> {

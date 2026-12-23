@@ -2,6 +2,7 @@
 //! Operation-header validation and record-boundary tests.
 
 use crate::om::operation_record::OperationPayload;
+use crate::om::tests::with_payload;
 use crate::om::UnlabeledOperationRecord;
 
 fn operation_body_write_frames(
@@ -114,9 +115,7 @@ fn every_body_identity_opens_a_body_write_frame() {
     for endpoint_class_index in [0x11, 0x12, 0x14, 0x15, 0xff] {
         let mut generation = payload;
         generation[9] = endpoint_class_index;
-        let writes = operation_body_write_frames(
-            OperationPayload::new(&generation, record.payload_offset(), record.name()).unwrap(),
-        );
+        let writes = operation_body_write_frames(with_payload(record, &generation));
         let [write] = writes.as_slice() else {
             panic!("generation body-write frame");
         };
@@ -125,10 +124,7 @@ fn every_body_identity_opens_a_body_write_frame() {
 
     let mut invalid_endpoint = payload;
     invalid_endpoint[9] = 0;
-    assert!(operation_body_write_frames(
-        OperationPayload::new(&invalid_endpoint, record.payload_offset(), record.name()).unwrap()
-    )
-    .is_empty());
+    assert!(operation_body_write_frames(with_payload(record, &invalid_endpoint)).is_empty());
 }
 
 #[test]

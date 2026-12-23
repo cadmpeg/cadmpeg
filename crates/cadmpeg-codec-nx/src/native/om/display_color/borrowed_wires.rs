@@ -95,8 +95,8 @@ impl Serialize for RmDisplayColorAssignment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
 
     #[test]
     fn color_encoding_borrowed_bytes_match_owned_wire() {
@@ -105,10 +105,7 @@ mod tests {
             r#"{"kind":"target","target_index":2,"raw_target_index":"02","target_index_source_offset":15,"indices":[3,4,5],"raw_indices":["03","04","05"],"index_source_offsets":[20,21,22],"mode":7}"#,
         ] {
             let value: RmDisplayColorAssignmentEncoding = serde_json::from_str(json).unwrap();
-            assert_eq!(
-                json::to_vec(&value).unwrap(),
-                json::to_vec(&super::super::wire::EncodingWire::from(value.clone())).unwrap()
-            );
+            assert_borrowed_matches_owned::<_, super::super::wire::EncodingWire>(&value);
             assert_eq!(json::to_string(&value).unwrap(), json);
         }
     }
@@ -116,19 +113,9 @@ mod tests {
     #[test]
     fn color_assignment_borrowed_bytes_and_limit() {
         let json = r#"{"id":"nx:rm-display-color-assignments:assignment#0","ordinal":0,"encoding":{"kind":"target","target_index":2,"raw_target_index":"02","target_index_source_offset":15,"indices":[3,4,5],"raw_indices":["03","04","05"],"index_source_offsets":[20,21,22],"mode":7},"color_index":128,"color_definition":"definition","raw_color_index":"8080","source_entry":"entry","source_offset":8,"row_source_offset":10}"#;
-        let value: RmDisplayColorAssignment = serde_json::from_str(json).unwrap();
-        let borrowed = json::to_vec(&value).unwrap();
-        assert_eq!(
-            borrowed,
-            json::to_vec(&super::super::wire::RmDisplayColorAssignmentWire::from(
-                value.clone()
-            ))
-            .unwrap()
-        );
-        assert_eq!(borrowed, json.as_bytes());
-        assert_native_limit(
-            &value,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        crate::test_support::test_wire::assert_borrowed_wire_and_limit::<
+            RmDisplayColorAssignment,
+            super::super::wire::RmDisplayColorAssignmentWire,
+        >(json);
     }
 }

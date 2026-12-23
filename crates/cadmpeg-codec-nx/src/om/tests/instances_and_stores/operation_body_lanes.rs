@@ -6,6 +6,7 @@ use super::{
     operation_body_reference_lanes_for_test,
 };
 use crate::om::OperationBodyReferenceLaneValues;
+use crate::test_support::test_bytes::with_byte;
 
 #[test]
 fn om_operation_body_branch_11_decodes_wrapped_member_lane_atomically() {
@@ -55,12 +56,10 @@ fn om_trim_body_branch_11_decodes_terminal_continuation_atomically() {
     assert_eq!(continuation.terminal.token.raw(), [0x72]);
     assert_eq!(continuation.terminal.offset, 131);
 
-    let mut distinct_terminal = bytes.to_vec();
-    distinct_terminal[31] = 0x71;
     assert_eq!(
         operation_body_11_continuations_for_test(
             crate::om::operation_record::OperationBodyInput::new(
-                &distinct_terminal,
+                &with_byte(bytes, 31, 0x71),
                 record.offset(),
                 record.payload_start(),
                 record.name()

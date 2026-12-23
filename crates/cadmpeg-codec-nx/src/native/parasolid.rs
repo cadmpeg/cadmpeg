@@ -430,6 +430,7 @@ impl TryFrom<ParasolidDeltasRecordWire> for ParasolidDeltasRecord {
 #[cfg(test)]
 mod deltas_record_wire_tests {
     use super::ParasolidDeltasRecord;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -438,8 +439,7 @@ mod deltas_record_wire_tests {
             r#"{"id":"nx:test:group#0","stream_ordinal":0,"family":"GROUP","kind":90,"xmt":10,"node_id":7,"references":[3,4,5,6,30],"group_selector":4,"group_linked_reference_status":0,"byte_len":22,"inflated_offset":0}"#,
             r#"{"id":"nx:test:region#0","stream_ordinal":0,"family":"REGION","kind":19,"xmt":10,"node_id":7,"references":[3,4,5,6,30],"region_type":83,"byte_len":24,"inflated_offset":0}"#,
         ] {
-            let value: ParasolidDeltasRecord = serde_json::from_str(json).unwrap();
-            assert_eq!(json::to_string(&value).unwrap(), json);
+            let value = assert_canonical_wire::<ParasolidDeltasRecord>(json);
             cadmpeg_test_support::native_serialization::assert_native_limit(
                 &value,
                 serde_json::from_str::<serde_json::Value>(json).unwrap(),
@@ -1045,6 +1045,9 @@ impl TryFrom<ParasolidTermUseRecordWire> for ParasolidTermUseRecord {
 #[cfg(test)]
 mod term_use_wire_tests {
     use super::ParasolidTermUseRecord;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_wire_native_limit;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -1055,10 +1058,7 @@ mod term_use_wire_tests {
             json::to_string(&record).unwrap(),
             json.replace("-0.0", "0.0")
         );
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&super::ParasolidTermUseRecordWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_matches_owned::<_, super::ParasolidTermUseRecordWire>(&record);
     }
 
     #[test]
@@ -1079,10 +1079,9 @@ mod term_use_wire_tests {
                 cadmpeg_core::json!({"layout":"ext11","hvecs":[{"point":[0.0,0.0,0.0]}]}),
             ),
         ] {
-            let mut malformed = valid.clone();
-            malformed[field] = value;
             assert!(
-                json::from_value::<ParasolidTermUseRecord>(malformed).is_err(),
+                json::from_value::<ParasolidTermUseRecord>(with_member(&valid, field, value))
+                    .is_err(),
                 "{field}"
             );
         }
@@ -1091,11 +1090,7 @@ mod term_use_wire_tests {
     #[test]
     fn term_use_native_limit_refuses_before_id_copy() {
         let json = r#"{"id":"nx:parasolid:term-use#0","stream_ordinal":0,"xmt":2,"count":2,"form":"TF","data":{"layout":"xyz3","hvecs":[[0.0,-0.0,1.0],[0.0,-0.0,1.0]]},"framing":"direct","inflated_offset":10}"#;
-        let record: ParasolidTermUseRecord = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<ParasolidTermUseRecord>(json);
     }
 }
 
@@ -1341,13 +1336,13 @@ pub(super) struct ParasolidBlendSurfaceRecord {
 #[cfg(test)]
 mod blend_surface_wire_tests {
     use super::ParasolidBlendSurfaceRecord;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn checked_blend_state_retains_the_flat_native_wire() {
         let json = r#"{"id":"blend","stream_ordinal":0,"xmt":20,"support_xmts":[6,7],"spine_xmt":0,"offsets":[-3.0,3.0],"thumb_weights":[-0.0,-2.0],"inflated_offset":10}"#;
-        let record: ParasolidBlendSurfaceRecord = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&record).unwrap(), json);
+        assert_canonical_wire::<ParasolidBlendSurfaceRecord>(json);
         for (field, value) in [
             ("support_xmts", cadmpeg_core::json!([1, 7])),
             ("offsets", cadmpeg_core::json!([3.0, 4.0])),

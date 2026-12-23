@@ -4,6 +4,8 @@ use super::{
     FeatureIdenticalInstanceOutputLane, FeatureMultiInstanceOutputLane,
     FeaturePatternConstructionBinary64Lane, FeaturePatternTransformLane,
 };
+use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::assert_rejects_edit;
 use cadmpeg_core::serde_erase::json;
 
 use crate::native::features::test_support::check_lane_wire;
@@ -258,10 +260,12 @@ fn identical_instance_lane_preserves_wire_and_requires_complete_selectors() {
         ("count_schema_index", cadmpeg_core::json!(253)),
         ("row_schema_indices", cadmpeg_core::json!("060709")),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeatureIdenticalInstanceOutputLane>(malformed).unwrap_err();
-        assert!(error.to_string().contains(field));
+        assert_rejects_edit::<FeatureIdenticalInstanceOutputLane>(
+            json,
+            &format!("/{field}"),
+            value,
+            field,
+        );
     }
 }
 
@@ -308,9 +312,9 @@ fn pattern_rows_reject_scalar_families_outside_their_layout() {
 #[test]
 fn pattern_counted_references_preserve_wire_and_reject_token_disagreement() {
     let json = r#"{"id":"lane","operation_label":"operation","declared_count":2,"object_indices":[1],"raw_object_indices":["f001"],"data_blocks":[null],"source_offset":18,"object_index_source_offsets":[20]}"#;
-    let lane: crate::native::features::pattern::FeaturePatternCountedReferenceLane =
-        serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&lane).unwrap(), json);
+    assert_canonical_wire::<crate::native::features::pattern::FeaturePatternCountedReferenceLane>(
+        json,
+    );
     for raw in [vec![240, 2], vec![255], vec![240], vec![240, 1, 0]] {
         let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
         wire["raw_object_indices"] =
@@ -432,8 +436,7 @@ fn multi_instance_groups_preserve_interleaving_and_reject_invalid_ordinals() {
 #[test]
 fn pattern_counted_references_require_nonempty_framed_payload_tokens() {
     let json = r#"{"id":"lane","operation_label":"operation","declared_count":3,"object_indices":[1,258],"raw_object_indices":["f001","f10102"],"data_blocks":[null,"block"],"source_offset":18,"object_index_source_offsets":[20,22]}"#;
-    let lane: super::FeaturePatternCountedReferenceLane = serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&lane).unwrap(), json);
+    assert_canonical_wire::<super::FeaturePatternCountedReferenceLane>(json);
     for (field, value) in [
         ("object_index_source_offsets", cadmpeg_core::json!([20, 23])),
         ("source_offset", cadmpeg_core::json!(u64::MAX)),

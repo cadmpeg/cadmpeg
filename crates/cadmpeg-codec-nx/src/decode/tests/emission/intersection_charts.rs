@@ -2,6 +2,7 @@ use crate::decode::tests::emission::EPS_TOPOLOGY_TOLERANCE;
 use crate::decode::tests::emission::TOLERANT_INTERSECTION_FIT;
 use crate::test_support::test_bytes::put_ref;
 use crate::test_support::test_deltas::partnered_trimmed_topology_partition_stream;
+use cadmpeg_core::bytes::find;
 use cadmpeg_ir::geometry::blends::BlendCrossSection;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -62,15 +63,9 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
         incident_coedges[1].id =
             cadmpeg_ir::ids::CoedgeId::mint("nx:s0:fin#22").expect("identity grammar");
         let mut stream = partnered_trimmed_topology_partition_stream();
-        let edge = stream
-            .windows(2)
-            .position(|window| window == [0, 16])
-            .expect("edge record");
+        let edge = find(&stream, &[0, 16]).expect("edge record");
         put_ref(&mut stream, edge + 24, 1);
-        let fin = stream
-            .windows(2)
-            .position(|window| window == [0, 17])
-            .expect("fin record");
+        let fin = find(&stream, &[0, 17]).expect("fin record");
         put_ref(&mut stream, fin + 18, 1);
         let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
             &stream,
@@ -210,10 +205,7 @@ fn tolerant_edge_does_not_replace_a_serialized_fin_curve() {
             Some(cadmpeg_ir::scalar::PositiveLength::new(0.01).expect("positive finite tolerance"));
         let edges = std::collections::BTreeMap::from([(8, edge_id.clone())]);
         let mut stream = partnered_trimmed_topology_partition_stream();
-        let edge = stream
-            .windows(2)
-            .position(|window| window == [0, 16])
-            .expect("edge record");
+        let edge = find(&stream, &[0, 16]).expect("edge record");
         put_ref(&mut stream, edge + 24, 1);
         let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
             &stream,

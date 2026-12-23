@@ -148,6 +148,58 @@ mod tests {
         OperationPayload::new(payload, payload_offset, "EXTRUDE").unwrap()
     }
 
+    /// Three fields of `kind`, each built by `field` around its index and one
+    /// byte apart: each one reads back with its own position and bounds.
+    #[track_caller]
+    fn assert_three_canonical_fields(
+        kind: ReferenceFieldKind,
+        field: fn(&[u8]) -> Vec<u8>,
+    ) -> Vec<DirectReferenceFrame<usize>> {
+        let indices: [(u32, &[u8]); 3] = [
+            (0x6a, &[0x6a]),
+            (0x645, &[0x86, 0x45]),
+            (0x1234, &[0x90, 0x12, 0x34]),
+        ];
+        let [first, second, third] = indices.map(|(_, raw)| field(raw));
+        let prefix = [0xaa, 0xbb];
+        let first_start = prefix.len();
+        let second_start = first_start + first.len() + 1;
+        let third_start = second_start + second.len() + 1;
+        let payload = [
+            prefix.as_slice(),
+            first.as_slice(),
+            [0xcc].as_slice(),
+            second.as_slice(),
+            [0xdd].as_slice(),
+            third.as_slice(),
+        ]
+        .concat();
+        let payload_offset = 700;
+        let fields = super::operation_reference_fields(record(&payload, payload_offset), kind);
+
+        let expected = [
+            (indices[0], first_start, first.len()),
+            (indices[1], second_start, second.len()),
+            (indices[2], third_start, third.len()),
+        ]
+        .map(|((value, raw), start, length)| {
+            let frame = DirectReferenceFrame::<usize>::new(
+                kind,
+                CanonicalFeatureReferenceToken::from_wire(value, raw).unwrap(),
+                payload_offset + start,
+            )
+            .unwrap();
+            assert_eq!(frame.object_offset(), payload_offset + start + 3);
+            assert_eq!(
+                frame.offset() + usize::from(frame.byte_len()),
+                payload_offset + start + length
+            );
+            frame
+        });
+        assert_eq!(fields, expected);
+        fields
+    }
+
     #[test]
     fn direct_reference_positions_bound_each_field_kind() {
         let object = CanonicalFeatureReferenceToken::from_wire(1, &[1]).unwrap();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::jpeg::jpeg_dimensions;
+use crate::test_support::decode_prt;
 use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
@@ -36,8 +37,7 @@ fn decode_projects_part_attributes_to_document_attributes() {
         ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
         ("/Root/part/attrs", xml.to_vec()),
     ]);
-    let mut cur = Cursor::new(file);
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(file);
 
     assert_eq!(result.ir().model.attributes.len(), 1);
     let attribute = &result.ir().model.attributes[0];
@@ -68,9 +68,7 @@ fn decode_exposes_strict_nx_jpeg_preview_metadata() {
         ("/Root/images/preview", preview.to_vec()),
     ]);
     let container_only_file = file.clone();
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
     let attributes = &result.ir().source.as_ref().unwrap().attributes;
     assert_eq!(attributes["jpeg_preview_0_width"], "247");
     assert_eq!(attributes["jpeg_preview_0_height"], "185");
@@ -126,9 +124,7 @@ fn decode_exposes_strict_nx_jpeg_preview_metadata() {
         ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
         ("/Root/images/preview", malformed.to_vec()),
     ]);
-    let malformed_result = NxCodec
-        .decode(&mut Cursor::new(malformed_file), &DecodeOptions::default())
-        .unwrap();
+    let malformed_result = decode_prt(malformed_file);
     assert!(malformed_result.ir().model.assets.is_empty());
     let malformed_unknowns = malformed_result.ir().native_unknowns("nx").unwrap();
     assert!(malformed_unknowns
@@ -152,9 +148,7 @@ fn decode_transfers_each_valid_model_view_jpeg_as_a_named_asset() {
         ("/Root/images/model_views/Front", view.to_vec()),
     ]);
     let container_only_file = file.clone();
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
     let assets = result
         .ir()
         .model
@@ -244,9 +238,7 @@ fn decode_rejects_repeated_nx_arrangement_terminators_atomically() {
         ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
         ("/Root/part/arrangements", arrangements),
     ]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
     assert!(result.ir().design.arrangements.is_empty());
 }
 
@@ -262,9 +254,7 @@ fn retained_material_library_assets_do_not_imply_an_assignment_loss() {
             vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 0],
         ),
     ]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
 
     assert_eq!(result.ir().model.assets.len(), 1);
     let asset = &result.ir().model.assets[0];

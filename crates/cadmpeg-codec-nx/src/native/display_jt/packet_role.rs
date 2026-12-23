@@ -205,12 +205,11 @@ mod tests {
                 id: "nx:jt:packet-role#1",
                 role: &role,
             };
-            ROLE_INTO_STRING_COUNT.with(|count| count.set(0));
-            cadmpeg_test_support::native_serialization::assert_native_limit(
+            crate::test_support::test_wire::assert_native_limit_without_copy(
                 &record,
                 cadmpeg_core::json!({"id": record.id, "role": label}),
+                &ROLE_INTO_STRING_COUNT,
             );
-            ROLE_INTO_STRING_COUNT.with(|count| assert_eq!(count.get(), 0));
         }
     }
 

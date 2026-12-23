@@ -300,12 +300,11 @@ mod tests {
             json::to_vec(&old_wire).unwrap()
         );
         let expected = cadmpeg_core::json!({"id": id, "value": old_wire});
-        TOKEN_INTO_WIRE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(
+        crate::test_support::test_wire::assert_native_limit_without_copy(
             &Record { id, value: token },
             expected,
+            &TOKEN_INTO_WIRE_COUNT,
         );
-        TOKEN_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
     }
 
     #[test]

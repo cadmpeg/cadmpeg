@@ -2,11 +2,9 @@
 //! Topology attribute lists that do not decode are reported.
 
 use crate::loss::NxLossCode;
-use crate::test_support::test_bytes::encoded_xmt;
+use crate::test_support::decode_prt;
+use crate::test_support::test_bytes::{base_record, encoded_xmt};
 use crate::test_support::test_prt::prt_with_streams;
-use crate::NxCodec;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use std::io::Cursor;
 
 const END: [u8; 4] = [0, 1, 0, 1];
 const VERTEX: u32 = 300;
@@ -116,12 +114,7 @@ fn terminated_stream(attribute: &[u8], definition: &[u8]) -> Vec<u8> {
 /// A terminated stream with one `POINT`, so that the part transfers geometry.
 fn carrier_stream() -> Vec<u8> {
     let mut bytes = header("SCH_999_13006", false);
-    bytes.extend(29u16.to_be_bytes());
-    bytes.extend(encoded_xmt(2));
-    bytes.extend(1u32.to_be_bytes());
-    for pointer in [1, 1, 1, 1] {
-        bytes.extend(encoded_xmt(pointer));
-    }
+    bytes.extend(base_record(29, 2, 1, &[1, 1, 1, 1]));
     for coordinate in [0.0f64, 0.0, 0.0] {
         bytes.extend(coordinate.to_be_bytes());
     }
@@ -130,10 +123,7 @@ fn carrier_stream() -> Vec<u8> {
 }
 
 fn reports_unresolved_list(stream: &[u8]) -> bool {
-    let mut cursor = Cursor::new(prt_with_streams(&[&carrier_stream(), stream]));
-    let result = NxCodec
-        .decode(&mut cursor, &DecodeOptions::default())
-        .expect("decode the part");
+    let result = decode_prt(prt_with_streams(&[&carrier_stream(), stream]));
     result
         .report()
         .losses

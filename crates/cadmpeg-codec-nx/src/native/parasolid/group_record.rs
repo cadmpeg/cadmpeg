@@ -197,6 +197,7 @@ impl TryFrom<GroupWire> for ParasolidGroupRecord {
 mod tests {
     use super::super::{ParasolidGroupRecord, GROUP_RECORD_CLONE_COUNT};
     use super::GroupWire;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -217,10 +218,7 @@ mod tests {
             );
             let group: ParasolidGroupRecord = serde_json::from_str(&json).unwrap();
             assert_eq!(json::to_string(&group).unwrap(), json);
-            assert_eq!(
-                json::to_vec(&group).unwrap(),
-                json::to_vec(&GroupWire::from(group.clone())).unwrap()
-            );
+            assert_borrowed_matches_owned::<_, GroupWire>(&group);
             for selector in 1..=10u8 {
                 let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
                 value["selector"] = cadmpeg_core::json!(selector);
@@ -288,9 +286,11 @@ mod tests {
         let json = r#"{"id":"nx:s4:group#10","stream_ordinal":4,"stream_kind":"partition","partition_stream_ordinal":4,"xmt":10,"node_id":7,"references":[3,4,5,6,7],"selector":4,"byte_len":20,"inflated_offset":0}"#;
         let record: ParasolidGroupRecord = serde_json::from_str(json).unwrap();
         let expected: serde_json::Value = serde_json::from_str(json).unwrap();
-        GROUP_RECORD_CLONE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(&record, expected);
-        GROUP_RECORD_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
+        crate::test_support::test_wire::assert_native_limit_without_copy(
+            &record,
+            expected,
+            &GROUP_RECORD_CLONE_COUNT,
+        );
     }
 }
 

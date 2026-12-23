@@ -232,12 +232,11 @@ mod tests {
                 id: "nx:test:header-references#1",
                 objects: &objects,
             };
-            HEADER_INTO_WIRE_COUNT.with(|count| count.set(0));
-            cadmpeg_test_support::native_serialization::assert_native_limit(
+            crate::test_support::test_wire::assert_native_limit_without_copy(
                 &record,
                 cadmpeg_core::json!({"id": record.id, "objects": old}),
+                &HEADER_INTO_WIRE_COUNT,
             );
-            HEADER_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
         }
     }
 

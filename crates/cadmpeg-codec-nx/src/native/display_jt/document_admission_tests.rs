@@ -7,27 +7,7 @@ use cadmpeg_core::CodecError;
 use crate::container::{Container, DirEntry, DirEntryBody, Region};
 
 pub(super) fn one_document() -> Container<'static> {
-    let mut data = Vec::new();
-    data.extend_from_slice(&9u32.to_le_bytes());
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data.extend_from_slice(&100u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data.extend_from_slice(&28u32.to_le_bytes());
-    data.extend_from_slice(&[0; 4]);
-    let mut version = [b' '; 80];
-    version[..14].copy_from_slice(b"Version 9.4 JT");
-    data.extend_from_slice(&version);
-    data.push(0);
-    data.extend_from_slice(&[0; 4]);
-    data.extend_from_slice(&105u32.to_le_bytes());
-    data.extend_from_slice(&[1; 16]);
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&[2; 16]);
-    data.extend_from_slice(&137u32.to_le_bytes());
-    data.extend_from_slice(&24u32.to_le_bytes());
-    data.extend_from_slice(&1u32.to_be_bytes());
-    data.extend_from_slice(&[0; 24]);
+    let data = crate::test_support::test_streams::display_jt_document(1, &[0; 24]);
     let data_len = cadmpeg_core::decode::u64_from_index(data.len());
     Container {
         data: data.into(),

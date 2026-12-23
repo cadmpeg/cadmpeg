@@ -16,6 +16,7 @@ use super::test_om::indexed_om_section;
 use super::test_om::size_framed_om_section;
 use super::test_streams::partition_stream;
 use super::test_streams::topology_partition_stream;
+use cadmpeg_core::bytes::find;
 
 /// A `.prt` image whose single feature-history section and companion offset
 /// store drive the feature-history arena families that no other golden reaches:
@@ -99,6 +100,23 @@ pub(crate) fn single_part_prt() -> Vec<u8> {
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream()))]);
     file[9..12].copy_from_slice(&[0x11, 0x22, 0x33]);
     file
+}
+
+pub(crate) fn ug_part_prt(payload: Vec<u8>) -> Vec<u8> {
+    prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
+}
+
+/// The scanned container of [`composed_feature_history_prt`].
+#[track_caller]
+pub(crate) fn composed_history_container() -> crate::container::Container<'static> {
+    crate::container::scan_bytes(composed_feature_history_prt())
+        .expect("composed feature-history container")
+}
+
+/// The scanned container of [`ug_part_prt`].
+#[track_caller]
+pub(crate) fn ug_part_container(payload: Vec<u8>) -> crate::container::Container<'static> {
+    crate::container::scan_bytes(ug_part_prt(payload)).expect("synthetic UG_PART container")
 }
 
 pub(crate) fn prt_with_named_payloads(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
@@ -185,10 +203,7 @@ pub(crate) fn topology_with_missing_tolerances() -> Vec<u8> {
     let mut stream = topology_partition_stream();
     for (tag, xmt, offset) in [(14, 4, 10), (16, 8, 10), (18, 10, 18)] {
         let marker = [0, tag, 0, xmt];
-        let record = stream
-            .windows(marker.len())
-            .position(|window| window == marker)
-            .expect("topology record");
+        let record = find(&stream, &marker).expect("topology record");
         put_f64(&mut stream, record + offset, -31_415_800_000_000.0);
     }
     stream
@@ -405,10 +420,7 @@ pub(crate) fn prt_with_two_active_bodies_and_rmfastload() -> Vec<u8> {
 
 pub(crate) fn prt_with_missing_active_body_record() -> Vec<u8> {
     let mut active_stream = many_face_partition_stream(1_000);
-    let body = active_stream
-        .windows(4)
-        .position(|window| window == [0, 12, 0, 2])
-        .expect("body record");
+    let body = find(&active_stream, &[0, 12, 0, 2]).expect("body record");
     active_stream[body..body + 24].fill(0xff);
     let mut part_payload = zlib_compress(&active_stream);
     part_payload.extend(zlib_compress(&many_face_partition_stream(2_000)));
@@ -424,12 +436,7 @@ pub(crate) fn prt_with_missing_active_body_record() -> Vec<u8> {
 pub(crate) fn prt_with_weak_rmfastload_overlap() -> Vec<u8> {
     let mut file = prt_with_two_bodies_and_rmfastload();
     let marker = b"UGS::Solid::Topol";
-    let payload = file
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .expect("RMFastLoad payload")
-        + marker.len()
-        + 4;
+    let payload = find(&file, marker).expect("RMFastLoad payload") + marker.len() + 4;
     for index in 0..50u32 {
         let id = if index < 5 {
             1_000 + index

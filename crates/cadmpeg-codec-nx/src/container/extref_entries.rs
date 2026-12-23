@@ -78,6 +78,7 @@ pub(super) fn record_entries(record: &[u8]) -> Option<Vec<[u32; 4]>> {
 #[cfg(test)]
 mod tests {
     use super::record_entries;
+    use crate::test_support::test_bytes::with_byte;
 
     fn entry(slots: [u32; 4], handles: &[u32], tail: &[u8]) -> Vec<u8> {
         let mut bytes = vec![1];
@@ -130,12 +131,10 @@ mod tests {
     #[test]
     fn records_outside_the_grammar_have_no_entries() {
         let valid = entry([1, 2, 3, 4], &[5, 6], &[0xc4, 1, 2, 3]);
-        let mut wrong_closing = valid.clone();
-        wrong_closing[29] = 9;
         let mut unknown_token = valid.clone();
         unknown_token.push(0x7f);
         for bytes in [
-            record(&[wrong_closing], true),
+            record(&[with_byte(&valid, 29, 9)], true),
             record(&[valid.clone(), valid.clone()], false)[..20].to_vec(),
             [record(std::slice::from_ref(&valid), true), vec![1]].concat(),
             record(&[unknown_token], false),

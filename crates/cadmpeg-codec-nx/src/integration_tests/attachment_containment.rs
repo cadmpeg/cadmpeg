@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native attachment failure keeps decoded geometry and no attachment record.
 
+use cadmpeg_core::bytes::find;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
@@ -226,10 +227,7 @@ fn attachment_failure_without_geometry_keeps_the_container_decode() {
 /// unverified kernel dialect refuses it under strict mode.
 fn schemaless_topology_prt() -> Vec<u8> {
     let mut stream = topology_partition_stream();
-    let schema = stream
-        .windows(4)
-        .position(|window| window == b"SCH_")
-        .expect("fixture prologue states a schema token");
+    let schema = find(&stream, b"SCH_").expect("fixture prologue states a schema token");
     stream[schema] = b'X';
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", zlib_compress(&stream))])
 }

@@ -126,21 +126,15 @@ impl Serialize for FeatureThruCurveConstructionBranchGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
+    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
 
     #[test]
     fn thru_curve_group_borrowed_bytes_and_limit() {
         let json =
             super::super::tests::WIRE.replace("\"id\":\"g\"", "\"id\":\"nx:feature:thru-curve#0\"");
-        let group: FeatureThruCurveConstructionBranchGroup = serde_json::from_str(&json).unwrap();
-        let borrowed = json::to_vec(&group).unwrap();
-        let owned = json::to_vec(&super::super::GroupWire::from(group.clone())).unwrap();
-        assert_eq!(borrowed, owned);
-        assert_eq!(borrowed, json.as_bytes());
-        assert_native_limit(
-            &group,
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-        );
+        assert_borrowed_wire_and_limit::<
+            FeatureThruCurveConstructionBranchGroup,
+            super::super::GroupWire,
+        >(&json);
     }
 }

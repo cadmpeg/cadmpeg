@@ -2,6 +2,11 @@
 
 #![allow(clippy::default_trait_access)]
 
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
+use crate::test_support::test_bytes::fin_record;
+use crate::test_support::test_bytes::with_byte;
+use cadmpeg_core::bytes::find;
 use cadmpeg_test_support::EditableDecodeResult;
 
 const TOLERANT_INTERSECTION_FIT: f64 = 1.0e-8;
@@ -75,9 +80,7 @@ fn decode_keeps_stream_and_model_entity_admission_additive() {
     use cadmpeg_core::decode::ResourceDimension;
 
     let file = prt_with_partition(&topology_partition_stream());
-    let decoded = NxCodec
-        .decode(&mut Cursor::new(file.clone()), &DecodeOptions::default())
-        .expect("decode topology partition");
+    let decoded = decode_prt(file.clone());
     let model_entities = cadmpeg_core::decode::u64_from_index(decoded.ir().entity_count());
     assert!(model_entities > 1);
 
@@ -276,9 +279,7 @@ fn decode_reports_unclassified_bounded_offset_store_controls() {
         "/Root/UG_PART/UG_PART",
         offset_only_indexed_om_section_with_control(&[1, 2, 3, 4]),
     )]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
     let attributes = &result.ir().source.as_ref().unwrap().attributes;
     assert!(attributes
         .keys()
@@ -294,15 +295,9 @@ fn decode_reports_unclassified_bounded_offset_store_controls() {
 #[test]
 fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
     let mut stream = topology_partition_stream();
-    let fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("fin record");
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
     put_ref(&mut stream, fin + 12, 1);
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     let edge = result.ir().geometry.edges.first().expect("closed edge");
     assert_eq!(
@@ -324,17 +319,9 @@ fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
 }
 
 fn decode_with_null_vertex_fin(mut stream: Vec<u8>) -> cadmpeg_ir::document::CadIr {
-    let fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("fin record");
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
     put_ref(&mut stream, fin + 12, 1);
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone()
+    decode_prt(prt_with_partition(&stream)).ir().clone()
 }
 
 #[test]
@@ -363,10 +350,7 @@ fn closed_null_vertex_edges_on_circles_and_ellipses_run_one_full_turn() {
 fn closed_edges_keep_no_range_outside_the_full_turn_rule() {
     let on_line = decode_with_null_vertex_fin(topology_partition_stream());
     let with_vertex = {
-        let mut input = Cursor::new(prt_with_partition(&circle_topology_partition_stream()));
-        NxCodec
-            .decode(&mut input, &DecodeOptions::default())
-            .unwrap()
+        decode_prt(prt_with_partition(&circle_topology_partition_stream()))
             .ir()
             .clone()
     };
@@ -380,10 +364,7 @@ fn closed_edges_keep_no_range_outside_the_full_turn_rule() {
 #[test]
 fn closed_null_vertex_edges_on_trimmed_circles_take_no_full_turn() {
     let mut stream = circle_topology_partition_stream();
-    let edge = stream
-        .windows(4)
-        .position(|window| window == [0, 16, 0, 8])
-        .expect("edge record");
+    let edge = find(&stream, &[0, 16, 0, 8]).expect("edge record");
     put_ref(&mut stream, edge + 24, 13);
     let mut trim = record(133, 85);
     put_ref(&mut trim, 2, 13);
@@ -435,27 +416,11 @@ fn vertex_position(
 #[test]
 fn closed_null_vertex_edges_ending_at_a_partner_vertex_take_no_full_turn() {
     let mut stream = circle_topology_partition_stream();
-    let fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("fin record");
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
     put_ref(&mut stream, fin + 14, 20);
-    let point = stream
-        .windows(4)
-        .position(|window| window == [0, 29, 0, 11])
-        .expect("vertex point");
+    let point = find(&stream, &[0, 29, 0, 11]).expect("vertex point");
     put_vec3(&mut stream, point + 16, [-0.01, 0.0, 0.0]);
-    let mut partner = record(17, 23);
-    put_ref(&mut partner, 2, 20);
-    put_ref(&mut partner, 6, 1);
-    put_ref(&mut partner, 8, 1);
-    put_ref(&mut partner, 10, 1);
-    put_ref(&mut partner, 12, 10);
-    put_ref(&mut partner, 14, 7);
-    put_ref(&mut partner, 16, 8);
-    put_ref(&mut partner, 18, 12);
-    partner[22] = b'-';
-    stream.extend(partner);
+    stream.extend(fin_record(20, [1, 1, 1, 10, 7, 8, 12], b'-'));
     let ir = decode_with_null_vertex_fin(stream);
     let edge = ir.geometry.edges.first().expect("closed edge");
     assert_ne!(edge.start(), edge.end());
@@ -471,29 +436,25 @@ fn closed_null_vertex_edges_ending_at_a_partner_vertex_take_no_full_turn() {
 #[test]
 fn decode_keeps_a_closed_edge_whose_partner_fin_has_no_links() {
     let mut stream = topology_partition_stream();
-    let fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("fin record");
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
     put_ref(&mut stream, fin + 12, 1);
     put_ref(&mut stream, fin + 14, 20);
 
-    let mut partner = record(17, 23);
-    put_ref(&mut partner, 2, 20);
-    put_ref(&mut partner, 6, 1); // not a loop member
-    put_ref(&mut partner, 8, 1); // no forward link
-    put_ref(&mut partner, 10, 1); // no backward link
-    put_ref(&mut partner, 12, 1); // null vertex
-    put_ref(&mut partner, 14, 7); // partner fin
-    put_ref(&mut partner, 16, 8); // same edge
-    put_ref(&mut partner, 18, 9); // same curve
-    partner[22] = b'-';
-    stream.extend(partner);
+    stream.extend(fin_record(
+        20,
+        [
+            1, // not a loop member
+            1, // no forward link
+            1, // no backward link
+            1, // null vertex
+            7, // partner fin
+            8, // same edge
+            9, // same curve
+        ],
+        b'-',
+    ));
 
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     let edge = result.ir().geometry.edges.first().expect("closed edge");
     assert!(edge.start().is_some());
@@ -505,29 +466,25 @@ fn decode_keeps_a_closed_edge_whose_partner_fin_has_no_links() {
 #[test]
 fn decode_aliases_partner_closed_null_vertex_fin_to_edge_start() {
     let mut stream = topology_partition_stream();
-    let fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("fin record");
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
     put_ref(&mut stream, fin + 12, 1);
     put_ref(&mut stream, fin + 14, 20);
 
-    let mut partner = record(17, 23);
-    put_ref(&mut partner, 2, 20);
-    put_ref(&mut partner, 6, 1); // radial partner is not a loop member
-    put_ref(&mut partner, 8, 20); // self-forward closed endpoint
-    put_ref(&mut partner, 10, 20); // self-backward closed endpoint
-    put_ref(&mut partner, 12, 1); // null vertex
-    put_ref(&mut partner, 14, 7); // partner fin
-    put_ref(&mut partner, 16, 8); // same edge
-    put_ref(&mut partner, 18, 9); // same curve
-    partner[22] = b'+';
-    stream.extend(partner);
+    stream.extend(fin_record(
+        20,
+        [
+            1,  // radial partner is not a loop member
+            20, // self-forward closed endpoint
+            20, // self-backward closed endpoint
+            1,  // null vertex
+            7,  // partner fin
+            8,  // same edge
+            9,  // same curve
+        ],
+        b'+',
+    ));
 
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     let edge = result.ir().geometry.edges.first().expect("closed edge");
     assert_eq!(
@@ -551,25 +508,12 @@ fn decode_aliases_partner_closed_null_vertex_fin_to_edge_start() {
 #[test]
 fn decode_does_not_alias_unresolved_edge_end_to_start_vertex() {
     let mut stream = topology_partition_stream();
-    let first_fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("first fin record");
+    let first_fin = find(&stream, &[0, 17, 0, 7]).expect("first fin record");
     put_ref(&mut stream, first_fin + 8, 20);
     put_ref(&mut stream, first_fin + 10, 20);
     put_ref(&mut stream, first_fin + 14, 20);
 
-    let mut second_fin = record(17, 23);
-    put_ref(&mut second_fin, 2, 20);
-    put_ref(&mut second_fin, 6, 5);
-    put_ref(&mut second_fin, 8, 7);
-    put_ref(&mut second_fin, 10, 7);
-    put_ref(&mut second_fin, 12, 21);
-    put_ref(&mut second_fin, 14, 7);
-    put_ref(&mut second_fin, 16, 8);
-    put_ref(&mut second_fin, 18, 9);
-    second_fin[22] = b'+';
-    stream.extend(second_fin);
+    stream.extend(fin_record(20, [5, 7, 7, 21, 7, 8, 9], b'+'));
 
     let mut unresolved_vertex = record(18, 28);
     put_ref(&mut unresolved_vertex, 2, 21);
@@ -577,10 +521,7 @@ fn decode_does_not_alias_unresolved_edge_end_to_start_vertex() {
     put_f64(&mut unresolved_vertex, 18, 0.000_1);
     stream.extend(unresolved_vertex);
 
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert!(result.ir().geometry.edges.is_empty());
     assert!(result.ir().geometry.coedges.is_empty());
@@ -590,10 +531,7 @@ fn decode_does_not_alias_unresolved_edge_end_to_start_vertex() {
 #[test]
 fn decode_retains_topology_owned_point_at_origin() {
     let mut stream = topology_partition_stream();
-    let point = stream
-        .windows(4)
-        .position(|window| window == [0, 29, 0, 11])
-        .expect("point record");
+    let point = find(&stream, &[0, 29, 0, 11]).expect("point record");
     put_vec3(&mut stream, point + 16, [0.0, 0.0, 0.0]);
 
     assert_eq!(
@@ -615,10 +553,7 @@ fn decode_retains_topology_owned_point_at_origin() {
             .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
     );
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
     assert_eq!(result.ir().geometry.vertices.len(), 1);
     assert_eq!(result.ir().geometry.bodies[0].transform, None);
     assert_eq!(result.ir().geometry.edges.len(), 1);
@@ -638,10 +573,7 @@ fn single_point_candidate_stream() -> Vec<u8> {
 #[test]
 fn decode_orders_graph_only_origin_before_later_nonzero_point() {
     let mut stream = topology_partition_stream();
-    let first = stream
-        .windows(4)
-        .position(|window| window == [0, 29, 0, 11])
-        .expect("point record");
+    let first = find(&stream, &[0, 29, 0, 11]).expect("point record");
     put_vec3(&mut stream, first + 16, [0.0, 0.0, 0.0]);
     let mut second = record(29, 40);
     put_ref(&mut second, 2, 77);
@@ -665,14 +597,8 @@ fn decode_orders_graph_only_origin_before_later_nonzero_point() {
 #[test]
 fn decode_orders_graph_only_escaped_analytics_before_later_records() {
     let mut stream = topology_with_escaped_geometry_envelopes();
-    let first_surface = stream
-        .windows(3)
-        .position(|window| window == [0, 50, 0xff])
-        .expect("escaped plane record");
-    let first_curve = stream
-        .windows(3)
-        .position(|window| window == [0, 30, 0xff])
-        .expect("escaped line record");
+    let first_surface = find(&stream, &[0, 50, 0xff]).expect("escaped plane record");
+    let first_curve = find(&stream, &[0, 30, 0xff]).expect("escaped line record");
 
     let second_surface_offset = stream.len();
     let mut plane = record(50, 91);
@@ -745,10 +671,7 @@ fn decode_does_not_attach_unreferenced_point_to_solid_topology() {
     put_vec3(&mut point, 16, [0.04, 0.05, 0.06]);
     stream.extend_from_slice(&point);
 
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
@@ -762,15 +685,9 @@ fn decode_does_not_attach_unreferenced_point_to_solid_topology() {
 #[test]
 fn decode_retains_connected_topology_with_unknown_surface_carrier() {
     let mut stream = topology_partition_stream();
-    let face = stream
-        .windows(2)
-        .position(|window| window == [0, 14])
-        .expect("face record");
+    let face = find(&stream, &[0, 14]).expect("face record");
     put_ref(&mut stream, face + 26, 99);
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert_eq!(result.ir().geometry.faces.len(), 1);
     let surface = result
@@ -792,15 +709,9 @@ fn decode_retains_connected_topology_with_unknown_surface_carrier() {
 #[test]
 fn decode_retains_unknown_non_null_edge_curve_carrier() {
     let mut stream = topology_partition_stream();
-    let edge = stream
-        .windows(2)
-        .position(|window| window == [0, 16])
-        .expect("edge record");
+    let edge = find(&stream, &[0, 16]).expect("edge record");
     put_ref(&mut stream, edge + 24, 99);
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     let curve = result.ir().geometry.edges[0]
         .curve()
@@ -832,10 +743,7 @@ fn decode_drops_unknown_carrier_outside_emitted_topology() {
     put_ref(&mut orphan, 24, 99);
     stream.extend(orphan);
 
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert!(result.ir().geometry.curves.iter().all(|curve| !matches!(
         curve.geometry,
@@ -847,20 +755,11 @@ fn decode_drops_unknown_carrier_outside_emitted_topology() {
 #[test]
 fn decode_retains_native_carrierless_edge() {
     let mut stream = topology_partition_stream();
-    let edge = stream
-        .windows(2)
-        .position(|window| window == [0, 16])
-        .expect("edge record");
+    let edge = find(&stream, &[0, 16]).expect("edge record");
     put_ref(&mut stream, edge + 24, 1);
-    let fin = stream
-        .windows(2)
-        .position(|window| window == [0, 17])
-        .expect("fin record");
+    let fin = find(&stream, &[0, 17]).expect("fin record");
     put_ref(&mut stream, fin + 18, 1);
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     let edge = &result.ir().geometry.edges[0];
     assert_eq!(edge.curve(), None);
@@ -873,10 +772,7 @@ fn decode_retains_native_carrierless_edge() {
 #[test]
 fn decode_attaches_dimension_two_bcurve_through_surface_curve() {
     let stream = pcurve_topology_partition_stream();
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert_eq!(result.ir().geometry.pcurves.len(), 1);
     assert_eq!(
@@ -919,10 +815,7 @@ fn decode_attaches_dimension_two_bcurve_through_surface_curve() {
 #[test]
 fn decode_attaches_rational_pcurve_through_surface_curve() {
     let mut stream = pcurve_topology_partition_stream();
-    let payload = stream
-        .windows(4)
-        .position(|window| window == [0, 135, 0, 22])
-        .expect("pcurve payload");
+    let payload = find(&stream, &[0, 135, 0, 22]).expect("pcurve payload");
     let mut rational_payload = record(135, 15 + 6 * 8);
     put_ref(&mut rational_payload, 2, 22);
     rational_payload[9..13].copy_from_slice(&6u32.to_be_bytes());
@@ -932,18 +825,10 @@ fn decode_attaches_rational_pcurve_through_surface_curve() {
         put_f64(&mut rational_payload, 15 + index * 8, value);
     }
     stream.splice(payload..payload + 15 + 4 * 8, rational_payload);
-    let descriptor = stream
-        .windows(4)
-        .position(|window| window == [0, 136, 0, 21])
-        .expect("pcurve descriptor");
+    let descriptor = find(&stream, &[0, 136, 0, 21]).expect("pcurve descriptor");
     put_ref(&mut stream, descriptor + 10, 3);
     stream[descriptor + 19] = 1;
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_partition(&stream)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
     assert_eq!(result.ir().geometry.pcurves.len(), 1);
     assert_eq!(
         result.ir().geometry.coedges[0].pcurves[0].pcurve,
@@ -972,35 +857,23 @@ fn decode_attaches_rational_pcurve_through_surface_curve() {
 fn decode_does_not_attach_fin_pcurve_from_a_distinct_coincident_support() {
     for (trimmed, null_edge_curve) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut stream = pcurve_topology_partition_stream();
-        let plane = stream
-            .windows(4)
-            .position(|window| window == [0, 50, 0, 6])
-            .expect("face plane");
+        let plane = find(&stream, &[0, 50, 0, 6]).expect("face plane");
         let plane_len =
             FixedLayout::fixed_len(&ParasolidFixedLayout, u16::from(NodeKind::Plane.code()))
                 .expect("the plane record has a fixed length");
         let mut distinct_support = stream[plane..plane + plane_len].to_vec();
         put_ref(&mut distinct_support, 2, 26);
         stream.extend(distinct_support);
-        let surface_curve = stream
-            .windows(4)
-            .position(|window| window == [0, 137, 0, 25])
-            .expect("surface curve");
+        let surface_curve = find(&stream, &[0, 137, 0, 25]).expect("surface curve");
         put_ref(&mut stream, surface_curve + 19, 26);
         if null_edge_curve {
-            let edge = stream
-                .windows(4)
-                .position(|window| window == [0, 16, 0, 8])
-                .expect("edge record");
+            let edge = find(&stream, &[0, 16, 0, 8]).expect("edge record");
             put_ref(&mut stream, edge + 24, 1);
             put_ref(&mut stream, surface_curve + 23, 1);
         }
 
         if trimmed {
-            let fin = stream
-                .windows(4)
-                .position(|window| window == [0, 17, 0, 7])
-                .expect("fin record");
+            let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
             put_ref(&mut stream, fin + 18, 27);
             let mut trim = record(133, 85);
             put_ref(&mut trim, 2, 27);
@@ -1011,10 +884,7 @@ fn decode_does_not_attach_fin_pcurve_from_a_distinct_coincident_support() {
             stream.extend(trim);
         }
 
-        let mut input = Cursor::new(prt_with_partition(&stream));
-        let result = NxCodec
-            .decode(&mut input, &DecodeOptions::default())
-            .unwrap();
+        let result = decode_prt(prt_with_partition(&stream));
 
         assert_eq!(result.ir().geometry.coedges.len(), 1);
         // An unattached standalone pcurve is pruned; an embedded parametric
@@ -1036,10 +906,7 @@ fn decode_does_not_attach_fin_pcurve_from_a_distinct_coincident_support() {
 #[test]
 fn decode_assigns_descending_pcurve_trim_to_the_coedge_use() {
     let mut stream = pcurve_topology_partition_stream();
-    let fin = stream
-        .windows(4)
-        .position(|window| window == [0, 17, 0, 7])
-        .expect("fin record");
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
     put_ref(&mut stream, fin + 18, 26);
     let mut trim = record(133, 85);
     put_ref(&mut trim, 2, 26);
@@ -1049,10 +916,7 @@ fn decode_assigns_descending_pcurve_trim_to_the_coedge_use() {
     put_f64(&mut trim, 77, 0.0);
     stream.extend(trim);
 
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert_eq!(result.ir().geometry.pcurves[0].parameter_range(), None);
     assert_eq!(
@@ -1069,19 +933,13 @@ fn decode_assigns_descending_pcurve_trim_to_the_coedge_use() {
 #[test]
 fn decode_omits_surface_curve_missing_tolerance_sentinel() {
     let mut stream = pcurve_topology_partition_stream();
-    let surface_curve = stream
-        .windows(2)
-        .position(|window| window == [0, 137])
-        .expect("surface curve");
+    let surface_curve = find(&stream, &[0, 137]).expect("surface curve");
     put_f64(
         &mut stream,
         surface_curve + 25,
         cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
     );
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert_eq!(result.ir().geometry.pcurves[0].fit_tolerance(), None);
     assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
@@ -1092,16 +950,10 @@ fn decode_omits_surface_curve_missing_tolerance_sentinel() {
 #[test]
 fn decode_rejects_overflowing_pcurve_parameter_conversion() {
     let mut stream = pcurve_topology_partition_stream();
-    let payload = stream
-        .windows(4)
-        .position(|window| window == [0, 135, 0, 22])
-        .expect("pcurve payload");
+    let payload = find(&stream, &[0, 135, 0, 22]).expect("pcurve payload");
     put_f64(&mut stream, payload + 15, f64::MAX);
 
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
     assert!(result.ir().geometry.pcurves.is_empty());
     assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
     assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
@@ -1112,10 +964,7 @@ fn decode_rejects_overflowing_pcurve_parameter_conversion() {
 #[test]
 fn decode_preserves_multiple_shells_in_one_region() {
     let stream = shared_region_shells_partition_stream();
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.regions.len(), 1);
@@ -1136,9 +985,7 @@ fn decode_preserves_multiple_shells_in_one_region() {
 
 #[test]
 fn decode_transfers_point_plane_cylinder_line() {
-    let mut cur = Cursor::new(single_part_prt());
-    let result =
-        EditableDecodeResult::from(NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap());
+    let result = EditableDecodeResult::from(decode_prt(single_part_prt()));
 
     assert!(result.report().geometry_transferred());
     assert_eq!(result.ir().geometry.points.len(), 1);
@@ -1248,12 +1095,7 @@ fn decode_transfers_point_plane_cylinder_line() {
 
 #[test]
 fn decode_runs_each_edge_along_its_curve_and_chains_loop_coedges() {
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_partition(&quarter_disc_topology_partition_stream())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&quarter_disc_topology_partition_stream()));
     let geometry = &result.ir().geometry;
     let position = |vertex: &cadmpeg_ir::ids::VertexId| {
         let point = &geometry
@@ -1332,11 +1174,7 @@ fn decode_runs_each_edge_along_its_curve_and_chains_loop_coedges() {
 
 #[test]
 fn decode_emits_the_same_brep_without_a_footer_region() {
-    let decode = |bytes: Vec<u8>| {
-        NxCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap()
-    };
+    let decode = |bytes: Vec<u8>| decode_prt(bytes);
     let footed = decode(topology_part_prt());
     let footerless = decode(without_footer(topology_part_prt()));
 
@@ -1382,20 +1220,14 @@ fn face_orientation_composes_with_analytic_surface_sense() {
         let mut input = stream.clone();
         input[face_at] = face_sign;
         input[surface_at] = surface_sign;
-        let decoded = NxCodec
-            .decode(
-                &mut Cursor::new(prt_with_partition(&input)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let decoded = decode_prt(prt_with_partition(&input));
         assert_eq!(decoded.ir().geometry.faces[0].sense, expected);
     }
 }
 
 #[test]
 fn decode_emits_connected_primitive_brep() {
-    let mut cur = Cursor::new(topology_part_prt());
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(topology_part_prt());
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.regions.len(), 1);
@@ -1478,9 +1310,7 @@ fn decode_does_not_report_assembly_placements_for_inline_external_metadata() {
             external_reference_stream(),
         ),
     ]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
 
     assert!(!result
         .report()
@@ -1495,9 +1325,7 @@ fn decode_reports_external_assembly_boundary_without_inline_geometry() {
         "/Root/UG_PART/ExternalReferences",
         external_reference_stream(),
     )]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
 
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == NxLossCode::AssemblyComponentsExternal.kind()
@@ -1522,17 +1350,14 @@ fn decode_reports_untransferred_assembly_placement() {
     frame.extend([0, 0, 0, 1, 1, 0xf0, 0, 0, 0]);
     frame.extend(b"\x03\x03A\0\x03\x2601234567-89ab-cdef-0123-456789abcdef\0");
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", frame)]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
 
     assert!(result.ir().model.occurrences.is_empty());
     assert!(matches!(
         result.ir().model.product_definitions.as_slice(),
         [root] if root.is_root() && root.occurrences.is_empty()
     ));
-    let namespace = result.ir().native.namespace_any("nx").unwrap();
-    let placements: Vec<serde_json::Value> = namespace.arena_as("assembly_placements").unwrap();
+    let placements: Vec<serde_json::Value> = nx_arena(result.ir(), "assembly_placements");
     assert_eq!(placements.len(), 1);
     assert!(!placements[0]["raw_frame"].as_str().unwrap().is_empty());
     assert!(result
@@ -1556,15 +1381,10 @@ fn decode_reports_untransferred_repeated_component_uses() {
     structure.extend(u32::try_from(roster.len()).unwrap().to_be_bytes());
     structure.extend(roster);
     let file = prt_with_named_payloads(&[("/Root/FastLoad/Structure", structure)]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
 
     assert!(result.ir().model.occurrences.is_empty());
-    let namespace = result.ir().native.namespace_any("nx").unwrap();
-    let uses: Vec<serde_json::Value> = namespace
-        .arena_as("fast_load_component_occurrences")
-        .unwrap();
+    let uses: Vec<serde_json::Value> = nx_arena(result.ir(), "fast_load_component_occurrences");
     assert_eq!(uses.len(), 2);
     assert!(result
         .report()
@@ -1595,12 +1415,9 @@ fn graph_analytic_candidates_do_not_scan_discarded_fallbacks() {
 #[test]
 fn decode_reads_a_zero_partner_reference_as_null() {
     let mut stream = topology_partition_stream();
-    let fin = stream.windows(4).position(|w| w == [0, 17, 0, 7]).unwrap();
+    let fin = find(&stream, &[0, 17, 0, 7]).unwrap();
     put_ref(&mut stream, fin + 14, 0);
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
     assert!(!result.ir().geometry.edges.is_empty());
     assert!(!result.ir().geometry.coedges.is_empty());
     assert!(!result.ir().geometry.loops.is_empty());
@@ -1614,10 +1431,7 @@ fn a_reversed_analytic_surface_sense_reverses_the_face() {
     let plane = record_offset(&stream, 50, 6);
     assert_eq!(stream[plane + 18], b'+');
     let face_senses = |bytes: &[u8]| {
-        let mut input = Cursor::new(prt_with_partition(bytes));
-        let decoded = NxCodec
-            .decode(&mut input, &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_prt(prt_with_partition(bytes));
         decoded
             .ir()
             .geometry
@@ -1630,9 +1444,7 @@ fn a_reversed_analytic_surface_sense_reverses_the_face() {
     assert!(!forward.is_empty());
     assert!(forward.iter().all(|sense| *sense == Sense::Forward));
 
-    let mut reversed_stream = stream.clone();
-    reversed_stream[plane + 18] = b'-';
-    let reversed = face_senses(&reversed_stream);
+    let reversed = face_senses(&with_byte(&stream, plane + 18, b'-'));
     assert_eq!(reversed.len(), forward.len());
     assert!(reversed.iter().all(|sense| *sense == Sense::Reversed));
 }
@@ -1756,10 +1568,7 @@ fn a_face_without_a_carrier_still_transfers_its_topology() {
     face[28] = b'+';
     stream.extend_from_slice(&face);
 
-    let mut input = Cursor::new(prt_with_partition(&stream));
-    let result = NxCodec
-        .decode(&mut input, &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(prt_with_partition(&stream));
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert!(matches!(

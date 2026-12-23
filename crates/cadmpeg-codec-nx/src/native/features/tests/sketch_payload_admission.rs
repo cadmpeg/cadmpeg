@@ -8,6 +8,7 @@ use crate::native::features::feature_sketch_construction_payloads;
 use crate::native::features::feature_sketch_payload_scalars;
 use crate::native::features::feature_sketch_records;
 use crate::native::features::feature_sketch_references;
+use crate::test_support::test_prt::composed_history_container;
 
 #[derive(Clone, Copy)]
 enum SketchPayloadRoute {
@@ -28,10 +29,7 @@ fn sketch_reference_admits_fixture() {
 }
 
 fn assert_sketch_payload_admits(route: SketchPayloadRoute) {
-    let container = {
-        crate::container::scan_bytes(crate::test_support::test_prt::composed_feature_history_prt())
-    }
-    .expect("composed feature-history container");
+    let container = composed_history_container();
     let constructions = crate::test_support::with_decode_context(|_| {
         let labels = feature_operation_labels(&container)?;
         let records = feature_operation_records(&container)?;

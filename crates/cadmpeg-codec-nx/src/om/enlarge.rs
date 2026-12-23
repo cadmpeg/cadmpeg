@@ -86,6 +86,7 @@ impl EnlargeEnvelope {
 mod tests {
     use super::{EnlargeEnvelope, REFERENCE_PREFIX, SCALAR_PREFIX, SUFFIX};
     use crate::om::operation_record::OperationPayload;
+    use crate::test_support::test_bytes::with_byte;
 
     fn prefix() -> Vec<u8> {
         let mut bytes = vec![57, 0, 0, 1, 0, 0xf0, 0, 0xf1, 1, 0, 0x80, 0];
@@ -117,11 +118,10 @@ mod tests {
             )
             .is_none());
         }
-        let mut zero = bytes.clone();
-        zero[0] = 0;
-        assert!(
-            EnlargeEnvelope::read(OperationPayload::new(&zero, 0, "ENLARGE").unwrap()).is_none()
-        );
+        assert!(EnlargeEnvelope::read(
+            OperationPayload::new(&with_byte(&bytes, 0, 0), 0, "ENLARGE").unwrap()
+        )
+        .is_none());
         assert!(
             EnlargeEnvelope::read(OperationPayload::new(&bytes, 0, "EXTRACT_FACE").unwrap())
                 .is_none()

@@ -530,16 +530,14 @@ impl<'de> Deserialize<'de> for FeatureDatumPlaneHeader {
 #[cfg(test)]
 mod tests {
     use super::FeatureDatumPlaneHeader;
+    use crate::test_support::test_prt::composed_history_container;
+    use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn composed_datum_plane_header_resolves_its_blocks() {
-        let container = {
-            crate::container::scan_bytes(
-                crate::test_support::test_prt::composed_feature_history_prt(),
-            )
-        }
-        .expect("composed datum plane container");
+        let container = composed_history_container();
         let headers = crate::test_support::with_decode_context(|ctx| {
             super::feature_datum_plane_headers(ctx, &container)
         })
@@ -605,8 +603,7 @@ mod tests {
             r#"{"id":"header","operation_label":"operation","control":1,"declared_count":3,"branch_tag":41,"object_indices":[3,4],"raw_object_indices":["f003","f004"],"object_data_blocks":["first","second"],"object_source_offsets":[20,27],"source_offset":10}"#,
             r#"{"id":"header","operation_label":"operation","control":1,"declared_count":3,"branch_tag":40,"descriptor_indices":[3],"raw_descriptor_indices":["03"],"object_indices":[4],"raw_object_indices":["f004"],"descriptor_source_offsets":[20],"object_source_offsets":[25],"source_offset":10}"#,
         ] {
-            let header: FeatureDatumPlaneHeader = serde_json::from_str(json).unwrap();
-            assert_eq!(json::to_string(&header).unwrap(), json);
+            assert_canonical_wire::<FeatureDatumPlaneHeader>(json);
         }
     }
 
@@ -643,8 +640,7 @@ mod tests {
     #[test]
     fn branch_tokens_preserve_distinct_descriptor_and_object_grammars() {
         let json = r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"descriptor_indices":[4096],"raw_descriptor_indices":["9000"],"object_indices":[256],"raw_object_indices":["f10100"],"descriptor_data_blocks":["descriptor"],"object_data_blocks":["object"],"descriptor_source_offsets":[20],"object_source_offsets":[23],"source_offset":10}"#;
-        let header: FeatureDatumPlaneHeader = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&header).unwrap(), json);
+        let header = assert_canonical_wire::<FeatureDatumPlaneHeader>(json);
         assert_eq!(
             header
                 .resolved_data_blocks(super::DatumPlaneBlockLane::Descriptor)
@@ -688,8 +684,7 @@ mod tests {
             r#"{"id":"header","operation_label":"operation","control":255,"declared_count":2,"branch_tag":35,"descriptor_indices":[0],"raw_descriptor_indices":["00"],"object_indices":[256],"raw_object_indices":["f10100"],"descriptor_data_blocks":[""],"object_data_blocks":["object"],"descriptor_source_offsets":[110],"object_source_offsets":[112],"source_offset":100}"#,
             r#"{"id":"header","operation_label":"operation","control":255,"declared_count":2,"branch_tag":41,"object_indices":[0,256],"raw_object_indices":["f000","f10100"],"object_source_offsets":[110,123],"source_offset":100}"#,
         ] {
-            let header: FeatureDatumPlaneHeader = serde_json::from_str(json).unwrap();
-            assert_eq!(json::to_string(&header).unwrap(), json);
+            assert_canonical_wire::<FeatureDatumPlaneHeader>(json);
             let original: serde_json::Value = serde_json::from_str(json).unwrap();
             for column in ["descriptor_source_offsets", "object_source_offsets"] {
                 if let Some(offsets) = original[column].as_array() {
@@ -702,9 +697,12 @@ mod tests {
                 }
             }
             for origin in [101, u64::MAX - 10, u64::MAX] {
-                let mut wire = original.clone();
-                wire["source_offset"] = origin.into();
-                assert!(json::from_value::<FeatureDatumPlaneHeader>(wire).is_err());
+                assert!(json::from_value::<FeatureDatumPlaneHeader>(with_member(
+                    &original,
+                    "source_offset",
+                    origin.into()
+                ))
+                .is_err());
             }
         }
         for count in [0, 1] {

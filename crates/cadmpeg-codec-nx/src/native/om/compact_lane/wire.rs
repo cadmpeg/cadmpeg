@@ -216,6 +216,7 @@ mod tests {
     use crate::om::compact::CompactIndexAtom;
     use crate::om::compact::CompactIndexTarget;
     use crate::om::compact_lane::AbrLane;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -229,9 +230,12 @@ mod tests {
         let lane: DataBlockCountedIndexLane = json::from_value(json.clone()).unwrap();
         assert_eq!(json::to_value(lane).unwrap(), json);
         for field in ["source_offset", "anchor_source_offset"] {
-            let mut invalid = json.clone();
-            invalid[field] = cadmpeg_core::json!(u64::MAX);
-            let error = json::from_value::<DataBlockCountedIndexLane>(invalid).unwrap_err();
+            let error = json::from_value::<DataBlockCountedIndexLane>(with_member(
+                &json,
+                field,
+                cadmpeg_core::json!(u64::MAX),
+            ))
+            .unwrap_err();
             assert!(error.to_string().contains(field), "{error}");
         }
         for member in 0..2 {

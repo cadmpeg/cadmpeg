@@ -85,7 +85,8 @@ impl TryFrom<SupportUvWire> for ParasolidSupportUvRecord {
 #[cfg(test)]
 mod tests {
     use super::super::ParasolidSupportUvRecord;
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_wire_native_limit;
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_rejects_edit};
 
     #[test]
     fn support_tuples_preserve_wire_and_reject_invalid_count_or_packing() {
@@ -99,30 +100,20 @@ mod tests {
                 r#"{{"id":"uv","stream_ordinal":0,"xmt":2,"count":{count},"marker":{marker},"values":{values},"framing":"direct","inflated_offset":10}}"#
             );
             for identity in [0, 1] {
-                let mut wire: serde_json::Value = serde_json::from_str(&json).unwrap();
-                wire["xmt"] = cadmpeg_core::json!(identity);
-                assert!(json::from_value::<ParasolidSupportUvRecord>(wire)
-                    .unwrap_err()
-                    .to_string()
-                    .contains("xmt"));
+                assert_rejects_edit::<ParasolidSupportUvRecord>(&json, "/xmt", identity, "xmt");
             }
-            let record: ParasolidSupportUvRecord = serde_json::from_str(&json).unwrap();
-            assert_eq!(json::to_string(&record).unwrap(), json);
-            assert_eq!(
-                json::to_vec(&record).unwrap(),
-                json::to_vec(&super::SupportUvWire::from(record.clone())).unwrap()
-            );
+            assert_borrowed_wire::<ParasolidSupportUvRecord, super::SupportUvWire>(&json);
             for (field, value) in [
                 ("count", cadmpeg_core::json!(1)),
                 ("marker", cadmpeg_core::json!(0)),
                 ("values", cadmpeg_core::json!([1.0, 2.0, 3.0])),
             ] {
-                let mut wire: serde_json::Value = serde_json::from_str(&json).unwrap();
-                wire[field] = value;
-                assert!(json::from_value::<ParasolidSupportUvRecord>(wire)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(field));
+                assert_rejects_edit::<ParasolidSupportUvRecord>(
+                    &json,
+                    &format!("/{field}"),
+                    value,
+                    field,
+                );
             }
         }
     }
@@ -130,10 +121,6 @@ mod tests {
     #[test]
     fn support_uv_native_limit_refuses_before_values_copy() {
         let json = r#"{"id":"nx:parasolid:support-uv#0","stream_ordinal":0,"xmt":2,"count":4,"marker":2,"values":[0.0,1.0,2.0,3.0],"framing":"direct","inflated_offset":10}"#;
-        let record: ParasolidSupportUvRecord = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<ParasolidSupportUvRecord>(json);
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::test_bytes::shifted_f64_bytes;
+use crate::test_support::test_bytes::with_byte;
 use crate::test_support::test_om::indexed_om_section;
 
 use crate::om::color_tables;
@@ -82,9 +83,7 @@ fn om_color_table_requires_complete_names_indices_and_rgb_atoms() {
     let index_offset = tables[0].definitions[127].offset + 1;
     assert_eq!(bytes[index_offset..index_offset + 2], [0x80, 0x7f]);
 
-    let mut wrong_background = bytes.clone();
-    wrong_background[5] = b'b';
-    assert!(color_tables(&wrong_background).is_empty());
+    assert!(color_tables(&with_byte(&bytes, 5, b'b')).is_empty());
 
     let mut malformed = bytes.clone();
     *malformed.last_mut().unwrap() = 0x02;

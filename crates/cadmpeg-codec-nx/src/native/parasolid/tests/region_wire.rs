@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::ParasolidDeltasRecord;
+use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
 fn wire(references: &[u32]) -> serde_json::Value {
@@ -39,9 +40,12 @@ fn region_wire_requires_the_type_and_exact_nonzero_pointer_cardinality() {
     missing.as_object_mut().unwrap().remove("region_type");
     assert!(json::from_value::<ParasolidDeltasRecord>(missing).is_err());
     for invalid in [serde_json::Value::Null, 0.into(), 84.into(), "S".into()] {
-        let mut bad = good.clone();
-        bad["region_type"] = invalid;
-        assert!(json::from_value::<ParasolidDeltasRecord>(bad).is_err());
+        assert!(json::from_value::<ParasolidDeltasRecord>(with_member(
+            &good,
+            "region_type",
+            invalid
+        ))
+        .is_err());
     }
     for count in [0, 1, 2, 3, 4, 8, 9] {
         assert!(json::from_value::<ParasolidDeltasRecord>(wire(&vec![1; count])).is_err());
@@ -63,8 +67,6 @@ fn region_wire_requires_the_type_and_exact_nonzero_pointer_cardinality() {
         ("group_selector", 1.into()),
         ("group_linked_reference_status", 1.into()),
     ] {
-        let mut bad = good.clone();
-        bad[key] = value;
-        assert!(json::from_value::<ParasolidDeltasRecord>(bad).is_err());
+        assert!(json::from_value::<ParasolidDeltasRecord>(with_member(&good, key, value)).is_err());
     }
 }

@@ -2,7 +2,9 @@
 
 #![allow(clippy::default_trait_access)]
 
+use crate::test_support::decode_prt;
 use crate::test_support::test_prt::prt_with_partition;
+use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 
 use crate::container;
@@ -509,10 +511,7 @@ fn extraction_uses_ug_part_bounds_and_all_standard_zlib_headers() {
     let mut decoy_stream = partition_stream();
     let schema = b"SCH_TEST_1_9999";
     let decoy = b"SCH_FAKE_1_9999";
-    let pos = decoy_stream
-        .windows(schema.len())
-        .position(|w| w == schema)
-        .unwrap();
+    let pos = find(&decoy_stream, schema).unwrap();
     decoy_stream[pos..pos + schema.len()].copy_from_slice(decoy);
     let decoy = zlib_compress(&decoy_stream);
 
@@ -769,21 +768,14 @@ fn duplicate_indexed_starts_require_one_compressed_extent_in_either_order() {
 
 #[test]
 fn overlapping_indexed_members_are_rejected_in_either_order() {
-    use std::io::Write;
-
     let inner = zlib_compress(&primary_point_stream());
     let mut inner_header = 0x8000_0000_u32.to_le_bytes().to_vec();
     inner_header.extend_from_slice(&u32::try_from(inner.len()).unwrap().to_le_bytes());
     let mut literal = primary_point_stream();
     literal.extend_from_slice(&inner_header);
     literal.extend_from_slice(&inner);
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::none());
-    encoder.write_all(&literal).unwrap();
-    let outer = encoder.finish().unwrap();
-    let inner_at = outer
-        .windows(inner_header.len())
-        .position(|bytes| bytes == inner_header)
-        .unwrap();
+    let outer = zlib_compress_at_level(&literal, 0);
+    let inner_at = find(&outer, &inner_header).unwrap();
     assert_eq!(
         &outer[inner_at + inner_header.len()..][..inner.len()],
         inner
@@ -822,8 +814,6 @@ fn overlapping_indexed_members_are_rejected_in_either_order() {
 
 #[test]
 fn supplemental_members_cannot_enclose_an_indexed_member() {
-    use std::io::Write;
-
     let inner_bytes = primary_point_stream();
     let inner = zlib_compress(&inner_bytes);
     let mut inner_header = 0x8000_0000_u32.to_le_bytes().to_vec();
@@ -831,13 +821,8 @@ fn supplemental_members_cannot_enclose_an_indexed_member() {
     let mut outer_bytes = primary_point_stream();
     outer_bytes.extend_from_slice(&inner_header);
     outer_bytes.extend_from_slice(&inner);
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::none());
-    encoder.write_all(&outer_bytes).unwrap();
-    let outer = encoder.finish().unwrap();
-    let inner_wrapper = outer
-        .windows(inner_header.len())
-        .position(|bytes| bytes == inner_header)
-        .unwrap();
+    let outer = zlib_compress_at_level(&outer_bytes, 0);
+    let inner_wrapper = find(&outer, &inner_header).unwrap();
     let mut payload = [0; 24].to_vec();
     for (at, word) in [
         (0, u32::try_from(24 + inner_wrapper).unwrap()),
@@ -1018,16 +1003,10 @@ fn unindexed_primary_candidates_require_schema_owned_records() {
         let bytes = primary_point_stream();
         assert!(super::structural_stream_candidate(StreamKind::Partition, &bytes).unwrap());
         let mut unknown = bytes.clone();
-        let version = unknown
-            .windows(5)
-            .position(|window| window == b"13006")
-            .unwrap();
+        let version = find(&unknown, b"13006").unwrap();
         unknown[version..version + 5].copy_from_slice(b"99999");
         assert!(!super::structural_stream_candidate(StreamKind::Partition, &unknown).unwrap());
-        let point = bytes
-            .windows(2)
-            .position(|window| window == [0, 29])
-            .unwrap();
+        let point = find(&bytes, &[0, 29]).unwrap();
         assert!(
             !super::structural_stream_candidate(StreamKind::Partition, &bytes[..point + 39])
                 .unwrap()
@@ -1151,8 +1130,6 @@ fn attribute_owner_grouping_retains_trailing_references() {
 
 #[test]
 fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
     // Every sixteenth byte starts a type-79 identifier whose name runs to the
     // stream end, so the candidates declare about 2^31 name bytes.
     let header = b"PS\0\0 (partition) SCH_TEST_1_9999";
@@ -1185,9 +1162,7 @@ fn overlapping_attribute_identifiers_are_rejected_in_one_pass() {
     assert_eq!(definitions[0].name.as_str(), "CLASS");
 
     let file = crate::test_support::test_prt::prt_with_partition(&stream);
-    let result = crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode_prt(file);
     assert!(!result
         .report()
         .losses
@@ -1323,49 +1298,45 @@ fn an_unestablished_schema_base_maps_to_its_named_loss() {
     assert!(note.message.contains("14000"), "{}", note.message);
 }
 
+/// The loss note of `fact` carries `code`, and its message starts with
+/// `message_start`.
+#[track_caller]
+fn assert_xt_loss_maps(
+    fact: &cadmpeg_parasolid::xt::issue::XtLoss,
+    code: crate::loss::NxLossCode,
+    message_start: &str,
+) {
+    let note = crate::loss::xt_loss(fact);
+    assert_eq!(note.code.local_code(), code.code(), "{note:?}");
+    assert!(note.message.starts_with(message_start), "{}", note.message);
+}
+
 #[test]
 fn an_unverified_cache_tolerance_maps_to_its_named_loss() {
-    let note = crate::loss::xt_loss(
+    assert_xt_loss_maps(
         &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionCacheToleranceUnverified { count: 3 },
+        crate::loss::NxLossCode::IntersectionCacheToleranceUnverified,
+        "3 ",
     );
-    assert_eq!(
-        note.code.local_code(),
-        crate::loss::NxLossCode::IntersectionCacheToleranceUnverified.code(),
-        "{note:?}"
-    );
-    assert!(note.message.starts_with("3 "), "{}", note.message);
 }
 
 #[test]
 fn an_off_edge_blend_boundary_maps_to_its_named_loss() {
-    let note = crate::loss::xt_loss(
+    assert_xt_loss_maps(
         &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionOffEdgeBoundaryAssumed { count: 3 },
+        crate::loss::NxLossCode::IntersectionOffEdgeBoundaryAssumed,
+        "3 ",
     );
-    assert_eq!(
-        note.code.local_code(),
-        crate::loss::NxLossCode::IntersectionOffEdgeBoundaryAssumed.code(),
-        "{note:?}"
-    );
-    assert!(note.message.starts_with("3 "), "{}", note.message);
 }
 
 #[test]
 fn an_absent_intersection_limit_maps_to_its_named_loss() {
-    let note = crate::loss::xt_loss(
+    assert_xt_loss_maps(
         &cadmpeg_parasolid::xt::issue::XtLoss::IntersectionLimitAbsent {
             stream: 1,
             offset: 40,
         },
-    );
-    assert_eq!(
-        note.code.local_code(),
-        crate::loss::NxLossCode::IntersectionLimitAbsentAssumed.code(),
-        "{note:?}"
-    );
-    assert!(
-        note.message
-            .starts_with("parasolid#1 intersection at byte 40 "),
-        "{}",
-        note.message
+        crate::loss::NxLossCode::IntersectionLimitAbsentAssumed,
+        "parasolid#1 intersection at byte 40 ",
     );
 }
