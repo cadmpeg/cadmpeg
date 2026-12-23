@@ -139,6 +139,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
     }
 
     /// The column of `chart` at `u`, reading precomputed span bases when available.
+    #[cfg(test)]
     pub(crate) fn new_with_bases(
         eval: &Eval<'_, '_>,
         chart: &'a Chart<'ir>,
@@ -192,6 +193,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
 
     /// The `u`-isoline of a NURBS `chart` at `v`, reading precomputed span bases
     /// when available.
+    #[cfg(test)]
     pub(crate) fn across_with_bases(
         eval: &Eval<'_, '_>,
         chart: &'a Chart<'ir>,

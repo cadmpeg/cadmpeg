@@ -1256,7 +1256,7 @@ fn scan_in<'a, 'h: 'a>(
         && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry
         && !ctx.wants_native("f3d");
     let skip = |role, name: &str| {
-        geometry
+        lazy_breps
             && matches!(role, ContainerRole::Preview | ContainerRole::OgsCache)
             && scan_only(role, name)
     };

@@ -903,10 +903,10 @@ impl FluxFrame<'_, '_> {
         std::array::from_fn(|k| self.active[k % FLUX])
     }
 
-    fn v_breaks(&self) -> Vec<f64> {
+    fn v_breaks(&self) -> &[f64] {
         match self.chart {
             Chart::Nurbs(nurbs) => nurbs.v_breaks(),
-            _ => Vec::new(),
+            _ => &[],
         }
     }
 
@@ -955,7 +955,7 @@ impl FluxFrame<'_, '_> {
                 eval,
                 &column,
                 interval,
-                &breaks,
+                breaks,
                 target,
                 self.origin,
             );
@@ -968,7 +968,7 @@ impl FluxFrame<'_, '_> {
             &mut eval_panel,
             interval[0],
             interval[1],
-            &breaks,
+            breaks,
             target,
         )?;
         if !integral.converged {
@@ -1001,7 +1001,7 @@ impl FluxFrame<'_, '_> {
         }
         let (breaks, width) = match self.chart {
             Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-            _ => (Vec::new(), 1.0),
+            _ => (&[][..], 1.0),
         };
         let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
         if self.exact_orientation && row.is_rational_nurbs() {
@@ -1009,7 +1009,7 @@ impl FluxFrame<'_, '_> {
                 eval,
                 &row,
                 [from, to],
-                &breaks,
+                breaks,
                 target,
                 self.origin,
             );
@@ -1017,7 +1017,7 @@ impl FluxFrame<'_, '_> {
         let mut charge = |units| eval.charge(units);
         let mut eval_panel =
             |a: f64, b: f64| eval_gk15_orientation_panel(eval, &row, a, b, self.origin);
-        let integral = integrate_panels(&mut charge, &mut eval_panel, from, to, &breaks, target)?;
+        let integral = integrate_panels(&mut charge, &mut eval_panel, from, to, breaks, target)?;
         if !integral.converged {
             return Err(not_converged());
         }
@@ -1064,7 +1064,7 @@ impl FluxFrame<'_, '_> {
             &mut eval_panel,
             from,
             to,
-            &self.v_breaks(),
+            self.v_breaks(),
             Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
         )?;
         if !integral.converged {
@@ -1098,14 +1098,14 @@ impl FluxFrame<'_, '_> {
         let scale = scales(self.scale, self.reach);
         let (breaks, width) = match self.chart {
             Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-            _ => (Vec::new(), 1.0),
+            _ => (&[][..], 1.0),
         };
         let integral = integrate_panels(
             &mut charge,
             &mut eval_panel,
             from,
             to,
-            &breaks,
+            breaks,
             Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
         )?;
         if !integral.converged {
@@ -1206,7 +1206,7 @@ impl FluxFrame<'_, '_> {
                 (u, v, nurbs.u_breaks())
             }
             chart => match chart.closed_span() {
-                Some(span) => ([0.0, TAU], [region.base, region.base + span], Vec::new()),
+                Some(span) => ([0.0, TAU], [region.base, region.base + span], &[][..]),
                 None => {
                     return Err(MeasureFailure::unavailable(
                         UnavailableReason::RegionDomainUnsupported,
@@ -1216,7 +1216,7 @@ impl FluxFrame<'_, '_> {
                 }
             },
         };
-        self.strip_flux(eval, u, v, &u_breaks)
+        self.strip_flux(eval, u, v, u_breaks)
     }
 
     /// Orientation-only `∮ F du` using 4 flux components (`Panel<8>`).

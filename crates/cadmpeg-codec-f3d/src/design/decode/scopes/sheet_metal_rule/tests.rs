@@ -90,19 +90,32 @@ fn settings_rule_checks_versioned_optional_slots_and_owner_boundary() {
 }
 
 #[test]
-fn settings_rule_recovers_unique_typed_target_with_present_inputs() {
+fn settings_rule_assumes_a_version_three_frame_that_differs_from_the_stored_order() {
     for typed_references in [false, true] {
-        for ambiguous in [false, true] {
+        for (mask_first, ambiguous, tail) in [
+            (false, false, [1, 0, 0]),
+            (false, true, [1, 0, 0]),
+            (true, false, [1, 0, 0]),
+            (true, true, [1, 0, 0]),
+            (false, false, [1, 1, 0]),
+        ] {
             let mut bytes = Vec::new();
             indexed_header(&mut bytes, *b"000", 30);
             bytes.extend([0; 10]);
+            if mask_first {
+                bytes.extend(4_u32.to_le_bytes());
+            }
+            bytes.push(0);
             reference(&mut bytes, 70, typed_references.then_some(WRAPPER_GUID));
-            bytes.extend([0; 12]);
+            bytes.extend([0; 7]);
+            if !mask_first {
+                bytes.extend(4_u32.to_le_bytes());
+            }
             reference(&mut bytes, 60, typed_references.then_some(RULE_GUID));
             if ambiguous {
                 reference(&mut bytes, 61, typed_references.then_some(RULE_GUID));
             }
-            bytes.extend([1, 0, 0]);
+            bytes.extend(tail);
             reference(
                 &mut bytes,
                 31,
@@ -121,7 +134,7 @@ fn settings_rule_recovers_unique_typed_target_with_present_inputs() {
             let records = IndexedRecordOffsets::build(&bytes);
             assert_eq!(
                 settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
-                if ambiguous { None } else { Some((60, true)) }
+                (!ambiguous).then_some((60, mask_first || tail != [1, 0, 0]))
             );
             assert_eq!(
                 settings_rule(&bytes, &records, &types, 30, 81, UNFOLD_GUID),
@@ -137,6 +150,27 @@ fn settings_rule_recovers_unique_typed_target_with_present_inputs() {
 }
 
 #[test]
+fn a_mask_first_frame_of_version_three_names_a_rule_of_any_version() {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"000", 30);
+    bytes.extend([0; 10]);
+    bytes.extend(4_u32.to_le_bytes());
+    bytes.extend([0; 9]);
+    reference(&mut bytes, 60, None);
+    bytes.extend([0; 2]);
+    reference(&mut bytes, 31, None);
+    bytes.push(0);
+    reference(&mut bytes, 80, None);
+    indexed_header(&mut bytes, *b"001", 30);
+    let types = HashMap::from([(30, (SETTINGS_GUID, 3)), (60, (RULE_GUID, 2))]);
+    let records = IndexedRecordOffsets::build(&bytes);
+    assert_eq!(
+        settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
+        Some((60, true))
+    );
+}
+
+#[test]
 fn linked_settings_rule_takes_the_decoded_record_for_the_owning_scope() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -144,7 +178,12 @@ fn linked_settings_rule_takes_the_decoded_record_for_the_owning_scope() {
         json::from_value(cadmpeg_core::json!({
             "id": format!("f3d:{stream}/BulkStream.dat:design-sheet-metal-settings#20"),
             "record_index": 30, "byte_offset": 20, "paired_byte_offset": 100,
-            "inputs": {"version": "v3_leading_reference", "first": 55, "rule_reference_tail": "0000"},
+            "mask": 0,
+            "inputs": {
+                "version": "v3",
+                "slots": [55, null, null, null, null, null, null, null, null],
+                "rule_reference_tail": "0000",
+            },
             "rule_record_index": 60, "presentation_record_index": 31,
             "owner_record_index": owner, "context_record_index": 32,
         }))

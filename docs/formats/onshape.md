@@ -58,6 +58,12 @@ has another character, and the reason names `assembly.record-unsupported`. It
 gives up a Part Studio element that does not decode, and the reason names
 `assembly.reference-unresolved`; when the decode stops at a resource bound,
 the element charges `assembly.reference-unresolved` without a give-up.
+An empty external `versionId` is absent. Such an entry selects its stated
+microversion. An unresolved occurrence reports whether its Part Studio was
+captured and whether its requested part id is among the final bodies. A linked
+reference also names the identity fields that differ. A part table entry alone
+does not supply a final body.
+
 Each `external` entry stores `documentId`, `elementId`, optional
 `microversionId` and `versionId` for a reference into another document. One
 entry selects each distinct (document, element, version or microversion,
@@ -169,6 +175,20 @@ support face. When the rollback response for a feature's input state is
 absent and a body feature at or after that index exists, the reader reads the
 input state as the final snapshot topology and charges
 `snapshot.input-state-assumed` once for that feature.
+
+### Legacy symmetric extrusion bound
+
+`endBound = SYMMETRIC` uses the same symmetric span as `BLIND` with
+`symmetric = true`. `depth` is the total distance between the two caps,
+half on each side of the sketch plane. Without confirming topology immediately
+after the feature, this reading charges `history.symmetric-depth-assumed`
+once per feature (ONSHAPE-044). For `operationType` NEW, exactly two stored planes parallel
+to the sketch plane are the caps: a separation equal to `depth` removes the
+assumption loss and another separation causes a named refusal. Other
+operations keep the loss, because the planes can belong to the input body. A
+surface extrude has no caps and keeps the loss for each operation. Active
+`hasSecondDirection` and `hasOffset` cause named refusals. Direction flags
+are read and accounted for; they have no effect on the symmetric span.
 
 ## 3. Features and consistency
 
@@ -950,6 +970,7 @@ settings, so the solved connector frames carry those settings.
 | `SLIDER` | Slider |
 | `CYLINDRICAL` | Cylindrical |
 | `PLANAR` | Plane coincidence |
+| `PIN_SLOT` | Pin-slot |
 | `BALL` | Ball |
 
 The solved connector world frame is the occurrence transform multiplied by
@@ -1007,7 +1028,20 @@ connector frame whose axes are not orthonormal within the document tolerance
 states no resolved frame and charges `assembly.mate-frame-unresolved`. A
 mapped mate whose connector path passes through a subassembly reads `matedCS`
 in the coordinates of the placed part and charges
-`assembly.mate-frame-assumed` (ONSHAPE-011). A mapped mate with parameter
+`assembly.mate-frame-assumed` (ONSHAPE-011). An empty `mateLimits` object states no limits. `mateConnectorsQuery` is a
+connector selection, not a quantity. Neither charges a limit loss.
+`limitsEnabled` controls all limit rows. When false, stored bounds have no
+effect. `mateOffsetEnabled` controls the offset distances. Nullable quantity
+rows use `isNull` for absent bounds, with `expression`, `value`, and `units`
+for quantities. Revolute mates read `limitAxialZMin/Max`; slider mates read
+`limitZMin/Max`; cylindrical mates read both. Planar mates read `limitXMin/Max`,
+`limitYMin/Max`, and `limitAxialZMin/Max`. Pin-slot mates read `limitXMin/Max`
+and `limitAxialZMin/Max`. Rows hidden for the mate type have no effect.
+Each bound binds a CADIR parameter with its stored expression and number.
+The sign is interpreted from the first connector toward the second; this
+reading is unproven and charges `assembly.mate-limits-assumed` (ONSHAPE-011).
+Unsupported visible limits retain their names in `assembly.mate-limits-unresolved`.
+ A mapped mate with parameter
 values that remain after classification keeps those values in its native
 response and charges `assembly.mate-limits-unresolved`. A mapped mate whose
 `parameters` value cannot be read as an array within the row bound charges
@@ -1040,7 +1074,9 @@ record with the same reference. External reference entries supply an omitted
 element identify one microversion.
 
 A part that binds no final body charges `assembly.reference-unresolved`, and
-its definition leaves its members unstated. An instance whose product
+its definition leaves its members unstated. For a part of the bundle's own
+document, the loss states whether a final body carries the name of the part
+record, and which condition of the binding failed. An instance whose product
 reference does not resolve, or a `Part` instance whose part record the decoder
 cannot read, charges `assembly.reference-unresolved`; the instance keeps the
 reference.
@@ -1399,7 +1435,13 @@ select a minimal-gap control.
 `sheetMetalFlange` selects `edges`. `limitType = BLIND` uses `distance`.
 `angleControlType = BEND_ANGLE` uses `bendAngle` and `oppositeDirection`.
 `flangeAlignment` takes `INNER`, `OUTER`, `MIDDLE`, or `BEND`.
-`MIDDLE` places the bend tangent to the side face.
+The decoder reads `OUTER` as the outer face of the flange on the selected edge,
+so the material lies inside it, and `INNER` as the inner face there, so the
+flange adds its thickness outside the edge. `MIDDLE` places the bend tangent to
+the side face. At a right angle, the decoder reads `distance` from the
+intersection of the outer faces. It states no height datum for another angle.
+Each of the `OUTER`, `INNER` and right-angle readings charges
+`sheet-metal.flange-placement-assumed` (ONSHAPE-4440).
 `useDefaultRadius` selects the shared radius; otherwise `bendRadius` is active.
 An absent `isPartialFlange` is read as a full-edge flange and charges
 `sheet-metal.controls-assumed`. Partial flanges with bounding entities stay
@@ -1685,3 +1727,26 @@ decode, with the subject `Part Studio rollback states`, when a state uses it:
 
 An unreadable state reports
 `onshape/history.evaluation-unresolved`. The existing response row limits apply.
+
+### Suppressed selections
+
+A suppressed feature keeps its typed operation, its parameters and its
+suppression flag. Its selections refer to the state before the feature, which
+is found as for an active feature: the rollback response at its index, or the
+final snapshot topology with `onshape/snapshot.input-state-assumed`.
+A deterministic id that names an entity of that state carries the witness of
+that entity. An id that names none stays a native pick without a witness.
+
+In the selections of a fillet, chamfer, shell, sheet-metal feature or surface
+feature, in the `scope` of a hole and in the `booleanScope` of a Boolean, a
+query with an expression and no deterministic id is a native pick named by the
+stored query text; the decoder does not select an entity for it. Another
+selection with such a query is unresolved, as it is for an active feature: a
+split, a face deletion and a construction plane stay native operations.
+
+A suppressed feature makes no result, so a control or a selection that the
+history replay cannot resolve is not a failed step. Where the operation is
+typed, the loss is `onshape/history.parameter-not-projected`, and it names the
+unresolved id or the parameter. A parameter that the operation needs and the
+feature does not store charges the same loss. Later features read the body without a change
+from the suppressed feature, and no entity has it as its producer.
