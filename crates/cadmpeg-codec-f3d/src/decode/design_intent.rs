@@ -933,9 +933,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             ))
         };
         let workers = cadmpeg_core::parallelism();
-        let has_heavy_history =
-            container::history_breps(scan).any(|brep| brep.uncompressed_len >= HEAVY_HISTORY_BYTES);
-        let h_pre = (workers > 1 && !has_heavy_history).then(|| scope.spawn(pre));
+        let h_pre = (workers > 1).then(|| scope.spawn(pre));
         let history_res = decode_histories(
             ctx,
             scan,

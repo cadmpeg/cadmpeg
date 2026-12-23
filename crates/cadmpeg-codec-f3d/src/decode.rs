@@ -4956,9 +4956,11 @@ fn note_brep_annotations(
                 record.offset,
                 Some(record.tag.as_str()),
             );
-            for field in &record.derived_fields {
-                annotations.derived(&record.id, field)?;
-            }
+        }
+    }
+    for record in records {
+        for field in &record.derived_fields {
+            annotations.derived(&record.id, field)?;
         }
     }
     Ok(())
