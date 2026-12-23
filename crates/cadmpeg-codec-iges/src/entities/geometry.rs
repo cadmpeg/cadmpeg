@@ -391,16 +391,19 @@ fn clamped_spline_ends(record: &ParameterRecord) -> Option<CurveEnds> {
 /// The start and end points of a curve entity in its own definition space.
 /// `None` where the entity is no curve of a kind that this reads, or where a
 /// value needed is not a finite number.
+///
+/// `members` holds the ends of each composite member read so far, by its
+/// sequence and depth.
 fn curve_ends(
     sequence: u32,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
-    nested: bool,
     depth: usize,
+    members: &mut BTreeMap<(u32, usize), Option<CurveEnds>>,
 ) -> Option<CurveEnds> {
     let entry = entries.get(&sequence)?;
     let record = records.get(&sequence)?;
-    if depth > MAX_TRANSFORM_DEPTH || (nested && entry.transform != 0) {
+    if depth > MAX_TRANSFORM_DEPTH || (depth > 0 && entry.transform != 0) {
         return None;
     }
     match (entry.entity_type, entry.form) {
@@ -464,11 +467,18 @@ fn curve_ends(
         (126, 0..=5) => clamped_spline_ends(record),
         (102, 0) => {
             let count = parameter_index(record, 1).filter(|count| *count > 0)?;
-            let member = |index: usize| {
+            let mut member = |index: usize| {
                 let pointer = u32::try_from(record.integer(index)?).ok()?;
-                (pointer % 2 == 1)
-                    .then(|| curve_ends(pointer, entries, records, true, depth + 1))
-                    .flatten()
+                if pointer % 2 != 1 {
+                    return None;
+                }
+                let key = (pointer, depth + 1);
+                if let Some(ends) = members.get(&key) {
+                    return *ends;
+                }
+                let ends = curve_ends(pointer, entries, records, depth + 1, members);
+                members.insert(key, ends);
+                ends
             };
             Some((member(2)?.0, member(count.checked_add(1)?)?.1))
         }
@@ -517,7 +527,7 @@ fn flash_form0_target_valid(
         (104, 1) | (100 | 102 | 112 | 126, 0..=5) | (106, 11 | 12 | 63) => {}
         _ => return false,
     }
-    curve_ends(sequence, entries, records, false, 0).is_some_and(|(start, end)| {
+    curve_ends(sequence, entries, records, 0, &mut BTreeMap::new()).is_some_and(|(start, end)| {
         let distance = start
             .iter()
             .zip(&end)
@@ -1477,111 +1487,155 @@ pub(super) fn curve_geometry_coplanar(
     active: &mut BTreeSet<CurveId>,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    let _depth = ctx.enter_nested("iges coplanar curve recursion")?;
-    let point_valid = |point: Point3| {
-        transform
-            .apply_point(point)
-            .is_some_and(|point| point_on_plane(point.get(), plane, resolution))
-    };
-    let normal_valid = |normal: Vector3| {
-        transform
-            .apply_normal(normal)
-            .is_some_and(|normal| normal_matches_plane(*normal.as_raw(), plane.1))
-    };
-    let direction_valid = |direction: Vector3| {
-        transform
-            .apply_vector(direction)
-            .is_some_and(|direction| direction_in_plane(direction.get(), plane.1))
-    };
-    let valid = match geometry {
-        SolvedCurveGeometry::Line(line_curve) => {
-            let origin = line_curve.origin().get();
-            let direction = *line_curve.direction().as_raw();
-            point_valid(origin) && direction_valid(direction)
-        }
-        SolvedCurveGeometry::Circle(circle_curve) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            point_valid(center) && normal_valid(*axis) && direction_valid(*ref_direction)
-        }
-        SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            point_valid(center) && normal_valid(*axis) && direction_valid(*major_direction)
-        }
-        SolvedCurveGeometry::Parabola(parabola_curve) => {
-            let vertex = parabola_curve.vertex().get();
-            let axis = parabola_curve.frame().axis().as_raw();
-            let major_direction = parabola_curve.frame().reference().as_raw();
-            point_valid(vertex) && normal_valid(*axis) && direction_valid(*major_direction)
-        }
-        SolvedCurveGeometry::Hyperbola(hyperbola_curve) => {
-            let center = hyperbola_curve.center().get();
-            let axis = hyperbola_curve.frame().axis().as_raw();
-            let major_direction = hyperbola_curve.frame().reference().as_raw();
-            point_valid(center) && normal_valid(*axis) && direction_valid(*major_direction)
-        }
-        SolvedCurveGeometry::Degenerate(degenerate_curve) => {
-            let point = degenerate_curve.point().get();
-            point_valid(point)
-        }
-        SolvedCurveGeometry::Nurbs(curve) => (0..curve.pole_count()).all(|index| {
-            curve
-                .pole_rows()
-                .point_at(index)
-                .is_some_and(|point| point_valid(point.get()))
-        }),
-        SolvedCurveGeometry::Polyline(polyline) => polyline
-            .points()
-            .map(cadmpeg_ir::units::FinitePoint3::get)
-            .all(point_valid),
-        SolvedCurveGeometry::Composite { segments, .. } => {
-            let mut valid = true;
-            for segment in segments {
-                let Some(curve) =
-                    index.curves(segment.curve.as_str(), cadmpeg_ir::index::StandardIndex)
-                else {
-                    valid = false;
-                    break;
-                };
-                if active.contains(&segment.curve) {
-                    valid = false;
-                    break;
+    CoplanarCheck {
+        index,
+        plane,
+        resolution,
+        ctx,
+        proven: BTreeMap::new(),
+    }
+    .holds(geometry, transform, active, 0)
+}
+
+/// A curve under a placement, with the placement rows by their bits.
+type PlacedCurve = (CurveId, [[u64; 4]; 3]);
+
+/// One [`curve_geometry_coplanar`] test.
+struct CoplanarCheck<'a, 'ir, 'c> {
+    index: &'a ModelIndex<'ir>,
+    plane: (Point3, Vector3),
+    resolution: f64,
+    ctx: &'a DecodeContext<'c>,
+    /// The deepest nesting at which each composite member passed. A member
+    /// that passed holds no curve above it, so the active set does not matter.
+    proven: BTreeMap<PlacedCurve, usize>,
+}
+
+impl CoplanarCheck<'_, '_, '_> {
+    fn holds(
+        &mut self,
+        geometry: &SolvedCurveGeometry,
+        transform: Transform,
+        active: &mut BTreeSet<CurveId>,
+        depth: usize,
+    ) -> Result<bool, CodecError> {
+        let _depth = self.ctx.enter_nested("iges coplanar curve recursion")?;
+        let (index, plane, resolution) = (self.index, self.plane, self.resolution);
+        let point_valid = |point: Point3| {
+            transform
+                .apply_point(point)
+                .is_some_and(|point| point_on_plane(point.get(), plane, resolution))
+        };
+        let normal_valid = |normal: Vector3| {
+            transform
+                .apply_normal(normal)
+                .is_some_and(|normal| normal_matches_plane(*normal.as_raw(), plane.1))
+        };
+        let direction_valid = |direction: Vector3| {
+            transform
+                .apply_vector(direction)
+                .is_some_and(|direction| direction_in_plane(direction.get(), plane.1))
+        };
+        let valid = match geometry {
+            SolvedCurveGeometry::Line(line_curve) => {
+                let origin = line_curve.origin().get();
+                let direction = *line_curve.direction().as_raw();
+                point_valid(origin) && direction_valid(direction)
+            }
+            SolvedCurveGeometry::Circle(circle_curve) => {
+                let center = circle_curve.center().get();
+                let axis = circle_curve.frame().axis().as_raw();
+                let ref_direction = circle_curve.frame().reference().as_raw();
+                point_valid(center) && normal_valid(*axis) && direction_valid(*ref_direction)
+            }
+            SolvedCurveGeometry::Ellipse(ellipse_curve) => {
+                let center = ellipse_curve.center().get();
+                let axis = ellipse_curve.frame().axis().as_raw();
+                let major_direction = ellipse_curve.frame().reference().as_raw();
+                point_valid(center) && normal_valid(*axis) && direction_valid(*major_direction)
+            }
+            SolvedCurveGeometry::Parabola(parabola_curve) => {
+                let vertex = parabola_curve.vertex().get();
+                let axis = parabola_curve.frame().axis().as_raw();
+                let major_direction = parabola_curve.frame().reference().as_raw();
+                point_valid(vertex) && normal_valid(*axis) && direction_valid(*major_direction)
+            }
+            SolvedCurveGeometry::Hyperbola(hyperbola_curve) => {
+                let center = hyperbola_curve.center().get();
+                let axis = hyperbola_curve.frame().axis().as_raw();
+                let major_direction = hyperbola_curve.frame().reference().as_raw();
+                point_valid(center) && normal_valid(*axis) && direction_valid(*major_direction)
+            }
+            SolvedCurveGeometry::Degenerate(degenerate_curve) => {
+                let point = degenerate_curve.point().get();
+                point_valid(point)
+            }
+            SolvedCurveGeometry::Nurbs(curve) => (0..curve.pole_count()).all(|index| {
+                curve
+                    .pole_rows()
+                    .point_at(index)
+                    .is_some_and(|point| point_valid(point.get()))
+            }),
+            SolvedCurveGeometry::Polyline(polyline) => polyline
+                .points()
+                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .all(point_valid),
+            SolvedCurveGeometry::Composite { segments, .. } => {
+                let mut valid = true;
+                for segment in segments {
+                    let Some(curve) =
+                        index.curves(segment.curve.as_str(), cadmpeg_ir::index::StandardIndex)
+                    else {
+                        valid = false;
+                        break;
+                    };
+                    if active.contains(&segment.curve) {
+                        valid = false;
+                        break;
+                    }
+                    let active_id = segment.curve.clone();
+                    active.insert(active_id);
+                    let Some(geometry) = curve.geometry.solved() else {
+                        valid = false;
+                        break;
+                    };
+                    let placed = matches!(
+                        geometry,
+                        SolvedCurveGeometry::Composite { .. } | SolvedCurveGeometry::Transformed(_)
+                    )
+                    .then(|| {
+                        (
+                            segment.curve.clone(),
+                            transform.affine_rows().map(|row| row.map(f64::to_bits)),
+                        )
+                    });
+                    let known = placed
+                        .as_ref()
+                        .and_then(|placed| self.proven.get(placed))
+                        .is_some_and(|proven| depth <= *proven);
+                    let segment_valid =
+                        known || self.holds(geometry, transform, active, depth + 1)?;
+                    active.remove(&segment.curve);
+                    if let Some(placed) = placed.filter(|_| segment_valid && !known) {
+                        self.proven.insert(placed, depth);
+                    }
+                    if !segment_valid {
+                        valid = false;
+                        break;
+                    }
                 }
-                let active_id = segment.curve.clone();
-                active.insert(active_id);
-                let Some(geometry) = curve.geometry.solved() else {
-                    valid = false;
-                    break;
-                };
-                let segment_valid = curve_geometry_coplanar(
-                    geometry, index, transform, plane, resolution, active, ctx,
-                )?;
-                active.remove(&segment.curve);
-                if !segment_valid {
-                    valid = false;
-                    break;
+                valid
+            }
+            SolvedCurveGeometry::Transformed(placed) => {
+                match transform.compose(*placed.transform()) {
+                    Ok(transform) => self.holds(placed.basis(), transform, active, depth + 1)?,
+                    Err(_) => false,
                 }
             }
-            valid
-        }
-        SolvedCurveGeometry::Transformed(placed) => match transform.compose(*placed.transform()) {
-            Ok(transform) => curve_geometry_coplanar(
-                placed.basis(),
-                index,
-                transform,
-                plane,
-                resolution,
-                active,
-                ctx,
-            )?,
-            Err(_) => false,
-        },
-        SolvedCurveGeometry::Unknown { .. } => false,
-    };
-    Ok(valid)
+            SolvedCurveGeometry::Unknown { .. } => false,
+        };
+        Ok(valid)
+    }
 }
 
 /// Records an entity loss when geometry admission fails.

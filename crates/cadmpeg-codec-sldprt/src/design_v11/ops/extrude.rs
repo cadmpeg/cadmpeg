@@ -20,6 +20,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
+use super::super::read::selections::Stored;
 use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
@@ -33,7 +34,7 @@ use crate::history::literals::{parse_vector3, valid_direction};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
-    EndSpec, FaceCondition, SecondDirection, Termination,
+    EndSpec, FaceCondition, SecondDirection, Termination, WalkedFace,
 };
 
 /// What the extrudes of a part state with a loss.
@@ -412,10 +413,16 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some(StartCondition::Offset) => {
             spec.and_then(|spec| reader.start_offset(spec, sketch.as_ref(), direction.as_ref()))
         }
-        Some(StartCondition::Unresolved) => {
-            reader.unread("where an extrude starts");
-            None
-        }
+        Some(StartCondition::Unresolved) => match spec.and_then(|spec| spec.start_face.as_ref()) {
+            Some(face) => Some(ExtrudeOrigin::Faces {
+                faces: reader.face(None, Some(face), None, STARTS_AT),
+                offset: None,
+            }),
+            None => {
+                reader.unread(STARTS_AT);
+                None
+            }
+        },
         Some(StartCondition::ProfilePlane) => Some(ExtrudeOrigin::ProfilePlane),
         None => {
             if spec.is_some() {
@@ -462,6 +469,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
 /// the profile normal, or its negative, where the travel lies on that line.
 const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
 
+/// The clause of an extrude whose start is unread.
+const STARTS_AT: &str = "where an extrude starts";
+/// The clause of an extrude that ends at a face that is unread.
+const ENDS_AT: &str = "the face an extrude ends at";
+
 /// The names of the dimension of the first depth, and of the second.
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
@@ -477,7 +489,7 @@ impl Reader<'_> {
         direction: Option<&ExtrudeDirection>,
     ) -> Option<ExtrudeOrigin> {
         let Some(offset) = spec.start_offset.as_ref() else {
-            self.unread("where an extrude starts");
+            self.unread(STARTS_AT);
             return None;
         };
         let travel = spec.travel.or_else(|| {
@@ -495,7 +507,7 @@ impl Reader<'_> {
             return None;
         };
         let Some(distance) = self.named_size(&offset.dimension, &LENGTH, Length::new) else {
-            self.unread("where an extrude starts");
+            self.unread(STARTS_AT);
             return None;
         };
         let distance = match distance {
@@ -825,6 +837,7 @@ impl Reader<'_> {
                 condition,
                 reference,
                 selection,
+                walked,
                 ..
             }) => {
                 if *condition == FaceCondition::OffsetFromFace {
@@ -841,7 +854,12 @@ impl Reader<'_> {
                     }
                 }
                 Some(Limit::ToGeometry {
-                    target: self.face(selection.as_deref(), reference.as_str()),
+                    target: self.face(
+                        selection.as_deref(),
+                        walked.as_ref(),
+                        reference.as_str(),
+                        ENDS_AT,
+                    ),
                     offset: None,
                     extend: None,
                     far: None,
@@ -1009,14 +1027,40 @@ impl Reader<'_> {
         Some(Limit::ToPoint(vertex))
     }
 
-    /// The face that the surface selection `selection` holds, whose reference
-    /// in the lanes is `reference`.
-    fn face(&mut self, selection: Option<&str>, reference: Option<&str>) -> SetSelection {
+    /// The face that the surface selection `selection` holds, else the face `walked`,
+    /// whose reference in the lanes is `reference`; `clause` states the operand
+    /// where neither is read.
+    fn face(
+        &mut self,
+        selection: Option<&str>,
+        walked: Option<&WalkedFace>,
+        reference: Option<&str>,
+        clause: &'static str,
+    ) -> SetSelection {
+        if let Some(WalkedFace {
+            list,
+            foreign: Some(foreign),
+        }) = walked
+        {
+            if let Some(picks) = named(std::iter::once(self.foreign(list, foreign))) {
+                return self.selection(picks);
+            }
+        }
         let read = self.context.read;
-        let stored = selection.and_then(|selection| read.face(selection));
+        let own = walked.filter(|walked| walked.foreign.is_none());
+        let stored = selection
+            .and_then(|selection| read.face(selection))
+            .or_else(|| {
+                Some(Stored {
+                    hops: std::slice::from_ref(&own?.list),
+                    path: String::new(),
+                    owner: None,
+                    producers: &[],
+                })
+            });
         let faces = stored.and_then(|face| self.faces(std::iter::once(&face)));
         faces.unwrap_or_else(|| {
-            let mut unread = self.unread_picks("the face an extrude ends at");
+            let mut unread = self.unread_picks(clause);
             unread.native = reference.and_then(|text| vec![text.to_owned()].try_into().ok());
             unread
         })

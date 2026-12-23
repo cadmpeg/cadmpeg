@@ -49,6 +49,7 @@ mod image;
 mod input_faces;
 pub(crate) mod joint;
 mod loft;
+mod mesh;
 mod move_faces;
 mod native_values;
 mod operation;
@@ -150,6 +151,10 @@ pub(crate) struct Reads<'a> {
     /// Whether the projection keeps the stored state of each scope of a
     /// placed member for the caller to walk.
     pub(crate) retain_member_scopes: bool,
+    /// Optional hook to compact unlinked source-backed native arenas before
+    /// state projection runs, returning dropped record IDs so provenance
+    /// entries can be removed once `walk` releases its borrow.
+    pub(crate) pre_compact: Option<fn(NativeToken, &mut CadIr) -> Vec<String>>,
 }
 
 /// What the projection states beside the design.
@@ -172,6 +177,8 @@ pub(crate) struct Projected {
     /// The features whose operation states operand fields in native terms
     /// alone and that no pick resolution has cleared yet.
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
+    /// Record IDs dropped by [`Reads::pre_compact`].
+    pub(crate) pre_compact_dropped: Vec<String>,
 }
 
 /// Restate `feature.definition-incomplete` in `losses` once pick resolution
@@ -227,6 +234,7 @@ pub(crate) fn project_with_states(
         member_scope_histories,
         root_body_slots,
         root_body_tails,
+        pre_compact,
     } = reads;
     let (src_records, src_sketches, src_parameters, src_body_tails) = match document {
         Some(sources) => (
@@ -515,6 +523,7 @@ pub(crate) fn project_with_states(
             &hosted_prefixes,
             &features,
             &scoped_parameters,
+            &ir.model.product_definitions,
             losses,
         );
     }
@@ -882,6 +891,7 @@ pub(crate) fn project_with_states(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
+    let mut pre_compact_dropped = Vec::new();
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
@@ -889,6 +899,9 @@ pub(crate) fn project_with_states(
         (Some(root), Some(walk)) => {
             drop(tails);
             drop_pre_state_records(records);
+            if let Some(compact) = pre_compact {
+                pre_compact_dropped = compact(token, ir);
+            }
             let mut tails = state_tails(records, Some(walk.scope_histories));
             if let Some(histories) = member_scope_histories {
                 for scope in &records.design_parameter_scopes {
@@ -961,6 +974,7 @@ pub(crate) fn project_with_states(
         modeling_history_omitted,
         incomplete,
         native_incomplete,
+        pre_compact_dropped,
     })
 }
 

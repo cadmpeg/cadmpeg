@@ -220,8 +220,10 @@ pub(crate) enum CreoLossCode {
     CarrierTorusParameterRetention,
     /// Remaining topology components lack complete face, curve, or vertex data.
     TopologyIncompleteComponents,
-    /// A face component whose faces have no visible surface row stays native.
+    /// A face component whose faces have no visible surface row or non-body row stays native.
     TopologyUnownedComponent,
+    /// A face component whose faces name a quilt or only non-visible/active-datum rows stays native.
+    TopologyNonBodyComponent,
     /// A visible face row with a null body and quilt owner stays native.
     TopologyExplicitUnownedSurface,
     /// A half-edge orbit is past the stated topological vertex identifier width.
@@ -246,6 +248,8 @@ pub(crate) enum CreoLossCode {
     FeatureRecognizedIncomplete,
     /// Chamfers whose setback is the one distance dimension that the model's dimension table states for the feature.
     FeatureChamferDistanceAssumed,
+    /// The stored axis sign of a compact simple hole is read as its drilling direction.
+    FeatureHoleDirectionAssumed,
     /// Shell wall direction follows linked planar surface offsets.
     FeatureShellDirectionInferred,
     /// A shell wall dimension, direction, or removed-face selection is unread.
@@ -451,6 +455,7 @@ impl CreoLossCode {
             Self::CarrierTorusParameterRetention => "carrier.torus-parameter-retention",
             Self::TopologyIncompleteComponents => "topology.incomplete-components",
             Self::TopologyUnownedComponent => "topology.unowned-component",
+            Self::TopologyNonBodyComponent => "topology.non-body-component",
             Self::TopologyExplicitUnownedSurface => "topology.explicit-unowned-surface",
             Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
@@ -463,6 +468,7 @@ impl CreoLossCode {
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
             Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
+            Self::FeatureHoleDirectionAssumed => "feature.hole-direction-assumed",
             Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
             Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
@@ -543,6 +549,7 @@ impl CreoLossCode {
             | Self::GeometryInstanceCarriersGated
             | Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
+            | Self::TopologyNonBodyComponent
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
@@ -621,6 +628,7 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
@@ -768,6 +776,7 @@ impl CreoLossCode {
             }
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
+            | Self::TopologyNonBodyComponent
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::TopologyFaceBoundaryUnstated
@@ -781,6 +790,7 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
@@ -982,6 +992,7 @@ mod tests {
                 "carrier.torus-parameter-retention",
                 "topology.incomplete-components",
                 "topology.unowned-component",
+                "topology.non-body-component",
                 "topology.explicit-unowned-surface",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
@@ -994,6 +1005,7 @@ mod tests {
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
                 "feature.chamfer-distance-assumed",
+                "feature.hole-direction-assumed",
                 "feature.shell-direction-inferred",
                 "feature.shell-definition-incomplete",
                 "feature.native-semantics",
@@ -1080,6 +1092,14 @@ mod tests {
             assert!(note.provenance.is_none());
         }
     }
+    #[test]
+    fn hole_direction_loss_has_a_stable_code() {
+        assert_eq!(
+            super::CreoLossCode::FeatureHoleDirectionAssumed.code(),
+            "feature.hole-direction-assumed"
+        );
+    }
+
     #[test]
     fn shell_losses_have_stable_codes() {
         assert_eq!(

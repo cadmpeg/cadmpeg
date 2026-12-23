@@ -39,7 +39,7 @@ pub(in crate::reader) mod assembly;
 mod constraints;
 mod operation;
 mod options;
-mod parameters;
+pub(super) mod parameters;
 mod sketches;
 
 /// What the reader reads of a feature record.
@@ -688,6 +688,11 @@ pub(super) fn project<'a>(
             {
                 matches!(revolve.output.body, Some(BodyForm::Sheet))
             }
+            (Ok((FeatureOperation::Extrude(extrude), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(extrude.output.body, Some(BodyForm::Sheet))
+            }
             (Ok((FeatureOperation::Loft(_), _)), Some(legacy)) if legacy.cause == Cause::Form => {
                 true
             }
@@ -701,6 +706,16 @@ pub(super) fn project<'a>(
             Ok((operation, assumed)) => {
                 if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
                     note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
+                }
+                if let FeatureOperation::SheetMetal(sheet) = &operation {
+                    for assumed in operation::sheet_metal::flange_placement_assumed(&sheet.kind) {
+                        note(
+                            notes,
+                            OnshapeLossCode::SheetMetalFlangePlacementAssumed,
+                            name,
+                            assumed,
+                        );
+                    }
                 }
                 if matches!(operation, FeatureOperation::Split(_)) {
                     if let Some(assumed) = operation::split_side_assumed(source) {

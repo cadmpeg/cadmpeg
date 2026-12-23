@@ -567,63 +567,88 @@ fn pcurve_geometry_for_curve_id(
     )))
 }
 
+/// The parameter curves that one boundary curve may compose.
+// resource-cap: MAX_PCURVE_PIECES = 4
+const MAX_PCURVE_PIECES: usize = 1 << 18;
+
 type CollectedPcurvePieces = Vec<((PcurveGeometry, [f64; 2]), CurveId)>;
 
-fn collect_pcurve_geometries(
-    index: &ModelIndex<'_>,
-    curve_id: &CurveId,
-    support: &PcurveSupport<'_>,
+/// One reading of the parameter curves that a boundary curve composes.
+struct PcurveCollection<'a, 'ir, 'c> {
+    index: &'a ModelIndex<'ir>,
+    support: &'a PcurveSupport<'a>,
     tolerance: Option<f64>,
-    ctx: &DecodeContext<'_>,
-    composite_index: Option<&CompositeIndex>,
-    depth: usize,
-) -> Result<Option<CollectedPcurvePieces>, super::composite::CompositeCurveError> {
-    if depth > 64 {
-        return Ok(None);
-    }
-    match pcurve_geometry_for_curve_id(index, curve_id, support, tolerance, ctx, composite_index) {
-        Ok(Some(resolved)) => return Ok(Some(vec![(resolved, curve_id.clone())])),
-        Ok(None) => {}
-        Err(err) => {
-            let is_composite = index
-                .curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_some_and(|curve| {
-                    matches!(
-                        curve.geometry.solved(),
-                        Some(SolvedCurveGeometry::Composite { .. })
-                    )
-                });
-            if !is_composite {
-                return Err(err);
-            }
-        }
-    }
-    let Some(curve) = index.curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() else {
-        return Ok(None);
-    };
-    let mut pieces = Vec::new();
-    for segment in segments {
-        if !segment.same_sense {
+    ctx: &'a DecodeContext<'c>,
+    composite_index: Option<&'a CompositeIndex>,
+    /// The pieces of each nested composite, with the deepest nesting at which
+    /// they were read.
+    collected: BTreeMap<CurveId, (usize, CollectedPcurvePieces)>,
+}
+
+impl PcurveCollection<'_, '_, '_> {
+    fn collect(
+        &mut self,
+        curve_id: &CurveId,
+        depth: usize,
+    ) -> Result<Option<CollectedPcurvePieces>, super::composite::CompositeCurveError> {
+        if depth > 64 {
             return Ok(None);
         }
-        let Some(child_pieces) = collect_pcurve_geometries(
-            index,
-            &segment.curve,
-            support,
-            tolerance,
-            ctx,
-            composite_index,
-            depth + 1,
-        )?
-        else {
-            return Ok(None);
+        if let Some((_, pieces)) = self
+            .collected
+            .get(curve_id)
+            .filter(|(collected_at, _)| depth <= *collected_at)
+        {
+            return Ok(Some(pieces.clone()));
+        }
+        let curve = self
+            .index
+            .curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex);
+        let segments = match curve.and_then(|curve| curve.geometry.solved()) {
+            Some(SolvedCurveGeometry::Composite { segments, .. }) => Some(segments),
+            _ => None,
         };
-        pieces.extend(child_pieces);
+        let pieces = match pcurve_geometry_for_curve_id(
+            self.index,
+            curve_id,
+            self.support,
+            self.tolerance,
+            self.ctx,
+            self.composite_index,
+        ) {
+            Ok(Some(resolved)) => vec![(resolved, curve_id.clone())],
+            Err(error) if segments.is_none() => return Err(error),
+            Ok(None) | Err(_) => {
+                let Some(segments) = segments else {
+                    return Ok(None);
+                };
+                let mut pieces = Vec::new();
+                for segment in segments {
+                    if !segment.same_sense {
+                        return Ok(None);
+                    }
+                    let Some(child_pieces) = self.collect(&segment.curve, depth + 1)? else {
+                        return Ok(None);
+                    };
+                    if child_pieces.len() > MAX_PCURVE_PIECES - pieces.len() {
+                        return Err(super::composite::CompositeCurveError::PcurvePieceLimit {
+                            limit: MAX_PCURVE_PIECES,
+                        });
+                    }
+                    pieces.extend(child_pieces);
+                }
+                pieces
+            }
+        };
+        if pieces.is_empty() {
+            return Ok(None);
+        }
+        if depth > 0 && segments.is_some() {
+            self.collected
+                .insert(curve_id.clone(), (depth, pieces.clone()));
+        }
+        Ok(Some(pieces))
     }
-    Ok((!pieces.is_empty()).then_some(pieces))
 }
 
 fn procedural_pcurve_parameter_map(
@@ -2721,19 +2746,20 @@ fn stage_trimmed_entry<'entry>(
                         let index = shared_ctx
                             .composite_index
                             .get_or_init(|| CompositeIndex::from_ir(ir));
-                        let resolved = match collect_pcurve_geometries(
-                            carrier_index,
-                            pcurve_id,
-                            &PcurveSupport {
+                        let resolved = match (PcurveCollection {
+                            index: carrier_index,
+                            support: &PcurveSupport {
                                 surface_id: &surface_id,
                                 geometry: &support_geometry,
                                 factor,
                             },
-                            Some(carrier_agreement_tolerance),
+                            tolerance: Some(carrier_agreement_tolerance),
                             ctx,
-                            Some(index),
-                            0,
-                        ) {
+                            composite_index: Some(index),
+                            collected: BTreeMap::new(),
+                        })
+                        .collect(pcurve_id, 0)
+                        {
                             Ok(resolved) => Ok(resolved),
                             Err(error) => Err(error.non_resource()?.to_string()),
                         };

@@ -249,6 +249,18 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
         .map_err(|_| "the sketch-region recovery state is already in use")?
         .check()?;
     let query = queries(feature, key)?;
+    if key == "surfaceEntities"
+        && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
+        && query.iter().all(|query| {
+            super::query::resolved_leaves(query).is_ok_and(|leaves| {
+                leaves
+                    .iter()
+                    .all(|leaf| leaf["queryType"] == "SKETCH_ENTITY")
+            })
+        })
+    {
+        return sketch_entities(query, &inputs.sketches.borrow(), "EDGE").map(Profile::Entities);
+    }
     if query.iter().all(|q| {
         super::query::resolved(q)
             .is_ok_and(|q| q.get("queryType").and_then(Value::as_str) == Some("SKETCH_ENTITY"))
@@ -473,6 +485,9 @@ fn sketch_entity_selection(
                 return Err(
                     "hole locations on sketch curve endpoints are not supported yet".into(),
                 );
+            }
+            if entity_type == "EDGE" && entity.geometry.kind() == "point" {
+                return Err("the selected sketch entity is not a curve".into());
             }
             let selected = selected.get_or_insert_with(|| Entities {
                 sketch: sketch.id.clone(),
@@ -780,6 +795,22 @@ pub(super) fn validate_dependencies(
                     .insert(face.clone(), producer);
             }
             continue;
+        }
+        if matches!(value(source, "splitType"), Some("PART" | "FACE"))
+            && matches!(key, "tool" | "faceTools")
+        {
+            if let Some(native) = datum_plane(source, key)? {
+                if matches!(native.as_str(), "Top" | "Front" | "Right") {
+                    continue;
+                }
+                history.plane(&native)?;
+                reference(&native)?;
+                dependencies
+                    .entry(key.to_owned())
+                    .or_default()
+                    .insert(native.clone(), native);
+                continue;
+            }
         }
         let consumed = match operation {
             Operation::OffsetPlane => key == "entities",
