@@ -663,6 +663,42 @@ fn an_own_path_keeps_its_world_pose_when_a_rigid_group_places_its_owner() {
     }
 }
 
+/// The placement `xref-0` has a stored pose and `xref-1` has none.
+#[test]
+fn the_charge_of_a_derive_source_leaves_its_occurrences_and_records() {
+    use crate::xref_compose::insertion_frame::InsertionFrames;
+
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    for by in [
+        Stated::Chain(&[9, 10, 500]),
+        Stated::Table(&[9, 10, 500], true),
+        Stated::Table(&[9, 10, 500], false),
+    ] {
+        let (reference, tables) = stated(by);
+        let (mut ir, joints, _) = moved_outer_owner(&reference);
+        let source = ir.clone();
+        for (at, charged) in [(0, 0), (1, 1)] {
+            let mut losses = Vec::new();
+            InsertionFrames::of_reference(&references_beside(&reference)[at].id)
+                .charge_derive_source(
+                    &service_decode_context(),
+                    token,
+                    &mut ir,
+                    &joints,
+                    &tables,
+                    &mut losses,
+                )
+                .unwrap();
+            assert_eq!(losses.len(), charged, "{by:?}: {losses:?}");
+            for loss in losses {
+                assert_eq!(loss.code, F3dLossCode::XrefPlacementPoseUnstated.kind());
+                assert!(loss.message.contains("and 1 of its 1 placed"), "{by:?}");
+            }
+            assert_eq!(ir, source, "{by:?}");
+        }
+    }
+}
+
 /// `reference` and a reference without a path, 30 mm along x.
 fn references_beside(reference: &XrefReference) -> Vec<XrefReference> {
     let mut plain = xref_record(1, false);

@@ -321,6 +321,17 @@ fn occurrences_by_reference(decoded: &DecodeResult) -> Vec<String> {
     counts
 }
 
+/// The `Properties.dat` of an assembly document.
+fn framed_properties() -> Vec<u8> {
+    let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
+    let mut framed = u32::try_from(properties.len())
+        .unwrap()
+        .to_le_bytes()
+        .to_vec();
+    framed.extend_from_slice(properties);
+    framed
+}
+
 /// A document whose component `200`, with the owner record 201, has two
 /// instances, the placements 401 and 404, and holds a prefixed placement of
 /// `part.f3d`. Each of `own_poses` adds a component path that places the
@@ -355,12 +366,6 @@ fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> V
         });
     }
     let (bulk, meta) = nested_local_component_design_with(&[], &[], &records);
-    let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
-    let mut framed = u32::try_from(properties.len())
-        .unwrap()
-        .to_le_bytes()
-        .to_vec();
-    framed.extend_from_slice(properties);
     let redirections =
         crate::test_support::assembly_fixture::redirections_json("root.f3d", &[("part.f3d", ROLE)]);
     // The body map of the design names this body.
@@ -372,7 +377,7 @@ fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> V
         &bulk,
         &meta,
         &[
-            ("Properties.dat", &framed),
+            ("Properties.dat", &framed_properties()),
             ("RedirectionsStream.dat", redirections.as_bytes()),
         ],
     )
@@ -751,6 +756,80 @@ fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
                 message.contains("and 1 of its 1 placed instance(s)"),
                 "{case}: {message}"
             );
+        }
+    }
+}
+
+/// A document that derives from `root.f3d` and places nothing.
+fn deriving_document() -> Vec<u8> {
+    const ENTITY: u64 = 20;
+    let mut bulk = Vec::new();
+    lp_ascii(&mut bulk, "256");
+    bulk.extend_from_slice(&ENTITY.to_le_bytes());
+    lp_ascii(&mut bulk, "");
+    bulk.push(1);
+    bulk.extend_from_slice(&0_u32.to_le_bytes());
+    lp_utf16(&mut bulk, crate::manifest::GENERATED_ASSET_GUID);
+    // The root component of the source.
+    bulk.push(1);
+    bulk.extend_from_slice(&3_u64.to_le_bytes());
+    bulk.push(1);
+    bulk.extend_from_slice(&71_u64.to_le_bytes());
+    bulk.push(0);
+    lp_ascii(&mut bulk, "E03784ED-5E19-4E14-B9F2-3B07017018CD");
+    bulk.push(0);
+    for text in ["source", "source", "ExternalDerived"] {
+        lp_utf16(&mut bulk, text);
+    }
+    bulk.extend_from_slice(&1_u64.to_le_bytes());
+    lp_utf16(&mut bulk, "Derived from source");
+    let meta = super::design_metastream_with_records(
+        &[(
+            crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE,
+            "",
+            4,
+            "Fusion",
+            &[ENTITY],
+        )],
+        &[(ENTITY, 0)],
+    );
+    let redirections =
+        crate::test_support::assembly_fixture::redirections_json("top.f3d", &[("root.f3d", ROLE)])
+            .replace(r#""type":"XREF""#, r#""type":"DERIVED""#);
+    crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
+        &[],
+        &bulk,
+        &meta,
+        &[
+            ("Properties.dat", &framed_properties()),
+            ("RedirectionsStream.dat", redirections.as_bytes()),
+        ],
+    )
+}
+
+#[test]
+fn a_derive_source_is_charged_by_the_poses_of_its_own_instances() {
+    for (own_poses, kept) in [
+        (&[][..], Some(2)),
+        (&[(401, MATRIX)][..], Some(1)),
+        (&[(401, MATRIX), (404, MATRIX)][..], None),
+    ] {
+        let decoded = decode(crate::test_support::assembly_fixture::f3z_archive(
+            "top.f3d",
+            &[
+                ("top.f3d", &deriving_document()),
+                ("root.f3d", &placement_below_a_repeated_component(own_poses)),
+            ],
+        ));
+        assert!(decoded.ir().model.occurrences.is_empty());
+        // The pose passes of the source describe no output.
+        assert!(!charged(&decoded, F3dLossCode::XrefOwnedPose));
+        let messages = unstated_poses(&decoded);
+        assert_eq!(messages.len(), usize::from(kept.is_some()), "{messages:?}");
+        for (message, kept) in messages.iter().zip(kept) {
+            let count = format!("and {kept} of its 2 placed instance(s) keep that frame");
+            assert!(message.contains(&count), "{message}");
+            assert!(message.starts_with("xref root.f3d: "), "{message}");
         }
     }
 }

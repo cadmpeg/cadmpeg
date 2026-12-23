@@ -742,7 +742,7 @@ impl MergeSession<'_, '_> {
                 .session
                 .take_member(self.ctx, path, self.decoded, self.design)
             {
-                Ok((component, component_poses, component_sources, component_joints, _)) => {
+                Ok((mut component, component_poses, component_sources, component_joints, _)) => {
                     for (key, pair) in component_sources {
                         let key = rescope(&key, &occurrence).ok_or_else(|| {
                             CodecError::malformed("invalid F3Z scene source identity")
@@ -755,16 +755,17 @@ impl MergeSession<'_, '_> {
                         })?;
                         self.operation_poses.insert(key, pose.clone());
                     }
-                    // No occurrence places a derive source.
                     component_poses
                         .insertion_frames
                         .in_member(&name, |id| Some(id.to_owned()))?
-                        .charge(
-                            &Model::default(),
-                            &std::collections::BTreeMap::new(),
-                            &std::collections::BTreeSet::new(),
+                        .charge_derive_source(
+                            self.ctx,
+                            self.session.token,
+                            &mut component.ir,
+                            &component_joints,
+                            &component_poses.operations,
                             &mut parent_report.losses,
-                        );
+                        )?;
                     (component, component_joints)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
