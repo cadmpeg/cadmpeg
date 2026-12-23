@@ -724,6 +724,34 @@ fn a_seeds_property_selects_the_preceding_feature() {
 }
 
 #[test]
+fn a_sketch_driven_pattern_keeps_stated_seeds_with_an_unread_layout() {
+    for stored in [
+        Stored {
+            property_seeds: Some("8"),
+            ..Stored::default()
+        },
+        Stored {
+            seeds: vec![Some("Sketch1")],
+            ..Stored::default()
+        },
+    ] {
+        pattern(
+            "moSketchPattern_c",
+            &[],
+            stored,
+            |pattern, sketch, parameter| {
+                assert_sketch_seed(pattern, sketch, parameter);
+                assert!(matches!(pattern.layout, PatternLayout::Native(_)));
+                let PatternSeeds::Features { method, .. } = &pattern.seeds else {
+                    panic!("expected feature seeds")
+                };
+                assert!(method.is_none());
+            },
+        );
+    }
+}
+
+#[test]
 fn patterns_without_a_seed_source_report_unread_seeds() {
     for class in ["moLPattern_c", "moMirrorPattern_c"] {
         pattern(class, &[], Stored::default(), |pattern, _, _| {
@@ -1961,3 +1989,5 @@ fn a_copy_face_that_names_no_single_feature_charges_the_partial_roster() {
     assert!(face_loss);
     assert!(partly);
 }
+
+mod sketch;

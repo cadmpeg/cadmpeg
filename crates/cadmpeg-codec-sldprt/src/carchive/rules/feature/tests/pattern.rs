@@ -833,3 +833,25 @@ fn mirror_patterns_record_a_referenced_mirror_plane() {
         assert_eq!(reader.pattern_seeds[0].mirror_plane, Some(plane));
     });
 }
+
+#[test]
+fn sketch_patterns_read_the_common_seed_header_without_reading_the_layout() {
+    let bytes = pattern_head("moSketchPattern_c");
+    read_pattern(&bytes, "moSketchPattern_c", |reader| {
+        super::super::pattern::seed_head(reader, "moSketchPattern_c").unwrap();
+        assert_eq!(reader.pattern_seeds.len(), 1);
+        assert_eq!(reader.pattern_seeds[0].at, 100);
+        assert_eq!(reader.pattern_seeds[0].seeds, vec![Some(7), None]);
+        assert!(reader.p < bytes.len());
+    });
+}
+
+#[test]
+fn an_incomplete_sketch_pattern_header_does_not_state_seeds() {
+    let mut bytes = named_feature_object(false, false);
+    bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+    read_pattern(&bytes, "moSketchPattern_c", |reader| {
+        assert!(super::super::pattern::seed_head(reader, "moSketchPattern_c").is_err());
+        assert!(reader.pattern_seeds.is_empty());
+    });
+}

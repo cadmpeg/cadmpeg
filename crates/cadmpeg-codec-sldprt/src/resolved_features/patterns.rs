@@ -1,5 +1,7 @@
 //! What the lane objects of patterns and mirrors store (sldprt.md §2).
 
+mod sketch;
+
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -74,6 +76,15 @@ pub(crate) struct PatternOperands<'a> {
     pub(crate) copied_seeds: Vec<&'a Feature>,
     /// The sketches of its path.
     pub(crate) paths: Vec<&'a Feature>,
+    pub(crate) point_layouts: Vec<SketchPattern<'a>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchPattern<'a> {
+    pub(crate) at: usize,
+    pub(crate) sketch: &'a Feature,
+    pub(crate) reference: FinitePoint3,
+    pub(crate) stored_instances: Option<usize>,
 }
 
 /// The patterns of `histories` with what `lanes` store of each, by record id.
@@ -182,6 +193,12 @@ pub(crate) fn pattern_operands<'a>(
                 extend(
                     &mut pattern.copied_seeds,
                     object.copied_seeds(identities, &records),
+                );
+            } else if class == "moSketchPattern_c" {
+                let pattern = patterns.entry(record.id.clone()).or_default();
+                extend(
+                    &mut pattern.point_layouts,
+                    sketch::layouts(&object, &records),
                 );
             } else if class == "moCurvePattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();

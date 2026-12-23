@@ -123,3 +123,29 @@ fn an_intersect_block_reads_the_identity_lists_it_opens_with() {
         Some("moFromSktEntSurfIdRep_c")
     );
 }
+
+#[test]
+fn a_framed_sketch_pattern_without_the_seed_header_keeps_the_neighbor_boundary() {
+    for class in ["moSketchPattern_c", "moSculpt_c"] {
+        let mut bytes = declaration(class);
+        let mut feature = named_feature_object(false, false);
+        feature.truncate(feature.len() - AFTER_NAMED_OBJECT.len());
+        bytes.extend(&feature);
+        bytes.extend([0; LATER_TAIL_EXTRA]);
+        let next = bytes.len();
+        bytes.extend(declaration("moEmboss_c"));
+        bytes.extend(feature);
+        bytes.extend([0; LATER_TAIL_EXTRA]);
+        let (result, end) = read_object(&bytes, Some(16000), |reader| {
+            let value = reader.ptr(None)?;
+            assert!(reader.pattern_seeds.is_empty());
+            assert!(!reader
+                .layout_assumptions
+                .iter()
+                .any(|note| note.starts_with("sketch-driven pattern")));
+            Ok(V::from(value))
+        });
+        assert!(result.is_ok(), "{class}: {result:?}");
+        assert_eq!(end, next, "{class}");
+    }
+}

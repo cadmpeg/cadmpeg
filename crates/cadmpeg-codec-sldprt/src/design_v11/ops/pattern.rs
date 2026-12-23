@@ -35,6 +35,7 @@ use crate::resolved_features::patterns::PatternOperands;
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
 
 mod copies;
+mod sketch;
 
 /// Copy-hop codes and the number of words each hop stores after its
 /// four-word head (`docs/formats/sldprt.md` §5).
@@ -710,8 +711,12 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         Some(NativePatternClass::CurveDriven) => reader.along(operands),
         Some(NativePatternClass::Mirror) => reader.mirror(operands),
         None => {
-            reader.unread("the layout of a pattern");
-            PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:pattern"))
+            if record.input_class.as_deref() == Some("moSketchPattern_c") {
+                sketch::read(&mut reader, operands)
+            } else {
+                reader.unread("the layout of a pattern");
+                PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:pattern"))
+            }
         }
     };
     let bodies = reader.context.read.seeds(record).and_then(|(lane, list)| {
