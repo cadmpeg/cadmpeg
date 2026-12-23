@@ -293,7 +293,7 @@ fn a_word_before_the_fixed_edge_marker_moves_the_groups() {
 }
 
 /// The word at offset 21 is the side of a moving parting line. A neutral plane
-/// stores three.
+/// and a fixed parting line store three.
 #[test]
 fn the_direction_of_a_moving_parting_line_is_kept() {
     for (form, direction, expected) in [
@@ -302,6 +302,8 @@ fn the_direction_of_a_moving_parting_line_is_kept() {
         (3, 3, Some(Some(3))),
         (3, 4, None),
         (2, 3, Some(None)),
+        (2, 1, None),
+        (2, 2, None),
     ] {
         let mut fixture = parting_fixture(form);
         fixture.form = direction;

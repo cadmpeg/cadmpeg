@@ -223,8 +223,8 @@ Built through the Fusion API in Fusion `2706.1.17`. The face `x = 40 mm` of a `4
 
 | File | Parting line and angles | Volume (mm³) | Faces |
 | --- | --- | ---: | ---: |
-| `draft_fixed_parting_line.f3d` | Fixed, `5°` on one side and `8°` on the other | `11913.35` | 7 |
-| `draft_moving_parting_line.f3d` | Moving, `5°` above the line | `12065.62` | 7 |
+| `draft_fixed_parting_line.f3d` | Fixed, `5°` on the side of the line that the normal of the bottom face points to and `8°` on the other | `11913.35` | 7 |
+| `draft_moving_parting_line.f3d` | Moving, `5°` on the side of the line that the normal of the bottom face points to | `12065.62` | 7 |
 
 ### Shells
 

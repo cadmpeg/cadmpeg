@@ -21,6 +21,9 @@ use crate::records::feature::direct_face::{
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
+const PARTING_CONTROLS: &str = "the anchor controls are read as a pull direction, a parting tool and drafted faces, the draft does not state which side of the line a single angle drafts, and the other controls are native options";
+const FLIPPED_PARTING_CONTROLS: &str = "the anchor controls are read as a pull direction, a parting tool and drafted faces, the angles of the two sides are read with the flipped pull as those of a neutral plane, and the other controls are native options";
+
 /// The groups that fix a draft.
 enum Anchor<'a> {
     Neutral(Option<&'a DesignConstructionOperandGroup>),
@@ -77,10 +80,14 @@ pub(super) fn draft(
     if angle.is_none() {
         source.unstated("the angle");
     }
-    if parting.is_some() {
+    if let Some(controls) = &parting {
         source.assume(
             F3dLossCode::DraftPartingControlsPartial,
-            "the anchor controls are read as a pull direction, a parting tool and drafted faces, the two angles of a fixed parting line are read as those of a neutral plane, and the other controls are not interpreted",
+            if flipped && controls.two_sided().is_some() {
+                FLIPPED_PARTING_CONTROLS
+            } else {
+                PARTING_CONTROLS
+            },
         );
     } else if matches!(anchor, Anchor::Parting { .. }) {
         source.assume(
@@ -286,14 +293,17 @@ fn controls_of(
             integer(direction),
         );
     }
-    if controls.two_sided().is_some() {
-        return options;
+    let two_sided = controls.two_sided();
+    if two_sided.is_none() {
+        options.insert(
+            cadmpeg_ir::codec_name!("f3d:draft_mode"),
+            integer(controls.mode),
+        );
     }
-    options.insert(
-        cadmpeg_ir::codec_name!("f3d:draft_mode"),
-        integer(controls.mode),
-    );
-    if let Some(opposite) = stored.opposite_angle {
+    let untyped = stored
+        .opposite_angle
+        .filter(|_| two_sided != Some(DesignDraftTwoSided::TwoAngles));
+    if let Some(opposite) = untyped {
         let value = opposite.get();
         options.insert(
             cadmpeg_ir::codec_name!("f3d:draft_opposite_angle"),

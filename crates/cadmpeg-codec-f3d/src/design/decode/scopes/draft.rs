@@ -124,7 +124,8 @@ fn draft_flags(
     };
     let names_lanes = frame.get(prefix::ZERO_RUN_10..prefix::FORM) == Some(&[0; 10])
         && View::u32_le_at(frame, prefix::FORM).is_some_and(|direction| {
-            direction == prefix::FORM_VALUE || (form != 1 && matches!(direction, 1 | 2))
+            direction == prefix::FORM_VALUE
+                || (form == DesignDraftParting::MOVING_LINE && matches!(direction, 1 | 2))
         })
         && marked_record_reference(frame, prefix::ANGLE_REFERENCE) == Some(angle_record_index)
         && marked_record_reference(frame, prefix::OPPOSITE_ANGLE_REFERENCE)

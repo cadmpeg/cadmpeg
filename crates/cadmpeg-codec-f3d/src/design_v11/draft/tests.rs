@@ -10,7 +10,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, SlopeAngle};
 
 use crate::design_v11::body::tests::{
-    entity, group, names, picks, reference, scope, Document, Stated,
+    entity, group, names, noted_with, picks, reference, scope, Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::{
@@ -273,6 +273,14 @@ fn a_fixed_parting_line_states_the_angles_of_its_sides() {
         }))))
         .groups([group(5, 130, &[131], ANCHOR)])
         .stated();
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::DraftPartingControlsPartial,
+                "with the flipped pull as those of a neutral plane"
+            ),
+            flipped
+        );
         assert!(stated.noted(F3dLossCode::DraftPartingControlsPartial));
         assert!(stated.complete());
         assert_eq!(angle(&stated), Some(&expected), "mode {mode}");
@@ -283,6 +291,15 @@ fn a_fixed_parting_line_states_the_angles_of_its_sides() {
                 .native_options
                 .contains_key(&cadmpeg_ir::codec_name!("f3d:draft_mode")),
             mode == 1
+        );
+        assert_eq!(
+            draft
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:draft_opposite_angle")),
+            (mode != 2)
+                .then(|| NativeOption::Angle(Dimension::Literal(Angle::new(0.2).unwrap())))
+                .as_ref(),
+            "mode {mode}"
         );
     }
 }

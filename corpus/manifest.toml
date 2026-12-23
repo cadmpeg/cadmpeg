@@ -4495,7 +4495,7 @@ authoring_app_version = "2706.1.17"
 acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "ca4ca22908e8b5f74369cda87159506f9cba9328ef7c33d444f38186e95616a6"
-notes = "CC0 Fusion API save. Draft of one side face about a moving parting line, a line on this face: 5 degrees above the line, pull along the normal of the bottom face."
+notes = "CC0 Fusion API save. Draft of one side face about a moving parting line, a line on this face: 5 degrees on the side of the line that the normal of the bottom face points to, pull along this normal."
 
 [[file]]
 filename = "f3d/shell_closed.f3d"
