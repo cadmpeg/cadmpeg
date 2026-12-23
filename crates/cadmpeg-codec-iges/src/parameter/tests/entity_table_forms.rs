@@ -1,6 +1,8 @@
+use super::assert_boundary_without_recovery;
 use super::assert_no_groups;
 use super::assert_sole_boundary;
 use super::assert_sole_groups;
+use super::boundary_entries;
 use super::by_sequence;
 use super::directory_target_with_form;
 use super::generic_starts;
@@ -26,10 +28,8 @@ fn type212_table_boundary_precedes_valid_generic_alternative() {
 
 #[test]
 fn type212_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover() {
-    let association = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(7, 212);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(3, 5, directory_target(7, 212));
+    let directory = by_sequence(&entries);
     let complete = |count: TokenValue, font: TokenValue, mirror: TokenValue| {
         vec![
             212.into(),
@@ -122,10 +122,8 @@ fn type213_form0_follows_string_count() {
             TokenValue::String(text.to_vec().into()),
         ]
     };
-    let association = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(7, 213);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(3, 5, directory_target(7, 213));
+    let directory = by_sequence(&entries);
 
     let cases = [
         (
@@ -259,10 +257,8 @@ fn type213_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recove
         ]);
         values
     };
-    let association = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(7, 213);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(3, 5, directory_target(7, 213));
+    let directory = by_sequence(&entries);
 
     for values in [
         complete(9.into(), 1.into()),
@@ -345,10 +341,8 @@ fn type213_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recove
 
 #[test]
 fn type228_form0_entity_table_boundary_follows_geometry_and_leader_lists() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(17, 228);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(1, 5, directory_target(17, 228));
+    let directory = by_sequence(&entries);
 
     for (values, expected_start) in [
         (vec![228, 9, 1, 7, 0, 1, 1, 1, 5], 5_usize),
@@ -561,14 +555,15 @@ fn type410_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             0.into(),
         ],
     );
-    assert_sole_boundary(&wrong_form0, &directory, 9);
-
-    for values in [
-        vec![410, 1, 1, 0, 0, 0, 0, 0],
-        vec![410, 1, 1, 0, 0, 0, 0, 0, 0, 1, 3],
-    ] {
-        assert_no_groups(&integer_parameter_record(9, &values), &directory);
-    }
+    assert_boundary_without_recovery(
+        &wrong_form0,
+        &directory,
+        9,
+        &[
+            &[410, 1, 1, 0, 0, 0, 0, 0],
+            &[410, 1, 1, 0, 0, 0, 0, 0, 0, 1, 3],
+        ],
+    );
 
     source.form = 1;
     let directory = by_sequence([&association, &source]);

@@ -514,9 +514,7 @@ fn decode_separates_copious_points_vectors_and_presentation_forms() {
 #[test]
 fn decode_skips_a_copious_entity_with_no_tuples() {
     let bytes = copious_data_file(12, b"106,2,0;", "00000000");
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert!(result
         .report()
         .losses

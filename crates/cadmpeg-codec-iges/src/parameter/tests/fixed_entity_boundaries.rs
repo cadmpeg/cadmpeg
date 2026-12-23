@@ -1,6 +1,8 @@
+use super::assert_boundary_without_recovery;
 use super::assert_no_groups;
 use super::assert_sole_boundary;
 use super::assert_sole_groups;
+use super::boundary_entries;
 use super::by_sequence;
 use super::directory_target_with_form;
 use super::integer_parameter_record;
@@ -33,10 +35,8 @@ fn type124_table_boundary_precedes_valid_generic_alternative() {
 #[test]
 fn type124_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
     for form in [0_i64, 1, 10, 11, 12] {
-        let association = directory_target(3, 212);
-        let property = directory_target(7, 406);
-        let source = directory_target_with_form(9, 124, form);
-        let directory = by_sequence([&association, &property, &source]);
+        let entries = boundary_entries(3, 7, directory_target_with_form(9, 124, form));
+        let directory = by_sequence(&entries);
         let wrong = token_parameter_record(
             9,
             vec![
@@ -59,24 +59,23 @@ fn type124_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
                 7.into(),
             ],
         );
-        assert_sole_boundary(&wrong, &directory, 13);
-
-        for values in [
-            vec![124, 1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1],
-            vec![124, 1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 1, 3, 1],
-        ] {
-            assert_no_groups(&integer_parameter_record(9, &values), &directory);
-        }
+        assert_boundary_without_recovery(
+            &wrong,
+            &directory,
+            13,
+            &[
+                &[124, 1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1],
+                &[124, 1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 1, 3, 1],
+            ],
+        );
     }
 }
 
 #[test]
 fn type125_forms_follow_six_primary_fields() {
     for form in 0..=4 {
-        let association = directory_target(5, 212);
-        let property = directory_target(9, 406);
-        let source = directory_target_with_form(11, 125, form);
-        let directory = by_sequence([&association, &property, &source]);
+        let entries = boundary_entries(5, 9, directory_target_with_form(11, 125, form));
+        let directory = by_sequence(&entries);
         let record = integer_parameter_record(11, &[125, 10, 20, 3, 4, 0, 0, 1, 5, 1, 9]);
 
         assert_sole_groups(&record, &directory, 7, &[5], &[9]);
@@ -86,10 +85,8 @@ fn type125_forms_follow_six_primary_fields() {
 #[test]
 fn type118_forms_follow_four_primary_fields() {
     for form in [0_i64, 1] {
-        let association = directory_target(5, 212);
-        let property = directory_target(9, 406);
-        let source = directory_target_with_form(11, 118, form);
-        let directory = by_sequence([&association, &property, &source]);
+        let entries = boundary_entries(5, 9, directory_target_with_form(11, 118, form));
+        let directory = by_sequence(&entries);
         let explicit = integer_parameter_record(11, &[118, 3, 7, 0, 0, 1, 5, 1, 9]);
         let omitted = token_parameter_record(
             11,
@@ -134,10 +131,8 @@ fn type118_table_boundary_precedes_valid_generic_alternative() {
 #[test]
 fn type118_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
     for form in [0_i64, 1] {
-        let association = directory_target(5, 212);
-        let property = directory_target(9, 406);
-        let source = directory_target_with_form(11, 118, form);
-        let directory = by_sequence([&association, &property, &source]);
+        let entries = boundary_entries(5, 9, directory_target_with_form(11, 118, form));
+        let directory = by_sequence(&entries);
         let wrong = token_parameter_record(
             11,
             vec![
@@ -152,20 +147,19 @@ fn type118_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
                 9.into(),
             ],
         );
-        assert_sole_boundary(&wrong, &directory, 5);
-
-        for values in [vec![118, 3, 7, 0], vec![118, 3, 7, 0, 0, 1, 5, 1]] {
-            assert_no_groups(&integer_parameter_record(11, &values), &directory);
-        }
+        assert_boundary_without_recovery(
+            &wrong,
+            &directory,
+            5,
+            &[&[118, 3, 7, 0], &[118, 3, 7, 0, 0, 1, 5, 1]],
+        );
     }
 }
 
 #[test]
 fn type120_form0_follows_four_primary_fields() {
-    let association = directory_target(5, 212);
-    let property = directory_target(9, 406);
-    let source = directory_target(11, 120);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(5, 9, directory_target(11, 120));
+    let directory = by_sequence(&entries);
     let record = integer_parameter_record(11, &[120, 3, 7, 0, 1, 1, 5, 1, 9]);
 
     assert_sole_groups(&record, &directory, 5, &[5], &[9]);
@@ -195,10 +189,8 @@ fn type120_table_boundary_precedes_valid_generic_alternative() {
 
 #[test]
 fn type120_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let association = directory_target(5, 212);
-    let property = directory_target(9, 406);
-    let source = directory_target(11, 120);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(5, 9, directory_target(11, 120));
+    let directory = by_sequence(&entries);
     let wrong = token_parameter_record(
         11,
         vec![
@@ -213,19 +205,18 @@ fn type120_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             9.into(),
         ],
     );
-    assert_sole_boundary(&wrong, &directory, 5);
-
-    for values in [vec![120, 3, 7, 0], vec![120, 3, 7, 0, 1, 1, 5, 1]] {
-        assert_no_groups(&integer_parameter_record(11, &values), &directory);
-    }
+    assert_boundary_without_recovery(
+        &wrong,
+        &directory,
+        5,
+        &[&[120, 3, 7, 0], &[120, 3, 7, 0, 1, 1, 5, 1]],
+    );
 }
 
 #[test]
 fn type122_form0_follows_four_primary_fields() {
-    let association = directory_target(5, 212);
-    let property = directory_target(9, 406);
-    let source = directory_target(11, 122);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(5, 9, directory_target(11, 122));
+    let directory = by_sequence(&entries);
     let record = integer_parameter_record(11, &[122, 3, 0, 1, 1, 1, 5, 1, 9]);
 
     assert_sole_groups(&record, &directory, 5, &[5], &[9]);
@@ -253,10 +244,8 @@ fn type122_table_boundary_precedes_valid_generic_alternative() {
 
 #[test]
 fn type122_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let association = directory_target(5, 212);
-    let property = directory_target(9, 406);
-    let source = directory_target(11, 122);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(5, 9, directory_target(11, 122));
+    let directory = by_sequence(&entries);
     let wrong = token_parameter_record(
         11,
         vec![
@@ -271,11 +260,12 @@ fn type122_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             9.into(),
         ],
     );
-    assert_sole_boundary(&wrong, &directory, 5);
-
-    for values in [vec![122, 3, 0, 1], vec![122, 3, 0, 1, 1, 1, 5, 1]] {
-        assert_no_groups(&integer_parameter_record(11, &values), &directory);
-    }
+    assert_boundary_without_recovery(
+        &wrong,
+        &directory,
+        5,
+        &[&[122, 3, 0, 1], &[122, 3, 0, 1, 1, 1, 5, 1]],
+    );
 }
 
 #[test]
@@ -331,11 +321,12 @@ fn type182_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             11.into(),
         ],
     );
-    assert_sole_boundary(&wrong, &directory, 5);
-
-    for values in [vec![182, 7, 1, 2], vec![182, 7, 1, 2, 3, 1, 9, 1]] {
-        assert_no_groups(&integer_parameter_record(13, &values), &directory);
-    }
+    assert_boundary_without_recovery(
+        &wrong,
+        &directory,
+        5,
+        &[&[182, 7, 1, 2], &[182, 7, 1, 2, 3, 1, 9, 1]],
+    );
 }
 
 #[test]

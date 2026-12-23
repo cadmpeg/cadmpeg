@@ -1,5 +1,5 @@
+use super::assert_boundary_without_recovery;
 use super::assert_no_groups;
-use super::assert_sole_boundary;
 use super::assert_sole_groups;
 use super::by_sequence;
 use super::directory_target_with_form;
@@ -248,11 +248,12 @@ fn type408_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recove
             0.into(),
         ],
     );
-    assert_sole_boundary(&wrong_fields, &directory, 6);
-
-    for values in [vec![408, 9, 1, 2, 3], vec![408, 9, 1, 2, 3, 1, 1, 3]] {
-        assert_no_groups(&integer_parameter_record(7, &values), &directory);
-    }
+    assert_boundary_without_recovery(
+        &wrong_fields,
+        &directory,
+        6,
+        &[&[408, 9, 1, 2, 3], &[408, 9, 1, 2, 3, 1, 1, 3]],
+    );
 }
 
 #[test]

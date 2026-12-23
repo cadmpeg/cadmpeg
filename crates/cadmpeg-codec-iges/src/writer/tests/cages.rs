@@ -2,10 +2,9 @@
 //! A cage body is left out with its cage, and the loss that names the cage
 //! names the body (§5.6).
 
-use std::io::Cursor;
+use crate::test_support::decode;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::cages::{assert_cage_body_dropped, push_cage_body};
 
 use crate::IgesCodec;
@@ -21,8 +20,6 @@ fn a_cage_body_is_left_out_with_its_cage() {
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("the write succeeds");
     assert_cage_body_dropped(&report, &cage, "186_manifold_solid_brep", 1);
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("written IGES decodes");
+    let round_trip = decode(bytes);
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
 }

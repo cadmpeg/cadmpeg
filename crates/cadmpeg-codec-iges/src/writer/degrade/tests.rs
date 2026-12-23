@@ -17,13 +17,7 @@ use crate::{IgesCodec, IgesVersion};
 use cadmpeg_core::CodecError;
 
 fn desktop<T>(write: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    crate::test_support::with_policy_context(
-        &[],
-        &cadmpeg_core::decode::DecodePolicy {
-            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
-        },
-        write,
-    )
+    crate::test_support::with_desktop_context(write)
 }
 
 fn cube() -> CadIr {

@@ -526,12 +526,7 @@ fn decode_rejects_file_duplicate_drawing_sheet_ids() {
 
 #[test]
 fn decode_accepts_distinct_drawing_sheet_id_pairs() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(distinct_drawing_sheet_ids_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(distinct_drawing_sheet_ids_file());
     assert!(
         result.report().losses.is_empty(),
         "{:#?}",

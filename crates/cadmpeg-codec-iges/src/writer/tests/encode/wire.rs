@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::super::write_at;
+use super::assert_charged;
 use crate::loss::IgesLossCode;
+use crate::test_support::decode;
 use crate::test_support::plan_at;
 use crate::test_support::test_curves_and_surfaces::{composite_curve_with_join_gap, line_file};
 use crate::writer::same_float;
-use crate::{IgesCodec, IgesVersion};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::IgesVersion;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_test_support::EditableDecodeResult;
-use std::io::Cursor;
 
 fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_curve_with_join_gap(0.001_001)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(composite_curve_with_join_gap(0.001_001));
     let mut decoded = EditableDecodeResult::from(decoded);
     // Add an independently owned use of the retained child carrier. The source
     // composite still declares its constituents physically dependent.
@@ -119,14 +115,7 @@ fn encode_drops_a_reversed_composite_with_shared_wire_vertex() {
         cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None).unwrap();
-    let losses = &plan.report().losses;
-    assert!(
-        losses.iter().any(|loss| {
-            loss.code.to_string() == "iges/writer.body-omitted"
-                && loss.message.contains("shared wire vertex")
-        }),
-        "{losses:#?}"
-    );
+    assert_charged(&plan, "iges/writer.body-omitted", "shared wire vertex");
 }
 
 #[test]
@@ -136,14 +125,7 @@ fn encode_drops_the_wire_beside_an_orphan_vertex_and_names_the_vertex() {
         .members
         .retain(|member| !matches!(member, cadmpeg_ir::topology::ShellMember::FreeVertex { .. }));
     let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None).unwrap();
-    let losses = &plan.report().losses;
-    assert!(
-        losses.iter().any(|loss| {
-            loss.code.to_string() == "iges/writer.body-omitted"
-                && loss.message.contains("no wire or face owner")
-        }),
-        "{losses:#?}"
-    );
+    assert_charged(&plan, "iges/writer.body-omitted", "no wire or face owner");
 }
 
 #[test]
@@ -190,13 +172,8 @@ fn encode_reverses_a_composite_constituent_as_a_directed_type_102_child() {
             .unwrap()
             .end = detached_id;
     }
-    let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None)
-        .expect("reversed Type 102 child is writable");
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_0);
+    let round_trip = decode(written);
     assert!(round_trip.ir().geometry.curves.iter().any(|curve| {
         matches!(curve.geometry.solved(), Some(SolvedCurveGeometry::Line(line_curve))
         if {
@@ -212,9 +189,7 @@ fn encode_reverses_a_composite_constituent_as_a_directed_type_102_child() {
 
 #[test]
 fn synthesized_wire_refuses_shared_vertex_identity() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
-        .expect("source line");
+    let decoded = decode(line_file(0));
     let mut ir = decoded.ir().clone();
     let mut second = ir.geometry.edges[0].clone();
     second.id = "cadir:model:edge#parallel".try_into().expect("edge ID");
@@ -245,9 +220,7 @@ fn synthesized_wire_refuses_shared_vertex_identity() {
 
 #[test]
 fn synthesized_owned_wire_refuses_unrepresented_body() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
-        .expect("source line");
+    let decoded = decode(line_file(0));
     let mut ir = decoded.ir().clone();
     ir.geometry.bodies[0].name = Some("Owned wire".into());
     let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
@@ -268,9 +241,7 @@ fn synthesized_owned_wire_refuses_unrepresented_body() {
 
 #[test]
 fn synthesized_wire_reports_missing_edge_as_malformed() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
-        .expect("source line");
+    let decoded = decode(line_file(0));
     let mut ir = decoded.ir().clone();
     ir.geometry.edges.clear();
     let error = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3)
@@ -288,9 +259,7 @@ fn synthesized_wire_reports_missing_edge_as_malformed() {
 
 #[test]
 fn synthesized_free_geometry_reports_unowned_body_presentation() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
-        .expect("source line");
+    let decoded = decode(line_file(0));
     let mut ir = decoded.ir().clone();
     ir.geometry.bodies[0].color = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
     ir.geometry.bodies[0].visible = Some(false);
@@ -303,9 +272,7 @@ fn synthesized_free_geometry_reports_unowned_body_presentation() {
         loss.code == IgesLossCode::WriterBodyVisibilityNotRepresented.kind()
             && loss.message.contains("no owning Directory Entry")
     }));
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .expect("generated IGES decodes");
+    let round_trip = decode(generated.bytes);
     assert_eq!(round_trip.ir().geometry.bodies[0].color, None);
     assert_eq!(round_trip.ir().geometry.bodies[0].visible, None);
 }

@@ -1342,7 +1342,7 @@ fn type128_parallel_staging_matches_serial_and_refuses_deterministically() {
         entities.push(OwnedTestEntity::new(
             128,
             0,
-            &format!("S{i}"),
+            format!("S{i}"),
             "00000000",
             format!(
                 "128,1,1,1,1,0,0,1,0,0,0.0,0.0,1.0,1.0,0.0,0.0,1.0,1.0,1.0,1.0,1.0,1.0,\

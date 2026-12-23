@@ -1,6 +1,7 @@
 use super::assert_no_groups;
 use super::assert_sole_boundary;
 use super::assert_sole_groups;
+use super::boundary_entries;
 use super::by_sequence;
 use super::directory_target_with_form;
 use super::integer_parameter_record;
@@ -433,10 +434,8 @@ fn type310_nested_boundary_precedes_valid_generic_alternative() {
 
 #[test]
 fn type310_complete_wrong_fields_keep_boundary_and_malformed_spans_do_not_recover() {
-    let association = directory_target(3, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(7, 310);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(3, 5, directory_target(7, 310));
+    let directory = by_sequence(&entries);
     let wrong_fields = token_parameter_record(
         7,
         vec![

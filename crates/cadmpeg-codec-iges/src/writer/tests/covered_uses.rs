@@ -5,7 +5,6 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::unit_cube;
@@ -23,7 +22,7 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::decoded_with;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 /// Bound on the distance between a read-back point and its expected place.
 const ON_EDGE: f64 = 1.0e-9;
@@ -270,16 +269,7 @@ fn first_face_sheet(mut ir: CadIr) -> CadIr {
 /// `ir` written, with the losses of the write and the document that reads
 /// back with no loss.
 fn written(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
+    let (losses, bytes) = super::written(ir, IgesVersion::V5_3);
     (losses, decoded_with(&bytes, &[]))
 }
 

@@ -2,32 +2,23 @@
 //! Design content IGES has no place for is left out and reported; the shape
 //! beside it is written (§3.4, Content the target cannot hold).
 
+use super::partial::tetrahedron;
+use super::write_at;
+use crate::test_support::decode;
+use crate::test_support::plan_at;
 use std::collections::BTreeMap;
-use std::io::Cursor;
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
 
-use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
-/// A tetrahedron solid as a document of another codec states it: with no
-/// IGES native records and no entity labels or levels.
-fn tetrahedron() -> CadIr {
-    let mut ir = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode")
-        .ir()
-        .clone();
-    ir.native = cadmpeg_ir::native::Native::default();
+/// The tetrahedron without entity labels or levels.
+fn tetrahedron_without_design_content() -> CadIr {
+    let mut ir = tetrahedron();
     ir.model.attributes.clear();
     ir.model.presentation_layers.clear();
     ir
@@ -64,18 +55,10 @@ fn with_design_content(ir: &mut CadIr) {
 
 #[test]
 fn a_solid_with_design_content_is_written_and_the_content_reported() {
-    let mut ir = tetrahedron();
+    let mut ir = tetrahedron_without_design_content();
     with_design_content(&mut ir);
 
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the solid is writable");
-    let mut bytes = Vec::new();
-    let report = plan.write_to(&mut bytes).expect("write");
+    let (report, bytes) = write_at(&ir, IgesVersion::V5_3);
     let omitted = report
         .losses
         .iter()
@@ -89,9 +72,7 @@ fn a_solid_with_design_content_is_written_and_the_content_reported() {
             "the iges write does not represent model arena `design.parameters`: 1 record(s) omitted",
         ]
     );
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let decoded = decode(bytes);
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 4);
 }
@@ -102,9 +83,7 @@ fn a_solid_with_design_content_is_written_and_the_content_reported() {
 #[test]
 fn a_colour_definition_is_written_with_its_source_colour_number() {
     let source = include_bytes!("../../../tests/golden/fixtures/colored_explicit_vertex_loop.igs");
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(source.to_vec()), &DecodeOptions::default())
-        .expect("decode");
+    let decoded = decode(source.to_vec());
     let numbers = |ir: &CadIr| {
         ir.native
             .namespace_any("iges")
@@ -129,13 +108,7 @@ fn a_colour_definition_is_written_with_its_source_colour_number() {
         "the fixture holds a colour definition with a colour number: {colors:?}"
     );
 
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the loop is written");
+    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).expect("the loop is written");
     for (color, _) in &colors {
         assert!(
             !plan.report().losses.iter().any(|loss| loss
@@ -148,9 +121,7 @@ fn a_colour_definition_is_written_with_its_source_colour_number() {
     }
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes).expect("write");
-    let written = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let written = decode(bytes);
     let written_numbers = numbers(written.ir())
         .into_iter()
         .map(|(_, number)| number)

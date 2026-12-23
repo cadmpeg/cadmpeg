@@ -3,10 +3,11 @@
 //! the writer computes their parameter curves, closes each parameter loop at
 //! a pole or apex, and writes the support as the exact rational Type 128.
 
+use super::{face_coedges, pcurve_samples};
+use crate::test_support::plan_at;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
@@ -32,7 +33,7 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::decoded_with;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 mod boundary_start;
 mod loop_periods;
@@ -427,56 +428,15 @@ fn face_boundary(read: &CadIr, face: &Face) -> (Vec<Point3>, Vec<[f64; 2]>) {
             cache.as_ref().expect("the support reads back solved")
         }
     };
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
-        .expect("an evaluation context");
-    let mut points = Vec::new();
-    let mut ends = Vec::new();
-    for loop_id in face.loops.stated() {
-        let loop_ = geometry
-            .loops
-            .iter()
-            .find(|loop_| loop_.id == *loop_id)
-            .expect("the face loop reads back");
-        for coedge_id in loop_.coedges() {
-            let coedge = geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *coedge_id)
-                .expect("the loop coedge reads back");
-            assert!(
-                !coedge.pcurves.is_empty(),
-                "coedge {} reads back with no parameter curve",
-                coedge.id
-            );
-            for pcurve_use in &coedge.pcurves {
-                let pcurve = geometry
-                    .pcurves
-                    .iter()
-                    .find(|pcurve| pcurve.id == pcurve_use.pcurve)
-                    .expect("the parameter curve reads back");
-                let [start, end] = pcurve
-                    .parameter_range()
-                    .expect("a bounded parameter curve")
-                    .get();
-                for step in 0..=16 {
-                    let parameter = (f64::from(step) / 16.0).mul_add(end - start, start);
-                    let uv = pcurve_uv(&ctx, &pcurve.geometry, parameter)
-                        .expect("a parameter point")
-                        .get();
-                    if step == 0 || step == 16 {
-                        ends.push([uv.u, uv.v]);
-                    }
-                    points.push(
-                        surface_point_solved(&ctx, support, uv.u, uv.v)
-                            .expect("a point on the support")
-                            .get(),
-                    );
-                }
-            }
-        }
+    let coedges = face_coedges(read, face);
+    for coedge in &coedges {
+        assert!(
+            !coedge.pcurves.is_empty(),
+            "coedge {} reads back with no parameter curve",
+            coedge.id
+        );
     }
-    (points, ends)
+    pcurve_samples(read, support, &coedges, 16)
 }
 
 /// Assert that each parameter curve end meets the end of another curve, so
@@ -550,19 +510,7 @@ fn a_torus_patch_under_a_non_uniform_map_writes_its_computed_parameter_curves() 
         let (points, ends) = boundary(&read_back(torus_patch(sweeps), stretch));
         assert_parameter_loop_closes(&ends);
         for point in points.into_iter().map(|point| stretch.source(point)) {
-            let tube = (point.x.hypot(point.y) - TORUS_MAJOR).hypot(point.z);
-            assert!(
-                (tube - TORUS_MINOR).abs() <= ON_SURFACE,
-                "{point:?} lies off the torus"
-            );
-            assert!(
-                within_sector(point, sweeps[0]),
-                "{point:?} lies outside the patch"
-            );
-            assert!(
-                (-ON_SURFACE..=TORUS_MINOR * sweeps[1].sin() + ON_SURFACE).contains(&point.z),
-                "{point:?} lies outside the patch"
-            );
+            assert_on_torus_patch(point, sweeps);
         }
     }
 }
@@ -606,19 +554,7 @@ fn a_torus_patch_with_a_reversed_parameter_frame_writes_a_rational_support_in_it
     let (points, ends) = boundary(&read);
     assert_parameter_loop_closes(&ends);
     for point in points {
-        let tube = (point.x.hypot(point.y) - TORUS_MAJOR).hypot(point.z);
-        assert!(
-            (tube - TORUS_MINOR).abs() <= ON_SURFACE,
-            "{point:?} lies off the torus"
-        );
-        assert!(
-            within_sector(point, sweeps[0]),
-            "{point:?} lies outside the patch"
-        );
-        assert!(
-            (-ON_SURFACE..=TORUS_MINOR * sweeps[1].sin() + ON_SURFACE).contains(&point.z),
-            "{point:?} lies outside the patch"
-        );
+        assert_on_torus_patch(point, sweeps);
     }
 }
 
@@ -730,16 +666,7 @@ fn written_under(mut ir: CadIr, stretch: Stretch, expected: &[&str]) -> (Vec<Los
     for body in &mut ir.geometry.bodies {
         body.transform = stretch.transform();
     }
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
+    let (losses, bytes) = super::written(&ir, IgesVersion::V5_3);
     (losses, decoded_with(&bytes, expected))
 }
 
@@ -1013,13 +940,7 @@ fn a_cylinder_face_that_states_no_loop_is_dropped_for_its_unbounded_domain() {
         .expect("a cylinder"),
     ))
     .loopless();
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the document is written");
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("the document is written");
     let omitted = charged(&plan.report().losses, "iges/writer.face-omitted");
     assert_eq!(omitted.len(), 1, "{omitted:#?}");
     assert!(
@@ -1258,12 +1179,7 @@ fn torus_band_across_the_seam() -> CadIr {
 #[test]
 fn a_torus_band_across_the_tube_seam_takes_its_domain_from_the_side_its_loops_bound() {
     for stretch in [STRETCH, MIRROR_STRETCH] {
-        let read = read_back(torus_band_across_the_seam(), stretch);
-        assert_eq!(read.geometry.faces.len(), 1);
-        let points = support_points(&read)
-            .into_iter()
-            .map(|point| stretch.source(point))
-            .collect::<Vec<_>>();
+        let points = source_support_points(torus_band_across_the_seam(), stretch);
         let mut tube_angles = Vec::new();
         for point in &points {
             let radial = point.x.hypot(point.y) - TORUS_MAJOR;
@@ -1286,12 +1202,50 @@ fn a_torus_band_across_the_tube_seam_takes_its_domain_from_the_side_its_loops_bo
                 "the support misses the parallel at tube angle {bound}"
             );
         }
-        let azimuths = points.iter().map(|point| point.y.atan2(point.x)).collect();
-        assert!(
-            largest_gap(azimuths) <= TURN_GAP,
-            "the face misses azimuths"
-        );
+        assert_every_azimuth(&points);
     }
+}
+
+/// The support points, in source coordinates, of the one face that `ir` reads
+/// back with under `stretch`.
+#[track_caller]
+fn source_support_points(ir: CadIr, stretch: Stretch) -> Vec<Point3> {
+    let read = read_back(ir, stretch);
+    assert_eq!(read.geometry.faces.len(), 1);
+    support_points(&read)
+        .into_iter()
+        .map(|point| stretch.source(point))
+        .collect()
+}
+
+/// Asserts that the azimuths of `points` about `+z` leave no gap wider than
+/// [`TURN_GAP`].
+#[track_caller]
+fn assert_every_azimuth(points: &[Point3]) {
+    let azimuths = points.iter().map(|point| point.y.atan2(point.x)).collect();
+    assert!(
+        largest_gap(azimuths) <= TURN_GAP,
+        "the face misses azimuths"
+    );
+}
+
+/// Asserts that `point` lies on the torus patch whose azimuth and tube angle
+/// sweeps are `sweeps`.
+#[track_caller]
+fn assert_on_torus_patch(point: Point3, sweeps: [f64; 2]) {
+    let tube = (point.x.hypot(point.y) - TORUS_MAJOR).hypot(point.z);
+    assert!(
+        (tube - TORUS_MINOR).abs() <= ON_SURFACE,
+        "{point:?} lies off the torus"
+    );
+    assert!(
+        within_sector(point, sweeps[0]),
+        "{point:?} lies outside the patch"
+    );
+    assert!(
+        (-ON_SURFACE..=TORUS_MINOR * sweeps[1].sin() + ON_SURFACE).contains(&point.z),
+        "{point:?} lies outside the patch"
+    );
 }
 
 /// The map that leaves each point in place.
@@ -1458,12 +1412,7 @@ fn cylinder_band_across_two_periods() -> CadIr {
 #[test]
 fn a_face_whose_loops_lie_one_turn_apart_moves_them_into_one_period() {
     for stretch in [STRETCH, MIRROR_STRETCH] {
-        let read = read_back(cylinder_band_across_two_periods(), stretch);
-        assert_eq!(read.geometry.faces.len(), 1);
-        let points = support_points(&read)
-            .into_iter()
-            .map(|point| stretch.source(point))
-            .collect::<Vec<_>>();
+        let points = source_support_points(cylinder_band_across_two_periods(), stretch);
         for point in &points {
             assert!(
                 (point.x.hypot(point.y) - CYLINDER_RADIUS).abs() <= ON_SURFACE,
@@ -1482,11 +1431,7 @@ fn a_face_whose_loops_lie_one_turn_apart_moves_them_into_one_period() {
                 "the support misses the circle at height {height}"
             );
         }
-        let azimuths = points.iter().map(|point| point.y.atan2(point.x)).collect();
-        assert!(
-            largest_gap(azimuths) <= TURN_GAP,
-            "the face misses azimuths"
-        );
+        assert_every_azimuth(&points);
     }
 }
 

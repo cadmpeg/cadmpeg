@@ -52,12 +52,12 @@ pub(super) fn new_general_note_file_with_font_and_character_set(
     font_style: &str,
     character_set: &str,
 ) -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 213,
-        form: 0,
-        label: "DEFAULTS".into(),
-        status: "00000100",
-        parameters: new_general_note_parameters(
+    owned_test_file(&[OwnedTestEntity::new(
+        213,
+        0,
+        "DEFAULTS",
+        "00000100",
+        new_general_note_parameters(
             fixed_or_variable,
             character_width,
             character_height,
@@ -66,7 +66,7 @@ pub(super) fn new_general_note_file_with_font_and_character_set(
             font_style,
             character_set,
         ) + ";",
-    }])
+    )])
 }
 
 pub(super) fn new_general_note_parameters(

@@ -289,34 +289,30 @@ fn macro_instance_ranges_are_admitted_in_all_fixed_ascii_dialects() {
     }
 }
 
-#[test]
-fn type230_form1_is_admitted_from_iges_5_0_onward() {
+/// Asserts that envelope A admits the Type and Form from 5.0 and not in 4.0.
+#[track_caller]
+fn assert_admitted_from_v5_0(entity_type: i64, form: i64) {
     assert!(!crate::profile::envelope_a_admits(
-        230,
-        1,
+        entity_type,
+        form,
         GlobalTable::V4_0
     ));
     for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
         assert!(
-            crate::profile::envelope_a_admits(230, 1, global_table),
+            crate::profile::envelope_a_admits(entity_type, form, global_table),
             "{global_table:?}"
         );
     }
 }
 
 #[test]
+fn type230_form1_is_admitted_from_iges_5_0_onward() {
+    assert_admitted_from_v5_0(230, 1);
+}
+
+#[test]
 fn type228_implementor_forms_are_admitted_from_iges_5_0_onward() {
-    assert!(!crate::profile::envelope_a_admits(
-        228,
-        5001,
-        GlobalTable::V4_0
-    ));
-    for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
-        assert!(
-            crate::profile::envelope_a_admits(228, 5001, global_table),
-            "{global_table:?}"
-        );
-    }
+    assert_admitted_from_v5_0(228, 5001);
 }
 
 #[test]

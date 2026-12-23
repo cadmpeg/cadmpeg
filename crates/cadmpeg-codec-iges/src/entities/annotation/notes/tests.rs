@@ -15,7 +15,8 @@ use crate::test_support::test_cards::{
     card, directory_card, fixed_ascii_with_global, global_card_count, parameter_card,
 };
 use crate::test_support::test_owned::{
-    owned_test_file, owned_test_file_with_global, OwnedTestEntity,
+    owned_test_file, owned_test_file_with_fields, owned_test_file_with_global, DirectoryFields,
+    OwnedTestEntity, FIXTURE_GLOBAL,
 };
 use crate::IgesCodec;
 
@@ -300,34 +301,23 @@ fn transformed_note_file(form: &str, matrix: &[u8]) -> Vec<u8> {
 
 /// [`transformed_note_file`] with the note Parameter Data `note`.
 fn transformed_note_file_with_note(form: &str, matrix: &[u8], note: &[u8]) -> Vec<u8> {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
-    let mut bytes = fixed_ascii_with_global(global);
-    bytes.truncate(bytes.len() - 81);
-    bytes.extend(directory_card(
-        ["124", "1", "0", "0", "0", "0", "0", "0", "00000000"],
-        1,
-    ));
-    bytes.extend(directory_card(
-        ["124", "0", "0", "1", form, "", "", "FRAME", "0"],
-        2,
-    ));
-    bytes.extend(directory_card(
-        ["212", "2", "0", "0", "0", "0", "1", "0", "00000100"],
-        3,
-    ));
-    bytes.extend(directory_card(
-        ["212", "0", "0", "1", "0", "", "", "NOTE", "0"],
-        4,
-    ));
-    bytes.extend(parameter_card(matrix, 1, 1));
-    bytes.extend(parameter_card(note, 3, 2));
-    let global_cards = global_card_count(global);
-    bytes.extend(card(
-        format!("S0000001G{global_cards:07}D0000004P0000002").as_bytes(),
-        b'T',
-        1,
-    ));
-    bytes
+    owned_test_file_with_fields(
+        &[
+            OwnedTestEntity::new(
+                124,
+                form.parse().expect("form number"),
+                "FRAME",
+                "00000000",
+                matrix,
+            ),
+            OwnedTestEntity::new(212, 0, "NOTE", "00000100", note),
+        ],
+        FIXTURE_GLOBAL,
+        DirectoryFields {
+            transforms: &[(3, 1)],
+            ..DirectoryFields::default()
+        },
+    )
 }
 
 #[test]

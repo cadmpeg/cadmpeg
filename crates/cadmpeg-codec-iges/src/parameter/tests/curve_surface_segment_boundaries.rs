@@ -1,7 +1,8 @@
+use super::assert_boundary_without_recovery;
 use super::assert_no_groups;
-use super::assert_sole_boundary;
 use super::assert_sole_groups;
 use super::association_links;
+use super::boundary_entries;
 use super::by_sequence;
 use super::directory_target_with_form;
 use super::integer_parameter_record;
@@ -394,10 +395,8 @@ fn type143_malformed_boundary_counts_do_not_enable_generic_recovery() {
 
 #[test]
 fn type140_form0_follows_five_primary_fields() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(9, 140);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(1, 5, directory_target(9, 140));
+    let directory = by_sequence(&entries);
     let record = integer_parameter_record(9, &[140, 0, 0, 1, 2, 3, 1, 1, 1, 5]);
 
     assert_sole_groups(&record, &directory, 6, &[1], &[5]);
@@ -418,10 +417,8 @@ fn type140_table_boundary_precedes_valid_generic_alternative() {
 
 #[test]
 fn type140_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(9, 140);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(1, 5, directory_target(9, 140));
+    let directory = by_sequence(&entries);
     let wrong_field = token_parameter_record(
         9,
         vec![
@@ -437,19 +434,18 @@ fn type140_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             5.into(),
         ],
     );
-    assert_sole_boundary(&wrong_field, &directory, 6);
-
-    for values in [vec![140, 0, 0, 1, 2], vec![140, 0, 0, 1, 2, 3, 1, 1, 1]] {
-        assert_no_groups(&integer_parameter_record(9, &values), &directory);
-    }
+    assert_boundary_without_recovery(
+        &wrong_field,
+        &directory,
+        6,
+        &[&[140, 0, 0, 1, 2], &[140, 0, 0, 1, 2, 3, 1, 1, 1]],
+    );
 }
 
 #[test]
 fn type308_form0_entity_table_boundary_follows_member_count() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(11, 308);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(1, 5, directory_target(11, 308));
+    let directory = by_sequence(&entries);
 
     for (members, expected_start) in [(Vec::new(), 4_usize), (vec![7_i64], 5), (vec![7, 9], 6)] {
         let member_count = i64::try_from(members.len()).expect("test member count fits");

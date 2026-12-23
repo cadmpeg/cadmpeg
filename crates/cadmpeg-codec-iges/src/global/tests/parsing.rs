@@ -9,10 +9,11 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use super::{point_file_with_field, report_code_count, strict_options, valid_global_fields};
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::{
-    card, directory_card, fixed_ascii_with_global, fixed_ascii_with_global_cards, parameter_card,
-    CARD_DATA_COLUMNS, CARD_LINE_BYTES,
+    card, fixed_ascii_with_global, fixed_ascii_with_global_cards, CARD_DATA_COLUMNS,
+    CARD_LINE_BYTES,
 };
 use crate::test_support::test_curves_and_surfaces::{point_file, point_file_with_global};
+use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
 use crate::IgesCodec;
 
 fn point_file_with_delimiters(parameter: char, record: char) -> Vec<u8> {
@@ -20,28 +21,11 @@ fn point_file_with_delimiters(parameter: char, record: char) -> Vec<u8> {
     fields[0] = format!("1H{parameter}");
     fields[1] = format!("1H{record}");
     let global = format!("{}{record}", fields.join(&parameter.to_string()));
-    let mut bytes = fixed_ascii_with_global(global.as_bytes());
-    bytes.truncate(bytes.len() - CARD_LINE_BYTES);
-    bytes.extend(directory_card(
-        ["116", "1", "0", "0", "0", "0", "0", "0", "00000000"],
-        1,
-    ));
-    bytes.extend(directory_card(
-        ["116", "0", "0", "1", "0", "", "", "POINT", "0"],
-        2,
-    ));
-    bytes.extend(parameter_card(
-        format!("116{parameter}1.25{parameter}2.5{parameter}3.75{record}").as_bytes(),
-        1,
-        1,
-    ));
-    let global_cards = global.len().div_ceil(CARD_DATA_COLUMNS);
-    bytes.extend(card(
-        format!("S0000001G{global_cards:07}D0000002P0000001").as_bytes(),
-        b'T',
-        1,
-    ));
-    bytes
+    let point = format!("116{parameter}1.25{parameter}2.5{parameter}3.75{record}");
+    owned_test_file_with_global(
+        &[OwnedTestEntity::new(116, 0, "POINT", "00000000", point)],
+        global.as_bytes(),
+    )
 }
 
 fn fixed_ascii_with_global_chunks(chunks: &[&[u8]]) -> Vec<u8> {

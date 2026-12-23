@@ -1477,7 +1477,7 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
         entities.push(OwnedTestEntity::new(
             126,
             0,
-            &format!("C{i}"),
+            format!("C{i}"),
             "00000000",
             format!("126,1,1,0,0,1,0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,{z},1.0,0.0,{z},0.0,1.0;"),
         ));

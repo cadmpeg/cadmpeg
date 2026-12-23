@@ -1,6 +1,7 @@
 use super::assert_no_groups;
 use super::assert_sole_groups;
 use super::boundary_case;
+use super::boundary_entries;
 use super::by_sequence;
 use super::directory_target_with_form;
 use super::integer_parameter_record;
@@ -117,10 +118,8 @@ fn assert_no_instance_groups(
 
 #[test]
 fn type308_malformed_counts_or_spans_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(11, 308);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(1, 5, directory_target(11, 308));
+    let directory = by_sequence(&entries);
     let malformed = [
         vec![
             308.into(),
@@ -217,10 +216,8 @@ fn type302_table_boundary_precedes_valid_generic_alternative() {
 
 #[test]
 fn type302_malformed_class_counts_or_spans_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target_with_form(11, 302, 5001);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(1, 5, directory_target_with_form(11, 302, 5001));
+    let directory = by_sequence(&entries);
     let malformed: Vec<Vec<TokenValue>> = vec![
         vec![
             302_i64.into(),
@@ -353,10 +350,8 @@ fn type316_table_boundary_precedes_valid_generic_alternative() {
 
 #[test]
 fn type316_malformed_count_or_span_does_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(9, 316);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(1, 5, directory_target(9, 316));
+    let directory = by_sequence(&entries);
     let malformed: Vec<Vec<TokenValue>> = vec![
         vec![
             316_i64.into(),
@@ -483,10 +478,8 @@ fn type322_table_boundary_precedes_valid_generic_alternative() {
 
 #[test]
 fn type322_malformed_counts_or_spans_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target_with_form(11, 322, 1);
-    let directory = by_sequence([&association, &property, &source]);
+    let entries = boundary_entries(1, 5, directory_target_with_form(11, 322, 1));
+    let directory = by_sequence(&entries);
     let malformed: Vec<Vec<TokenValue>> = vec![
         vec![
             322_i64.into(),

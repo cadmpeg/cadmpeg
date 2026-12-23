@@ -1,24 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted fixed-width lists and the IGES 5.3 §2.2.3 defaulted final item.
 
-use super::{DefaultTailCount, ParameterRecord, Token, TokenValue};
-
-fn integer_record(values: &[i64], parameter_end: usize) -> ParameterRecord {
-    ParameterRecord {
-        directory_sequence: 1,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
-            .iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(*value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end,
-        comment: Vec::new(),
-    }
-}
+use super::tests::integer_parameter_record;
+use super::{DefaultTailCount, ParameterRecord};
 
 fn counted_record(declared: usize, item_tokens: usize) -> ParameterRecord {
     let mut values = vec![
@@ -26,8 +10,7 @@ fn counted_record(declared: usize, item_tokens: usize) -> ParameterRecord {
         i64::try_from(declared).expect("test declared count fits i64"),
     ];
     values.extend(std::iter::repeat_n(0, item_tokens));
-    let parameter_end = values.len();
-    integer_record(&values, parameter_end)
+    integer_parameter_record(1, &values)
 }
 
 fn counted_record_with_suffix(
@@ -42,8 +25,7 @@ fn counted_record_with_suffix(
     values.extend(std::iter::repeat_n(0, item_tokens));
     let list_end = values.len();
     values.extend(std::iter::repeat_n(0, suffix_tokens));
-    let parameter_end = values.len();
-    (integer_record(&values, parameter_end), list_end)
+    (integer_parameter_record(1, &values), list_end)
 }
 
 /// What the list at index 1, with items from index 2, holds up to the record end.
@@ -173,7 +155,7 @@ fn an_empty_list_admits_a_zero_count_and_no_item() {
 #[test]
 fn an_item_start_past_the_count_excludes_the_fields_that_precede_the_list() {
     let stride = 2;
-    let record = integer_record(&[0, 3, 0, 0, 0, 0, 0, 0, 0], 9);
+    let record = integer_parameter_record(1, &[0, 3, 0, 0, 0, 0, 0, 0, 0]);
 
     assert_eq!(record.items_before_default_tail_at(7, stride, 9), Some(1));
     assert_eq!(
@@ -216,13 +198,13 @@ fn a_zero_stride_has_no_item_count_and_admits_no_declared_count() {
 #[test]
 fn a_negative_or_missing_count_admits_no_list() {
     let stride = 12;
-    let negative = integer_record(&[0, -1, 0, 0], 4);
+    let negative = integer_parameter_record(1, &[0, -1, 0, 0]);
     assert_eq!(
         negative.count_with_stride_before_default_tail(1, stride, negative.parameter_end()),
         DefaultTailCount::Unreadable
     );
 
-    let absent = integer_record(&[0], 1);
+    let absent = integer_parameter_record(1, &[0]);
     assert_eq!(
         absent.count_with_stride_before_default_tail(1, stride, absent.parameter_end()),
         DefaultTailCount::Unreadable
@@ -254,7 +236,7 @@ fn a_bounded_count_admits_exactly_the_counts_that_fit_the_available_items() {
 
 #[test]
 fn a_bounded_count_rejects_a_product_that_overflows_without_panicking() {
-    let record = integer_record(&[0, i64::MAX, 0, 0], 4);
+    let record = integer_parameter_record(1, &[0, i64::MAX, 0, 0]);
 
     assert_eq!(record.count_with_stride_before(1, 7, 4), None);
     assert_eq!(record.count_with_stride_before(1, 1, 4), None);

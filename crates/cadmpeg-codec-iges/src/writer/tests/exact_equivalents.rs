@@ -2,11 +2,11 @@
 //! Documents that IGES states through an exact equivalent are written and
 //! read back.
 
-use std::io::Cursor;
+use super::positions;
+use super::written;
+use crate::test_support::decode;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -24,7 +24,7 @@ use super::super::pcurve_entity;
 use super::super::records::TopologyIndex;
 use crate::test_support::decoded_with;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 const OPEN_SHELL: &[u8] = include_bytes!("../../../tests/golden/fixtures/explicit_open_shell.igs");
 const LINE: &[u8] = include_bytes!("../../../tests/golden/fixtures/line.igs");
@@ -37,24 +37,7 @@ const LOOPLESS_FACE: &[u8] =
     include_bytes!("../../../tests/golden/fixtures/parameter_domain_trimmed_surface.igs");
 
 fn decoded(bytes: &[u8]) -> CadIr {
-    IgesCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-        .expect("the file decodes")
-        .ir()
-        .clone()
-}
-
-fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, bytes)
+    decode(bytes.to_vec()).ir().clone()
 }
 
 fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
@@ -103,17 +86,6 @@ fn assert_rows_eq(actual: Option<Transform>, expected: [[f64; 4]; 3]) {
             "{actual} != {expected}"
         );
     }
-}
-
-fn positions(ir: &CadIr) -> Vec<[f64; 3]> {
-    ir.geometry
-        .points
-        .iter()
-        .map(|point| {
-            let position = point.position().get();
-            [position.x, position.y, position.z]
-        })
-        .collect()
 }
 
 fn transformed(rows: [[f64; 4]; 3], point: [f64; 3]) -> [f64; 3] {

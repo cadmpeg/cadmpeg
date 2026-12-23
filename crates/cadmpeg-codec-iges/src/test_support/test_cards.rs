@@ -70,12 +70,13 @@ pub(crate) fn parameter_card(data: &[u8], directory_sequence: u32, sequence: u32
     card(&payload, b'P', sequence)
 }
 
-pub(super) fn parameter_cards(
-    data: &[u8],
+/// One Parameter Data card for each fragment, numbered from `first_sequence`.
+fn numbered_parameter_cards<'a>(
+    fragments: impl IntoIterator<Item = &'a [u8]>,
     directory_sequence: u32,
     first_sequence: u32,
 ) -> Vec<u8> {
-    parameter_fragments(data)
+    fragments
         .into_iter()
         .enumerate()
         .flat_map(|(index, chunk)| {
@@ -88,6 +89,18 @@ pub(super) fn parameter_cards(
         .collect()
 }
 
+pub(super) fn parameter_cards(
+    data: &[u8],
+    directory_sequence: u32,
+    first_sequence: u32,
+) -> Vec<u8> {
+    numbered_parameter_cards(
+        parameter_fragments(data),
+        directory_sequence,
+        first_sequence,
+    )
+}
+
 pub(super) fn parameter_fragment_count(data: &[u8]) -> usize {
     parameter_fragments(data).len()
 }
@@ -97,16 +110,7 @@ pub(super) fn raw_parameter_cards(
     directory_sequence: u32,
     first_sequence: u32,
 ) -> Vec<u8> {
-    data.chunks(64)
-        .enumerate()
-        .flat_map(|(index, chunk)| {
-            parameter_card(
-                chunk,
-                directory_sequence,
-                first_sequence + u32::try_from(index).unwrap(),
-            )
-        })
-        .collect()
+    numbered_parameter_cards(data.chunks(64), directory_sequence, first_sequence)
 }
 
 pub(super) fn raw_parameter_fragment_count(data: &[u8]) -> usize {
