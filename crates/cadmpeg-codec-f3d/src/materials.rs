@@ -2097,7 +2097,8 @@ fn is_lowercase_guid(value: &str) -> bool {
 struct BodyAppearances {
     /// The appearances set on a body.
     set: Vec<(u64, DesignVisualToken)>,
-    /// The appearances of the materials of the bodies.
+    /// The appearances of the materials of the bodies, and those set on a body
+    /// that the record of another body replaces.
     material: Vec<(u64, DesignVisualToken)>,
     /// The bodies whose record stores a visual token.
     stored: Vec<u64>,
@@ -2190,9 +2191,7 @@ fn collect_body_appearances(
                 if !settled {
                     out.version_assumed.push((frame.entity_id, token.clone()));
                 }
-                if unnamed {
-                    owned.insert((frame.entity_id, token.clone()));
-                }
+                owned.insert((frame.entity_id, token.clone()));
                 given.push((frame.entity_id, token));
             }
         }

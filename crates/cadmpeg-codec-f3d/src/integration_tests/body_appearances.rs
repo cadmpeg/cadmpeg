@@ -189,6 +189,21 @@ fn a_current_body_record_without_a_guid_stays_unread() {
     }
 }
 
+#[test]
+fn the_material_record_of_a_body_confirms_the_equal_token_of_a_second_record() {
+    for (visual, assumed) in [(OTHER_VISUAL, 1), (BODY_VISUAL, 0)] {
+        let stated = UnnamedBody {
+            library: PHYSICAL_MATERIAL_LIBRARY_ID,
+            nodes: &[(1, 985)],
+            other: Some((visual, true)),
+            ..UNNAMED
+        };
+        let result = decode(f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated));
+        let owners = count_losses(&result, "material.body-appearance-owner-assumed");
+        assert_eq!(owners, assumed, "{visual}");
+    }
+}
+
 /// The body map adds nothing to a record that names its body, so the two
 /// records are overrides of one rank.
 #[test]
