@@ -145,9 +145,10 @@ fn an_empty_or_nonfinite_envelope_is_unavailable() {
     assert!(envelope(3, [Point3::new(f64::NAN, 0.0, 0.0)]).is_none());
 }
 
-#[test]
-fn a_cone_envelope_includes_an_enclosed_pole() {
-    let cone = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+/// A cone on the z axis with unit radius at the origin and a 45 degree half
+/// angle.
+fn widening_cone() -> cadmpeg_ir::geometry::analytic::ConeSurface {
+    cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -155,7 +156,12 @@ fn a_cone_envelope_includes_an_enclosed_pole() {
         1.0,
         PI / 4.0,
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn a_cone_envelope_includes_an_enclosed_pole() {
+    let cone = widening_cone();
     let boundary = envelope(
         4,
         [Point3::new(-1.0, -1.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
@@ -168,15 +174,7 @@ fn a_cone_envelope_includes_an_enclosed_pole() {
 
 #[test]
 fn a_cone_patch_in_one_radial_half_plane_excludes_the_pole() {
-    let cone = cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-        1.0,
-        PI / 4.0,
-    )
-    .unwrap();
+    let cone = widening_cone();
     let boundary = envelope(5, [Point3::new(0.5, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0)]).unwrap();
     assert_eq!(
         super::cone_envelope(boundary.clone(), &cone),

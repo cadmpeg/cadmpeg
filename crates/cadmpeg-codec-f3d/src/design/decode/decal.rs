@@ -7,6 +7,7 @@ use crate::bytes::typed_local_reference;
 use crate::container::ContainerScan;
 use crate::design::decode::image::{embedded_image_asset, image_media_type};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::next_indexed_record_offset;
 
 use crate::ids;
@@ -266,9 +267,6 @@ const PLACEMENT_NORMAL_GAPS: [usize; 2] = [4, 5];
 /// The magnitude above which a stored `(u, v)` pair marks a display-mesh vertex
 /// outside the decal.
 const PLACEMENT_OUTSIDE_PAIR: f32 = 1.0e6;
-
-/// Byte length of a marked record reference: `01`, a u32 record index, and six zero bytes.
-const MARKED_REFERENCE_LEN: usize = 11;
 
 /// The class tag of a record at `at` that carries the image-asset record index
 /// and the fixed prefix of a Decal placement record.
@@ -766,14 +764,8 @@ pub(crate) mod tests {
     }
 
     fn archive(with_image: bool) -> Vec<u8> {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        if with_image {
-            zip.start_file(ENTRY, stored).unwrap();
-            zip.write_all(b"PNG").unwrap();
-        }
-        zip.finish().unwrap().into_inner()
+        let entries: &[(&str, &[u8])] = if with_image { &[(ENTRY, b"PNG")] } else { &[] };
+        crate::test_support::zip_fixture::manifest_archive(entries)
     }
 
     fn project(archive: &[u8], image: &DesignDecalImage) -> (Vec<Asset>, Vec<LossNote>) {

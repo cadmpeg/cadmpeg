@@ -59,6 +59,40 @@ fn mark_active_configuration(fixture: &mut Fixture) {
     );
 }
 
+/// The source metadata of a part whose active geometry partition is `partition`
+/// and whose active configuration is `name`.
+fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::document::SourceMeta {
+    let mut attributes = BTreeMap::from([(
+        cadmpeg_core::nonblank_literal!("active_parasolid_block"),
+        format!("Contents/Config-{partition}-Partition"),
+    )]);
+    if let Some(name) = name {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("sw_configuration_name"),
+            name.into(),
+        );
+    }
+    cadmpeg_ir::document::SourceMeta::classified(
+        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
+            cadmpeg_core::dialect_id!("sldprt:test"),
+        )),
+        attributes,
+    )
+}
+
+/// The report of the design losses of `fixture`.
+fn design_losses(fixture: &Fixture, geometry_transferred: bool) -> cadmpeg_ir::codec::DecodeBody {
+    let mut report = super::empty_report(geometry_transferred);
+    append_design_losses(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        fixture,
+        &fixture.read,
+        &mut report,
+    )
+    .unwrap();
+    report
+}
+
 #[test]
 fn missing_configuration_partition_does_not_establish_empty_membership() {
     let mut ir = Fixture::empty();
@@ -163,21 +197,7 @@ fn conflicting_manifest_binding_cannot_be_resurrected_by_active_fallback() {
     let source = manifest_configuration_source(br#"<Keywords><Configuration Name="Default" SourceIndex="1"/><Configuration Name="HI"/></Keywords>"#);
     let scan = crate::test_support::container::scan(&source);
     let mut ir = named_configuration_ir();
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("sldprt:test"),
-        )),
-        BTreeMap::from([
-            (
-                cadmpeg_core::nonblank_literal!("active_parasolid_block"),
-                "Contents/Config-0-Partition".into(),
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("sw_configuration_name"),
-                "Default".into(),
-            ),
-        ]),
-    ));
+    ir.source = Some(active_source(0, Some("Default")));
     let a = BodyId::mint("test:model:body#unbound").expect("identity grammar");
     assign_configuration_bodies(
         &mut ir,
@@ -329,21 +349,7 @@ fn native_configuration_without_a_decoded_partition_keeps_unresolved_membership(
 #[test]
 fn active_name_match_adopts_the_active_partition_with_bodies() {
     let mut ir = Fixture::empty();
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("sldprt:test"),
-        )),
-        BTreeMap::from([
-            (
-                cadmpeg_core::nonblank_literal!("active_parasolid_block"),
-                "Contents/Config-3-Partition".into(),
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("sw_configuration_name"),
-                "Default".into(),
-            ),
-        ]),
-    ));
+    ir.source = Some(active_source(3, Some("Default")));
     ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
         ordinal: 0,
@@ -370,23 +376,7 @@ fn active_name_match_adopts_the_active_partition_with_bodies() {
 fn duplicate_active_names_do_not_adopt_a_partition() {
     for second_index in [None, Some(7)] {
         let mut ir = Fixture::empty();
-        ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-            cadmpeg_core::dialect::DialectLayers::of(
-                cadmpeg_core::dialect::DialectMatch::admitted(cadmpeg_core::dialect_id!(
-                    "sldprt:test"
-                )),
-            ),
-            BTreeMap::from([
-                (
-                    cadmpeg_core::nonblank_literal!("active_parasolid_block"),
-                    "Contents/Config-3-Partition".into(),
-                ),
-                (
-                    cadmpeg_core::nonblank_literal!("sw_configuration_name"),
-                    "Default".into(),
-                ),
-            ]),
-        ));
+        ir.source = Some(active_source(3, Some("Default")));
         for (ordinal, source_index) in [(0, None), (1, second_index)] {
             ir.read.configurations.push(Configuration {
                 id: ConfigurationId::mint(format!("synthetic:test:id#configuration:{ordinal}"))
@@ -445,21 +435,7 @@ fn duplicate_configuration_source_identity_does_not_select_a_partition() {
 #[test]
 fn inferred_partition_does_not_fabricate_active_configuration_identity() {
     let mut ir = Fixture::empty();
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("sldprt:test"),
-        )),
-        BTreeMap::from([
-            (
-                cadmpeg_core::nonblank_literal!("active_parasolid_block"),
-                "Contents/Config-3-Partition".into(),
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("sw_configuration_name"),
-                "Default".into(),
-            ),
-        ]),
-    ));
+    ir.source = Some(active_source(3, Some("Default")));
     let body = BodyId::mint("test:model:entity#body:active").expect("identity grammar");
 
     assign_configuration_bodies(&mut ir, vec![(3, vec![body.clone()])], None).unwrap();
@@ -471,14 +447,7 @@ fn inferred_partition_does_not_fabricate_active_configuration_identity() {
     assert_eq!(configuration.source_index, Some(3));
     assert_eq!(configuration.bodies.as_deref(), Some([body].as_slice()));
 
-    let mut report = super::empty_report(true);
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &ir.read,
-        &mut report,
-    )
-    .unwrap();
+    let report = design_losses(&ir, true);
     assert!(report.losses.iter().any(|loss| {
         loss.message
             == "active configuration identity is unresolved; 0 of 1 configuration records are active."
@@ -487,15 +456,7 @@ fn inferred_partition_does_not_fabricate_active_configuration_identity() {
 
 fn unnamed_configurations_with_active_block(count: u32) -> Fixture {
     let mut ir = Fixture::empty();
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("sldprt:test"),
-        )),
-        BTreeMap::from([(
-            cadmpeg_core::nonblank_literal!("active_parasolid_block"),
-            "Contents/Config-3-Partition".into(),
-        )]),
-    ));
+    ir.source = Some(active_source(3, None));
     for ordinal in 0..count {
         ir.read.configurations.push(Configuration {
             id: ConfigurationId::mint(format!("synthetic:test:id#configuration:{ordinal}"))
@@ -554,21 +515,7 @@ fn several_configurations_without_an_index_leave_the_active_partition_inferred()
 #[test]
 fn active_configuration_name_binds_partition_without_fabricating_body_membership() {
     let mut ir = Fixture::empty();
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("sldprt:test"),
-        )),
-        BTreeMap::from([
-            (
-                cadmpeg_core::nonblank_literal!("active_parasolid_block"),
-                "Contents/Config-3-Partition".into(),
-            ),
-            (
-                cadmpeg_core::nonblank_literal!("sw_configuration_name"),
-                "Default".into(),
-            ),
-        ]),
-    ));
+    ir.source = Some(active_source(3, Some("Default")));
     ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
         ordinal: 0,
@@ -589,14 +536,7 @@ fn active_configuration_name_binds_partition_without_fabricating_body_membership
     assert!(configuration.bodies.is_none());
     assert!(configuration.active);
 
-    let mut report = super::empty_report(false);
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &ir.read,
-        &mut report,
-    )
-    .unwrap();
+    let report = design_losses(&ir, false);
     assert!(!report.losses.iter().any(|loss| {
         loss.message
             == "active configuration identity does not resolve to active geometry partition 3."
@@ -619,15 +559,7 @@ fn duplicate_configuration_partition_identities_are_reported() {
             native_ref: Some(format!("native:{id}")),
         });
     }
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &ir.read,
-        &mut report,
-    )
-    .unwrap();
+    let report = design_losses(&ir, true);
 
     assert!(report.losses.iter().any(|loss| {
         loss.message == "2 configuration record(s) share non-unique geometry partition identities."
@@ -654,15 +586,7 @@ fn incomplete_configuration_names_are_reported() {
             native_ref: Some(format!("native:{position}")),
         });
     }
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &ir.read,
-        &mut report,
-    )
-    .unwrap();
+    let report = design_losses(&ir, true);
 
     assert!(report.losses.iter().any(|loss| {
         loss.message
@@ -673,15 +597,7 @@ fn incomplete_configuration_names_are_reported() {
 #[test]
 fn active_configuration_partition_disagreement_is_reported() {
     let mut ir = Fixture::empty();
-    ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("sldprt:test"),
-        )),
-        BTreeMap::from([(
-            cadmpeg_core::nonblank_literal!("active_parasolid_block"),
-            "Contents/Config-3-Partition".into(),
-        )]),
-    ));
+    ir.source = Some(active_source(3, None));
     ir.read.configurations.push(Configuration {
         id: ConfigurationId::mint("synthetic:test:id#configuration").expect("identity grammar"),
         ordinal: 0,
@@ -693,15 +609,7 @@ fn active_configuration_partition_disagreement_is_reported() {
         bodies: Some(cadmpeg_ir::members::DistinctMembers::default()),
         native_ref: Some("native:configuration".into()),
     });
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &ir.read,
-        &mut report,
-    )
-    .unwrap();
+    let report = design_losses(&ir, true);
 
     assert!(report.losses.iter().any(|loss| {
         loss.message
@@ -749,15 +657,7 @@ fn incoherent_configuration_bodies_are_reported() {
         ),
         configuration("synthetic:test:id#unresolved", 2, None),
     ];
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &ir.read,
-        &mut report,
-    )
-    .unwrap();
+    let report = design_losses(&ir, true);
 
     assert!(report.losses.iter().any(|loss| {
         loss.message == "1 configuration record(s) have unresolved body membership; 2 configuration record(s) contain missing or repeated body references."
@@ -800,15 +700,7 @@ fn configuration_values_complete_parameters_without_baseline_values() {
             ParameterValue::Length(Length::new(12.0).unwrap()),
         )]),
     );
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &ir.read,
-        &mut report,
-    )
-    .unwrap();
+    let report = design_losses(&ir, true);
 
     assert!(!report.losses.iter().any(|loss| {
         loss.message

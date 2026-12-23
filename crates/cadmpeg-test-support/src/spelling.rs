@@ -27,7 +27,7 @@ use cadmpeg_ir::CadIr;
 use serde_json::{Map, Value};
 
 use crate::unknown_keys::{
-    grafted_document, member_graft, normalise, object_at_mut, origin, rebase, Step,
+    grafted_document, member_graft, normalise, object_at_mut, origin, rebase, value_at, Step,
     FREE_FORM_SHAPES,
 };
 
@@ -48,7 +48,7 @@ impl SpellingSweep {
     /// every later [`Self::sweep`].
     pub fn learn(&mut self, ir: &Value) {
         for node in nodes(ir) {
-            if let Some(fields) = node_object(ir, &node.path) {
+            if let Some(fields) = value_at(ir, &node.path).and_then(Value::as_object) {
                 self.keys
                     .entry(node.shape)
                     .or_default()
@@ -81,7 +81,7 @@ impl SpellingSweep {
         let nodes = nodes(ir);
         let mut grafts = Grafts::new(ir, &empty, read, canonical);
         for node in &nodes {
-            let Some(fields) = node_object(ir, &node.path) else {
+            let Some(fields) = value_at(ir, &node.path).and_then(Value::as_object) else {
                 continue;
             };
             let signature = signature(&node.shape, fields);
@@ -284,18 +284,6 @@ fn collect(value: &Value, path: &mut Vec<Step>, shape: &mut String, found: &mut 
         _ => {}
     }
     shape.truncate(parent);
-}
-
-fn node_object<'a>(ir: &'a Value, path: &[Step]) -> Option<&'a Map<String, Value>> {
-    let mut node = ir;
-    for step in path {
-        node = match (step, node) {
-            (Step::Key(key), Value::Object(fields)) => fields.get(key)?,
-            (Step::Index(index), Value::Array(items)) => items.get(*index)?,
-            _ => return None,
-        };
-    }
-    node.as_object()
 }
 
 /// The shape with the keys the object states, marking each empty collection.

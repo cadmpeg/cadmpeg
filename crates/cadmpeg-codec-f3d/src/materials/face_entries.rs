@@ -11,6 +11,7 @@ use super::{
     FaceAppearanceAssignment,
 };
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference, TYPED_LOCAL_REFERENCE_LEN};
+use crate::records::feature::assembly_features::PLAIN_LOCAL_REFERENCE_LEN;
 use crate::records::presentation::{
     APPEARANCE_LIBRARY_ID, GUID_LEN, PROTEIN_ASSET_MANAGER_TYPE_GUID,
 };
@@ -23,9 +24,6 @@ const TYPED_VERSIONS: [u32; 3] = [15, 16, 17];
 /// The type versions of a body-presentation record for which Fusion shows the
 /// colour of the appearance on a face whose entry stores the default colour.
 const SETTLED_DEFAULT_COLOR_VERSIONS: [u32; 4] = [15, 16, 18, 19];
-
-/// Byte width of a same-segment reference without an inline type GUID.
-const PLAIN_REFERENCE_LEN: usize = 11;
 
 /// The last type version of a body-presentation record whose appearance entry
 /// of the body has a reference after it in place of a flag and a zero word.
@@ -205,7 +203,7 @@ pub(super) fn is_body_entry(
 ) -> bool {
     (|| {
         let form_at = visual_at.checked_sub(1)?;
-        let has_head = [PLAIN_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
+        let has_head = [PLAIN_LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
             .into_iter()
             .filter_map(|len| form_at.checked_sub(len))
             .any(|reference_at| {

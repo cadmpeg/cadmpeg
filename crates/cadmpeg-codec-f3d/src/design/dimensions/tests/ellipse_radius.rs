@@ -1,33 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::{ellipse, sketch_entity};
 use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
-
-fn entity(id: &str, geometry: SketchGeometry) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(id).unwrap(),
-        SketchId::mint("generated:test:sketch#0").unwrap(),
-        geometry,
-    )
-}
-
-fn ellipse(id: &str, center: Point2) -> SketchEntity {
-    entity(
-        id,
-        SketchGeometry::Curve(PlanarCurve::Ellipse {
-            center: FinitePoint2::new(center).unwrap(),
-            major: UnitVector2::new([1.0, 0.0]).unwrap(),
-            radii: [
-                PositiveLength::new(4.0).unwrap(),
-                PositiveLength::new(2.0).unwrap(),
-            ],
-            range: None,
-        }),
-    )
-}
+use cadmpeg_ir::scalar::Length;
 
 #[test]
 fn a_linear_annotation_with_an_ellipse_radius_mask_states_that_radius() {
@@ -38,7 +13,7 @@ fn a_linear_annotation_with_an_ellipse_radius_mask_states_that_radius() {
         DesignDimensionAnnotationOperand,
     };
     let ellipse = ellipse("generated:test:ellipse#first", Point2::new(1.0, 2.0));
-    let circle = entity(
+    let circle = sketch_entity(
         "generated:test:circle#second",
         SketchGeometry::circle(Point2::new(1.0, 2.0), Length::new(4.0).unwrap()).unwrap(),
     );

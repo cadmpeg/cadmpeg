@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native sketch-relation grouping and unit decode tests.
 
+use crate::test_support::design::parameter;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::records::operand_tag::NativeOperandTag;
@@ -19,22 +20,6 @@ use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
 const EPS_VALUE: f64 = 1.0e-12;
-
-fn parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap()
-}
 
 fn assert_parameter_value(ir: &cadmpeg_ir::CadIr, name: &str, expected: f64) {
     use cadmpeg_ir::design::parameter::ParameterValue;
@@ -62,6 +47,24 @@ fn constraint<'a>(
                 == Some(record)
         })
         .unwrap()
+}
+
+/// Asserts that the dimension `D2`, stored as `text` on the sketch whose lane
+/// `source` holds, reads as `expected`.
+#[track_caller]
+fn assert_sketch_dimension_reads(mut source: Vec<u8>, text: &str, expected: f64) {
+    let keywords = format!(
+        r#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"><Dimension Name="D2">{text}</Dimension></Sketch></Keywords>"#
+    );
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    assert_parameter_value(decoded.ir(), "D2", expected);
 }
 
 #[test]
@@ -283,54 +286,30 @@ fn decode_groups_native_tagged_point_line_relations() {
 
 #[test]
 fn decode_uses_relation_units_for_bare_integer_dimensions() {
-    let mut source = sldprt_with_tagged_compact_relation(
+    let source = sldprt_with_tagged_compact_relation(
         &triangle_body(),
         "sgPntPntVertDist",
         [[0xcb, 0x8d]; 2],
     );
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"><Dimension Name="D2">25</Dimension></Sketch></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    assert_parameter_value(decoded.ir(), "D2", 25.0);
+    assert_sketch_dimension_reads(source, "25", 25.0);
 }
 
 #[test]
 fn decode_uses_relation_units_for_boolean_shaped_dimensions() {
-    let mut source = sldprt_with_tagged_compact_relation_scalar(
+    let source = sldprt_with_tagged_compact_relation_scalar(
         &triangle_body(),
         "sgPntPntDist",
         [[0xd6, 0x80]; 2],
         0.001,
     );
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"><Dimension Name="D2">1</Dimension></Sketch></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    assert_parameter_value(decoded.ir(), "D2", 1.0);
+    assert_sketch_dimension_reads(source, "1", 1.0);
 }
 
 #[test]
 fn decode_uses_relation_units_for_bare_integer_angles() {
-    let mut source =
+    let source =
         sldprt_with_tagged_compact_relation(&triangle_body(), "sgAnglDim", [[0xda, 0x8d]; 2]);
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"><Dimension Name="D2">25</Dimension></Sketch></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    assert_parameter_value(decoded.ir(), "D2", 0.025);
+    assert_sketch_dimension_reads(source, "25", 0.025);
 }
 
 #[test]

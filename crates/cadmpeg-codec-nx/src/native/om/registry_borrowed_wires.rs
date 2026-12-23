@@ -65,6 +65,7 @@ impl Serialize for FieldDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_test_support::native_serialization::assert_native_limit;
 
@@ -100,10 +101,7 @@ mod tests {
             json::from_value::<ClassDefinition>(value.clone()).unwrap(),
             class
         );
-        assert_eq!(
-            json::to_vec(&class).unwrap(),
-            json::to_vec(&super::super::ClassDefinitionWire::from(class.clone())).unwrap()
-        );
+        assert_borrowed_matches_owned::<_, super::super::ClassDefinitionWire>(&class);
         assert_native_limit(&class, value.clone());
         let mut invalid = value.clone();
         invalid["registry_reference_declaration"]["source_offset"] = 2007.into();
@@ -142,11 +140,10 @@ mod tests {
                 source_entry: "entry".to_owned(),
                 source_offset: 1,
             };
-            let borrowed = json::to_vec(&class).unwrap();
-            let owned =
-                json::to_vec(&super::super::ClassDefinitionWire::from(class.clone())).unwrap();
-            assert_eq!(borrowed, owned);
-            assert_native_limit(&class, json::to_value(&class).unwrap());
+            crate::test_support::test_wire::assert_borrowed_record_and_limit::<
+                _,
+                super::super::ClassDefinitionWire,
+            >(&class);
         }
     }
 
@@ -169,11 +166,10 @@ mod tests {
                 source_entry: "entry".to_owned(),
                 source_offset: 1,
             };
-            let borrowed = json::to_vec(&field).unwrap();
-            let owned =
-                json::to_vec(&super::super::FieldDefinitionWire::from(field.clone())).unwrap();
-            assert_eq!(borrowed, owned);
-            assert_native_limit(&field, json::to_value(&field).unwrap());
+            crate::test_support::test_wire::assert_borrowed_record_and_limit::<
+                _,
+                super::super::FieldDefinitionWire,
+            >(&field);
         }
     }
 }

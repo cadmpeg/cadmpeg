@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic mesh-support ownership graphs.
 
-use super::sequence::{node_with_program, sequence_of, F, NULL_REAL};
+use cadmpeg_parasolid::test_support::sequence::{node_with_program, sequence_of, F, NULL_REAL};
 
 pub(crate) fn mesh_body_sequence(body_count: u16, faces_per_body: u16) -> Vec<u8> {
     use F::{B, C, I, P, R};

@@ -2,7 +2,7 @@
 //! Ordered composite-curve projection.
 
 use super::curve_conversion::{circular_arc_nurbs, elliptical_arc_nurbs, parabolic_arc_nurbs};
-use super::geometry::{resolve_transform, source_object, WireProjectionOutcome};
+use super::geometry::{entry_transform, source_object, WireProjectionOutcome};
 use super::nurbs_controls::{
     bezier_blends, bezier_span_count, euclidean_control_points, homogeneous_control_points,
     homogeneous_point_is_valid, trim_nurbs_lanes, BlendCheck, EuclideanControlNet, RefiningNet,
@@ -184,13 +184,12 @@ impl CompositePointContext<'_, '_, '_, '_> {
         else {
             return Ok(None);
         };
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             self.entries,
             self.records,
             self.global.length_factor_mm(),
             self.global.real_precision(),
-            &mut BTreeSet::new(),
             self.ctx,
         ) {
             Ok(transform) => transform,
@@ -285,14 +284,7 @@ pub(super) fn curve_carrier_sequence(
         // curve geometry is the model-space C pointer; the UV B pointer is
         // not a three-dimensional composite segment. This is the same
         // choice made by OCCT's Curve3D transfer path.
-        let carrier_sequence = records
-            .get(&sequence)
-            .and_then(|record| record.integer(4))
-            .and_then(|value| {
-                let sequence = u32::try_from(value).ok()?;
-                (sequence % 2 == 1).then_some(sequence)
-            })?;
-        carrier_sequence
+        super::pointer(records.get(&sequence)?, 4)?
     } else {
         sequence
     };
@@ -2150,13 +2142,12 @@ fn project_with_type_130_policy(
             continue;
         }
         let composite_transform = if entry.transform != 0 {
-            match resolve_transform(
-                entry.transform,
+            match entry_transform(
+                entry,
                 &entries,
                 &records,
                 global.length_factor_mm(),
                 global.real_precision(),
-                &mut BTreeSet::new(),
                 ctx,
             ) {
                 Ok(transform) => Some(transform),

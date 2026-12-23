@@ -1,5 +1,8 @@
 use super::*;
-use crate::test_support::sheet_metal_rule::{Rule, ALLOWANCE_GUID, RULE_GUID};
+use crate::test_support::optional_reference;
+use crate::test_support::sheet_metal_rule::Rule;
+use crate::test_support::sheet_metal_rule::ALLOWANCE_GUID;
+use crate::test_support::sheet_metal_rule::RULE_GUID;
 use crate::test_support::{indexed_header, lp_utf16, with_decode_context};
 
 #[test]
@@ -62,13 +65,7 @@ fn unfold_states_the_k_factor_of_its_rule() {
 use std::collections::HashMap;
 
 fn reference(out: &mut Vec<u8>, index: u32, guid: Option<&str>) {
-    out.push(1);
-    out.extend(u64::from(index).to_le_bytes());
-    if let Some(guid) = guid {
-        out.extend(36_u32.to_le_bytes());
-        out.extend(guid.as_bytes());
-    }
-    out.extend([0, 0]);
+    optional_reference(out, u64::from(index), guid);
 }
 
 #[test]

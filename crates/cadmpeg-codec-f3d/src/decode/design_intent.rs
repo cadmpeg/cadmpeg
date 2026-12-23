@@ -23,7 +23,7 @@ use std::sync::{
 use super::prereqs::{
     append_related_record_headers, collect_related_indices, history_ref_width, ProductPrereqs,
 };
-use super::{push_loss_vec, F3dLossCode};
+use super::{extend_unique_assets, push_loss_vec, F3dLossCode};
 use crate::container::{self, ContainerScan};
 use crate::design::decode::dimension_frames as frames;
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
@@ -363,7 +363,7 @@ fn project_scope_images(
         &scopes,
         images.canvas,
     )?;
-    extend_design_assets(images.geometry_assets, assets, canvas_assets)?;
+    extend_unique_assets(images.geometry_assets, assets, canvas_assets)?;
     let decal_assets = crate::design::decode::decal::project_decal_images(
         images.ctx,
         images.scan,
@@ -371,7 +371,7 @@ fn project_scope_images(
         images.decal,
         losses,
     )?;
-    extend_design_assets(images.geometry_assets, assets, decal_assets)
+    extend_unique_assets(images.geometry_assets, assets, decal_assets)
 }
 
 #[derive(Default)]
@@ -427,31 +427,6 @@ pub(super) fn decode_scope_images(
         losses,
         decals,
     })
-}
-
-/// Add design assets that neither the geometry nor earlier design assets hold.
-fn extend_design_assets(
-    geometry: &[Asset],
-    assets: &mut Vec<Asset>,
-    incoming: Vec<Asset>,
-) -> Result<(), CodecError> {
-    for asset in incoming {
-        match geometry
-            .iter()
-            .chain(assets.iter())
-            .find(|existing| existing.id == asset.id)
-        {
-            Some(existing) if existing != &asset => {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D embedded asset {} has conflicting projections",
-                    asset.id.as_str()
-                )));
-            }
-            Some(_) => {}
-            None => assets.push(asset),
-        }
-    }
-    Ok(())
 }
 
 /// Part kind of an ASM history partition whose states do not read.

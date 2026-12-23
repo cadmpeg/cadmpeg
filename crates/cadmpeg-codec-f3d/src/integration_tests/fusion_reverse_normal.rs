@@ -7,14 +7,7 @@ use serde_json::Value;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{history_graph, operation, pick_records, rows, wire};
-
-/// A decode whose neutral model validates.
-fn decoded(bytes: &[u8]) -> DecodeResult {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
-    assert!(validation.is_ok(), "{validation:#?}");
-    result
-}
+use crate::test_support::native_fixture::decode_full_valid;
 
 /// Checks that the one Reverse Normal selects the output bodies of the
 /// Revolves, in Revolve order, and depends on every Revolve.
@@ -115,7 +108,7 @@ fn a_reverse_normal_of_one_revolved_body_selects_that_body() {
     // Fusion: Revolve1 of a closed rectangle as a surface body, then Reverse
     // Normal1 of Body1. One surface body of four faces.
     let bytes = include_bytes!("../../../../corpus/f3d/reverse_normal_revolve.f3d");
-    let decoded = decoded(bytes);
+    let decoded = decode_full_valid(bytes);
     assert_reverse_selects_revolve_bodies(&decoded, bytes, 1);
 }
 
@@ -124,7 +117,7 @@ fn a_reverse_normal_of_two_revolved_bodies_selects_both_bodies() {
     // Fusion: Revolve1 and Revolve2 each make one surface body, then Reverse
     // Normal1 of Body1 and Body2. Two surface bodies of eight faces.
     let bytes = include_bytes!("../../../../corpus/f3d/reverse_normal_two_revolves.f3d");
-    let decoded = decoded(bytes);
+    let decoded = decode_full_valid(bytes);
     assert_reverse_selects_revolve_bodies(&decoded, bytes, 2);
 }
 

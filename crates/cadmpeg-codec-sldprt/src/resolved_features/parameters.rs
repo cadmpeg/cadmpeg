@@ -185,15 +185,7 @@ pub(crate) fn enrich_parameters<'a>(
             }
         }
         let object_names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::<(u64, usize, usize)>::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                let Some(name) = object_names.of(feature) else {
-                    continue;
-                };
-                starts.push((name.offset, history_index, feature_index));
-            }
-        }
+        let mut starts = object_names.feature_offsets(histories);
         starts.sort_by_key(|left| left.0);
         let owners = ScalarOwners::new(&lane.scalars);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {

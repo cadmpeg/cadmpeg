@@ -1180,31 +1180,39 @@ mod tests {
         bytes
     }
 
-    /// One registry entry with one node of `node_values` values and two key
-    /// lists of counted UTF-16 class names.
-    fn band_registry_fixture(node_values: u16) -> Vec<u8> {
+    /// A registry of one `PmBRepSegment` entry up to its first object.
+    fn registry_entry_head(object_count: u32, type_name: &str, version: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 1);
         push_utf16(&mut bytes, "PmBRepSegment");
         bytes.extend_from_slice(&[0x10; 16]);
         bytes.extend_from_slice(&[0x20; 16]);
         push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, object_count);
         for value in 4..9 {
             push_u32(&mut bytes, value);
         }
         push_u32(&mut bytes, 9);
-        push_utf16(&mut bytes, "PmBrepSegmentType");
+        push_utf16(&mut bytes, type_name);
         push_u32(&mut bytes, 10);
         push_u32(&mut bytes, 11);
-        push_version(&mut bytes, 13);
+        push_version(&mut bytes, version);
         push_u32(&mut bytes, 12);
+        bytes
+    }
+
+    fn push_registry_object(bytes: &mut Vec<u8>, node_count: u32) {
         bytes.extend_from_slice(&[0x20; 16]);
         bytes.extend_from_slice(&[0x30; 9]);
         bytes.extend_from_slice(&[0x10; 16]);
-        push_u32(&mut bytes, 13);
-        push_u32(&mut bytes, 2);
-        push_u32(&mut bytes, 14);
+        push_u32(bytes, 13);
+        push_u32(bytes, node_count);
+    }
+
+    /// The node that follows the objects, with `node_values` values, and the
+    /// three words after it.
+    fn push_registry_node(bytes: &mut Vec<u8>, node_values: u16) {
+        push_u32(bytes, 14);
         bytes.extend_from_slice(&(-1_i16).to_le_bytes());
         bytes.extend_from_slice(&2_i16.to_le_bytes());
         for value in 15..15 + node_values {
@@ -1213,6 +1221,14 @@ mod tests {
         bytes.extend_from_slice(&21_u16.to_le_bytes());
         bytes.extend_from_slice(&22_u16.to_le_bytes());
         bytes.extend_from_slice(&23_u16.to_le_bytes());
+    }
+
+    /// One registry entry with one node of `node_values` values and two key
+    /// lists of counted UTF-16 class names.
+    fn band_registry_fixture(node_values: u16) -> Vec<u8> {
+        let mut bytes = registry_entry_head(1, "PmBrepSegmentType", 13);
+        push_registry_object(&mut bytes, 2);
+        push_registry_node(&mut bytes, node_values);
         push_u32(&mut bytes, 2);
         push_utf16(&mut bytes, "ClassA");
         push_utf16(&mut bytes, "LongerClassB");
@@ -1222,41 +1238,12 @@ mod tests {
     }
 
     fn registry_fixture(object_node_counts: &[u32]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 1);
-        push_utf16(&mut bytes, "PmBRepSegment");
-        bytes.extend_from_slice(&[0x10; 16]);
-        bytes.extend_from_slice(&[0x20; 16]);
-        push_u32(&mut bytes, 3);
-        push_u32(
-            &mut bytes,
-            u32::try_from(object_node_counts.len()).expect("fixture value fits u32"),
-        );
-        for value in 4..9 {
-            push_u32(&mut bytes, value);
-        }
-        push_u32(&mut bytes, 9);
-        push_utf16(&mut bytes, "PmBRepSegmentType");
-        push_u32(&mut bytes, 10);
-        push_u32(&mut bytes, 11);
-        push_version(&mut bytes, 24);
-        push_u32(&mut bytes, 12);
+        let object_count = u32::try_from(object_node_counts.len()).expect("fixture value fits u32");
+        let mut bytes = registry_entry_head(object_count, "PmBRepSegmentType", 24);
         for node_count in object_node_counts {
-            bytes.extend_from_slice(&[0x20; 16]);
-            bytes.extend_from_slice(&[0x30; 9]);
-            bytes.extend_from_slice(&[0x10; 16]);
-            push_u32(&mut bytes, 13);
-            push_u32(&mut bytes, *node_count);
+            push_registry_object(&mut bytes, *node_count);
         }
-        push_u32(&mut bytes, 14);
-        bytes.extend_from_slice(&(-1_i16).to_le_bytes());
-        bytes.extend_from_slice(&2_i16.to_le_bytes());
-        for value in 15_u16..21 {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&21_u16.to_le_bytes());
-        bytes.extend_from_slice(&22_u16.to_le_bytes());
-        bytes.extend_from_slice(&23_u16.to_le_bytes());
+        push_registry_node(&mut bytes, 6);
         push_u32(&mut bytes, 1);
         bytes.extend_from_slice(&[0x61; 16]);
         push_u32(&mut bytes, 1);

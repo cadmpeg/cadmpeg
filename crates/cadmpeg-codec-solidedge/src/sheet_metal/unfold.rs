@@ -20,20 +20,18 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
 use self::bends::bend_faces;
-use super::{features_of, millimetres, option_key};
+use super::{millimetres, option_key};
 use crate::extents::{named, slot};
-use crate::features::{feature_id, Listed};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::unfold_slots;
 use crate::loss::SolidEdgeLossCode;
+use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of an unfold.
 const UNFOLD_FUNCTION: &str = "JMUnfoldFunction";
 /// The function of a refold.
 const REFOLD_FUNCTION: &str = "JMRefoldFunction";
-
-/// The class of a topology proxy.
-const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
 /// The native options the bends proxy of an unfold states. Empty where the
 /// slot does not hold a readable bends proxy.
@@ -86,7 +84,9 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     for (function, name) in [(UNFOLD_FUNCTION, "unfold"), (REFOLD_FUNCTION, "refold")] {
-        for (entry, object, end) in features_of(cluster, types, listed, function) {
+        for (entry, _, object, end) in
+            part_functions(cluster, types, listed, |name| name == function)
+        {
             let kind = if function == UNFOLD_FUNCTION {
                 SheetMetalKind::Unfold {
                     fixed: None,
