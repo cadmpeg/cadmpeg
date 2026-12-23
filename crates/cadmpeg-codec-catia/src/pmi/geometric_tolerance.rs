@@ -15,10 +15,11 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 
-use super::source::{entry, framed, identity, same_entity_frame, schema};
+use super::source::{entry, same_entity_frame};
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
+use crate::wire::source_frame::{compact, framed, identity, schema};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 const OPERATION: &str = "transfer inline CATIA geometric tolerances";
@@ -64,14 +65,6 @@ enum Admission {
     New,
     Existing,
     Collision,
-}
-
-fn compact(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        code @ 0x80..=0xd0 => Some(u32::from(code - 0x80)),
-        code @ 0xd1..=0xe4 => Some(u32::from(code - 0xd1) * 256 + u32::from(view.u8()?) + 1),
-        _ => None,
-    }
 }
 
 fn inline(entity: &CatiaEntityRecord) -> Option<View<'_>> {

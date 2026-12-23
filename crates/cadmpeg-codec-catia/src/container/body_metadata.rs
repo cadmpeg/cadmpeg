@@ -29,8 +29,8 @@ use cadmpeg_core::CodecError;
 use super::body_selection;
 use super::{
     contiguous_descriptor_range, outer_container_declarations, parse_outer_stream_directory,
-    parse_stream_directory, reconstruct_logical_stream, unique_largest_descriptor, ContainerScan,
-    Descriptor, InnerDir, OuterContainerDeclaration, OUTER_MAGIC,
+    parse_stream_directory, reconstruct_logical_stream, reconstruct_main_data_stream,
+    ContainerScan, Descriptor, InnerDir, OuterContainerDeclaration, OUTER_MAGIC,
 };
 use crate::catalog;
 use crate::entity_table::{self, EntityBody};
@@ -562,21 +562,12 @@ fn extract_main_data_stream(
     ctx: &DecodeContext<'_>,
     data: &[u8],
 ) -> Result<Option<Vec<u8>>, CodecError> {
-    let Some(inner_dir) = parse_stream_directory(data) else {
+    let Some(bytes) = parse_stream_directory(data)
+        .and_then(|inner_dir| reconstruct_main_data_stream(data, &inner_dir))
+        .filter(|bytes| !bytes.is_empty())
+    else {
         return Ok(None);
     };
-    let Some(descriptor) = unique_largest_descriptor(
-        inner_dir
-            .descriptors
-            .iter()
-            .filter(|descriptor| descriptor.name == "MainDataStream"),
-    ) else {
-        return Ok(None);
-    };
-    let bytes = reconstruct_logical_stream(data, descriptor, inner_dir.inner);
-    if bytes.is_empty() {
-        return Ok(None);
-    }
     ctx.retain_bytes(u64_from_index(bytes.len()), "catia_mds_stream_bytes")?;
     Ok(Some(bytes))
 }

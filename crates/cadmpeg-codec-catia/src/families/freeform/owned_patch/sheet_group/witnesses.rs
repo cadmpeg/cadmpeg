@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::math::Point3;
 
 use super::super::{edge_alignment, trimmed_face, Patch, Use, GAP_MM};
-use super::{add_site, Sites, ANCHOR_AGREEMENT_MM, DISPUTED_VERTEX_PENALTY};
+use super::{add_site, keep_agreeing_point, Sites, ANCHOR_AGREEMENT_MM, DISPUTED_VERTEX_PENALTY};
 
 type SitesByFace = BTreeMap<usize, Option<Point3>>;
 
@@ -23,16 +23,11 @@ impl PrimarySites {
         points: impl Iterator<Item = (usize, Point3)>,
     ) {
         for (vertex, point) in points {
-            self.by_vertex
-                .entry((body, vertex))
-                .or_default()
-                .entry(face)
-                .and_modify(|prior| {
-                    if prior.is_some_and(|p| p.distance(point) > ANCHOR_AGREEMENT_MM) {
-                        *prior = None;
-                    }
-                })
-                .or_insert(Some(point));
+            keep_agreeing_point(
+                self.by_vertex.entry((body, vertex)).or_default(),
+                face,
+                point,
+            );
         }
     }
 
@@ -113,14 +108,7 @@ fn record_retry_sites(
 fn coherent_vertices(vertices: impl Iterator<Item = (usize, Point3)>) -> BTreeMap<usize, Point3> {
     let mut points = BTreeMap::<_, Option<Point3>>::new();
     for (id, point) in vertices {
-        points
-            .entry(id)
-            .and_modify(|prior| {
-                if prior.is_some_and(|p| p.distance(point) > ANCHOR_AGREEMENT_MM) {
-                    *prior = None;
-                }
-            })
-            .or_insert(Some(point));
+        keep_agreeing_point(&mut points, id, point);
     }
     points
         .into_iter()
@@ -155,12 +143,7 @@ pub(super) fn disagrees(patch: &Patch, witnesses: &BTreeMap<usize, Point3>) -> b
     patch
         .sides
         .iter()
-        .flat_map(|side| &side.vertices)
-        .any(|(id, point)| {
-            witnesses
-                .get(id)
-                .is_some_and(|known| point.distance(*known) > GAP_MM)
-        })
+        .any(|side| disagrees_with_sites(side, witnesses))
 }
 
 pub(super) fn repair_boundary(

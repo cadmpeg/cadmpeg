@@ -6976,12 +6976,12 @@ fn attach_standard_topology_inner(
         }
         if let Some(options) = constrained_endpoint_options.as_ref() {
             if let Some(ports) = mesh_cache.edge_ports(ctx, spine)? {
-                let candidate = fbb::parse_standard_port_endpoint_candidates(
+                let candidate = fbb::parse_standard_endpoint_candidates(
                     ctx,
                     spine,
                     &edge_faces,
                     options,
-                    &ports,
+                    Some(&ports),
                     work_budget,
                 )?;
                 if candidate.is_some() {
@@ -7018,7 +7018,14 @@ fn attach_standard_topology_inner(
         let Some(options) = constrained_endpoint_options.as_ref() else {
             return Ok(None);
         };
-        fbb::parse_standard_endpoint_candidates(ctx, spine, &edge_faces, options, work_budget)
+        fbb::parse_standard_endpoint_candidates(
+            ctx,
+            spine,
+            &edge_faces,
+            options,
+            None,
+            work_budget,
+        )
     })()
     .map_err(StandardTopologyError::Codec)?
     {

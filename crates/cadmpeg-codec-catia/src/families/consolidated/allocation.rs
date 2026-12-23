@@ -202,6 +202,72 @@ impl<'a> AllocationJournal<'a> {
         self.record_in_scope(origin, target)
     }
 
+    /// The record a tagged reference names, ahead of `origin` in address order.
+    fn resolve_tagged_address(&self, origin: usize, value: u32) -> Option<&'a ConsolidatedRecord> {
+        self.resolve_address(
+            origin,
+            self.address(origin)?
+                .checked_add(u64::from(value))?
+                .checked_add(1)?,
+        )
+    }
+
+    /// Resolve one reference in the addressing form that encodes it.
+    pub(crate) fn resolve_reference(
+        &self,
+        origin: usize,
+        reference: AllocationReference,
+    ) -> Option<&'a ConsolidatedRecord> {
+        match reference.encoding {
+            AllocationReferenceEncoding::BackwardDistance
+            | AllocationReferenceEncoding::WidthCoded => {
+                self.resolve_weighted_distance(origin, reference.value)
+            }
+            AllocationReferenceEncoding::OwnedChild => {
+                self.resolve_owned_child(origin, reference.value)
+            }
+            AllocationReferenceEncoding::TaggedU8
+            | AllocationReferenceEncoding::TaggedU16
+            | AllocationReferenceEncoding::TaggedU24 => {
+                self.resolve_tagged_address(origin, reference.value)
+            }
+            AllocationReferenceEncoding::Selector2 => None,
+        }
+    }
+
+    /// Resolve one reference in a lane that reads the owned-child form as a
+    /// tagged address.
+    pub(crate) fn resolve_reference_with_tagged_child(
+        &self,
+        origin: usize,
+        reference: AllocationReference,
+    ) -> Option<&'a ConsolidatedRecord> {
+        match reference.encoding {
+            AllocationReferenceEncoding::OwnedChild => {
+                self.resolve_tagged_address(origin, reference.value)
+            }
+            _ => self.resolve_reference(origin, reference),
+        }
+    }
+
+    /// Resolve one reference to a record that `admits`. A backward distance
+    /// counts framed records first and addresses second.
+    pub(crate) fn resolve_matching(
+        &self,
+        origin: usize,
+        reference: AllocationReference,
+        admits: impl Fn(&ConsolidatedRecord) -> bool,
+    ) -> Option<&'a ConsolidatedRecord> {
+        let record = match reference.encoding {
+            AllocationReferenceEncoding::BackwardDistance => self
+                .resolve_record_distance(origin, reference.value)
+                .filter(|candidate| admits(candidate))
+                .or_else(|| self.resolve_weighted_distance(origin, reference.value)),
+            _ => self.resolve_reference(origin, reference),
+        }?;
+        admits(record).then_some(record)
+    }
+
     fn record_in_scope(&self, origin: usize, target: usize) -> Option<&'a ConsolidatedRecord> {
         (self.locations.get(origin)?.scope == self.locations.get(target)?.scope)
             .then(|| self.records.get(target))?
@@ -213,22 +279,7 @@ fn resolve_journal_reference<'a>(
     origin: usize,
     reference: AllocationReference,
 ) -> Option<(usize, &'a ConsolidatedRecord)> {
-    let record = match reference.encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            journal.resolve_weighted_distance(origin, reference.value)?
-        }
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
-            origin,
-            journal
-                .address(origin)?
-                .checked_add(u64::from(reference.value))?
-                .checked_add(1)?,
-        )?,
-        AllocationReferenceEncoding::Selector2 => return None,
-    };
+    let record = journal.resolve_reference_with_tagged_child(origin, reference)?;
     let target = journal.index(record.source_index(), record.source_range().start)?;
     Some((target, record))
 }

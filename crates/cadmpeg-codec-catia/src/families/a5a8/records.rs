@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::knot_lane::A8KnotLane;
+use crate::families::b5::graph::{object_frame, object_frame_flag, object_frame_header_len};
 use crate::math::distance;
 use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array, u32_le_24};
 #[cfg(test)]
 use crate::wire::records::{consolidated_records, ConsolidatedPcurve};
 use crate::wire::records::{
-    ConsolidatedFamily, ConsolidatedFrame, ConsolidatedRecord, SourceExtent,
+    family_frames_from_records, physical_offset, ConsolidatedFamily, ConsolidatedFrame,
+    ConsolidatedRecord, SourceExtent,
 };
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
@@ -110,32 +112,10 @@ fn a8_frames(data: &[u8], class: u8) -> impl Iterator<Item = A8Frame> + '_ {
     })
 }
 
-fn object_frame_flag(flag: u8) -> bool {
-    matches!(flag, 0x03 | 0x13 | 0x83)
-}
-
 fn object_stream_frame(data: &[u8], pos: usize) -> Option<ObjectStreamFrame> {
-    if !object_frame_flag(*data.get(pos + 1)?) {
-        return None;
-    }
-    let family = *data.get(pos)?;
-    let class = *data.get(pos + 2)?;
-    let (payload, length, object_id) = match family {
-        0xb5 => (
-            pos.checked_add(8)?,
-            usize::from(*data.get(pos + 3)?),
-            View::u32_le_at(data, pos + 4)?,
-        ),
-        0xa8 => (
-            pos.checked_add(11)?,
-            usize::try_from(View::u32_le_at(data, pos + 3)?).ok()?,
-            View::u32_le_at(data, pos + 7)?,
-        ),
-        _ => return None,
-    };
-    let end = payload.checked_add(length)?;
-    (end <= data.len()).then_some(ObjectStreamFrame {
-        payload,
+    let (end, family, class, object_id) = object_frame(data, pos)?;
+    Some(ObjectStreamFrame {
+        payload: pos + object_frame_header_len(family),
         end,
         family,
         class,
@@ -726,19 +706,7 @@ pub(in crate::families) fn a5_nurbs_curves_from_records(
 ) -> Vec<A5NurbsCurve> {
     let mut curves = Vec::new();
 
-    for record in records
-        .iter()
-        .filter(|record| record.family() == ConsolidatedFamily::A && record.class() == 0x16)
-    {
-        let (Some(payload), Some(end)) = (record.payload(), record.range()) else {
-            continue;
-        };
-        let frame = ConsolidatedFrame {
-            pos: record.byte_offset(),
-            payload: payload.start,
-            end: end.end,
-            header_token: record.header_token(),
-        };
+    for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x16) {
         if let Some(curve) = parse_a5_nurbs_curve(data, frame, refusal) {
             curves.push(curve);
         }
@@ -881,19 +849,7 @@ fn a5_guides_from_records(
 ) -> Vec<A5GuideCurve> {
     let mut curves = Vec::new();
 
-    for record in records
-        .iter()
-        .filter(|record| record.family() == ConsolidatedFamily::A && record.class() == 0x39)
-    {
-        let (Some(payload), Some(end)) = (record.payload(), record.range()) else {
-            continue;
-        };
-        let frame = ConsolidatedFrame {
-            pos: record.byte_offset(),
-            payload: payload.start,
-            end: end.end,
-            header_token: record.header_token(),
-        };
+    for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x39) {
         if let Some(curve) = parse_a5_guide_curve(data, frame, unit) {
             curves.push(curve);
         }
@@ -1234,18 +1190,8 @@ fn a5_rolling_curves<'a>(
     owned: bool,
     construction_radius: Option<f64>,
 ) -> impl Iterator<Item = A5FreeformCurve> + 'a {
-    records
-        .iter()
-        .filter(|record| record.family() == ConsolidatedFamily::A && record.class() == 0x32)
-        .filter_map(move |record| {
-            let frame = ConsolidatedFrame {
-                pos: record.byte_offset(),
-                payload: record.payload()?.start,
-                end: record.range()?.end,
-                header_token: record.header_token(),
-            };
-            parse_a5_curve(data, frame, owned, construction_radius)
-        })
+    family_frames_from_records(records, ConsolidatedFamily::A, 0x32)
+        .filter_map(move |frame| parse_a5_curve(data, frame, owned, construction_radius))
 }
 
 fn parse_a5_curve(
@@ -1767,19 +1713,6 @@ pub(in crate::families) fn a8_surfaces_in_sources(
     Ok(surfaces)
 }
 
-/// The offset in the `CATPart` image of offset `offset` of the bytes of
-/// `source`'s extents in order.
-fn physical_offset(source: &[SourceExtent], mut offset: usize) -> Option<usize> {
-    for extent in source {
-        let range = extent.range();
-        if offset < range.len() {
-            return Some(range.start + offset);
-        }
-        offset -= range.len();
-    }
-    None
-}
-
 /// Decode every structurally complete `a8 <flag> 34` parameter lattice, including
 /// records whose pole representation is not inline.
 #[cfg(test)]
@@ -1840,12 +1773,7 @@ pub(crate) fn a5_surfaces(
     data: &[u8],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
-    let records = crate::wire::records::consolidated_records_in_sources(
-        data,
-        std::iter::once(std::iter::once(crate::wire::records::SourceExtent::whole(
-            data,
-        ))),
-    )?;
+    let records = crate::wire::records::consolidated_records_in_image(data)?;
     a5_surfaces_from_records(data, &records, refusal)
 }
 
@@ -1904,19 +1832,7 @@ fn a5_surfaces_in_scope(
 ) -> Result<Vec<FreeformSurface>, CodecError> {
     let mut surfaces = Vec::new();
 
-    for record in records
-        .iter()
-        .filter(|record| record.family() == ConsolidatedFamily::A && record.class() == 0x34)
-    {
-        let (Some(payload), Some(end)) = (record.payload(), record.range()) else {
-            continue;
-        };
-        let frame = ConsolidatedFrame {
-            pos: record.byte_offset(),
-            payload: payload.start,
-            end: end.end,
-            header_token: record.header_token(),
-        };
+    for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x34) {
         if let Some(surface) = a5_surface_with_offset(data, frame, frame.pos, refusal, owned)? {
             surfaces.push(surface);
         }

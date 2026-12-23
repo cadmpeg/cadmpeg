@@ -8,4 +8,5 @@ pub(crate) mod compact_unsigned;
 pub(crate) mod cursor;
 pub(crate) mod object_reference;
 pub(crate) mod records;
+pub(crate) mod source_frame;
 pub(crate) mod tokens;

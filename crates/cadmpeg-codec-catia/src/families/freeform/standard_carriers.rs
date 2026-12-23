@@ -37,12 +37,13 @@ use crate::families::b2::records::{
     b2_sphere_geometry, b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry,
 };
 use crate::families::consolidated::allocation::AllocationJournal;
+use crate::families::consolidated::owner_closure::surface_carrier as owner_surface_carrier;
 use crate::families::standard::records::{
     standard_face_bounds, AnalyticSurfaceKind, StandardSurfaceRecord,
 };
 use crate::layout::b2_axis_mask_cylinder_header as axis_mask_cyl_hdr;
 use crate::layout::b2_unbounded_bitmask_plane_header as unbounded_plane_hdr;
-use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
+use crate::wire::bytes::{allocation_reference, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
 use super::rolling_ball_patch::{fit_edge_with_error_seeded, pcurve_seed_knots};
@@ -701,7 +702,7 @@ pub(super) fn unwrap_surface_alias_record<'a>(
             }
             _ => return Some((carrier_index, carrier, depth)),
         };
-        let inner = resolve_ref(journal, carrier_index, inner_ref)?;
+        let inner = journal.resolve_reference(carrier_index, inner_ref)?;
         let next_index = journal.index(inner.source_index(), inner.source_range().start)?;
         carrier = inner;
         carrier_index = next_index;
@@ -755,7 +756,7 @@ impl<'a> CarrierResolver<'a> {
                 let Some(inner_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
-                let Some(inner) = resolve_ref(self.journal, carrier_index, inner_ref) else {
+                let Some(inner) = self.journal.resolve_reference(carrier_index, inner_ref) else {
                     return Ok(None);
                 };
                 self.resolve_journal_surface(carrier_index, inner, refusal, depth + 1)
@@ -771,7 +772,7 @@ impl<'a> CarrierResolver<'a> {
                 let Some(inner_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
-                let Some(inner) = resolve_ref(self.journal, carrier_index, inner_ref) else {
+                let Some(inner) = self.journal.resolve_reference(carrier_index, inner_ref) else {
                     return Ok(None);
                 };
                 self.resolve_journal_surface(carrier_index, inner, refusal, depth + 1)
@@ -787,7 +788,7 @@ impl<'a> CarrierResolver<'a> {
                 let Some(inner_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
-                let Some(inner) = resolve_ref(self.journal, carrier_index, inner_ref) else {
+                let Some(inner) = self.journal.resolve_reference(carrier_index, inner_ref) else {
                     return Ok(None);
                 };
                 self.resolve_journal_surface(carrier_index, inner, refusal, depth + 1)
@@ -970,7 +971,7 @@ impl<'a> CarrierResolver<'a> {
                         let mut at = 1;
                         if let Some(target_ref) = allocation_reference(&payload, &mut at) {
                             if let Some(target) =
-                                resolve_ref(self.journal, carrier_index, target_ref)
+                                self.journal.resolve_reference(carrier_index, target_ref)
                             {
                                 if let Some(solved) = self.resolve_surface_and_chart(
                                     carrier_index,
@@ -1047,8 +1048,8 @@ impl<'a> CarrierResolver<'a> {
             let Some(support_ref) = allocation_reference(&payload, &mut at) else {
                 return Ok(None);
             };
-            let support_record = resolve_ref(self.journal, carrier_index, support_ref);
-            if let Some(result_record) = resolve_ref(self.journal, carrier_index, result_ref) {
+            let support_record = self.journal.resolve_reference(carrier_index, support_ref);
+            if let Some(result_record) = self.journal.resolve_reference(carrier_index, result_ref) {
                 let distinct_from_support = support_record.is_none_or(|s| {
                     (result_record.source_index(), result_record.byte_offset())
                         != (s.source_index(), s.byte_offset())
@@ -1077,7 +1078,7 @@ impl<'a> CarrierResolver<'a> {
             };
             base
         };
-        let Some(base_record) = resolve_ref(self.journal, carrier_index, base_ref) else {
+        let Some(base_record) = self.journal.resolve_reference(carrier_index, base_ref) else {
             return Ok(None);
         };
         let (distance, u_range, v_range) =
@@ -1186,7 +1187,8 @@ impl<'a> CarrierResolver<'a> {
         if !matches!(tail, [0x05, 0x05] | [0x01 | 0x05, 0x29]) {
             return Ok(None);
         }
-        let Some(directrix_record) = resolve_ref(self.journal, carrier_index, directrix_ref) else {
+        let Some(directrix_record) = self.journal.resolve_reference(carrier_index, directrix_ref)
+        else {
             return Ok(None);
         };
         let Some(directrix_index) = self.journal.index(
@@ -1231,7 +1233,7 @@ impl<'a> CarrierResolver<'a> {
                     return Ok(None);
                 }
             }
-            let Some(target) = resolve_ref(self.journal, directrix_index, cref) else {
+            let Some(target) = self.journal.resolve_reference(directrix_index, cref) else {
                 return Ok(None);
             };
             let Some(target_index) = self
@@ -1395,7 +1397,8 @@ impl<'a> CarrierResolver<'a> {
         {
             return Ok(None);
         }
-        let Some(profile_record) = resolve_ref(self.journal, carrier_index, profile_ref) else {
+        let Some(profile_record) = self.journal.resolve_reference(carrier_index, profile_ref)
+        else {
             return Ok(None);
         };
         let Some(profile_index) = self.journal.index(
@@ -1454,7 +1457,7 @@ impl<'a> CarrierResolver<'a> {
                             Parsed24Range::Absent => None,
                             Parsed24Range::Invalid => return Ok(None),
                         };
-                        let Some(target) = resolve_ref(self.journal, curve_index, cref) else {
+                        let Some(target) = self.journal.resolve_reference(curve_index, cref) else {
                             return Ok(None);
                         };
                         let Some(target_index) = self
@@ -1507,7 +1510,7 @@ impl<'a> CarrierResolver<'a> {
                 else {
                     return Ok(None);
                 };
-                let Some(support_record) = resolve_ref(self.journal, curve_index, support_ref)
+                let Some(support_record) = self.journal.resolve_reference(curve_index, support_ref)
                 else {
                     return Ok(None);
                 };
@@ -1539,7 +1542,7 @@ impl<'a> CarrierResolver<'a> {
                             let mut at = 0;
                             allocation_reference(&payload, &mut at)
                         })
-                        .and_then(|sref| resolve_ref(self.journal, curve_index, sref))
+                        .and_then(|sref| self.journal.resolve_reference(curve_index, sref))
                         .or_else(|| {
                             self.journal
                                 .resolve_weighted_distance(curve_index, jet.support_id)
@@ -1582,7 +1585,8 @@ impl<'a> CarrierResolver<'a> {
                     else {
                         return Ok(None);
                     };
-                    let Some(support_record) = resolve_ref(self.journal, curve_index, support_ref)
+                    let Some(support_record) =
+                        self.journal.resolve_reference(curve_index, support_ref)
                     else {
                         return Ok(None);
                     };
@@ -1613,7 +1617,7 @@ impl<'a> CarrierResolver<'a> {
                 let Some(support_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
-                let Some(support_record) = resolve_ref(self.journal, curve_index, support_ref)
+                let Some(support_record) = self.journal.resolve_reference(curve_index, support_ref)
                 else {
                     return Ok(None);
                 };
@@ -2787,7 +2791,7 @@ fn resolve_b2_plane<'a>(
                 let payload = carrier.payload_bytes(data, sources)?;
                 let mut at = usize::from(payload.first() == Some(&0x81));
                 let inner_ref = allocation_reference(&payload, &mut at)?;
-                carrier = resolve_ref(journal, carrier_index, inner_ref)?;
+                carrier = journal.resolve_reference(carrier_index, inner_ref)?;
                 depth += 1;
             }
             (ConsolidatedFamily::B, 0x37 | 0x3b) => {
@@ -2799,7 +2803,7 @@ fn resolve_b2_plane<'a>(
                 }
                 let mut at = 1;
                 let inner_ref = allocation_reference(&payload, &mut at)?;
-                carrier = resolve_ref(journal, carrier_index, inner_ref)?;
+                carrier = journal.resolve_reference(carrier_index, inner_ref)?;
                 depth += 1;
             }
             (ConsolidatedFamily::B, 0x38) => {
@@ -2811,7 +2815,7 @@ fn resolve_b2_plane<'a>(
                 }
                 let mut at = 1;
                 let inner_ref = allocation_reference(&payload, &mut at)?;
-                carrier = resolve_ref(journal, carrier_index, inner_ref)?;
+                carrier = journal.resolve_reference(carrier_index, inner_ref)?;
                 depth += 1;
             }
             _ => break,
@@ -2828,7 +2832,7 @@ fn resolve_b2_plane<'a>(
             if payload.first() == Some(&0x82) {
                 let mut at = 1;
                 if let Some(target_ref) = allocation_reference(&payload, &mut at) {
-                    if let Some(target) = resolve_ref(journal, carrier_index, target_ref) {
+                    if let Some(target) = journal.resolve_reference(carrier_index, target_ref) {
                         if let Some(plane) = resolve_b2_plane(
                             data,
                             sources,
@@ -2847,8 +2851,8 @@ fn resolve_b2_plane<'a>(
             let base_ref = if carrier.class() == 0x30 {
                 let result_ref = allocation_reference(&payload, &mut at)?;
                 let support_ref = allocation_reference(&payload, &mut at)?;
-                let support_record = resolve_ref(journal, carrier_index, support_ref);
-                if let Some(result_record) = resolve_ref(journal, carrier_index, result_ref) {
+                let support_record = journal.resolve_reference(carrier_index, support_ref);
+                if let Some(result_record) = journal.resolve_reference(carrier_index, result_ref) {
                     let distinct_from_support = support_record.is_none_or(|s| {
                         (result_record.source_index(), result_record.byte_offset())
                             != (s.source_index(), s.byte_offset())
@@ -2874,7 +2878,7 @@ fn resolve_b2_plane<'a>(
             } else {
                 allocation_reference(&payload, &mut at)?
             };
-            let base = resolve_ref(journal, carrier_index, base_ref)?;
+            let base = journal.resolve_reference(carrier_index, base_ref)?;
             let distance = if let Some(parsed) = b2_offsets.get(&carrier.byte_offset()) {
                 parsed.distance.get()
             } else {
@@ -4120,26 +4124,11 @@ struct Unique5fCarriers<'a> {
 }
 
 fn is_journal_surface_carrier(record: &ConsolidatedRecord) -> bool {
-    matches!(
-        (record.family(), record.class()),
-        (ConsolidatedFamily::A, 0x32 | 0x34)
-            | (
-                ConsolidatedFamily::B,
-                0x27 | 0x28
-                    | 0x29
-                    | 0x2a
-                    | 0x2b
-                    | 0x2c
-                    | 0x2d
-                    | 0x2e
-                    | 0x30
-                    | 0x31
-                    | 0x37
-                    | 0x38
-                    | 0x39
-                    | 0x3b
-            )
-    )
+    owner_surface_carrier(record)
+        || matches!(
+            (record.family(), record.class()),
+            (ConsolidatedFamily::B, 0x38 | 0x39 | 0x3b)
+        )
 }
 
 fn validate_counted_5f_carrier<'a>(
@@ -4162,13 +4151,13 @@ fn validate_counted_5f_carrier<'a>(
     if !matches!(payload.get(at..), Some([0x03 | 0x05])) {
         return None;
     }
-    let carrier = resolve_ref(journal, face_index, carrier_ref)?;
+    let carrier = journal.resolve_reference(face_index, carrier_ref)?;
     if !is_journal_surface_carrier(carrier) {
         return None;
     }
     let mut seen_owners = HashSet::with_capacity(owner_refs.len());
     for owner_ref in owner_refs {
-        let owner_record = resolve_ref(journal, face_index, owner_ref)?;
+        let owner_record = journal.resolve_reference(face_index, owner_ref)?;
         if owner_record.family() != ConsolidatedFamily::B || owner_record.class() != 0x62 {
             return None;
         }
@@ -4189,7 +4178,7 @@ fn validate_counted_5f_carrier<'a>(
             value: owner_refs[support_slot].0,
             encoding: owner_refs[support_slot].1,
         };
-        if resolve_ref(journal, owner_index, final_ref) != Some(carrier) {
+        if journal.resolve_reference(owner_index, final_ref) != Some(carrier) {
             return None;
         }
         for &(rep_val, rep_enc) in owner_refs[..support_slot].iter().step_by(2) {
@@ -4197,7 +4186,7 @@ fn validate_counted_5f_carrier<'a>(
                 value: rep_val,
                 encoding: rep_enc,
             };
-            let rep = resolve_ref(journal, owner_index, rep_ref)?;
+            let rep = journal.resolve_reference(owner_index, rep_ref)?;
             if !matches!(
                 (rep.family(), rep.class()),
                 (ConsolidatedFamily::A, 0x20 | 0x21)
@@ -4209,7 +4198,7 @@ fn validate_counted_5f_carrier<'a>(
             let rep_payload = rep.payload_bytes(data, sources)?;
             let mut rep_at = 0;
             let rep_support_ref = allocation_reference(&rep_payload, &mut rep_at)?;
-            if resolve_ref(journal, rep_index, rep_support_ref) != Some(carrier) {
+            if journal.resolve_reference(rep_index, rep_support_ref) != Some(carrier) {
                 return None;
             }
         }
@@ -4218,7 +4207,7 @@ fn validate_counted_5f_carrier<'a>(
                 value: edge_val,
                 encoding: edge_enc,
             };
-            let edge = resolve_ref(journal, owner_index, edge_ref)?;
+            let edge = journal.resolve_reference(owner_index, edge_ref)?;
             if edge.family() != ConsolidatedFamily::B || edge.class() != 0x5e {
                 return None;
             }
@@ -4273,31 +4262,6 @@ fn unique_5f_carriers<'a>(
     }
 }
 
-pub(in crate::families) fn resolve_ref<'a>(
-    journal: &AllocationJournal<'a>,
-    origin: usize,
-    reference: AllocationReference,
-) -> Option<&'a ConsolidatedRecord> {
-    match reference.encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            journal.resolve_weighted_distance(origin, reference.value)
-        }
-        AllocationReferenceEncoding::OwnedChild => {
-            journal.resolve_owned_child(origin, reference.value)
-        }
-        AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
-            origin,
-            journal
-                .address(origin)?
-                .checked_add(u64::from(reference.value))?
-                .checked_add(1)?,
-        ),
-        AllocationReferenceEncoding::Selector2 => None,
-    }
-}
-
 fn source_carrier_tag(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Option<u64> {
     let source = source?;
     u64::from_str_radix(source.object_id.as_str().strip_prefix("cgm-carrier:")?, 16).ok()
@@ -4306,6 +4270,7 @@ fn source_carrier_tag(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::bytes::AllocationReferenceEncoding;
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
 
     #[test]
@@ -4860,7 +4825,8 @@ mod tests {
             value: 0,
             encoding: AllocationReferenceEncoding::OwnedChild,
         };
-        let resolved = super::resolve_ref(&journal, 0, owned_ref)
+        let resolved = journal
+            .resolve_reference(0, owned_ref)
             .expect("OwnedChild(0) resolves ordinal child across non-0x05 header_token");
         assert_eq!(resolved.class(), 0x27);
         assert_eq!(resolved.byte_offset(), 6);

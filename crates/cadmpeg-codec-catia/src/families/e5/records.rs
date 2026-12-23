@@ -8,6 +8,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::families::a5a8::records::rolling_ball_jet_derivative;
+use crate::families::e5::expand_knots;
 use crate::layout::e5_rolling_ball_tail as d8_tail;
 use crate::math::distance;
 use cadmpeg_core::decode::View;
@@ -850,37 +851,12 @@ fn expand_nurbs_axis(
     multiplicities: &[u32],
     payload_size: usize,
 ) -> Option<(Vec<f64>, usize)> {
-    if knots.len() != multiplicities.len()
-        || knots.iter().any(|knot| !knot.is_finite())
-        || knots.windows(2).any(|pair| pair[0] >= pair[1])
-        || multiplicities.contains(&0)
-    {
+    if knots.iter().any(|knot| !knot.is_finite()) || knots.first() >= knots.last() {
         return None;
     }
-    let total = multiplicities
-        .iter()
-        .try_fold(0usize, |total, multiplicity| {
-            total.checked_add(usize::try_from(*multiplicity).ok()?)
-        })?;
-    if total > payload_size {
-        return None;
-    }
-    let (degree, control_count) = usize::try_from(degree)
-        .ok()
-        .and_then(|degree| Some((degree, total.checked_sub(degree.checked_add(1)?)?)))?;
-    if control_count <= degree || knots.first() >= knots.last() {
-        return None;
-    }
-
-    let mut expanded = Vec::new();
-
-    for (knot, multiplicity) in knots.iter().zip(multiplicities) {
-        let Ok(count) = usize::try_from(*multiplicity) else {
-            return None;
-        };
-        expanded.extend(std::iter::repeat_with(|| *knot).take(count));
-    }
-    (expanded.len() == total).then_some((expanded, control_count))
+    expand_knots(degree, knots, multiplicities, |total, _| {
+        total <= payload_size
+    })
 }
 
 fn e5_cylinder(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength)> {
