@@ -17,6 +17,8 @@ pub(crate) const ANGLE_REF_TYPE: u32 = 3;
 pub(crate) const TANGENT_REF_TYPE: u32 = 11;
 /// Placement `refType` of a plane through three points.
 pub(crate) const THREE_POINT_REF_TYPE: u32 = 12;
+/// Placement `refType` of a plane normal to a path at a fraction of its length.
+pub(crate) const PATH_REF_TYPE: u32 = 13;
 
 pub(crate) fn has_operand(
     scope: &DesignParameterScope,

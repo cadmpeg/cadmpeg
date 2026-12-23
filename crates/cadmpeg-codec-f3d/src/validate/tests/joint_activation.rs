@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Joint motion activation offsets.
+//! Joint motion activation offsets and freedom columns.
 
 use crate::records::feature::joint_motion::{
-    DesignJointActivation, DesignJointFreedomWord, DesignJointMotion,
+    DesignJointActivation, DesignJointFreedomWord, DesignJointInstance, DesignJointMotion,
 };
 use crate::records::identity::Located;
-use crate::validate::assembly::joint_activation_offsets_hold;
+use crate::validate::assembly::{joint_activation_offsets_hold, joint_freedom_columns_hold};
 
 /// A revolute motion whose freedom code sits at 1021: its lock byte is at
 /// 1004, its entry ends at 1025, and its suffix starts `suppressed` bytes in.
@@ -14,7 +14,7 @@ fn motion(locked: u64, suppressed: u64, light_bulb: u64) -> DesignJointMotion {
     DesignJointMotion {
         id: "f3d:Design/BulkStream.dat:design-joint-motion#20".into(),
         activation: Some(DesignJointActivation {
-            locked: flag(false, locked),
+            locked: Some(flag(false, locked)),
             suppressed: flag(false, suppressed),
             light_bulb: flag(true, light_bulb),
         }),
@@ -48,13 +48,17 @@ fn joint_activation_bytes_keep_their_record_layout() {
     let mut without_entries = motion(1004, 1045, 1050);
     without_entries.freedoms.clear();
     assert!(!joint_activation_offsets_hold(&without_entries));
-    let mut word_one = motion(1004, 1045, 1050);
-    word_one.entry_words.push(DesignJointFreedomWord {
-        word: 1,
-        maximum: None,
-        value: Some(0.0),
+    // A rigid joint stores no entry and no lock.
+    let mut rigid = without_entries;
+    rigid.activation = rigid.activation.map(|activation| DesignJointActivation {
+        locked: None,
+        ..activation
     });
-    assert!(!joint_activation_offsets_hold(&word_one));
+    assert!(joint_activation_offsets_hold(&rigid));
+    // The expression of a driven entry moves its code on.
+    let mut driven = motion(1004, 1045, 1050);
+    driven.freedoms[0].offset = 1035;
+    assert!(joint_activation_offsets_hold(&driven));
     let entries = |count: u64| {
         let mut entries = motion(1004, 1000 + 25 * count + 25, 1000 + 25 * count + 30);
         entries.freedoms = (0..count)
@@ -67,4 +71,43 @@ fn joint_activation_bytes_keep_their_record_layout() {
     };
     assert!(joint_activation_offsets_hold(&entries(3)));
     assert!(!joint_activation_offsets_hold(&entries(4)));
+}
+
+#[test]
+fn a_joint_motion_holds_one_word_and_one_lane_for_each_freedom_or_none() {
+    let word = |value| DesignJointFreedomWord {
+        word: 2,
+        maximum: None,
+        value: Some(value),
+        expression: None,
+    };
+    let instance = |record, entry_words| DesignJointInstance {
+        motion_record_index: record,
+        motion_byte_offset: 1200,
+        entry_words,
+    };
+    let holds = |change: &dyn Fn(&mut DesignJointMotion)| {
+        let mut motion = motion(1004, 1045, 1050);
+        change(&mut motion);
+        joint_freedom_columns_hold(&motion)
+    };
+    assert!(holds(&|_| {}));
+    assert!(holds(&|motion| motion.lanes = vec![None]));
+    assert!(!holds(&|motion| motion.lanes = vec![None, None]));
+    assert!(holds(&|motion| motion.entry_words = vec![word(0.5)]));
+    assert!(!holds(&|motion| motion.entry_words = vec![word(0.5); 2]));
+
+    assert!(holds(&|motion| {
+        motion.entry_words = vec![word(0.5)];
+        motion.instances = vec![instance(21, vec![word(0.25)]), instance(22, Vec::new())];
+    }));
+    assert!(!holds(
+        &|motion| motion.instances = vec![instance(21, vec![word(0.25); 2])]
+    ));
+    assert!(!holds(
+        &|motion| motion.instances = vec![instance(20, vec![word(0.25)])]
+    ));
+    assert!(!holds(
+        &|motion| motion.instances = vec![instance(21, Vec::new())]
+    ));
 }

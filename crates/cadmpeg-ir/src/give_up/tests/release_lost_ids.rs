@@ -89,7 +89,7 @@ fn the_document_counts_the_copies_of_each_id_as_its_references_do() {
     let record =
         crate::NativeRecord::new(Identity::new(native).unwrap(), serde_json::Map::new()).unwrap();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records("restated", vec![record])
         .unwrap();
     ir.finalize();

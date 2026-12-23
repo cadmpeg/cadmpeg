@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use cadmpeg_core::schema_docs::check_descriptions;
 use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
@@ -74,6 +75,17 @@ fn committed_json_schemas_equal_the_derived_schemas() {
              the file.",
             path.display()
         );
+    }
+}
+
+#[test]
+fn every_part_of_the_committed_schemas_has_a_description() {
+    for schema in [
+        cadmpeg_ir::cadir_json_schema(),
+        cadmpeg_ir::decode_sidecar_json_schema(),
+    ] {
+        let schema = json::to_value(&schema).unwrap();
+        assert_eq!(check_descriptions(&schema), [""; 0], "{}", schema["title"]);
     }
 }
 

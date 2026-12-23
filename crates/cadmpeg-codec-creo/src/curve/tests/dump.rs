@@ -50,7 +50,7 @@ fn decode_preserves_counted_curve_expression_programs() {
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode"),
     );
-    let records = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"];
+    let records = &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"];
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].fields().unwrap()["entity_id"], 0x094c);
     assert_eq!(
@@ -176,7 +176,7 @@ fn decode_preserves_curve_expression_source_section() {
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode"),
     );
-    let records = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"];
+    let records = &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"];
 
     assert_eq!(records.len(), 1);
     assert_annotation(
@@ -289,7 +289,8 @@ fn decode_retains_simultaneous_curve_expression_blocks() {
         ]
     );
 
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["solve_blocks"][0]["variables"][0],
         "width"
@@ -413,7 +414,8 @@ fn decode_evaluates_affine_simultaneous_curve_expression_blocks() {
     assert_eq!(values["sum"], Some(Value::Real(10.0)));
     assert_eq!(values["product"], Some(Value::Real(24.0)));
 
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["solve_blocks"][0]["solutions"][0],
         6.0
@@ -455,7 +457,8 @@ fn decode_leaves_a_nonconverging_nonlinear_solve_block_unsolved() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("the nonlinear solver ceiling is not a decode failure");
 
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert!(native.fields().unwrap()["solve_blocks"][0]["solutions"][0].is_null());
     assert_eq!(
         wire::coverage_count(
@@ -603,7 +606,8 @@ fn decode_evaluates_dimensioned_affine_simultaneous_curve_expression_blocks() {
     assert_eq!(values["x"], Some(Value::Length(6.0)));
     assert_eq!(values["y"], Some(Value::Length(4.0)));
 
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["solve_blocks"][0]["solutions"][0],
         6.0
@@ -672,7 +676,8 @@ fn decode_retains_scoped_model_name_call_as_model_context() {
     assert_eq!(design::text(parameter), "rel_model_name:27()");
     assert_eq!(design::value(parameter), None);
     assert!(design::inputs(parameter).is_empty());
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert!(native.fields().unwrap()["assignments"][0]["dependencies"]
         .as_array()
         .is_some_and(Vec::is_empty));
@@ -701,7 +706,8 @@ fn decode_retains_scoped_assignment_targets_without_emitting_local_parameters() 
     assert_eq!(design::value(copy), Some(Value::Real(6.0)));
     assert_eq!(design::name(present), "present");
     assert_eq!(design::value(present), Some(Value::Real(1.0)));
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["assignments"][0]["target"]["kind"],
         "scoped_symbol"
@@ -749,7 +755,8 @@ fn decode_retains_system_symbol_targets_without_emitting_user_parameters() {
     assert_eq!(parameter.position, Some(0));
     assert_eq!(design::value(parameter), Some(Value::Real(6.0)));
     assert_eq!(design::text(parameter), "d42+1");
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["assignments"][0]["target"]["kind"],
         "system_symbol"
@@ -796,7 +803,8 @@ fn decode_retains_registered_function_write_targets_without_emitting_parameters(
     };
 
     assert_eq!(design::name(parameter), "result");
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["assignments"][0]["target"]["kind"],
         "function_write"
@@ -859,7 +867,8 @@ fn decode_retains_table_cell_assignments_without_emitting_scalar_parameters() {
         design::text(parameter),
         "value(samples,row_index,column_index)"
     );
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     let first = &native.fields().unwrap()["assignments"][0];
     assert_eq!(first["target"]["kind"], "table_cell");
     assert_eq!(first["target"]["parameter"], "samples");
@@ -950,7 +959,7 @@ fn decode_retains_prohibited_curve_expression_strings_without_values() {
     let native = &result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("Creo native data")
         .arenas()["curve_expressions"][0];
     assert_eq!(native.fields().unwrap()["prohibited_constructs"][0], "itos");
@@ -1050,7 +1059,8 @@ fn decode_transfers_new_relation_parameter_unit_declarations() {
         panic!("dimensioned copy");
     };
     assert!((copy - 76.2).abs() < 1.0e-12);
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     assert_eq!(
         native.fields().unwrap()["assignments"][0]["target"]["name"],
         "span"
@@ -1106,7 +1116,8 @@ fn decode_transfers_curve_expression_conditional_activation() {
         .expect("decode");
     let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 4);
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     for (index, activation) in ["active", "active", "inactive", "active"]
         .into_iter()
         .enumerate()
@@ -1121,7 +1132,7 @@ fn decode_transfers_curve_expression_conditional_activation() {
     let curve_expression_fields = result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("Creo native data")
         .arenas()["curve_expressions"][0]
         .fields()
@@ -1174,7 +1185,8 @@ fn decode_resolves_positive_local_exists_before_declaration() {
         .expect("decode");
     let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 3);
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["curve_expressions"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0];
     for (index, activation) in ["active", "inactive"].into_iter().enumerate() {
         assert_eq!(
             native.fields().unwrap()["assignments"][index]["activation"],
@@ -1235,7 +1247,7 @@ fn decode_transfers_reassigned_curve_expression_names_without_identity_collision
         result
             .ir()
             .native
-            .namespace("creo")
+            .namespace_any("creo")
             .expect("Creo native data")
             .arenas()["curve_expressions"][0]
             .fields()

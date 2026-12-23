@@ -249,23 +249,23 @@ impl DesignCanvasPrologue {
     fn bytes(self) -> Vec<u8> {
         let mut bytes = match self.layout {
             DesignCanvasGeometryLayout::Legacy | DesignCanvasGeometryLayout::TypedLegacy => {
-                vec![0; 13]
+                [0; 13].to_vec()
             }
             DesignCanvasGeometryLayout::Transitional
             | DesignCanvasGeometryLayout::TypedTransitional => {
-                let mut bytes = vec![0; 14];
+                let mut bytes = [0; 14].to_vec();
                 bytes[10] = 1;
                 bytes
             }
             DesignCanvasGeometryLayout::Expanded
             | DesignCanvasGeometryLayout::ExpandedPlaneless => {
-                let mut bytes = vec![0; 19];
+                let mut bytes = [0; 19].to_vec();
                 bytes[9] = 1;
                 bytes[14] = u8::from(self.first_flag);
                 bytes
             }
             _ => {
-                let mut bytes = vec![0; 15];
+                let mut bytes = [0; 15].to_vec();
                 bytes[10] = u8::from(self.first_flag);
                 bytes
             }
@@ -386,8 +386,19 @@ impl DesignCanvasGeometry {
         };
         self.byte_offset + value
     }
+    /// Whether the image shows through the bodies in front of it, which the
+    /// modern layout states.
+    pub(crate) fn display_through(&self) -> Option<bool> {
+        (self.prologue.layout == DesignCanvasGeometryLayout::Modern)
+            .then_some(self.second_boundary_flag)
+    }
+    /// Whether a zero flag of unknown meaning is read as without effect.
     pub(crate) fn flag_assumed(&self) -> bool {
-        !self.second_boundary_flag && self.prologue.layout != DesignCanvasGeometryLayout::Legacy
+        !self.second_boundary_flag
+            && !matches!(
+                self.prologue.layout,
+                DesignCanvasGeometryLayout::Legacy | DesignCanvasGeometryLayout::Modern
+            )
     }
     fn component_reference_offset(&self) -> u64 {
         self.byte_offset + u64_from_index(self.prologue.layout.offsets().component + 1)

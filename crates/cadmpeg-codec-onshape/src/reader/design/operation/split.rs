@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{picks, Context, FeatureOperation, NativeOptions, Reading, Source, Value};
+use super::{
+    picks, Assumption, Context, FeatureOperation, NativeOptions, OnshapeLossCode, Reading, Source,
+    Value,
+};
 use cadmpeg_ir::design::ops::body::{
     DeleteFaces, Heal, Kept, Split, SplitMethod, SplitMode, SplitTool, ToolExtension,
 };
@@ -32,7 +35,85 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+/// The indices of the earlier `NEW` surface extrudes whose bodies `query` selects, when it
+/// selects nothing else.
+pub(super) fn extruded_sheets(
+    query: &Value,
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Option<Vec<usize>> {
+    let leaves = crate::reader::query::resolved_leaves(query).ok()?;
+    if leaves.is_empty() {
+        return None;
+    }
+    leaves
+        .iter()
+        .map(|leaf| {
+            if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
+                return None;
+            }
+            let [operation] = leaf["operationId"].as_array()?.as_slice() else {
+                return None;
+            };
+            let native = operation.as_str()?.strip_suffix(".opExtrude")?;
+            let id = crate::reader::id("feature", native);
+            context.sources.features.iter().position(|candidate| {
+                candidate.id == id
+                    && candidate.ordinal < source.ordinal
+                    && candidate.kind() == Some("extrude")
+                    && candidate.peek_tag("bodyType") == Some("SURFACE")
+                    && candidate.peek_tag("surfaceOperationType") == Some("NEW")
+            })
+        })
+        .collect()
+}
+
+const SHEET_OMITTED: &str = "the rollback states omit the sheet tool, also directly after the \
+                             surface extrude that creates it; the sheet is read as present at \
+                             the split";
+
+/// How the rollback states hold the sheet bodies that a split tool selects.
+enum SheetTool {
+    Listed,
+    /// No state lists the sheet, so its absence at the split does not show that it was consumed.
+    Omitted,
+}
+
+fn sheet_tool(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+    ids: &[&str],
+    queries: &[Value],
+    input: &[String],
+) -> Option<SheetTool> {
+    let mut creators = Vec::new();
+    for query in queries {
+        creators.extend(extruded_sheets(query, source, context)?);
+    }
+    let lists = |bodies: &[String], id: &str| bodies.iter().any(|body| body == id);
+    let absent: Vec<_> = ids.iter().filter(|id| !lists(input, id)).collect();
+    if absent.is_empty() {
+        return Some(SheetTool::Listed);
+    }
+    creators
+        .into_iter()
+        .all(|index| {
+            context.sources.features.get(index).is_some_and(|creator| {
+                context.seeds.contains(&creator.id)
+                    && context
+                        .topology
+                        .input_state(creator.ordinal + 1, source.record)
+                        .is_some_and(|after| absent.iter().all(|id| !lists(&after.bodies, id)))
+            })
+        })
+        .then_some(SheetTool::Omitted)
+}
+
+pub(super) fn project(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, Option<Assumption>)> {
+    let mut assumed = None;
     match source.kind() {
         Some("deleteFace") => {
             controls(source, &["deleteFaceType", "entities", "includeFillet"])?;
@@ -45,12 +126,13 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 Some("CAP") => Heal::Fill { tangent: None },
                 _ => return Err("deleteFace: gap closure mode is unresolved".into()),
             };
-            Ok(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
+            let operation = FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
                 faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
                 heal: Some(heal),
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-            })))
+            }));
+            Ok((operation, None))
         }
         Some("split" | "splitPart") => {
             controls(
@@ -82,8 +164,62 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             } else {
                 ("targets", "tool")
             };
+            let plane = if crate::reader::features::parameter(source.record, tool).is_ok() {
+                crate::reader::features::datum_plane(source.record, tool)?
+            } else {
+                None
+            };
+            if plane.is_none() && crate::reader::features::parameter(source.record, tool).is_ok() {
+                let parameter = crate::reader::features::parameter(source.record, tool)?;
+                for query in crate::reader::rows(parameter, "queries")? {
+                    for leaf in crate::reader::query::resolved_leaves(query)? {
+                        let operations = leaf.get("operationId").and_then(Value::as_array);
+                        let has_plane = operations.is_some_and(|ids| {
+                            ids.iter()
+                                .any(|id| id.as_str().is_some_and(|id| id.ends_with(".planeOp")))
+                        });
+                        if has_plane {
+                            return Err("tool: exactly one construction plane is required".into());
+                        }
+                    }
+                }
+            }
+            if let Some(native) = &plane {
+                if !matches!(native.as_str(), "Top" | "Front" | "Right")
+                    && !context
+                        .seeds
+                        .contains(&crate::reader::id("feature", native))
+                {
+                    return Err(
+                        "tool: the datum plane must be earlier, resolved, and unsuppressed".into(),
+                    );
+                }
+                if !matches!(native.as_str(), "Top" | "Front" | "Right")
+                    && source
+                        .dependencies
+                        .get(tool)
+                        .is_none_or(|p| p.get(native) != Some(native))
+                {
+                    return Err("tool: the selected datum plane is unresolved".into());
+                }
+                if !face {
+                    let state = crate::reader::features::load(
+                        context.topology,
+                        source.ordinal,
+                        source.record,
+                    )?;
+                    let ids = picks::ids(source, targets)?;
+                    if ids.is_empty()
+                        || ids
+                            .iter()
+                            .any(|id| !state.input.bodies.iter().any(|body| body == id))
+                    {
+                        return Err("targets: every body must resolve at the feature input".into());
+                    }
+                }
+            }
             let retained = source.flag("keepTools")?;
-            if !face && !retained {
+            if !face && !retained && plane.is_none() {
                 let ids = picks::ids(source, tool)?;
                 let queries = crate::reader::rows(
                     crate::reader::features::parameter(source.record, tool)?,
@@ -108,13 +244,21 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                     if ids.is_empty() {
                         return Err("tool: the split tool selection is empty".into());
                     }
-                    state
-                        .selection(
-                            source.record,
-                            tool,
-                            crate::reader::topology::OperandKind::Face,
-                        )
-                        .map_err(|reason| format!("tool: {reason}"))?;
+                    match sheet_tool(source, context, &ids, queries, &state.input.bodies) {
+                        Some(SheetTool::Listed) => {}
+                        Some(SheetTool::Omitted) => {
+                            assumed = Some((OnshapeLossCode::SplitToolStateAssumed, SHEET_OMITTED));
+                        }
+                        None => {
+                            state
+                                .selection(
+                                    source.record,
+                                    tool,
+                                    crate::reader::topology::OperandKind::Face,
+                                )
+                                .map_err(|reason| format!("tool: {reason}"))?;
+                        }
+                    }
                     let target_ids = picks::ids(source, targets)?;
                     if target_ids.is_empty()
                         || target_ids
@@ -130,14 +274,23 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             {
                 let front = crate::reader::features::parameter(source.record, "keepFront").is_ok()
                     && source.flag("keepFront")?;
+                // The Onshape Front plane has the normal -Y, and `XzPlane` has +Y.
+                let opposite = plane.as_deref() == Some("Front");
                 Kept::Side {
-                    side: super::Dimension::Literal(!front),
+                    side: super::Dimension::Literal(front == opposite),
                 }
             } else {
                 source.usage.ignore_false(&["keepFront"]);
                 Kept::All { form: None }
             };
-            let method = if face {
+            let method = if face && plane.is_some() {
+                source.usage.account(&[
+                    "projectionType",
+                    "directionQuery",
+                    "useSketchPlaneDirection",
+                ]);
+                SplitMethod::Intersect
+            } else if face {
                 use cadmpeg_ir::design::options::ProjectionDirection;
                 let projection = match source.tag("projectionType") {
                     Some("NORMAL_TO_TARGET") => ProjectionDirection::SurfaceNormal,
@@ -190,27 +343,39 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             }
             source.usage.ignore_false(&["useSketchPlaneDirection"]);
             source.usage.ignore_empty_queries(&["directionQuery"]);
-            Ok(FeatureOperation::Split(Box::new(Split {
+            let operation = FeatureOperation::Split(Box::new(Split {
                 mode: SplitMode::ByTools {
                     targets: Some(picks::selected_in(
                         source,
                         targets,
                         context.state(source).as_deref(),
                     )?),
-                    tools: SplitTool::Geometry {
-                        tools: picks::selected_in(source, tool, context.state(source).as_deref())?,
-                        extend: Some(if source.flag("extendToCompletion")? {
-                            ToolExtension::Extended { method: None }
-                        } else {
-                            ToolExtension::Off
-                        }),
+                    tools: if plane.is_some() {
+                        SplitTool::Plane(Box::new(
+                            picks::plane_construction(source, tool)?
+                                .ok_or("tool: the selected datum plane is unresolved")?,
+                        ))
+                    } else {
+                        SplitTool::Geometry {
+                            tools: picks::selected_in(
+                                source,
+                                tool,
+                                context.state(source).as_deref(),
+                            )?,
+                            extend: Some(if source.flag("extendToCompletion")? {
+                                ToolExtension::Extended { method: None }
+                            } else {
+                                ToolExtension::Off
+                            }),
+                        }
                     },
                     method: Some(method),
                     kept: Some(kept),
                 },
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-            })))
+            }));
+            Ok((operation, assumed))
         }
         _ => Err("feature type is unresolved".into()),
     }

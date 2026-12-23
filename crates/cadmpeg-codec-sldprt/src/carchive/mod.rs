@@ -25,6 +25,9 @@ mod tests;
 pub(crate) mod reader;
 pub(crate) mod rules;
 
+/// The first map index that a class tag states in its long form.
+const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
+
 pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError {
     use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
     let limit = ctx.policy().limits.max_recursion_depth;
@@ -64,12 +67,20 @@ pub(crate) struct Walk {
     pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
     /// The sketch texts read to their end, in stream order.
     pub(crate) texts: Vec<reader::WalkedText>,
+    /// The sweeps read, by the features of their section and path.
+    pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// Every `moEndSpec_c` object read, in stream order.
+    pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
+    /// The modeled threads read.
+    pub(crate) threads: Vec<reader::WalkedThread>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
     pub(crate) known_tags: std::collections::HashMap<u16, String>,
+    /// The classes whose map index only a long class tag states (`0x7fff` and above), by index.
+    pub(crate) long_tags: std::collections::HashMap<u32, String>,
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
@@ -400,6 +411,12 @@ fn read<'b>(
         .iter()
         .filter_map(|(&index, name)| u16::try_from(index).ok().map(|tag| (tag, name.to_string())))
         .collect();
+    let long_tags = r
+        .known
+        .iter()
+        .filter(|(&index, _)| index >= LONG_TAG_INDEX_FROM)
+        .map(|(&index, class)| (index, class.to_string()))
+        .collect();
     let walk = Walk {
         stop_site,
         stop_at: r.p,
@@ -413,9 +430,13 @@ fn read<'b>(
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,
+        sweeps: r.sweeps,
         face_refs: r.face_refs,
+        end_specs: r.end_specs,
+        threads: r.threads,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
+        long_tags,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
         sheet_allowances: r.sheet_allowances,
@@ -851,13 +872,19 @@ fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
 
 /// The version the walk reads a configuration with: the declared `swVersion`
 /// when it is a number, else the u32 at offset 22 of the `Config-N` stream
-/// when it lies in 9000..=40000. `None` when the file declares neither: the
-/// walk does not substitute a grammar for an undeclared dialect.
-pub(crate) fn walk_version(declared: Option<&str>, config: &[u8]) -> Option<u32> {
-    if let Some(version) = declared.and_then(|value| value.trim().parse::<u32>().ok()) {
-        return Some(version);
-    }
-    View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value))
+/// when it lies in 9000..=40000, else `storage`, the version that the
+/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
+/// them: the walk does not substitute a grammar for an undeclared dialect.
+pub(crate) fn walk_version(
+    declared: Option<&str>,
+    config: &[u8],
+    storage: Option<&str>,
+) -> Option<u32> {
+    let decimal = |value: &str| value.trim().parse::<u32>().ok();
+    declared
+        .and_then(decimal)
+        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
+        .or_else(|| storage.and_then(decimal))
 }
 
 #[derive(Debug, Default)]

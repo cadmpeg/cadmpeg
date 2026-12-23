@@ -6,11 +6,13 @@ mod align;
 mod archive_session;
 mod archive_states;
 mod attribute_colors;
+mod body_appearances;
 mod body_map_selectors;
 mod body_reference_tails;
 mod cam;
 mod cc0_controller;
 mod component_insert_moved;
+mod component_properties;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
 mod definition_incomplete;
@@ -21,8 +23,10 @@ mod document_identity;
 mod emboss_operands;
 mod encode_sets;
 mod external_placement;
+mod extrude_through_all;
 mod f30_placements;
 mod feature_input_geometry;
+mod flange_heights;
 mod fusion_body_to_component;
 mod fusion_box_primitives;
 mod fusion_circular_patterns;
@@ -45,6 +49,7 @@ mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
+mod fusion_rigid_as_built;
 mod fusion_shell_removed_faces;
 mod fusion_sketch_origins;
 mod fusion_surface_loft;
@@ -56,25 +61,30 @@ mod fusion_two_sided_extrude;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
+mod inline_mesh;
 mod measured_geometry;
 mod modeling_history_slice;
 mod module_layering;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;
+mod placement_frames;
 mod placement_history;
 mod position;
 mod procedural_support;
 mod product_owners;
 mod profile_region_selection;
 mod reference_rows;
+mod ruled_surface_controls;
 mod saved_cadir;
 mod scan;
 mod scene;
+mod sheet_rule_values;
 mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;
 mod state_picks;
+mod sweep_guide_rails;
 mod tracking_path_headers;
 mod treatment_losses;
 
@@ -247,7 +257,7 @@ fn geometry_pipeline_composes_topology_pcurves_freeform_and_procedural_families(
         if geometrically_consistent {
             assert_valid(&result);
         } else {
-            assert!(result.ir().native.namespace("f3d").is_some());
+            assert!(result.ir().native.namespace_any("f3d").is_some());
         }
     }
     assert!(saw_pcurve && saw_nurbs && saw_procedural_curve && saw_procedural_surface);
@@ -547,7 +557,7 @@ fn container_only_pipeline_retains_native_sections_without_semantic_projection()
     assert!(!result.report().geometry_transferred());
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(!result.source_fidelity().retained_records().is_empty());
-    assert!(result.ir().native.namespace("f3d").is_some());
+    assert!(result.ir().native.namespace_any("f3d").is_some());
 }
 
 #[test]

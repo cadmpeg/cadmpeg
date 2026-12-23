@@ -49,6 +49,7 @@ impl EncoderBackend for PlannedDocuments {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -313,7 +314,7 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
         let natives = |document: &CadIr| -> Vec<String> {
             document
                 .native
-                .namespace("f3d")
+                .namespace_any("f3d")
                 .map(|namespace| {
                     namespace
                         .arenas()

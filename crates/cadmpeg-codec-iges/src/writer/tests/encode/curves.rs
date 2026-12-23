@@ -41,7 +41,7 @@ fn encode_emits_the_typed_ellipse_form_for_v5_0() {
     let conic = round_trip
         .ir()
         .native
-        .namespace("iges")
+        .namespace_any("iges")
         .expect("the output has an IGES namespace")
         .arenas()["entities"]
         .iter()

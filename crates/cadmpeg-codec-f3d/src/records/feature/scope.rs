@@ -27,8 +27,8 @@ use super::direct_face::{
 };
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-    DesignExtrudeWalls,
+    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
+    DesignExtrudeStart, DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -312,6 +312,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_walls,
     DesignExtrudeWalls,
     "extrude_walls"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_side_controls,
+    DesignExtrudeSideControls,
+    "extrude_side_controls"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
@@ -1097,6 +1102,7 @@ design_feature_kinds! {
         ComponentInsert => "Component Insert": DesignComponentInsertScope,
         CopyPaste => "CopyPaste": Option<DesignCopyPasteComponentOperation>,
         JointOrigin => "JointOrigin": Option<DesignJointOriginTransform>,
+        CoordinateSystem => "CoordinateSystem": Option<DesignJointOriginTransform>,
         WorkPlane => "WorkPlane": Option<DesignWorkPlaneTransform>,
         WorkAxis => "WorkAxis": Option<DesignWorkAxisConstruction>,
         WorkPoint => "WorkPoint": Option<DesignWorkPointConstruction>,
@@ -1875,7 +1881,7 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_work_axis_construction"
     )]
     work_axis_construction: Option<DesignWorkAxisConstruction>,
-    /// Exact row-major local-to-model frame owned by a `JointOrigin` scope.
+    /// Exact row-major local-to-model frame owned by a `JointOrigin` or `CoordinateSystem` scope.
     #[serde(flatten)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "deserialize_joint_origin_frame")]
@@ -2158,6 +2164,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
         None => true,
         Some(extrude) => {
             extrude.extrude_prologue.is_none()
+                && extrude.extrude_side_controls.is_none()
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
@@ -2204,6 +2211,13 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_prologue"
     )]
     pub(crate) extrude_prologue: Option<DesignExtrudePrologue>,
+    /// Control fields beside the side extents of the prologue.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_side_controls"
+    )]
+    pub(crate) extrude_side_controls: Option<DesignExtrudeSideControls>,
     /// Thin-wall block of a current reference-aware Extrude.
     #[serde(
         default,
@@ -2403,6 +2417,10 @@ pub(crate) enum DesignWorkPlaneInput {
     Entity(DesignWorkPlaneInputSelection),
     /// A recipe selection whose envelope holds one face or vertex recipe.
     Recipe(DesignWorkPlaneRecipeInput),
+    /// A sketch-profile selection (`4BD53E5A` v0) naming its owning sketch record.
+    SketchProfile(DesignWorkPlaneSketchProfileInput),
+    /// A persistent sketch-curve selection (`5A1BF548` v1, 45-byte identity record).
+    SketchCurve(DesignWorkPlaneSketchCurveInput),
 }
 
 impl DesignWorkPlaneInput {
@@ -2411,8 +2429,39 @@ impl DesignWorkPlaneInput {
         match self {
             Self::Entity(selection) => selection.record_index,
             Self::Recipe(recipe) => recipe.record_index,
+            Self::SketchProfile(profile) => profile.record_index,
+            Self::SketchCurve(curve) => curve.record_index,
         }
     }
+}
+
+/// A persistent sketch-curve selection (`5A1BF548` v1, 45-byte identity record)
+/// that a `WorkPlane` scope's reference table names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneSketchCurveInput {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Record index of the sketch placement that owns the curve.
+    pub(crate) sketch_placement_record: u64,
+    /// Persistent identity of the curve inside that sketch.
+    pub(crate) curve_identity: u64,
+    /// Byte offset of `sketch_placement_record` inside the identity record.
+    pub(crate) sketch_placement_offset: u64,
+}
+
+/// A sketch-profile selection (`4BD53E5A` v0) that a `WorkPlane` scope's
+/// reference table names: its record and the sketch record named by its paired
+/// nested record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneSketchProfileInput {
+    /// Record index of the profile selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Record index of the sketch that owns the profile.
+    pub(crate) sketch_record_index: u32,
+    /// Byte offset of `sketch_record_index` inside the nested record.
+    pub(crate) sketch_record_offset: u64,
 }
 
 /// A recipe selection that a `WorkPlane` scope's reference table names: its
@@ -2450,7 +2499,8 @@ pub(crate) struct DesignWorkPlaneReference {
     pub(crate) work_plane_reference_offset: u64,
 }
 
-/// Explicit 16-f64 frame carried by a `JointOrigin` scope.
+/// Explicit 16-f64 frame carried by a `JointOrigin` or
+/// `CoordinateSystem` scope.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct DesignJointOriginTransform {
     /// Exact row-major local-to-model frame.
@@ -2927,6 +2977,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
             DesignFeatureKind::JointOrigin => {
                 DesignScopePayload::JointOrigin(wire.joint_origin_frame.take())
+            }
+            DesignFeatureKind::CoordinateSystem => {
+                DesignScopePayload::CoordinateSystem(wire.joint_origin_frame.take())
             }
             DesignFeatureKind::Canvas => DesignScopePayload::Canvas,
             DesignFeatureKind::Decal => DesignScopePayload::Decal,
@@ -3488,7 +3541,10 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::WorkPlane(value) => {
                 wire.work_plane_frame = value;
             }
-            DesignScopePayload::JointOrigin(value) => wire.joint_origin_frame = value,
+            DesignScopePayload::JointOrigin(value)
+            | DesignScopePayload::CoordinateSystem(value) => {
+                wire.joint_origin_frame = value;
+            }
             DesignScopePayload::Sketch(value) => wire.sketch_entity = value,
             DesignScopePayload::SpherePrimitive(value) => {
                 wire.solid_primitive = value.map(DesignSolidPrimitive::Sphere);
@@ -4317,7 +4373,8 @@ impl DesignParameterScope {
 
     pub(crate) fn joint_origin_frame(&self) -> Option<&DesignJointOriginTransform> {
         match &self.payload {
-            DesignScopePayload::JointOrigin(value) => value.as_ref(),
+            DesignScopePayload::JointOrigin(value)
+            | DesignScopePayload::CoordinateSystem(value) => value.as_ref(),
             _ => None,
         }
     }
@@ -4325,7 +4382,8 @@ impl DesignParameterScope {
     #[cfg(test)]
     pub(crate) fn joint_origin_frame_mut(&mut self) -> Option<&mut DesignJointOriginTransform> {
         match &mut self.payload {
-            DesignScopePayload::JointOrigin(value) => value.as_mut(),
+            DesignScopePayload::JointOrigin(value)
+            | DesignScopePayload::CoordinateSystem(value) => value.as_mut(),
             _ => None,
         }
     }
@@ -4445,6 +4503,16 @@ impl DesignParameterScope {
 
     pub(crate) fn ruled_surface_operation(&self) -> Option<&DesignRuledSurfaceOperation> {
         match &self.payload {
+            DesignScopePayload::SurfaceRuled(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Mutable operation of a `SurfaceRuled` scope.
+    pub(crate) fn ruled_surface_operation_mut(
+        &mut self,
+    ) -> Option<&mut DesignRuledSurfaceOperation> {
+        match &mut self.payload {
             DesignScopePayload::SurfaceRuled(value) => Some(value),
             _ => None,
         }
@@ -4746,6 +4814,21 @@ impl DesignParameterScope {
 
     pub(crate) fn extrude_prologue(&self) -> Option<DesignExtrudePrologue> {
         self.extrude().and_then(|extrude| extrude.extrude_prologue)
+    }
+
+    /// Whether the scope stores 51-byte typed reference-table entries: the last
+    /// entry's target is followed by the 7-byte entry tail and the kind string.
+    pub(crate) fn has_typed_references(&self) -> bool {
+        self.reference_members()
+            .offsets()
+            .last()
+            .and_then(|last| self.kind_offset().checked_sub(*last))
+            == Some(u64_from_index(crate::bytes::TYPED_LOCAL_REFERENCE_LEN) + 7)
+    }
+
+    pub(crate) fn extrude_side_controls(&self) -> Option<DesignExtrudeSideControls> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_side_controls)
     }
 
     pub(crate) fn is_legacy_class_330_symmetric_distance(&self) -> bool {

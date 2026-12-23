@@ -99,7 +99,7 @@ fn assert_history_bound(result: &DecodeResult, scale: DesignScale) {
     let native = result
         .ir()
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .expect("F3D native namespace");
     let states = &native.arenas()["asm_delta_states"];
     assert_eq!(states.len(), scale.states);

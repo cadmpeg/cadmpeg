@@ -3,10 +3,12 @@
 //! member grammar.
 
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::text::NonBlankString;
 
 use super::{FreedomEntry, JOINT_TYPE_GUID};
 use crate::bytes::{lp_ascii_filtered_view, take_reference};
-use crate::records::feature::joint_motion::DesignJointFreedomWord;
+use crate::layout::assembly_motion_suffix as suffix;
+use crate::records::feature::joint_motion::{DesignJointActivation, DesignJointFreedomWord};
 use crate::records::identity::Located;
 
 /// The slots of a motion record, in stored order: the rotations about and the
@@ -19,11 +21,13 @@ const REFERENCE_PROPERTY: &str = "StrongRefMetaType";
 /// and byte `0`.
 const CONTEXT_REFERENCE_LEN: usize = 60;
 
-/// A motion record's joint and freedom entries.
+/// A motion record's joint, freedom entries, and state.
 pub(super) struct RegisteredMotion {
     /// The one parent of the joint type in the record's own segment.
     pub(super) joint: Option<u32>,
     pub(super) entries: Vec<FreedomEntry>,
+    /// The state of a version-3 record.
+    pub(super) activation: Option<DesignJointActivation>,
 }
 
 /// Read the motion record of type version `version` in `start..end`. `types`
@@ -82,18 +86,65 @@ pub(super) fn registered_motion<'t>(
         [joint] => Some(*joint),
         _ => None,
     };
-    Some(RegisteredMotion { joint, entries })
+    let activation = (version == 3)
+        .then(|| activation(&view, &entries))
+        .flatten();
+    Some(RegisteredMotion {
+        joint,
+        entries,
+        activation,
+    })
+}
+
+/// The state after the slots, where `view` stands: the suppression byte, the
+/// u32 joint ordinal, and the light-bulb byte, with the lock of the entries.
+fn activation(view: &View<'_>, entries: &[FreedomEntry]) -> Option<DesignJointActivation> {
+    let flag = |at: usize| {
+        let mut view = *view;
+        let offset = view.position().checked_add(at)?;
+        view.seek(offset)?;
+        let value = match view.u8()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(Located {
+            value,
+            offset: u64_from_index(offset),
+        })
+    };
+    let locked = entries.first().map(|entry| entry.locked);
+    if entries
+        .iter()
+        .any(|entry| Some(entry.locked.value) != locked.map(|lock| lock.value))
+    {
+        return None;
+    }
+    Some(DesignJointActivation {
+        locked,
+        suppressed: flag(suffix::SUPPRESSED)?,
+        light_bulb: flag(suffix::LIGHT_BULB)?,
+    })
 }
 
 /// The entry at the cursor, whose code is one of `codes`.
 fn freedom_entry(view: &mut View<'_>, codes: &[u32]) -> Option<FreedomEntry> {
-    let locked = match view.u8()? {
-        0 => false,
-        1 => true,
-        _ => return None,
+    let lock_offset = u64_from_index(view.position());
+    let locked = Located {
+        value: match view.u8()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        },
+        offset: lock_offset,
     };
     let units = usize::try_from(view.u32_le()?).ok()?;
-    view.skip(units.checked_mul(2)?)?;
+    let expression = view
+        .take(units.checked_mul(2)?)?
+        .chunks_exact(2)
+        .map(|unit| View::u16_le_at(unit, 0))
+        .collect::<Option<Vec<_>>>()?;
+    let expression = NonBlankString::new(String::from_utf16_lossy(&expression));
     let maximum = view.f64_le()?;
     let word = view.u32_le()?;
     let offset = u64_from_index(view.position());
@@ -112,6 +163,7 @@ fn freedom_entry(view: &mut View<'_>, codes: &[u32]) -> Option<FreedomEntry> {
             word,
             maximum: (!unlimited).then_some(maximum),
             value: (word != super::UNDRIVEN_WORD).then_some(value),
+            expression,
         },
         locked,
     })

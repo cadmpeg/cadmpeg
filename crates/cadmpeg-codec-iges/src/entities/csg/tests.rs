@@ -134,7 +134,7 @@ fn decode_types_all_csg_primitive_solids_and_defaults() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let solids = &result.ir().native.namespace("iges").unwrap().arenas()["primitive_solids"];
+    let solids = &result.ir().native.namespace_any("iges").unwrap().arenas()["primitive_solids"];
     assert_eq!(solids.len(), 8);
     let block = solids
         .iter()
@@ -186,7 +186,7 @@ fn decode_rejects_invalid_csg_primitive_dimensions_semantically() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()["primitive_solids"].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()["primitive_solids"].len(),
         1
     );
     assert!(result.report().losses.iter().any(|loss| loss
@@ -230,7 +230,7 @@ fn decode_types_swept_solids_and_balanced_boolean_postfix() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let procedural = &native.arenas()["procedural_solids"];
     assert_eq!(procedural.len(), 3);
     let open_revolution = procedural
@@ -352,7 +352,7 @@ fn decode_types_form_one_boolean_tree_with_brep_operand() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let trees = &result.ir().native.namespace("iges").unwrap().arenas()["boolean_trees"];
+    let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
     let tree = trees
         .iter()
         .find(|tree| tree.id() == "iges:solid:boolean-tree#D59")
@@ -362,7 +362,7 @@ fn decode_types_form_one_boolean_tree_with_brep_operand() {
         tree.fields().unwrap()["terms"][0]["entity"],
         "iges:entity:directory#55"
     );
-    let assembly = result.ir().native.namespace("iges").unwrap().arenas()["solid_assemblies"]
+    let assembly = result.ir().native.namespace_any("iges").unwrap().arenas()["solid_assemblies"]
         .iter()
         .find(|assembly| assembly.id() == "iges:product:solid-assembly#D61")
         .unwrap();
@@ -371,7 +371,7 @@ fn decode_types_form_one_boolean_tree_with_brep_operand() {
         assembly.fields().unwrap()["items"][0]["item"],
         "iges:entity:directory#55"
     );
-    let instance = result.ir().native.namespace("iges").unwrap().arenas()["solid_instances"]
+    let instance = result.ir().native.namespace_any("iges").unwrap().arenas()["solid_instances"]
         .iter()
         .find(|instance| instance.id() == "iges:product:solid-instance#D63")
         .unwrap();
@@ -395,7 +395,7 @@ fn decode_requires_direct_brep_operand_for_boolean_form_one() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let trees = &result.ir().native.namespace("iges").unwrap().arenas()["boolean_trees"];
+    let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
     assert_eq!(trees.len(), 6);
     let invalid_entities = result
         .report()
@@ -490,7 +490,7 @@ fn decode_validates_selected_component_parameter_pointer() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let selected = &native.arenas()["selected_components"];
     let component = |sequence| {
         selected
@@ -581,7 +581,7 @@ fn decode_rejects_cyclic_boolean_tree_references() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()["boolean_trees"].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"].len(),
         2
     );
     assert_eq!(

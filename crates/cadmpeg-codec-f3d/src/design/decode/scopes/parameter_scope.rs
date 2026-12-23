@@ -39,6 +39,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::side_controls::exact_extrude_side_controls;
 use super::extrude::walls::exact_extrude_walls;
 use super::extrude::{
     exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
@@ -49,8 +50,9 @@ use super::fixed_parameters::exact_fixed_extrude_parameters;
 use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
-    exact_path_feature_construction, loft_lists_loss, marker_one_revolve_assumed_length,
-    referenced_revolve_reference_loss, three_flag_loft_settings_loss,
+    exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
+    loft_merge_flag_loss, marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
+    three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -61,7 +63,7 @@ use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
 use super::sheet_metal::flange_side;
 use super::solid_primitive::exact_solid_primitive;
-use super::surfaces::exact_ruled_surface_operation;
+use super::surface_ruled::exact_ruled_surface_operation;
 use super::surfaces::exact_surface_extend_operation;
 use super::surfaces::exact_surface_offset_operation;
 use super::surfaces::exact_surface_stitch_operation;
@@ -69,8 +71,8 @@ use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
 use super::thread::{
-    exact_thread_construction, thread_construction_loss, thread_modeled_entries_loss,
-    thread_modeled_flag_loss,
+    exact_thread_construction, thread_construction_loss, thread_full_length_loss,
+    thread_modeled_entries_loss, thread_modeled_flag_loss,
 };
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
@@ -239,6 +241,7 @@ fn should_keep_scope(
                         | Kind::Canvas
                         | Kind::Decal
                         | Kind::JointOrigin
+                        | Kind::CoordinateSystem
                         | Kind::MotionLink
                         | Kind::GeometricRelationship
                         | Kind::WorkAxis
@@ -577,6 +580,11 @@ fn decode_header_chunk(
             type_guid,
             stream_types,
         ));
+        losses.extend(super::assembly_v3::assumed_tail_state(
+            bytes,
+            &scope,
+            stream_types,
+        ));
         // Alignment and component-pattern scopes prove their occurrence
         // paths with parameter-owner backlinks. Read those headers only
         // when the model has carriers that can use them.
@@ -642,6 +650,19 @@ fn decode_header_chunk(
                 super::silhouette_split::decode(ctx, bytes, records, &scope, stream_types, losses)?;
             if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
                 *slot = operation;
+            }
+        }
+        if let scope::DesignScopePayload::SurfaceRuled(operation) = scope.payload() {
+            let direction = super::surface_ruled::direction(
+                ctx,
+                bytes,
+                records,
+                &scope,
+                operation,
+                stream_types,
+            )?;
+            if let Some(operation) = scope.ruled_surface_operation_mut() {
+                operation.direction = direction;
             }
         }
         if matches!(
@@ -770,7 +791,10 @@ fn decode_header_chunk(
                 *slot = Some(evidence);
             }
         }
-        if scope.kind() == scope::DesignFeatureKind::JointOrigin {
+        if matches!(
+            scope.kind(),
+            scope::DesignFeatureKind::JointOrigin | scope::DesignFeatureKind::CoordinateSystem
+        ) {
             let framed = match direct_joint_origin_frame(bytes, records, &scope, stream_types) {
                 Some((frame, carrier)) => {
                     direct_joint_origin_offsets.insert(scope.byte_offset());
@@ -779,7 +803,9 @@ fn decode_header_chunk(
                 None => exact_joint_origin_frame(bytes, records, &scope).map(|frame| (frame, None)),
             };
             if let Some((frame, carrier)) = framed {
-                if let scope::DesignScopePayloadMut::JointOrigin(slot) = scope.payload_mut() {
+                if let scope::DesignScopePayloadMut::JointOrigin(slot)
+                | scope::DesignScopePayloadMut::CoordinateSystem(slot) = scope.payload_mut()
+                {
                     *slot = Some(scope::DesignJointOriginTransform {
                         joint_origin_transform: frame.transform,
                         joint_origin_transform_offset: frame.transform_offset,
@@ -1018,10 +1044,10 @@ fn decode_header_chunk(
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
             let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
-                .map(|(sets, padding_holds_bytes)| {
-                    if padding_holds_bytes {
+                .map(|(sets, third_flag_is_set)| {
+                    if third_flag_is_set {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the padding of its compact flag run or set frames; they are read as padding (DR-390).",
+                            "Fillet {} stores a nonzero third byte in its compact flag run; it is read as padding (DR-390).",
                             scope.id
                         )));
                     }
@@ -1054,6 +1080,11 @@ fn decode_header_chunk(
             {
                 losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
                 losses.extend(loft_lists_loss(&scope, value));
+                let type_version = class_types
+                    .get(&scope.class_tag.code())
+                    .map(|row| row.version);
+                losses.extend(loft_merge_flag_loss(&scope, value, type_version));
+                losses.extend(loft_end_condition_loss(&scope, value, type_version));
             }
             if let crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
                 value,
@@ -1134,6 +1165,11 @@ fn decode_header_chunk(
                     .and_then(|construction| thread_modeled_flag_loss(&scope, construction)),
             );
             losses.extend(
+                construction
+                    .as_ref()
+                    .and_then(|construction| thread_full_length_loss(&scope, construction)),
+            );
+            losses.extend(
                 construction.as_ref().and_then(|construction| {
                     thread_modeled_entries_loss(bytes, &scope, construction)
                 }),
@@ -1207,7 +1243,7 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_assembly_alignment_with_types(
+            let mut construction = exact_assembly_alignment_with_types(
                 ctx,
                 bytes,
                 records,
@@ -1215,6 +1251,17 @@ fn decode_header_chunk(
                 parameter_owners,
                 stream_types,
             )?;
+            if let Some(alignment) = construction
+                .as_mut()
+                .filter(|_| crate::design::assembly::rigid_as_built_scope(&scope))
+            {
+                alignment.joint_code = super::as_built_joint_code::read(
+                    bytes,
+                    records,
+                    scope.record_index,
+                    stream_types,
+                );
+            }
             if let Some(paths) = construction
                 .as_ref()
                 .and_then(|alignment| alignment.operand_path_refs())
@@ -2752,16 +2799,13 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             None
         };
         let ruled_surface_operation = if kind == scope::DesignFeatureKind::SurfaceRuled {
-            match exact_ruled_surface_operation(
+            exact_ruled_surface_operation(
                 bytes,
                 start,
                 paired_at,
                 *reference_count_at,
                 reference_members,
-            ) {
-                Ok(operation) => operation,
-                Err(error) => return Some(Err(error)),
-            }
+            )
         } else {
             None
         };
@@ -2805,6 +2849,9 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             .and_then(|prologue| {
                 exact_extrude_walls(bytes, prologue, *reference_count_at, reference_members)
             });
+        let extrude_side_controls = extrude_prologue.and_then(|prologue| {
+            exact_extrude_side_controls(bytes, prologue, typed_references, reference_members)
+        });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -2948,6 +2995,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             {
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
+                    extrude_side_controls,
                     extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });
