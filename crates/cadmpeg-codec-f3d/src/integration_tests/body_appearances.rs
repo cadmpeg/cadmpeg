@@ -194,9 +194,10 @@ fn a_current_body_record_without_a_guid_stays_unread() {
     }
 }
 
-/// The node of the body stores `0` in the byte after the hidden flag.
+/// The scene node of the record names the body. The browser node of the body
+/// stores `0` in the byte after the hidden flag.
 #[test]
-fn a_current_body_record_with_a_node_of_the_other_form_stays_unread() {
+fn a_current_body_record_with_a_node_of_the_other_form_states_its_appearance() {
     for library in LIBRARIES {
         let stated = UnnamedBody {
             library,
@@ -204,7 +205,8 @@ fn a_current_body_record_with_a_node_of_the_other_form_stays_unread() {
             nodes: &[(0, 985)],
             ..UNNAMED
         };
-        assert_eq!(unnamed_body(stated), (Vec::new(), 1, 0), "{library}");
+        let bound = vec![BODY_VISUAL.to_owned()];
+        assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library}");
     }
 }
 
