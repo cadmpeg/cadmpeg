@@ -118,6 +118,7 @@ pub(crate) fn history_graph(
         },
         &native.design_component_naming_spaces,
         &native.asm_histories,
+        &native.design_feature_timelines,
     )
 }
 
