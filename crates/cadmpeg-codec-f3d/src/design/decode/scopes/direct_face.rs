@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use super::parameter_scope::parameter_scope_payload_length;
-use super::point_data::exact_point_data_construction;
+use super::point_data::{exact_point_data_construction, POINT_DATA_TYPE_GUID};
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::thicken_shell::exact_shell_wall_slots;
@@ -37,15 +37,11 @@ use crate::layout::move_transform_v3_frame_276 as move_v3_frame_276;
 use crate::layout::move_transform_v3_frame_286 as move_v3_frame_286;
 use crate::layout::move_transform_v3_frame_296 as move_v3_frame_296;
 use crate::layout::rigid_transform_leading_prefix as leading_move;
-use crate::layout::scale_axis_owner_modern_head as scale_axis_modern;
-use crate::layout::scale_axis_owner_prefix as scale_axis;
 use crate::layout::scale_counted_group_head as scale_counted;
 use crate::layout::scale_counted_group_suffix as scale_counted_suffix;
-use crate::layout::scale_legacy_operation_prefix as scale_legacy;
-use crate::layout::scale_legacy_uniform_head as scale_legacy_head;
-use crate::layout::scale_legacy_uniform_tail as scale_tail;
 use crate::layout::scale_matrix_marker_one_prologue as scale_matrix_one;
 use crate::layout::scale_matrix_marker_zero_prologue as scale_matrix_zero;
+use crate::layout::scale_owner_record_head as scale_head;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
@@ -984,82 +980,6 @@ pub(crate) fn move_operation_links_hold(
 
 const SCALE_MATRIX_CENTER_TOLERANCE: f64 = 1e-9;
 
-fn group_member_indices(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    record_index: u32,
-) -> Option<Vec<u32>> {
-    let (start, paired) = records.frames(record_index).next()?;
-    let count = usize::try_from(View::u32_le_at(bytes, start + 21)?).ok()?;
-    if count == 0 || count > paired.checked_sub(start.checked_add(25)?)? / 11 {
-        return None;
-    }
-    (0..count)
-        .map(|ordinal| marked_record_reference(bytes, start + 25 + 11 * ordinal))
-        .collect()
-}
-
-fn long_modern_scale(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
-) -> Option<DesignScaleOperation> {
-    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Scale) {
-        return None;
-    }
-    let references = scope
-        .reference_members()
-        .values()
-        .copied()
-        .collect::<Vec<_>>();
-    let [factor_record_index, body_group_record_index, ..] = references.as_slice() else {
-        return None;
-    };
-    let center_record_index = *references.last()?;
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    if references.len() <= 5
-        || View::u32_le_at(bytes, start + 20)? != 1
-        || bytes.get(start + 24) != Some(&0)
-        || marked_record_reference(bytes, start + 33)? != center_record_index
-        || marked_record_reference(bytes, start + 44)? != *factor_record_index
-        || View::u32_le_at(bytes, start + 55)? != 1
-        || bytes.get(start + 59) != Some(&0)
-        || View::u32_le_at(bytes, start + 60)? != 1
-        || View::u32_le_at(bytes, start + 64)? != 1
-        || marked_record_reference(bytes, start + 68)? != *body_group_record_index
-    {
-        return None;
-    }
-    let members = group_member_indices(bytes, records, *body_group_record_index)?;
-    if references.len() != members.len() + 4
-        || references.get(2..2 + members.len())? != members.as_slice()
-    {
-        return None;
-    }
-    let center = exact_point_data_construction(
-        bytes,
-        records,
-        std::slice::from_ref(&center_record_index),
-        stream_types,
-    )
-    .map(|point| crate::records::identity::Located {
-        value: point.position,
-        offset: point.position_offset,
-    });
-    Some(DesignScaleOperation {
-        body_group_record_index: *body_group_record_index,
-        further_body_group_record_indices: Vec::new(),
-        center_record_index,
-        center_position: center,
-        factors: DesignScaleFactors::Uniform {
-            factor: cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, start + 25)?)?,
-            offset: u64_from_index(start + 25),
-        },
-        matrix_offset: None,
-    })
-}
-
 fn matrix_scale(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -1209,10 +1129,8 @@ fn matrix_scale(
 
 fn scale_guid_closes_prefix(bytes: &[u8], guid_at: usize, table_at: u64) -> Option<()> {
     let (guid, end) = crate::bytes::lp_utf16_bounded_view(bytes, guid_at, 36..=36)?;
-    let separator =
-        scale_legacy_head::REFERENCE_COUNT - scale_legacy_head::ZERO_BEFORE_REFERENCE_TABLE;
     (guid.eq_str("00000000-0000-0000-0000-000000000000")
-        && end.checked_add(separator)? == usize::try_from(table_at).ok()?
+        && end.checked_add(3)? == usize::try_from(table_at).ok()?
         && View::u24_le_at(bytes, end)? == 0)
         .then_some(())
 }
@@ -1245,11 +1163,11 @@ fn counted_group_scale(
         if marked_record_reference(bytes, at)? != group {
             return None;
         }
-        at += scale_legacy::FACTOR_REFERENCE - scale_legacy::CENTER_REFERENCE;
+        at += scale_counted::FACTOR_REFERENCE - scale_counted::CENTER_REFERENCE;
     }
-    if bytes.get(start + 16..start + scale_legacy::FACTOR)? != [0; 5]
-        || marked_record_reference(bytes, start + scale_legacy::CENTER_REFERENCE)? != center
-        || marked_record_reference(bytes, start + scale_legacy::FACTOR_REFERENCE)? != factor_owner
+    if bytes.get(start + scale_counted::ZERO_RUN_5..start + scale_counted::FACTOR)? != [0; 5]
+        || marked_record_reference(bytes, start + scale_counted::CENTER_REFERENCE)? != center
+        || marked_record_reference(bytes, start + scale_counted::FACTOR_REFERENCE)? != factor_owner
         || *bytes.get(start + scale_counted::MARKER)? != scale_counted::MARKER_VALUE
         || View::u32_le_at(bytes, at + scale_counted_suffix::ONE)?
             != scale_counted_suffix::ONE_VALUE
@@ -1263,7 +1181,7 @@ fn counted_group_scale(
         at + scale_counted_suffix::LEN,
         scope.reference_count_offset(),
     )?;
-    let factor_at = start + scale_legacy::FACTOR;
+    let factor_at = start + scale_counted::FACTOR;
     let factor = PositiveReal::new(View::f64_le_at(bytes, factor_at)?)?;
     let point = exact_point_data_construction(bytes, records, [&center], stream_types)?;
     Some(DesignScaleOperation {
@@ -1282,7 +1200,100 @@ fn counted_group_scale(
     })
 }
 
-pub(super) fn exact_axis_owner_scale(
+const SCALE_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
+
+/// The parameter owners that a Scale record names for its factors.
+#[derive(Debug, Clone, Copy)]
+enum ScaleOwners {
+    Uniform(u32),
+    PerAxis([u32; 3]),
+}
+
+/// The members of a Scale record before its reference table.
+struct ScaleRecord {
+    /// Scope offset and value of the uniform factor.
+    factor: (usize, f64),
+    center: u32,
+    owners: ScaleOwners,
+    groups: Vec<u32>,
+}
+
+/// Take one null or same-segment reference of `scope`, advancing `at` past it.
+/// An inline type GUID must be `type_guid`, and the reference table of the
+/// scope must list the target.
+fn take_scale_reference(
+    record: &[u8],
+    at: &mut usize,
+    type_guid: &str,
+    scope: &DesignParameterScope,
+) -> Option<Option<u32>> {
+    match take_reference(record, at)? {
+        Reference::Null => Some(None),
+        Reference::Local {
+            target,
+            inline_type_guid,
+        } if inline_type_guid.is_none_or(|guid| guid.eq_ignore_ascii_case(type_guid)) => {
+            let target = u32::try_from(target).ok()?;
+            scope
+                .reference_members()
+                .values()
+                .any(|member| *member == target)
+                .then_some(Some(target))
+        }
+        _ => None,
+    }
+}
+
+fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecord> {
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
+    let record = bytes.get(start..table_at)?;
+    if record.get(scale_head::ZERO_RUN_9..scale_head::MARKER)? != [0; 9] {
+        return None;
+    }
+    let factor_at = match *record.get(scale_head::MARKER)? {
+        0 => scale_head::LEN,
+        1 if View::u32_le_at(record, scale_head::LEN)? == 0 => scale_head::LEN + 4,
+        _ => return None,
+    };
+    let factor = View::f64_le_at(record, factor_at)?;
+    let mut at = factor_at + 8;
+    let center = take_scale_reference(record, &mut at, POINT_DATA_TYPE_GUID, scope)??;
+    let mut owner = |at: &mut usize| take_scale_reference(record, at, SCALE_OWNER_TYPE_GUID, scope);
+    let uniform_owner = owner(&mut at)?;
+    if View::u32_le_at(record, at)? != 1 || record.get(at + 4) != Some(&0) {
+        return None;
+    }
+    let uniform = *record.get(at + 5)?;
+    at += 6;
+    let axis_owners = [owner(&mut at)?, owner(&mut at)?, owner(&mut at)?];
+    let owners = match (uniform, uniform_owner, axis_owners) {
+        (1, Some(owner), [None, None, None]) => ScaleOwners::Uniform(owner),
+        (0, None, [Some(x), Some(y), Some(z)]) => ScaleOwners::PerAxis([x, y, z]),
+        _ => return None,
+    };
+    let group_count = usize::try_from(View::u32_le_at(record, at)?).ok()?;
+    at += 4;
+    if group_count == 0 || group_count > scope.reference_members().len() {
+        return None;
+    }
+    let groups = (0..group_count)
+        .map(|_| {
+            take_scale_reference(record, &mut at, CONSTRUCTION_OPERAND_GROUP_TYPE_GUID, scope)?
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let (guid, end) = crate::bytes::lp_utf16_bounded(record, at, 36..=36)?;
+    (crate::records::mesh::DesignRelaxedGuidText::try_from(guid).is_ok()
+        && record.get(end..)? == [0; 3])
+        .then_some(ScaleRecord {
+            factor: (start.checked_add(factor_at)?, factor),
+            center,
+            owners,
+            groups,
+        })
+}
+
+fn owner_scale(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
@@ -1290,47 +1301,38 @@ pub(super) fn exact_axis_owner_scale(
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignScaleOperation> {
-    if scope.kind() != scope::DesignFeatureKind::Scale || scope.label.is_none() {
-        return None;
-    }
-    let [&x, &y, &z, &group, _, _, &center] = scope.reference_members().values_array()?;
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    // The modern form stores factor kind one and an unused factor before the center, which moves every later field.
-    let modern = View::u32_le_at(bytes, start + scale_axis_modern::FACTOR_KIND)?
-        == scale_axis_modern::FACTOR_KIND_VALUE;
-    let (head_closes, shift) = if modern {
-        (
-            bytes.get(
-                start + scale_axis_modern::LEADING_ZERO_RUN..start + scale_axis_modern::FACTOR_KIND,
-            )? == [0; 9]
-                && bytes.get(
-                    start + scale_axis_modern::TRAILING_ZERO_RUN..start + scale_axis_modern::LEN,
-                )? == [0; 9],
-            scale_axis_modern::LEN - scale_axis::CENTER_REFERENCE,
-        )
-    } else {
-        (
-            bytes.get(start + scale_axis::ZERO_RUN_18..start + scale_axis::CENTER_REFERENCE)?
-                == [0; 18],
-            0,
-        )
+    let record = scale_record(bytes, scope)?;
+    let factors = match record.owners {
+        ScaleOwners::Uniform(_) => DesignScaleFactors::Uniform {
+            factor: PositiveReal::new(record.factor.1)?,
+            offset: u64_from_index(record.factor.0),
+        },
+        ScaleOwners::PerAxis(axis_owners) => {
+            axis_owner_factors(scope, axis_owners, parameters, parameter_owners)?
+        }
     };
-    let at = start + shift;
-    if !head_closes
-        || marked_record_reference(bytes, at + scale_axis::CENTER_REFERENCE)? != center
-        || *bytes.get(at + scale_axis::ZERO_BYTE)? != scale_axis::ZERO_BYTE_VALUE
-        || View::u32_le_at(bytes, at + scale_axis::ONE)? != scale_axis::ONE_VALUE
-        || View::u16_le_at(bytes, at + scale_axis::ZERO_WORD)? != scale_axis::ZERO_WORD_VALUE
-        || marked_record_reference(bytes, at + scale_axis::X_OWNER)? != x
-        || marked_record_reference(bytes, at + scale_axis::Y_OWNER)? != y
-        || marked_record_reference(bytes, at + scale_axis::Z_OWNER)? != z
-        || View::u32_le_at(bytes, at + scale_axis::GROUP_COUNT)? != scale_axis::GROUP_COUNT_VALUE
-        || marked_record_reference(bytes, at + scale_axis::GROUP_REFERENCE)? != group
-    {
-        return None;
-    }
-    scale_guid_closes_prefix(bytes, at + scale_axis::LEN, scope.reference_count_offset())?;
-    let point = exact_point_data_construction(bytes, records, [&center], stream_types)?;
+    let center = exact_point_data_construction(bytes, records, [&record.center], stream_types);
+    let mut groups = record.groups.into_iter();
+    Some(DesignScaleOperation {
+        body_group_record_index: groups.next()?,
+        further_body_group_record_indices: groups.collect(),
+        center_record_index: record.center,
+        center_position: center.map(|point| Located {
+            value: point.position,
+            offset: point.position_offset,
+        }),
+        factors,
+        matrix_offset: None,
+    })
+}
+
+/// The factors that the `ScaleX`, `ScaleY` and `ScaleZ` owners of `scope` hold.
+fn axis_owner_factors(
+    scope: &DesignParameterScope,
+    [x, y, z]: [u32; 3],
+    parameters: &[DesignParameter],
+    parameter_owners: &[DesignParameterOwner],
+) -> Option<DesignScaleFactors> {
     let stream = native_stream(&scope.id)?;
     let factor = |owner_index, ordinal, kind| {
         let mut owners = parameter_owners.iter().filter(|owner| {
@@ -1364,19 +1366,9 @@ pub(super) fn exact_axis_owner_scale(
     let (x, x_at) = factor(x, 0, "ScaleX")?;
     let (y, y_at) = factor(y, 1, "ScaleY")?;
     let (z, z_at) = factor(z, 2, "ScaleZ")?;
-    Some(DesignScaleOperation {
-        body_group_record_index: group,
-        further_body_group_record_indices: Vec::new(),
-        center_record_index: center,
-        center_position: Some(Located {
-            value: point.position,
-            offset: point.position_offset,
-        }),
-        factors: DesignScaleFactors::PerAxis {
-            factors: [x, y, z],
-            offsets: [x_at, y_at, z_at],
-        },
-        matrix_offset: None,
+    Some(DesignScaleFactors::PerAxis {
+        factors: [x, y, z],
+        offsets: [x_at, y_at, z_at],
     })
 }
 
@@ -1385,164 +1377,21 @@ pub(super) fn exact_scale_operation(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     stream_types: &HashMap<u64, (&str, u32)>,
+    parameters: &[DesignParameter],
+    parameter_owners: &[DesignParameterOwner],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<DesignScaleOperation> {
     if scope.kind() != scope::DesignFeatureKind::Scale {
         return None;
     }
-    let reference_count = scope.reference_members().len();
-    let payload_length = parameter_scope_payload_length(scope);
-    let named = scope.label.is_some();
-    let payload_form = matches!(
-        (payload_length, reference_count),
-        (Some(297..=299), 5) | (Some(308), 6)
-    ) || (named && (payload_length, reference_count) == (Some(310), 6));
-    let english_frame_form = matches!(
-        (scope.frame_length(), reference_count),
-        (307 | 309, 5) | (318, 6)
-    );
-    let modern_form = matches!(payload_length, Some(302 | 303)) && reference_count == 5;
-    let read_by_english_frame = !modern_form && !payload_form && english_frame_form;
-    let operation = (|| {
-        let start = usize::try_from(scope.byte_offset()).ok()?;
-        let (body_group_record_index, center_record_index, uniform_factor_offset, center) =
-            if modern_form {
-                if payload_length == Some(302) {
-                    scale_guid_closes_prefix(
-                        bytes,
-                        start + crate::layout::scale_modern_operation_prefix::LEN,
-                        scope.reference_count_offset(),
-                    )?;
-                }
-                let [factor_record_index, body_group_record_index, _, _, center_record_index] =
-                    scope.reference_members().values_array()?;
-                if View::u32_le_at(bytes, start + 20)? != 1
-                    || bytes.get(start + 24) != Some(&0)
-                    || marked_record_reference(bytes, start + 33)? != *center_record_index
-                    || marked_record_reference(bytes, start + 44)? != *factor_record_index
-                    || View::u32_le_at(bytes, start + 55)? != 1
-                    || bytes.get(start + 59) != Some(&0)
-                    || View::u32_le_at(bytes, start + 60)? != 1
-                    || View::u32_le_at(bytes, start + 64)? != 1
-                    || marked_record_reference(bytes, start + 68)? != *body_group_record_index
-                {
-                    return None;
-                }
-                let center = exact_point_data_construction(
-                    bytes,
-                    records,
-                    std::slice::from_ref(center_record_index),
-                    stream_types,
-                )
-                .map(|point| (point.position, point.position_offset));
-                (
-                    *body_group_record_index,
-                    *center_record_index,
-                    start + 25,
-                    center,
-                )
-            } else if payload_form || english_frame_form {
-                if read_by_english_frame && scope.frame_length() == 309 {
-                    let (guid, _) = crate::bytes::lp_utf16_bounded_view(
-                        bytes,
-                        start.checked_add(75)?,
-                        36..=36,
-                    )?;
-                    if !guid.eq_str("00000000-0000-0000-0000-000000000000")
-                        || View::u24_le_at(bytes, start.checked_add(151)?)? != 0
-                        || scope.reference_count_offset() != scope.byte_offset().checked_add(154)?
-                        || scope.kind_offset() != scope.byte_offset().checked_add(221)?
-                        || scope.feature_ordinal_offset() != scope.byte_offset().checked_add(231)?
-                        || scope.previous_history_state_id_offset()
-                            != scope.byte_offset().checked_add(262)
-                    {
-                        return None;
-                    }
-                }
-                if matches!(payload_length, Some(298 | 299 | 310)) {
-                    scale_guid_closes_prefix(
-                        bytes,
-                        start + scale_legacy_head::NULL_GUID_CODE_UNIT_COUNT,
-                        scope.reference_count_offset(),
-                    )?;
-                    if scope.reference_count_offset()
-                        != scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(scale_legacy_head::REFERENCE_COUNT))?
-                        || (!named
-                            && scope.previous_history_state_id_offset()
-                                != scope.feature_ordinal_offset().checked_add(u64_from_index(
-                                    scale_tail::PREVIOUS_HISTORY_STATE_ID,
-                                )))
-                    {
-                        return None;
-                    }
-                }
-                let mut references = scope.reference_members().values();
-                let factor_record_index = references.next()?;
-                let body_group_record_index = references.next()?;
-                let center_record_index = references.next_back()?;
-                if bytes.get(start + 16..start + 21)? != [0; 5]
-                    || marked_record_reference(bytes, start + 29)? != *center_record_index
-                    || marked_record_reference(bytes, start + 40)? != *factor_record_index
-                    || View::u32_le_at(bytes, start + 51)? != 1
-                    || bytes.get(start + 55) != Some(&0)
-                    || View::u32_le_at(bytes, start + 56)? != 1
-                    || View::u32_le_at(bytes, start + 60)? != 1
-                    || marked_record_reference(bytes, start + 64)? != *body_group_record_index
-                {
-                    return None;
-                }
-                if payload_length == Some(310) && named {
-                    let [_, _, first, second, _, _] = scope.reference_members().values_array()?;
-                    if group_member_indices(bytes, records, *body_group_record_index)?
-                        != [*first, *second]
-                    {
-                        return None;
-                    }
-                }
-                let point = exact_point_data_construction(
-                    bytes,
-                    records,
-                    std::slice::from_ref(center_record_index),
-                    stream_types,
-                )?;
-                (
-                    *body_group_record_index,
-                    *center_record_index,
-                    start + 21,
-                    Some((point.position, point.position_offset)),
-                )
-            } else {
-                return None;
-            };
-        let uniform_factor =
-            cadmpeg_ir::scalar::PositiveReal::new(View::f64_le_at(bytes, uniform_factor_offset)?)?;
-        Some(DesignScaleOperation {
-            body_group_record_index,
-            further_body_group_record_indices: Vec::new(),
-            center_record_index,
-            center_position: center
-                .map(|(value, offset)| crate::records::identity::Located { value, offset }),
-            factors: DesignScaleFactors::Uniform {
-                factor: uniform_factor,
-                offset: u64_from_index(uniform_factor_offset),
-            },
-            matrix_offset: None,
-        })
-    })();
-    if operation.is_some() && read_by_english_frame {
-        losses.push(
-            crate::loss::F3dLossCode::FeatureScaleFrameLengthFormAssumed.note(format!(
-                "{} reads the legacy Scale form of its {}-byte frame; its {}-byte payload matches no form.",
-                scope.id,
-                scope.frame_length(),
-                payload_length.unwrap_or_default()
-            )),
-        );
-    }
-    operation
-        .or_else(|| long_modern_scale(bytes, records, scope, stream_types))
+    owner_scale(
+        bytes,
+        records,
+        scope,
+        stream_types,
+        parameters,
+        parameter_owners,
+    )
         .or_else(|| counted_group_scale(bytes, records, scope, stream_types))
         .or_else(|| {
             let (operation, word) = matrix_scale(bytes, records, scope, stream_types)?;

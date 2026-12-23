@@ -230,6 +230,13 @@ pub(super) fn fixed_kind_tail_operations(
     scale[55..59].copy_from_slice(&1u32.to_le_bytes());
     scale[60..64].copy_from_slice(&1u32.to_le_bytes());
     scale[64..68].copy_from_slice(&1u32.to_le_bytes());
+    scale[79..83].copy_from_slice(&36u32.to_le_bytes());
+    for (unit, slot) in "00000000-0000-0000-0000-000000000000"
+        .encode_utf16()
+        .zip(scale[83..].chunks_exact_mut(2))
+    {
+        slot.copy_from_slice(&unit.to_le_bytes());
+    }
     bytes.extend_from_slice(&scale);
     let mut scale_scope = scope.clone();
     scale_scope
@@ -241,7 +248,7 @@ pub(super) fn fixed_kind_tail_operations(
             draft.frame_length = 317;
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![101, 102, 103, 104, 105]);
-            draft.reference_count_offset = draft.byte_offset + 9;
+            draft.reference_count_offset = draft.byte_offset + 158;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
@@ -255,6 +262,8 @@ pub(super) fn fixed_kind_tail_operations(
             &scale_records,
             &scale_scope,
             &HashMap::new(),
+            &[],
+            &[],
             &mut Vec::new()
         ),
         Some(DesignScaleOperation {

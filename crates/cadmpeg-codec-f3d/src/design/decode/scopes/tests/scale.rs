@@ -8,14 +8,32 @@ use std::collections::HashMap;
 
 const EPS_SCALE_VALUE: f64 = 1.0e-12;
 
+/// Append the null GUID and the zero run that precede the reference table.
+fn write_null_guid(bytes: &mut [u8], at: usize) {
+    bytes[at..at + 4].copy_from_slice(&36u32.to_le_bytes());
+    for (unit, slot) in "00000000-0000-0000-0000-000000000000"
+        .encode_utf16()
+        .zip(bytes[at + 4..].chunks_exact_mut(2))
+    {
+        slot.copy_from_slice(&unit.to_le_bytes());
+    }
+}
+
 #[test]
 fn legacy_scale_resolves_explicit_point_data_center() {
     for extra_reference in [false, true] {
         let (bytes, scope, position_at) = legacy_scale_fixture(extra_reference);
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        let operation =
-            exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new())
-                .expect("legacy Scale operation");
+        let operation = exact_scale_operation(
+            &bytes,
+            &records,
+            &scope,
+            &HashMap::new(),
+            &[],
+            &[],
+            &mut Vec::new(),
+        )
+        .expect("legacy Scale operation");
 
         assert_eq!(operation.body_group_record_index, 102);
         assert_eq!(operation.center_record_index, 105);
@@ -37,9 +55,16 @@ fn legacy_scale_resolves_explicit_point_data_center() {
 fn modern_localized_scale_resolves_explicit_point_data_center() {
     let (bytes, scope, position_at) = modern_scale_fixture();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let operation =
-        exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new())
-            .expect("modern localized Scale operation");
+    let operation = exact_scale_operation(
+        &bytes,
+        &records,
+        &scope,
+        &HashMap::new(),
+        &[],
+        &[],
+        &mut Vec::new(),
+    )
+    .expect("modern localized Scale operation");
 
     assert_eq!(operation.body_group_record_index, 102);
     assert_eq!(operation.center_record_index, 105);
@@ -67,6 +92,7 @@ fn modern_scale_fixture() -> (Vec<u8>, DesignParameterScope, usize) {
     bytes[55..59].copy_from_slice(&1u32.to_le_bytes());
     bytes[60..64].copy_from_slice(&1u32.to_le_bytes());
     bytes[64..68].copy_from_slice(&1u32.to_le_bytes());
+    write_null_guid(&mut bytes, 79);
 
     let position_at = append_point_data(&mut bytes, 105, [104, 103]);
     let mut scope = DesignParameterScope::empty(
@@ -77,6 +103,7 @@ fn modern_scale_fixture() -> (Vec<u8>, DesignParameterScope, usize) {
     scope
         .try_edit(|draft| {
             draft.frame_length = 317;
+            draft.reference_count_offset = 158;
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![101, 102, 103, 104, 105]);
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
@@ -104,6 +131,7 @@ fn legacy_scale_fixture(extra_reference: bool) -> (Vec<u8>, DesignParameterScope
     bytes[51..55].copy_from_slice(&1u32.to_le_bytes());
     bytes[56..60].copy_from_slice(&1u32.to_le_bytes());
     bytes[60..64].copy_from_slice(&1u32.to_le_bytes());
+    write_null_guid(&mut bytes, 75);
 
     let position_at = append_point_data(&mut bytes, 105, [104, 103]);
     let mut scope = DesignParameterScope::empty(
@@ -114,6 +142,7 @@ fn legacy_scale_fixture(extra_reference: bool) -> (Vec<u8>, DesignParameterScope
     scope
         .try_edit(|draft| {
             draft.frame_length = u64_from_index(frame_length);
+            draft.reference_count_offset = 154;
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(reference_members);
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
@@ -160,9 +189,16 @@ fn matrix_scale_decodes_uniform_and_axis_factors_with_center() {
             let (bytes, scope, matrix_at) = matrix_scale_fixture(marker, per_axis);
             let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
             let mut losses = Vec::new();
-            let operation =
-                exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut losses)
-                    .unwrap();
+            let operation = exact_scale_operation(
+                &bytes,
+                &records,
+                &scope,
+                &HashMap::new(),
+                &[],
+                &[],
+                &mut losses,
+            )
+            .unwrap();
             assert_eq!(operation.body_group_record_index, 102);
             assert_eq!(operation.center_record_index, 105);
             assert_eq!(operation.matrix_offset, Some(u64_from_index(matrix_at)));
@@ -195,25 +231,45 @@ fn matrix_scale_rejects_invalid_transform_and_guid() {
         let (mut bytes, scope, at) = matrix_scale_fixture(0, false);
         bytes[at + relative..at + relative + 8].copy_from_slice(&value.to_le_bytes());
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-        assert!(
-            exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new())
-                .is_none()
-        );
+        assert!(exact_scale_operation(
+            &bytes,
+            &records,
+            &scope,
+            &HashMap::new(),
+            &[],
+            &[],
+            &mut Vec::new()
+        )
+        .is_none());
     }
     let (mut bytes, scope, at) = matrix_scale_fixture(0, true);
     bytes[at + 40..at + 48].copy_from_slice(&1.0f64.to_le_bytes());
     bytes[at + 56..at + 64].copy_from_slice(&0.0f64.to_le_bytes());
     bytes[at + 80..at + 88].copy_from_slice(&1.0e308f64.to_le_bytes());
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    assert!(
-        exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new()).is_none()
-    );
+    assert!(exact_scale_operation(
+        &bytes,
+        &records,
+        &scope,
+        &HashMap::new(),
+        &[],
+        &[],
+        &mut Vec::new()
+    )
+    .is_none());
     let (mut bytes, scope, at) = matrix_scale_fixture(0, false);
     bytes[at + 132] = b'1';
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    assert!(
-        exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new()).is_none()
-    );
+    assert!(exact_scale_operation(
+        &bytes,
+        &records,
+        &scope,
+        &HashMap::new(),
+        &[],
+        &[],
+        &mut Vec::new()
+    )
+    .is_none());
 }
 
 #[test]
@@ -222,9 +278,16 @@ fn matrix_scale_names_nonzero_prologue_word_assumption() {
     bytes[25..29].copy_from_slice(&7u32.to_le_bytes());
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let mut losses = Vec::new();
-    assert!(
-        exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut losses).is_some()
-    );
+    assert!(exact_scale_operation(
+        &bytes,
+        &records,
+        &scope,
+        &HashMap::new(),
+        &[],
+        &[],
+        &mut losses
+    )
+    .is_some());
     assert_eq!(losses, vec![crate::loss::F3dLossCode::FeatureScaleMatrixWordAssumed.note(
         "generated:scale#100 stores word 0x00000007 in its matrix Scale prologue; the Scale assumes that the word leaves the stored matrix unchanged (DR-465)."
     )]);
@@ -294,8 +357,8 @@ fn matrix_scale_fixture(marker: u8, per_axis: bool) -> (Vec<u8>, DesignParameter
 }
 
 #[test]
-fn modern_scale_accepts_thirty_body_members_and_rejects_mismatched_order() {
-    let (mut bytes, mut scope, _) = modern_scale_fixture();
+fn modern_scale_accepts_thirty_body_members() {
+    let (bytes, mut scope, _) = modern_scale_fixture();
     let mut references = vec![101, 102];
     references.extend(200..230);
     references.extend([104, 105]);
@@ -308,34 +371,16 @@ fn modern_scale_accepts_thirty_body_members_and_rejects_mismatched_order() {
             draft.layout_fixture_tail();
         })
         .unwrap();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"123");
-    bytes.extend_from_slice(&102u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&30u32.to_le_bytes());
-    for index in 200u32..230 {
-        bytes.push(1);
-        bytes.extend_from_slice(&index.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
-    }
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"124");
-    bytes.extend_from_slice(&102u32.to_le_bytes());
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let operation =
-        exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new()).unwrap();
+    let operation = exact_scale_operation(
+        &bytes,
+        &records,
+        &scope,
+        &HashMap::new(),
+        &[],
+        &[],
+        &mut Vec::new(),
+    )
+    .unwrap();
     assert_eq!(operation.uniform().unwrap().0.get(), 2.5);
-    scope
-        .try_edit(|draft| {
-            let mut references = vec![101, 102];
-            references.extend(201..231);
-            references.extend([104, 105]);
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(references);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    assert!(
-        exact_scale_operation(&bytes, &records, &scope, &HashMap::new(), &mut Vec::new()).is_none()
-    );
 }
