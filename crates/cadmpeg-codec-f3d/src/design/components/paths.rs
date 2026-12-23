@@ -49,9 +49,9 @@ pub(crate) enum Supersession {
 #[derive(Default)]
 pub(crate) struct ChainFindings<'a> {
     pub(crate) superseded: BTreeMap<(&'a str, u64), Supersession>,
-    /// The chain states occurrence numbers and cannot be compared with the
-    /// component structure.
-    pub(crate) unresolved_numbers: BTreeSet<(&'a str, u64)>,
+    /// The closing run states references or numbers that give no chain of local
+    /// occurrences to the target.
+    pub(crate) unresolved_chains: BTreeSet<(&'a str, u64)>,
 }
 
 /// Compare the stored occurrence chain of each path with the component
@@ -94,8 +94,8 @@ pub(crate) fn chain_findings<'a>(
                 };
                 findings.superseded.insert(key, supersession);
             }
-            None if numbered => {
-                findings.unresolved_numbers.insert(key);
+            None if states_chain(path) => {
+                findings.unresolved_chains.insert(key);
             }
             None => {}
         }
@@ -111,6 +111,14 @@ pub(crate) fn superseded_paths<'a>(
     components: &BTreeMap<String, StreamComponents>,
 ) -> BTreeMap<(&'a str, u64), Supersession> {
     chain_findings(paths, occurrences, components).superseded
+}
+
+/// Whether the closing run of `path` states a reference or a number.
+fn states_chain(path: &DesignComponentPath) -> bool {
+    super::closing_run(path)
+        .and_then(|mut run| run.u32_le())
+        .is_some_and(|references| references != 0)
+        || closes_with_numbers(path)
 }
 
 /// Whether `path` closes without references and with occurrence numbers.
