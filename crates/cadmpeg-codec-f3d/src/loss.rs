@@ -573,6 +573,9 @@ pub(crate) enum F3dLossCode {
     FeatureNativeValueOmitted,
     /// The Extrude prologue fails admission of its controls or extent.
     FeatureExtrudePrologueUnparsed,
+    /// The thin-wall block behind the opaque distance word of an Extrude does
+    /// not read.
+    FeatureExtrudeWallBlockUnparsed,
     /// A single linear rectangular-pattern direction record disagrees with
     /// the generated-instance run; the run direction is kept.
     FeatureRectangularPatternDirectionRecordDisagrees,
@@ -1934,6 +1937,7 @@ impl F3dLossCode {
             Self::FeatureBodyDesignLinkAssumed => "feature.body-design-link-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
+            Self::FeatureExtrudeWallBlockUnparsed => "feature.extrude-wall-block-unparsed",
             Self::FeatureRectangularPatternDirectionRecordDisagrees => {
                 "feature.rectangular-pattern-direction-record-disagrees"
             }
@@ -2937,6 +2941,7 @@ impl F3dLossCode {
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
+            | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
@@ -3611,6 +3616,7 @@ impl F3dLossCode {
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
+            | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
@@ -4473,6 +4479,7 @@ mod tests {
                 "feature.body-design-link-assumed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",
+                "feature.extrude-wall-block-unparsed",
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",

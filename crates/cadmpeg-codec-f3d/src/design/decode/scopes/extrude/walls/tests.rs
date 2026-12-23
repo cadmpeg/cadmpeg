@@ -3,7 +3,7 @@ use crate::layout::current_extrude_face_target_payload as payload;
 use crate::layout::current_extrude_non_target_extent_pair as pair;
 use crate::layout::current_extrude_wall_block as block;
 use crate::records::feature::extrude::{
-    DesignExtrudeWall, DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudePrologue, DesignExtrudeWall, DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 
 const FIRST: usize = 77;
@@ -139,30 +139,49 @@ fn a_solid_extrude_keeps_its_wall_locations_and_names_no_owner() {
     );
 }
 
+/// Reads the prologue and the walls of a solid one-sided distance that stores
+/// `word` in its target option.
+fn parse_behind_word(
+    mut bytes: Vec<u8>,
+    word: u32,
+    members: &[u32],
+) -> (DesignExtrudePrologue, Option<DesignExtrudeWalls>) {
+    bytes[36..40].copy_from_slice(&2u32.to_le_bytes());
+    bytes[41] = 1;
+    let option = FIRST + pair::TARGET_OPTION;
+    bytes[option..option + 4].copy_from_slice(&word.to_le_bytes());
+    let prologue = super::super::exact_extrude_prologue(
+        &bytes,
+        0,
+        bytes.len(),
+        "300",
+        "260",
+        REFERENCE_COUNT,
+        members,
+    )
+    .unwrap();
+    let walls = super::exact_extrude_walls(&bytes, &prologue, REFERENCE_COUNT, members);
+    (prologue, walls)
+}
+
 #[test]
-fn the_wall_block_is_read_behind_an_opaque_last_word_only() {
-    use crate::records::feature::extrude::{
-        DesignExtrudeOpaqueDistanceWord, DesignExtrudePrologue,
-    };
-    let (bytes, measurement) = frame(1, 0, [(0, None), (0, None)]);
-    let parsed =
-        super::super::exact_current_extrude_prologue(&bytes, 0, REFERENCE_COUNT, &[], false)
-            .unwrap();
-    for (at, read) in [(FIRST + 9, false), (measurement, true)] {
-        let mut prologue = parsed;
-        if let DesignExtrudePrologue::ReferenceAware {
-            opaque_distance_word,
-            ..
-        } = &mut prologue
-        {
-            *opaque_distance_word = Some(DesignExtrudeOpaqueDistanceWord {
-                value: std::num::NonZeroU32::MIN,
-                byte_offset: u64::try_from(at).unwrap(),
-            });
+fn the_wall_block_is_read_behind_an_opaque_target_option() {
+    let members = [FIRST_WALL];
+    for (thin, owner) in [(1, Some(FIRST_WALL)), (0, None)] {
+        let (bytes, _) = frame(1, thin, [(2, owner), (0, None)]);
+        let (plain, expected) = parse_behind_word(bytes.clone(), 0, &members);
+        assert_eq!(plain.opaque_distance_word(), None);
+        assert_eq!(expected.unwrap().thin, thin == 1);
+        for word in [1, 0x1234_abcd] {
+            let (prologue, walls) = parse_behind_word(bytes.clone(), word, &members);
+            assert_eq!(prologue.opaque_distance_word().unwrap().value.get(), word);
+            assert_eq!(walls, expected);
+            assert!(super::stores_wall_block(&prologue, false));
+            assert!(!super::stores_wall_block(&prologue, true));
         }
-        let walls = super::exact_extrude_walls(&bytes, &prologue, REFERENCE_COUNT, &[]);
-        assert_eq!(walls.is_some(), read);
     }
+    let (unknown, _) = frame(1, 2, [(0, None), (0, None)]);
+    assert_eq!(parse_behind_word(unknown, 5, &members).1, None);
 }
 
 #[test]

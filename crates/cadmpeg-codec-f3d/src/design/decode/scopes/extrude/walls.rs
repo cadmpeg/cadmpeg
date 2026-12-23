@@ -67,6 +67,13 @@ fn second_side_extent(
     }
 }
 
+/// Whether the scope of `prologue` stores a thin-wall block. In a scope of
+/// `typed` references the profile-group count follows the word that ends the
+/// distance tail.
+pub(crate) fn stores_wall_block(prologue: &DesignExtrudePrologue, typed: bool) -> bool {
+    !typed && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+}
+
 /// The thin-wall block of a current reference-aware Extrude: the prefix and
 /// the control word after the second-side extent, which are zero in a one-sided
 /// or face-target form, the nullable side-two taper slot, a zero byte, the
@@ -82,15 +89,11 @@ pub(crate) fn exact_extrude_walls(
         side_extent_discriminators: [first_side, _],
         side_extent_discriminator_offsets: [first_at, second_at],
         first_side_target_ordinal: None,
-        opaque_distance_word,
         ..
     } = prologue
     else {
         return None;
     };
-    if opaque_distance_word.is_some_and(|word| word.byte_offset < *second_at) {
-        return None;
-    }
     let second_at = second_side_extent(
         bytes,
         *first_side,
