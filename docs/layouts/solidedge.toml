@@ -5738,7 +5738,19 @@ anchor = "| 68 | the `CLSID_JProfile` open profile (§5.3) |"
 
 [[record.gap]]
 offset = 72
-size = 52
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | `Double Value Object` sheet thickness |"
+
+[[record.gap]]
+offset = 100
+size = 24
 note = "Other feature fields."
 
 [[record.field]]
@@ -7195,6 +7207,89 @@ offset = 130
 type = "f64"
 source = "spec"
 anchor = "The 289-byte"
+
+[[record]]
+name = "topology_proxy"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/proxy.rs"
+section = "7.6"
+anchor = "A proxy starts with these fields:"
+size = 34
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 16
+type = "u8"
+value = 200
+source = "spec"
+anchor = "| 16 | `u8` `0xC8` |"
+
+[[record.field]]
+name = "entity_kind"
+offset = 17
+type = "u8"
+source = "spec"
+anchor = "| 17 | `u8` entity kind:"
+
+[[record.gap]]
+offset = 18
+size = 3
+note = "Fields before the body identifier are not read."
+
+[[record.field]]
+name = "body_key"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "| 21 | `u32` body identifier (§12.1) for entity kind `15` |"
+
+[[record.gap]]
+offset = 25
+size = 5
+note = "Fields before the face name count are not read."
+
+[[record.field]]
+name = "face_name_count"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "| 30 | `u32` count of named faces, `0` for entity kind `15` |"
+
+[[record]]
+name = "spline_face"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/proxy.rs"
+section = "7.6"
+anchor = "The spline record holds a tensor-product surface."
+size = 9
+note = "Offsets are relative to the kind byte. The poles follow the record."
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u8"
+value = 24
+source = "spec"
+anchor = "| 0 | `u8` `24` |"
+
+[[record.field]]
+name = "u_count"
+offset = 1
+type = "u32"
+source = "spec"
+anchor = "| 1 | `u32` pole count `nu` in the u direction |"
+
+[[record.field]]
+name = "v_count"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "| 5 | `u32` pole count `nv` in the v direction |"
 
 [[record]]
 name = "part_owner_bodies"

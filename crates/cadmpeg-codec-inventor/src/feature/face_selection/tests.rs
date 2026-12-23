@@ -5,6 +5,8 @@ use crate::feature::operation::{operands::FaceRead, Operation};
 use crate::feature::tests::{test_feature, test_property};
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 
+mod extrusion;
+
 #[derive(Clone)]
 struct Feature {
     node: Node,
@@ -1965,10 +1967,12 @@ fn a_shell_that_joins_a_state_two_face_states_the_assumption() {
         let notes = assumption_losses(std::slice::from_ref(&feature), &inventory);
         let stated = notes
             .iter()
-            .find(|note| note.code.local_code() == "feature.shell-face-state-assumed");
+            .find(|note| note.code.local_code() == "feature.face-join-state-assumed");
         assert_eq!(stated.is_some(), state == 2, "{state} {override_only}");
         if let Some(note) = stated {
-            assert!(note.message.contains("1 Shell feature(s) select a face"));
+            assert!(note
+                .message
+                .contains("1 face-selecting feature(s) select a face"));
         }
     }
 }

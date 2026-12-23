@@ -69,11 +69,10 @@ fn first_resolved(operation: &FeatureOperation) -> Option<&[EntityRef]> {
     }
 }
 
-#[test]
-fn body_member_picks_resolve_in_pad_state_across_versions() {
-    for (kind, parameter) in [("Fillet", "Radius"), ("Chamfer", "Size")] {
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
+/// A Body whose dress-up `Fillet` of type `kind` selects one edge of its Pad.
+fn dressed_pad(kind: &str, parameter: &str) -> String {
+    format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="3">
  <Object type="PartDesign::Body" name="Body" id="1"/>
  <Object type="PartDesign::Pad" name="Pad" id="2"/>
@@ -96,15 +95,46 @@ fn body_member_picks_resolve_in_pad_state_across_versions() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Fillet.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#
-        );
+    )
+}
+
+fn dressed_pad_archive(document: &str) -> Vec<u8> {
+    archive_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Body.Shape.brp", MINIMAL_SOLID_BREP),
+    ])
+}
+
+#[test]
+fn a_dressup_selection_names_a_stored_property() {
+    let bytes = dressed_pad_archive(&dressed_pad("Fillet", "Radius"));
+    let decoded = crate::test_support::decode_without_native(&bytes);
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    let stored = crate::test_support::stored_properties(ir);
+    let fillet = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Fillet"))
+        .expect("fillet");
+    let names = dressup_edge_selection(&fillet.definition.operation)
+        .native
+        .as_ref()
+        .expect("the selection names its property");
+    assert_eq!(names.as_slice(), ["fcstd:native:property#Fillet:Base"]);
+    assert!(stored.contains(&names.as_slice()[0]));
+}
+
+#[test]
+fn body_member_picks_resolve_in_pad_state_across_versions() {
+    for (kind, parameter) in [("Fillet", "Radius"), ("Chamfer", "Size")] {
+        let document = dressed_pad(kind, parameter);
         for version_attr in ["", r#"ProgramVersion="1.0.2" "#, r#"ProgramVersion="1.1" "#] {
             let xml = document.replace("<Document ", &format!("<Document {version_attr}"));
-            let bytes = archive_entries(&[
-                ("Document.xml", xml.as_bytes()),
-                ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
-                ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
-                ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-            ]);
+            let bytes = dressed_pad_archive(&xml);
             let result = FcstdCodec
                 .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
                 .unwrap();

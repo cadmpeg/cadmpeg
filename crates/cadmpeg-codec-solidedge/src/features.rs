@@ -1570,7 +1570,7 @@ pub(crate) fn project<'a>(
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
     part_copy::project(ctx, snapshot, &cluster, &types, &listed, ir, losses)?;
-    crate::extents::project(&cluster, &types, &listed, ir, losses);
+    crate::extents::project(&cluster, &types, &listed, &stored.keys, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
     crate::helix::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
