@@ -5092,7 +5092,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-**Note.** Where the item owns a scope that stores a current identity, the decoder takes the state of that scope. Otherwise it takes the state that each history holds at the item and charges `history.state-held`. The decoder treats an item whose block it does not read, an item that owns several such scopes or a scope that it does not read, and an item whose no-result flag covers a current identity as an item with no scope tail (DR-1071).
+**Note.** Where the item owns no scope that stores a current identity, the decoder takes the state that each history holds at the item and charges `history.state-held`, which names this assumption. The decoder treats an item whose block it does not read, an item that owns several such scopes or a scope that it does not read, and an item whose no-result flag covers a current identity as an item with no scope tail (DR-1071).
 
 ### DR-1181. Derive update state
 
