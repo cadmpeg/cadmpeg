@@ -88,6 +88,7 @@ mod procedural_support;
 mod product_owners;
 mod profile_region_selection;
 mod reference_rows;
+mod roster_owners;
 mod ruled_surface_controls;
 mod saved_cadir;
 mod scan;
