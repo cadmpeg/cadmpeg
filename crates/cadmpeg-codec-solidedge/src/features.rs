@@ -141,7 +141,8 @@ struct Entries {
 pub(crate) struct SectionList {
     last: u32,
     objects: Vec<u32>,
-    /// The section objects that are not items of the feature list.
+    /// The section objects that are not items of the feature list. In a
+    /// predecessor chain, the objects that a listed mirror group stands for.
     apart: Vec<u32>,
     /// The number of entries of the flat-pattern section.
     flat: usize,
@@ -217,7 +218,10 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
             return Navigator::Features {
                 last,
                 listed,
-                sections: SectionList::default(),
+                sections: SectionList {
+                    apart: groups.replaced(cluster, types),
+                    ..SectionList::default()
+                },
                 opaque_tail: false,
             };
         }

@@ -323,7 +323,9 @@ feature is a native operation. See DR-4065A.
 
 A `CLSID_JMPart` or `CLSID_JMGroup` object can be absent from all sections.
 The carrier part of a listed group (§4.2) and the results of a listed group
-(§8.3) belong to that group. A part that the section view owner holds is a
+(§8.3) belong to that group. In a feature order that uses the predecessor
+chain, the parts that a mirror group replaces, and the group that lists them
+(§4.2), belong to the mirror group. A part that the section view owner holds is a
 section view and not a feature. The decoder charges `feature.unlisted` for each
 other absent object and names its function. When the document stores a body
 without the construction role (§12.1) and no active listed feature can change
@@ -1648,7 +1650,7 @@ seeds, it stores after them:
 | 232 + 4·`c` | `u32` `21`, the byte count of the function name with its zero byte |
 | 236 + 4·`c` | the function name `JMMirrorCopyFunction` |
 
-A pattern group (§8.1) and a fast-mirror group (§8.2) do not store this name.
+A fast-pattern group (§8.1) and a fast-mirror group (§8.2) do not store this name.
 They store other fields at these offsets and at offset 92, so the decoder reads
 no copy list from them.
 
@@ -1656,6 +1658,42 @@ The copy list of a mirror (§8.2) is not in a navigator section. Each copy is
 a result of the mirror. Its predecessor slot (§4.2) names the last seed or
 another result. The next listed feature names the last result as its
 predecessor. The results are not feature-tree items.
+
+A smart pattern group is a `CLSID_JMGroup` entry of the navigator. It stores the
+counted function name `JMSmartPatternFunction` in its own object, and it names
+no carrier part. It stores the number of its occurrences, the seed included, and
+then one entry for each occurrence:
+
+| Offset | Field |
+| ---: | --- |
+| 40 | `u32` occurrence count `n` |
+| 56 | `n` occurrence entries |
+
+An occurrence entry is a `u32` byte count, an ASCII name of that byte count with
+its terminal zero byte, and two `u32` that the decoder does not read. With `P`
+the offset after the last entry:
+
+| Offset | Field |
+| ---: | --- |
+| `P` | `u32` identifier of the seed |
+| `P` + 8 | result list |
+
+The result list has the grammar of form 3 in §9.1: the form byte `3`, the `u32`
+count, the bitmap bytes, then the entries. Each entry names one `CLSID_JMGroup`
+object that the navigator does not list, and has the name of its occurrence. That
+result group lists the parts of one occurrence:
+
+| Offset | Field |
+| ---: | --- |
+| 56 | `u32` byte count `L` of the name of the result group, with its zero byte |
+| 60 | the name |
+| 64 + `L` | part list, with the same grammar as the result list |
+
+Each listed part is a copy that the pattern made. The predecessor slot of the
+first copy names the seed, and that of each other copy names another copy. The
+next listed feature names the last copy. When a list does not read, or when a
+copy does not follow the seed or another copy, the decoder does not take the
+objects as results and charges `feature.unlisted` for them.
 
 ## 9. Assembly occurrences
 

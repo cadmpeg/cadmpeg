@@ -475,6 +475,24 @@ pub(crate) mod mirror_group {
     pub(crate) const FIRST_SEED: usize = 96;
 }
 
+/// Byte offsets for the `smart_pattern_group` record.
+///
+/// Spec §8.3. Record length 56 B.
+pub(crate) mod smart_pattern_group {
+    /// Record length in bytes. Spec §8.3.
+    pub(crate) const LEN: usize = 56;
+    /// Offset of `occurrence_count` (`u32`, little-endian). Spec §8.3.
+    pub(crate) const OCCURRENCE_COUNT: usize = 40;
+}
+
+/// Byte offsets for the `pattern_result_group` record.
+///
+/// Spec §8.3. Record length 60 B.
+pub(crate) mod pattern_result_group {
+    /// Offset of `name_length` (`u32`, little-endian). Spec §8.3.
+    pub(crate) const NAME_LENGTH: usize = 56;
+}
+
 /// Byte offsets for the `reference_plane` record.
 ///
 /// Spec §8.2. Record length 61 B.
