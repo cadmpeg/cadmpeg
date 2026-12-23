@@ -35,14 +35,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     let finalized = finalized_documents(histories.get());
     let is_finalized = |id: &str| finalized.contains(crate::ids::document_prefix(id));
     let scopes_by_key = build_scope_index(scopes);
-    let mut recipes_by_id =
-        FastMap::<_, Option<&crate::records::recipes::ConstructionRecipe>>::default();
-    for recipe in recipes {
-        recipes_by_id
-            .entry(recipe.id.as_str())
-            .and_modify(|recipe| *recipe = None)
-            .or_insert(Some(recipe));
-    }
+    let recipes_by_id = recipes_by_id(recipes);
     for operand in operands.iter_mut() {
         if is_finalized(&operand.id) {
             continue;
@@ -431,17 +424,30 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
     index
 }
 
+/// Each of `recipes` by its id. `None` where two of them have one id.
+pub(super) fn recipes_by_id(
+    recipes: &[crate::records::recipes::ConstructionRecipe],
+) -> FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>> {
+    let mut out = FastMap::<_, Option<_>>::default();
+    for recipe in recipes {
+        out.entry(recipe.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(recipe));
+    }
+    out
+}
+
 /// A body slot that a persistent design link selects in one history.
 #[derive(Clone, Copy)]
-struct LinkedBody {
-    history: usize,
+pub(super) struct LinkedBody {
+    pub(super) history: usize,
     body: i64,
-    length_assumed: bool,
+    pub(super) length_assumed: bool,
 }
 
 /// The body that each last persistent design link selects over all states of
 /// the histories of a document.
-struct LastBodyLinks<'h> {
+pub(super) struct LastBodyLinks<'h> {
     /// By document prefix, Design id and Design reference. `None` where the
     /// link is the last one of two bodies.
     bodies: FastMap<(&'h str, &'h str, i64), Option<LinkedBody>>,
@@ -450,7 +456,7 @@ struct LastBodyLinks<'h> {
 }
 
 impl<'h> LastBodyLinks<'h> {
-    fn new(histories: &'h [AsmHistory]) -> Self {
+    pub(super) fn new(histories: &'h [AsmHistory]) -> Self {
         let mut out = Self {
             bodies: FastMap::default(),
             unread: BTreeSet::new(),
@@ -489,7 +495,7 @@ impl<'h> LastBodyLinks<'h> {
 
     /// The body that the Design id and the selector of the recipe of
     /// `operand` link.
-    fn select(
+    pub(super) fn select(
         &self,
         operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
         recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
