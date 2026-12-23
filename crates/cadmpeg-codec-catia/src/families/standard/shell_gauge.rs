@@ -11,7 +11,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::topology::{AnchoredVertexUse, Coedge, Face, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{Coedge, Face, LoopBoundary, Sense};
 
 const DISPLAY_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
@@ -707,8 +707,6 @@ fn reverse_loop(ir: &mut CadIr, index: &IrIndex, loop_id: &LoopId) -> Result<(),
         return Ok(());
     };
     let mut coedge_ids = ring.coedges().to_vec();
-    let had_vertex_uses = !ring.vertex_uses().is_empty();
-    let previous_uses = ring.vertex_uses().to_vec();
     coedge_ids.reverse();
     for coedge_id in &coedge_ids {
         let Some(&coedge_index) = index.coedges.get(coedge_id) else {
@@ -737,44 +735,8 @@ fn reverse_loop(ir: &mut CadIr, index: &IrIndex, loop_id: &LoopId) -> Result<(),
             }
         }
     }
-    let vertex_uses = if had_vertex_uses {
-        let mut uses = Vec::new();
-        for coedge_id in &coedge_ids {
-            let Some(&coedge_index) = index.coedges.get(coedge_id) else {
-                return Err(CodecError::malformed(
-                    "closed-shell loop names a missing coedge",
-                ));
-            };
-            let coedge = &ir.geometry.coedges[coedge_index];
-            let vertex = if let Some(&edge_index) = index.edges.get(&coedge.edge) {
-                match (coedge.sense, ir.geometry.edges[edge_index].ends.as_ref()) {
-                    (Sense::Forward, Some(ends)) => ends.end.clone(),
-                    (Sense::Reversed, Some(ends)) => ends.start.clone(),
-                    (_, None) => previous_uses
-                        .iter()
-                        .find(|vertex_use| vertex_use.after == *coedge_id)
-                        .map(|vertex_use| vertex_use.vertex.clone())
-                        .ok_or_else(|| {
-                            CodecError::malformed("closed-shell loop has no vertex for a coedge")
-                        })?,
-                }
-            } else {
-                return Err(CodecError::malformed(
-                    "closed-shell coedge names a missing edge",
-                ));
-            };
-            uses.push(AnchoredVertexUse {
-                vertex,
-                after: coedge_id.clone(),
-                pcurves: Vec::new(),
-            });
-        }
-        uses
-    } else {
-        Vec::new()
-    };
     ir.geometry.loops[loop_index]
-        .replace_ring(coedge_ids, vertex_uses)
+        .replace_ring(coedge_ids, Vec::new())
         .map_err(|error| CodecError::malformed(error.to_string()))
 }
 

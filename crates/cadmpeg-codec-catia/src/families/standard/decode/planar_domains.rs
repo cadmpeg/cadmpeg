@@ -221,20 +221,6 @@ pub(super) fn repair(
         }
         let mut order = ids.to_vec();
         order.reverse();
-        let next: HashMap<_, _> = ids
-            .iter()
-            .zip(ids.iter().cycle().skip(1))
-            .take(ids.len())
-            .collect();
-        let mut vertices = boundary.anchored_vertex_uses().to_vec();
-        for vertex in &mut vertices {
-            let Some(after) = next.get(&vertex.after) else {
-                return Ok(0);
-            };
-            vertex.after = (*after).clone();
-        }
-        let positions: HashMap<_, _> = order.iter().enumerate().map(|(i, id)| (id, i)).collect();
-        vertices.sort_by_key(|vertex| positions[&vertex.after]);
         for id in &order {
             let index = coedges[id];
             let coedge = &ir.geometry.coedges[index];
@@ -260,7 +246,7 @@ pub(super) fn repair(
             }
             coedge_plans.push((index, images));
         }
-        ring_plans.push((index, order, vertices));
+        ring_plans.push((index, order));
     }
     let changed = roles
         .iter()
@@ -275,9 +261,9 @@ pub(super) fn repair(
         };
         coedge.pcurves = images;
     }
-    for (index, order, vertices) in ring_plans {
+    for (index, order) in ring_plans {
         ir.geometry.loops[index]
-            .replace_ring(order, vertices)
+            .replace_ring(order, Vec::new())
             .map_err(CodecError::malformed)?;
     }
     for (index, role) in roles {

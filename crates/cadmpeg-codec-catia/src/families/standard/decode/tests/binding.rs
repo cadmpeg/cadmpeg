@@ -45,7 +45,6 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -674,29 +673,18 @@ fn standard_emission_reverses_face_pcurve_range() {
         })
         .expect("valid source object identity");
 
-        let vertex = |last: bool| {
-            VertexId::mint(format!("catia:standard:v#{}", usize::from(last)))
-                .expect("identity grammar")
-        };
         let [loop_] = ir.geometry.loops.as_slice() else {
             panic!("standard edge emission must create one loop");
         };
-        let [vertex_use, closing_use] = loop_.anchored_vertex_uses() else {
-            panic!("standard edge emission must retain both closed-cycle vertex uses");
-        };
-        assert_eq!(vertex_use.vertex, vertex(!reversed));
         assert_eq!(
-            vertex_use.after,
-            cadmpeg_ir::ids::CoedgeId::mint("catia:standard:coedge#0:0:0".to_string())
-                .expect("identity grammar")
+            loop_
+                .coedges()
+                .iter()
+                .map(cadmpeg_ir::ids::CoedgeId::as_str)
+                .collect::<Vec<_>>(),
+            ["catia:standard:coedge#0:0:0", "catia:standard:coedge#0:0:1"]
         );
-
-        assert_eq!(closing_use.vertex, vertex(reversed));
-        assert_eq!(
-            closing_use.after,
-            cadmpeg_ir::ids::CoedgeId::mint("catia:standard:coedge#0:0:1".to_string())
-                .expect("identity grammar")
-        );
+        assert!(loop_.anchored_vertex_uses().is_empty());
 
         let [pcurve] = ir.geometry.coedges[0].pcurves.as_slice() else {
             panic!("standard line occurrence must retain its pcurve");

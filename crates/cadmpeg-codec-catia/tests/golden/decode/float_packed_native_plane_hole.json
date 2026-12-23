@@ -436,23 +436,7 @@
               "catia:b5:coedge#400-2"
             ],
             "kind": "ring",
-            "vertex_uses": [
-              {
-                "after": "catia:b5:coedge#400-0",
-                "pcurves": [],
-                "vertex": "catia:b5:vertex#1"
-              },
-              {
-                "after": "catia:b5:coedge#400-1",
-                "pcurves": [],
-                "vertex": "catia:b5:vertex#2"
-              },
-              {
-                "after": "catia:b5:coedge#400-2",
-                "pcurves": [],
-                "vertex": "catia:b5:vertex#0"
-              }
-            ]
+            "vertex_uses": []
           },
           "face": "catia:b5:face#500",
           "id": "catia:b5:loop#400"
@@ -465,23 +449,7 @@
               "catia:b5:coedge#401-2"
             ],
             "kind": "ring",
-            "vertex_uses": [
-              {
-                "after": "catia:b5:coedge#401-0",
-                "pcurves": [],
-                "vertex": "catia:b5:vertex#4"
-              },
-              {
-                "after": "catia:b5:coedge#401-1",
-                "pcurves": [],
-                "vertex": "catia:b5:vertex#5"
-              },
-              {
-                "after": "catia:b5:coedge#401-2",
-                "pcurves": [],
-                "vertex": "catia:b5:vertex#3"
-              }
-            ]
+            "vertex_uses": []
           },
           "face": "catia:b5:face#500",
           "id": "catia:b5:loop#401"
@@ -1728,7 +1696,6 @@
         "catia:b5:loop#400": {
           "fields": {
             "boundary.coedges": "derived",
-            "boundary.vertex_uses": "derived",
             "face": "derived"
           },
           "kind": "fields"
@@ -1736,7 +1703,6 @@
         "catia:b5:loop#401": {
           "fields": {
             "boundary.coedges": "derived",
-            "boundary.vertex_uses": "derived",
             "face": "derived"
           },
           "kind": "fields"

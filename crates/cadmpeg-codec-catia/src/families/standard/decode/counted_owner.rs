@@ -259,9 +259,6 @@ fn face_vertices(ir: &CadIr) -> Vec<Option<Vec<Point3>>> {
                         add_vertex(id)?;
                     }
                 }
-                for vertex_use in boundary.anchored_vertex_uses() {
-                    add_vertex(&vertex_use.vertex)?;
-                }
             }
             Some(result)
         })
