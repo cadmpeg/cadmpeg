@@ -231,15 +231,24 @@ impl ExactProfiles {
         self.entities.insert(lane.to_owned(), entities);
     }
 
+    /// Whether the walk of the lane `lane` stopped before the end of `span`.
+    fn stopped_in(&self, lane: &str, span: &std::ops::Range<usize>) -> bool {
+        self.walk_stop(lane).is_some_and(|stop| stop.at < span.end)
+    }
+
     /// The distinct bodies that the first run of body components in `span` of
     /// the lane `lane` names, each by the list of a face of it. `None` where a
-    /// component of the run names no body of this part.
+    /// component of the run names no body of this part, and where the walk
+    /// stopped before the end of the span, which can hold more components.
     pub(crate) fn bodies(
         &self,
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<Vec<&Vec<u32>>> {
         use crate::carchive::reader::WalkedEntity;
+        if self.stopped_in(lane, span) {
+            return None;
+        }
         let entities = self.entities.get(lane)?;
         let first = entities.partition_point(|(end, _)| *end <= span.start);
         let mut bodies = Vec::new();
