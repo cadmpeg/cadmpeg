@@ -223,15 +223,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** `design/profile_select/region_members.rs` `resolve_arc_bridges` reads the 17-member and the 21-member regions from the curve geometry, and not from the tracking carrier. The Revolve profile binder reports `feature.profile-arc-bridge-assumed` for them. The decoder reads the six-member form as native, because the unlisted curve is a line.
 
-### DR-523. Saved timeline marker position
+### DR-523. Rolled-back flag of an item before a built item, and items without the flag
 
-**Question.** Which field places the saved timeline marker relative to an item that stores no `s1` in a consistent run with no rolled-back flag, or when the item directly precedes the first item of a consistent rolled-back suffix?
+**Question.** Which state does the rolled-back flag `s1 = 1` record on an item that built items follow in its timeline? On which side of the marker does an `UnfoldRefoldGroupMode` item stand that follows the last item with `s1 = 0` and precedes no item with a stored `s1`, or that directly precedes the first of the rolled-back items that end the timeline?
 
-**Known.** `f3d.md` §3.1 "In every form, the state bytes" places the marker before the first item with `s1 = 1`. An occurrence item can follow the last item with `s1 = 0`. The scope item tails are byte-identical when the marker is directly before that occurrence item and when it is directly after it. The Browser segment is 270 bytes longer when the occurrence item is before the marker. A feature timeline can store one item run and two empty item runs, with a `Combine` scope as the final item. That `Combine` stores null current and preceding history-state identities and has a companion `RemoveBody` scope. Two earlier `Move` scopes store result states, and an `Assemble` scope directly follows the later `Move` scope. One of the two bound ASM histories terminates at the result state of the later `Move` scope. A built item after an item with `s1 = 1` makes the decoder state the timeline built through its last item with `history.rollback-unread`. An item that stores no `s1` and follows the last item with `s1 = 0` in a run with no item with `s1 = 1` makes the decoder state the timeline built through its last item with `history.rollback-unread`. An item that stores no `s1` directly before the first item with `s1 = 1` adds `history.rollback-bound-unread`. In a consistent run, an item that stores no `s1` and stands before a later item with `s1 = 0`, or after the first item of the rolled-back suffix, has a determined side of the marker. The contradictory run `[Some(true), None, Some(false)]` uses `history.rollback-unread` and places the marker at the end. Items of this kind include records of type `D3DC9613-9714-4DBE-99C4-0A76DB3327F1`.
+**Known.** `f3d.md` §3.1 "In every form, the state bytes" places the marker after the last item with `s1 = 0`. A `Sketch` item can store `s0 = 1`, `s1 = 1`, state bytes `00 00 00` and null history-state identities while built items follow it. The current identity of the last built item is then the last item state of its history, so the marker stands after that item. An `UnfoldRefoldGroupMode` record ends with no item tail and stores no `s1`.
 
-**Need.** Build a timeline with a built feature, an occurrence item and a later feature. Save with the marker directly before and directly after the occurrence item. Compare the timeline, Browser and scope records to identify the field bound to the occurrence item.
+**Need.** Roll a timeline back before a sketch, reorder items, insert a component that brings its own timeline items, and roll forward by each command that moves the marker. Save after each step and compare `s1` of the sketch with the marker that Fusion reports. A sheet-metal design with an Unfold and a Refold, saved with the marker directly before and directly after the group of the two.
 
-**Note.** Joint activation remains under DR-249.
+**Note.** The decoder states the marker after the last built item and charges `history.rollback-unread`. For an item that stores no `s1` it takes the item to stand before the marker, with `history.rollback-unread` where no rolled-back item ends the timeline and `history.rollback-bound-unread` where one does. It treats an item without a parameter scope in the same way when the item tail of its record has typed 51-byte references or fits more than one form of the tail (`f3d.md` §3.1 "**Feature item tail.**").
 
 ### DR-1032. Feature item tail state bytes and the no-result flag
 
@@ -259,7 +259,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** A version-four table can reference the Assemble scope that precedes the final timeline item. The occurrence envelope carries a separate matrix. Their occurrence identity and pose precedence require a typed join.
 
-**Note.** DR-113 covers pose precedence and saved-state selection across other path forms. DR-523 covers the rollback marker.
+**Note.** DR-113 covers pose precedence and saved-state selection across other path forms.
 
 ### DR-463. Members of the sketch-curve base type without a stated meaning
 
