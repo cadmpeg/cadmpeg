@@ -59,7 +59,7 @@ mod relations;
 /// The class of the object that lists the occurrences.
 const COLLECTION_CLASS: &str = "References Collection Object";
 /// The class of an occurrence.
-const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
+pub(crate) const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
 /// The class of a referenced document's site.
 pub(crate) const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// The up-level counts of the absolute and the relative moniker (§9.3).
@@ -94,7 +94,7 @@ const EPS_DET: f64 = 1e-6;
 /// Largest deviation of the stored trailing word from `1`.
 const EPS_UNIT: f64 = 1e-9;
 
-fn occurrence_id(object: u32) -> OccurrenceId {
+pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
     OccurrenceId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "occurrence"),
         object,
@@ -171,7 +171,9 @@ fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
     (det - 1.0).abs() <= EPS_DET
 }
 
-fn placement(
+/// The placement whose rotation, translation in metres and unit value are at
+/// the given offsets of `bytes`.
+pub(crate) fn placement(
     bytes: &[u8],
     rotation: usize,
     translation: usize,

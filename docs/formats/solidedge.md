@@ -2208,6 +2208,64 @@ Let `T` = 16 + 2 × `n`. The `u32` at `T` + 4 names a
 `CLSID_JAssemblyCopyReference`. For a mirror copy, the `u32` at `T` + 8
 names the assembly reference plane (`JAsmRefPlane`). A plane change changes
 this link. The name length determines both link positions.
+
+### 9.17 Embedded document of the assembly features
+
+An assembly can embed one more document in the storage of a site. The storage
+`JSite<N>` of that site holds the object store and the other streams of a
+document (`PSMroots`, `PSMcluster0`, `PSMtypetable`, `PARASOLID/STREAM<n>.P_B`
+and others), and no `\x01Ole` stream. No occurrence names the site. A
+`CLSID_JReferenceEngine` object of the assembly names it:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the `CLSID_JSite` object of the embedded document |
+
+The embedded document holds copies of the bodies of occurrences, on which the
+assembly features operate. It can hold no body; it then has no primary
+partition. Object identifiers of the assembly and of the embedded document are
+separate spaces.
+
+A `CLSID_JMPart` object of the embedded document with the counted ASCII
+function name `JMWeldMPartAssocFunction` creates one body copy. Its object
+identifier is the body identifier of the copy (§12.1). The count includes the
+terminal zero byte. The external reference is at this offset after the name:
+
+| Offset after name | Field |
+| ---: | --- |
+| 40 | `u32` identifier of the `CLSID_JExtRefObject` object |
+
+A `CLSID_JExtRefObject` object that such a part names stores:
+
+| Offset | Field |
+| ---: | --- |
+| 20 | `u32` identifier of the `CLSID_JInterPartNode` object of the assembly |
+| 56 | nine `f64`: the rotation of the occurrence, row-major |
+| 128 | three `f64`: the translation of the occurrence, in metres |
+| 152 | `f64` `1` |
+
+The rotation and translation have the convention of §9.2. The node object of
+the assembly stores:
+
+| Offset | Field |
+| ---: | --- |
+| 20 | `u32` identifier of the `CLSID_JAsmReference` object |
+| 24 | `u32` identifier of the `CLSID_JExtRefObject` object of the embedded document |
+| 68 | `u32` identifier of the `CLSID_JAsmReference` object again |
+
+The external reference and the node name each other. A body copy is in the
+coordinates of the assembly. The inverse of the placement in the external
+reference moves it to the coordinates of the referenced document.
+
+The decoder states a body copy as an instance body of its occurrence, with
+that inverse placement as the body transform. It assumes that the occurrence
+shows the copy in place of the body of the referenced document, and charges
+`assembly.instance-body-assumed` (DR-1286). A body of the embedded document
+whose links do not read, or whose occurrence is not transferred, belongs to
+an embedded definition that no occurrence places, and charges
+`assembly.embedded-body-unlinked`. The decoder does not read the features of
+the embedded document.
+
 ## 10. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
@@ -2231,10 +2289,16 @@ Other `.P_B` streams of the storage are partitions of another role:
 pattern. The decoder does not read them. It names them with
 `partition.other-unread`.
 
-A document without a primary partition and without a construction partition
-reports `body.decode-pending` and states that no saved body geometry is
-available. The absence of these streams does not prove that the design has no
-features.
+An assembly stores the bodies of its occurrences in the referenced documents
+(§9.3). Its own `PARASOLID` storage then holds no primary partition. An
+assembly that states an occurrence and has no primary partition thus reports
+no missing body. Another document without a primary partition and without a
+construction partition reports
+`body.decode-pending`, states that no saved body geometry is available, and
+names its other partition streams and the numbers of its body entries (§12.2)
+and document sites. The absence of these streams does not prove that the
+design has no features. The storage of a site can hold the partitions of an
+embedded document (§9.17).
 
 `JSitesList` also names document sites. Site storages use the name pattern
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
@@ -2475,6 +2539,9 @@ characters of that KEY node are the definition name. A CHAR_VALUES node in the
 `fields` list of the ATTRIBUTE holds the role string. The role string is ASCII
 `SE `, a build number, one space, `Type`, and a decimal role number. Role
 number 86 marks a design body. Role number 96 marks a construction body.
+Role number 94 marks a copy of an occurrence body in an embedded document
+(§9.17). In another document the decoder reads this number as such a copy and
+charges `body.role-assumed`.
 
 The role number does not depend on the body type. A construction body is a
 solid body (type 1) when its faces enclose a volume, a sheet body (type 3)
@@ -2584,6 +2651,10 @@ the feature name, `32 + 2n`.
 | 80 | body name: `k` UTF-16LE code units, without a NUL code unit |
 
 The body name changes when the body is renamed; the feature name does not.
+
+An entry with the kind `4` states a copy of an occurrence body in an embedded
+document (§9.17). Its body identifier is at offset 20, and the fields after
+the feature name have other offsets. The decoder does not read it.
 
 The entry kind agrees with the role number of §12.1: kinds 1 and 15 for role
 number 86 and kind 2 for role number 96. A sheet-metal body is a design
