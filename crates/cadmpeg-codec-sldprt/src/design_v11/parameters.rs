@@ -1151,7 +1151,7 @@ impl<'a> Entries<'a> {
             .map(|(place, entry)| ((entry.feature.id.as_str(), entry.name.as_str()), place))
             .collect::<HashMap<_, _>>();
         for (place, entry) in self.list.iter().enumerate() {
-            if entry.owner.is_none() || entry.added || read[place].value.is_some() {
+            if entry.owner.is_none() || entry.added || !read[place].repeats() {
                 continue;
             }
             let mut records = vec![entry.feature.id.as_str()];
@@ -1165,7 +1165,15 @@ impl<'a> Entries<'a> {
                     read[source].repeated().filter(|_| shown)
                 });
                 if let Some(reading) = reading {
-                    read[place] = reading;
+                    let own = &mut read[place];
+                    let expression = match &reading.expression {
+                        Expression::Neutral(_) => reading.expression.clone(),
+                        Expression::Source { .. } => own.expression.clone(),
+                    };
+                    *own = Reading {
+                        expression,
+                        ..reading
+                    };
                     break;
                 }
                 for source in sources {
@@ -1562,6 +1570,19 @@ struct Reading {
 }
 
 impl Reading {
+    /// Whether the dimension can take the reading of one that it shows again:
+    /// it has no value, and its text names no parameter. The same name in the
+    /// text of the other dimension can be another parameter.
+    fn repeats(&self) -> bool {
+        let named = match &self.expression {
+            Expression::Source { tokens, .. } => tokens
+                .iter()
+                .any(|token| matches!(token, ExpressionToken::Reference(_))),
+            Expression::Neutral(_) => false,
+        };
+        self.value.is_none() && !named
+    }
+
     /// The reading of a dimension that shows this one again, where this one
     /// has a value.
     fn repeated(&self) -> Option<Self> {
