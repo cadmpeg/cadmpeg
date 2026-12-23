@@ -128,6 +128,16 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         ] {
             assert!(!codes.contains(&inferred), "{codes:?}");
         }
+        // The current mesh bodies carry the geometry of a design whose solids
+        // are all consumed.
+        for untransferred in ["geometry.not-transferred", "topology.not-transferred"] {
+            assert!(!codes.contains(&untransferred), "{codes:?}");
+        }
+        assert_eq!(
+            codes.contains(&"mesh.vertex-precision-reduced"),
+            current == 0,
+            "{codes:?}"
+        );
         assert!(!codes.contains(&"history.states-unread"), "{codes:?}");
         for evaluation in rows(&ir["design"]["evaluations"]) {
             let owners = &evaluation["content"]["delta"]["owners"];

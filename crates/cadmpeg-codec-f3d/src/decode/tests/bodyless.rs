@@ -252,7 +252,7 @@ fn mesh_only_carriers() -> crate::decode::DesignCarriers {
         unjoined_mesh_containers: 0,
         paramesh_entries: 1,
         brep_entries: 0,
-        brep_streams: 0,
+        current_brep_streams: 0,
         selected_brep_streams: 0,
         model_body_maps_explicitly_empty: false,
         text_brep_streams: 0,
@@ -377,7 +377,7 @@ fn a_mesh_container_beside_a_brep_stream_keeps_the_brep_classification() {
     let report = classify(
         &crate::decode::DesignCarriers {
             brep_entries: 1,
-            brep_streams: 1,
+            current_brep_streams: 1,
             selected_brep_streams: 1,
             sketch_entities: 25,
             ..mesh_only_carriers()
@@ -449,7 +449,7 @@ fn empty_design_carriers() -> crate::decode::DesignCarriers {
     crate::decode::DesignCarriers {
         paramesh_entries: 0,
         brep_entries: 1,
-        brep_streams: 1,
+        current_brep_streams: 1,
         model_body_maps_explicitly_empty: true,
         ..mesh_only_carriers()
     }
@@ -512,7 +512,7 @@ fn empty_model_maps_beside_an_undecoded_mesh_container_keep_the_geometry_losses(
     let report = classify(
         &crate::decode::DesignCarriers {
             brep_entries: 1,
-            brep_streams: 1,
+            current_brep_streams: 1,
             model_body_maps_explicitly_empty: true,
             ..mesh_only_carriers()
         },
