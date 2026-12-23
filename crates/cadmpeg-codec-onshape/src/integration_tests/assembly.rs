@@ -417,16 +417,26 @@ fn a_given_up_instance_names_only_the_joints_its_mates_map_to() {
     definition["rootAssembly"]["features"] = json!([
         mate("planar", "PLANAR"),
         frameless,
-        mate("fastened", "FASTENED")
+        mate("fastened", "FASTENED"),
+        mate("slot", "PIN_SLOT")
     ]);
     let (_, report) = read(definition);
     let charges = charges(&report, &format!("{DEFINITION}#/rootAssembly/instances/1"));
     let [charge] = charges.as_slice() else {
         panic!("one charge: {:?}", report.losses());
     };
-    let joint = crate::reader::id("joint", "[]:fastened");
-    assert!(
-        charge.ends_with(&format!("; dropped=[{joint}]")),
+    let dropped = charge.rsplit_once("; dropped=[").unwrap().1;
+    let mut joints = dropped
+        .trim_end_matches(']')
+        .split(", ")
+        .collect::<Vec<_>>();
+    joints.sort_unstable();
+    assert_eq!(
+        joints,
+        [
+            crate::reader::id("joint", "[]:fastened"),
+            crate::reader::id("joint", "[]:slot")
+        ],
         "{charge}"
     );
 }
@@ -510,11 +520,12 @@ fn a_repeated_mate_id_is_given_up_only_where_its_content_differs() {
 #[test]
 fn fetched_external_part_binds_final_part_id() {
     use std::io::{Cursor, Write};
-    for (version, fetched, format, bound) in [
-        ("v", true, 1, true),
-        ("other", true, 1, false),
-        ("v", false, 1, false),
-        ("v", true, 0, false),
+    for (version, fetched, format, part_id, bound) in [
+        ("v", true, 1, "part", true),
+        ("other", true, 1, "part", false),
+        ("v", false, 1, "part", false),
+        ("v", true, 0, "part", false),
+        ("v", true, 1, "different-part", false),
     ] {
         let mut definition = definition();
         for pointer in ["/rootAssembly/instances", "/parts"] {
@@ -524,6 +535,7 @@ fn fetched_external_part_binds_final_part_id() {
                 .as_array_mut()
                 .unwrap()
             {
+                row["partId"] = json!(part_id);
                 row["documentId"] = json!("remote");
                 row["documentVersion"] = json!(version);
                 row["configuration"] = json!("Yj0yO2E9MQ==");

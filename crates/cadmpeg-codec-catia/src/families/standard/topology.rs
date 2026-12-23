@@ -254,20 +254,24 @@ impl StandardTopologyDraft {
         };
         let mut domains = ctx.alloc_filled(
             self.logical_vertex_count,
-            HashSet::new(),
+            None::<HashSet<usize>>,
             "catia standard vertex point domains",
         )?;
-        for domain in &mut domains {
-            domain.extend(0..self.vertex_points.len());
-        }
         for (edge, pair) in edge_vertices.into_iter().zip(edge_point_pairs) {
             if pair[0] >= self.vertex_points.len() || pair[1] >= self.vertex_points.len() {
                 return Ok(None);
             }
-            let [start, end] = edge;
-            domains[start].retain(|point| pair.contains(point));
-            domains[end].retain(|point| pair.contains(point));
+            for vertex in edge {
+                match &mut domains[vertex] {
+                    Some(domain) => domain.retain(|point| pair.contains(point)),
+                    domain => *domain = Some(HashSet::from(*pair)),
+                }
+            }
         }
+        let domains = domains
+            .into_iter()
+            .map(|domain| domain.unwrap_or_else(|| (0..self.vertex_points.len()).collect()))
+            .collect::<Vec<_>>();
         if domains.iter().any(HashSet::is_empty) {
             return Ok(None);
         }

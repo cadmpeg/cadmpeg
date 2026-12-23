@@ -222,6 +222,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
             ..Witness::default()
         },
         reversed,
+        plain_edge: false,
     };
     document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![face])];
     document
@@ -1826,5 +1827,6 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
 }
 
 mod cut_taper;
+mod plane_targets;
 mod side_controls;
 mod symmetric_measure;
