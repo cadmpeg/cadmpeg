@@ -582,6 +582,40 @@ fn a_stored_curve_that_left_the_profile_contradicts_no_whole_loop() {
     }
 }
 
+/// A ring that lost a curve cannot show which of its curves was moved away.
+/// Construction geometry bounds no profile in such a ring too, and another
+/// line that crosses the loop contradicts it.
+#[test]
+fn a_construction_curve_of_a_ring_that_lost_a_curve_contradicts_no_whole_loop() {
+    for (id, assumed) in [(CONSTRUCTION, true), (UNLISTED, false)] {
+        let mut segments = RECTANGLE.to_vec();
+        segments.push((id, (8.0, 0.0), (8.0, 10.0)));
+        let mut members = LEFT_PART.to_vec();
+        members.push((id, [1, 1]));
+        for form in [Form::Counted, Form::Group] {
+            let bound = bind_form(form, &segments, &[&RECTANGLE], &[(0, false, &members)], &[]);
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+                assumed,
+                "{id} {:?}",
+                bound.losses
+            );
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+                !assumed,
+                "{id} {:?}",
+                bound.losses
+            );
+            if assumed {
+                assert_eq!(
+                    bound.regions(),
+                    [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
+                );
+            }
+        }
+    }
+}
+
 /// Bind two stored regions that are both the rectangle without the square. A
 /// line of no ring divides that area. The selection group names `picks`.
 fn bind_with_hole(picks: &[u64]) -> Bound {
