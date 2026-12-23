@@ -103,12 +103,12 @@ fn profile_curves(
         .map(|_| {
             let record = local(&mut view, types, Some(CURVE_IDENTITY_GUID))?.value;
             let mut identity = body((record, CURVE_IDENTITY_GUID, 0), IDENTITY_ZEROS)?;
-            Some(DesignContourCurve {
+            let curve = DesignContourCurve {
                 record_index: record,
                 sketch: identity.u64_le()?,
                 curve: identity.u64_le()?,
-            })
-            .filter(|_| identity.is_empty())
+            };
+            identity.is_empty().then_some(curve)
         })
         .collect::<Option<Vec<_>>>()?;
     view.is_empty().then_some(curves)
