@@ -217,9 +217,7 @@ fn flag_at(record: &[u8], at: usize) -> Option<bool> {
     }
 }
 
-/// Most 16-byte entries that a Thread record admits.
-const ENTRY_LIMIT: usize = 4096;
-
+/// Bytes of one face entry.
 const ENTRY_LEN: usize = 16;
 
 /// Longest thread class, in UTF-16 code units.
@@ -251,9 +249,6 @@ fn thread_members(
         None
     } else {
         let count = usize::try_from(View::u32_le_at(record, at)?).ok()?;
-        if count > ENTRY_LIMIT {
-            return None;
-        }
         at = at
             .checked_add(4)?
             .checked_add(count.checked_mul(ENTRY_LEN)?)?;
