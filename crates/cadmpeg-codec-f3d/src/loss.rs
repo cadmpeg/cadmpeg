@@ -1381,7 +1381,7 @@ pub(crate) enum F3dLossCode {
     XrefPlacementLeadingTargetDiffersAssumed,
     /// A compact legacy placement with the ordinal prefix `1` is read like one with `0`.
     XrefPlacementOrdinalPrefixOneAssumed,
-    /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
+    /// A compact legacy carrier states only the insertion frame, and an instance keeps it as its pose.
     XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
     XrefOccurrenceUnplaced,

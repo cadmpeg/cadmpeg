@@ -49,6 +49,7 @@ use crate::container::{self, BrepFacts, ContainerScan};
 use crate::loss::F3dLossCode;
 use crate::materials;
 use crate::records::feature::scope_joint::ScopeJoint;
+use crate::xref_compose::insertion_frame::InsertionFrames;
 use cadmpeg_asm::{asm_header, sab};
 
 fn index_selected_body_key(
@@ -1692,6 +1693,8 @@ struct F3dDecodeSession<'a> {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The compact legacy placements whose instances the pose passes can place.
+    insertion_frames: InsertionFrames,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
@@ -1834,6 +1837,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -1908,6 +1912,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -2508,6 +2513,9 @@ impl<'a> F3dDecodeSession<'a> {
             )?),
             None => None,
         };
+        if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
+            self.insertion_frames = InsertionFrames::collect(table, &external.at_current_pose);
+        }
         let external_losses = crate::tree::assemble(
             &mut self.ir.model,
             crate::tree::Projected {
@@ -2953,6 +2961,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: self.scope_histories,
                 parameters: self.parameters,
                 history_owners: self.history_owners,
+                insertion_frames: self.insertion_frames,
                 sketches: self.sketches,
                 tail_nodes: self.tail_nodes,
                 joints: self.joints,
@@ -3089,6 +3098,7 @@ fn standalone(
         &decoded.ir,
         &mut decoded.body.losses,
     )?;
+    let frame_transforms = decoded.insertion_frames.transforms(&decoded.ir.model);
     let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
         ctx,
         token,
@@ -3106,6 +3116,12 @@ fn standalone(
         &std::collections::BTreeMap::new(),
         &mut decoded.body.losses,
     )?;
+    decoded.insertion_frames.charge(
+        &decoded.ir.model,
+        &frame_transforms,
+        &[&operation_protected],
+        &mut decoded.body.losses,
+    );
     let has_scene =
         crate::scene::collect(ctx, token, scan, &mut decoded.ir, &mut decoded.body.losses)?;
     if has_scene {
@@ -3354,6 +3370,7 @@ fn decode_scanned_document<'a>(
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                insertion_frames: InsertionFrames::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -4263,14 +4280,13 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
                 table.message_name(reference.relative_path.as_str())
             });
         if failure.pose_unstated {
-            push_loss_vec(
-                &mut report.losses,
-                F3dLossCode::XrefPlacementPoseUnstated,
-                format_args!(
-                    "external occurrence {} has compact legacy placement carrier {:?} for roles {:?}; it stores only the insertion frame, which is taken as its pose because neither a direct operation table nor a component-path carrier states another",
-                    target, failure.carrier_record_index, failure.link_names
-                ),
-            );
+            report
+                .losses
+                .push(crate::xref_compose::insertion_frame::unplaced_loss(
+                    &target,
+                    failure.carrier_record_index,
+                    &failure.link_names,
+                ));
             continue;
         }
         push_loss_vec(
@@ -4561,6 +4577,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) scene_sources: crate::scene::Sources,
     pub(crate) operation_poses:
         std::collections::BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    pub(crate) insertion_frames: InsertionFrames,
     pub(crate) ir: CadIr,
     pub(crate) source: cadmpeg_ir::SourceMeta,
     pub(crate) body: DecodeBody,
@@ -4625,6 +4642,8 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The compact legacy placements whose instances the pose passes can place.
+    insertion_frames: InsertionFrames,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
@@ -4718,6 +4737,7 @@ fn decode_result(
         scope_histories: retained.scope_histories,
         parameters: retained.parameters,
         history_owners: retained.history_owners,
+        insertion_frames: retained.insertion_frames,
         sketches: retained.sketches,
         tail_nodes: retained.tail_nodes,
         records: retained.records,

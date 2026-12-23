@@ -4,6 +4,7 @@
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use super::compact_generation::carrier;
+use super::legacy_path_pose::{legacy_carrier_bytes, LegacyTestElem};
 use crate::layout::legacy_attributed_external_placement_prefix as prefix;
 use crate::loss::F3dLossCode;
 use crate::test_support::component_design::{nested_local_component_design_with, ExtraRecord};
@@ -319,23 +320,39 @@ fn occurrences_by_reference(decoded: &DecodeResult) -> Vec<String> {
 }
 
 /// A document whose component `200`, with the owner record 201, has two
-/// instances and holds a prefixed placement of `part.f3d`.
-fn placement_below_a_repeated_component() -> Vec<u8> {
+/// instances, the placements 401 and 404, and holds a prefixed placement of
+/// `part.f3d`. Each of `own_poses` adds a component path that places the
+/// instance below one of these two at a pose in the root component.
+fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> Vec<u8> {
     let (mut frame, _) = prefixed(false, None, 0, Some(MATRIX));
     let owner = frame.len() - 10;
     frame[owner..owner + 8].copy_from_slice(&201_u64.to_le_bytes());
-    let (bulk, meta) = nested_local_component_design_with(
-        &[],
-        &[],
-        &[ExtraRecord {
-            type_guid: super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
-            version: 2,
-            entity: u32::try_from(RECORD).unwrap(),
-            // The payload follows the class tag and the low half of the
-            // record index.
-            payload: frame[11..].to_vec(),
-        }],
-    );
+    // The payload follows the class tag and the low half of the record index.
+    let mut records = vec![ExtraRecord {
+        type_guid: super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+        version: 2,
+        module: "Component",
+        entity: u32::try_from(RECORD).unwrap(),
+        payload: frame[11..].to_vec(),
+    }];
+    for (entity, &(owner, pose)) in (600..).zip(own_poses) {
+        let root = LegacyTestElem::Xdoc {
+            entity: 3,
+            identity: 71,
+            type_guid: "E03784ED-5E19-4E14-B9F2-3B07017018CD",
+        };
+        let chain = [LegacyTestElem::Local(owner), LegacyTestElem::Local(RECORD)];
+        let path =
+            legacy_carrier_bytes(u64::from(entity), &[root, chain[0], chain[1]], &chain, pose);
+        records.push(ExtraRecord {
+            type_guid: super::super::COMPONENT_PATH_TYPE_GUID,
+            version: 1,
+            module: "CommonData",
+            entity,
+            payload: path[11..].to_vec(),
+        });
+    }
+    let (bulk, meta) = nested_local_component_design_with(&[], &[], &records);
     let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut framed = u32::try_from(properties.len())
         .unwrap()
@@ -365,7 +382,7 @@ fn placement_below_a_repeated_component() -> Vec<u8> {
 fn each_instance_of_the_owner_holds_the_prefixed_placement_and_names_its_record() {
     let decoded = crate::F3dCodec
         .decode(
-            &mut std::io::Cursor::new(placement_below_a_repeated_component()),
+            &mut std::io::Cursor::new(placement_below_a_repeated_component(&[])),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -431,7 +448,7 @@ fn a_merged_member_keeps_the_record_of_its_prefixed_placement() {
         "top.f3d",
         &[
             ("top.f3d", &top),
-            ("root.f3d", &placement_below_a_repeated_component()),
+            ("root.f3d", &placement_below_a_repeated_component(&[])),
             ("part.f3d", &part),
         ],
     );
@@ -503,4 +520,80 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
             assert_eq!(charged(&decoded, code), !joined, "{code:?}");
         }
     }
+}
+
+/// The messages of `xref.placement-pose-unstated`.
+fn unstated_poses(archive: Vec<u8>) -> Vec<String> {
+    let decoded = crate::F3dCodec
+        .decode(
+            &mut std::io::Cursor::new(archive),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(!charged(&decoded, F3dLossCode::XrefOwnedPoseNative));
+    let losses = decoded.report().losses.iter();
+    losses
+        .filter(|loss| loss.code == F3dLossCode::XrefPlacementPoseUnstated.kind())
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame() {
+    use crate::test_support::assembly_fixture::{f3d_with_xref_placements, f3z_archive};
+
+    // The insertion frame below the placement 404, and another pose.
+    let at_insertion = [
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0, 6.0],
+        [0.0, 0.0, 1.0, 4.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let elsewhere = MATRIX;
+    let part = crate::test_support::zip_fixture::f3d_with_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+    );
+    let top = f3d_with_xref_placements(
+        "assembly-design",
+        "top.f3d",
+        &[("root.f3d", ROLE, crate::xref::IDENTITY_ROWS)],
+        None,
+    );
+    for (own_poses, kept) in [
+        (&[][..], Some(2)),
+        (&[(401, elsewhere)][..], Some(1)),
+        (&[(404, at_insertion)][..], Some(1)),
+        (&[(401, elsewhere), (404, at_insertion)][..], None),
+    ] {
+        let root = placement_below_a_repeated_component(own_poses);
+        let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", &part)]);
+        let below = f3z_archive(
+            "top.f3d",
+            &[("top.f3d", &top), ("root.f3d", &root), ("part.f3d", &part)],
+        );
+        for (archive, member) in [(archive, false), (below, true)] {
+            let messages = unstated_poses(archive)
+                .into_iter()
+                .filter(|message| message.contains("part.f3d"))
+                .collect::<Vec<_>>();
+            let Some(kept) = kept else {
+                assert!(messages.is_empty(), "{messages:?}");
+                continue;
+            };
+            assert_eq!(messages.len(), 1, "{messages:?}");
+            let count = format!("and {kept} of its 2 placed instance(s) keep that frame");
+            assert!(messages[0].contains(&count), "{messages:?}");
+            assert!(messages[0].contains("Some(10)"), "{messages:?}");
+            assert_eq!(messages[0].starts_with("xref "), member, "{messages:?}");
+        }
+    }
+}
+
+#[test]
+fn a_placement_that_no_reference_takes_is_charged_without_a_table_that_names_it() {
+    let (frame, _) = prefixed(false, None, 0, Some(MATRIX));
+    let role = "99999999-cccc-dddd-eeee-ffff00001111";
+    let messages = unstated_poses(super::document_with_placement(role, frame));
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("places no occurrence"), "{messages:?}");
 }

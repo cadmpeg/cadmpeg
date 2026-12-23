@@ -24,6 +24,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
+use crate::xref_compose::insertion_frame::InsertionFrames;
 
 /// The name that a merge message gives the member path `path`.
 fn member_message_name<'a>(
@@ -57,7 +58,7 @@ pub(super) fn merge_archive(
     session: &F3zSession<'_>,
     decoded: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
     placement: (
-        super::session::OperationPoses,
+        super::session::MemberPoses,
         &mut crate::scene::Sources,
         Vec<ScopeJoint>,
         &mut super::derives::Followed,
@@ -66,7 +67,7 @@ pub(super) fn merge_archive(
     report: &mut cadmpeg_ir::codec::DecodeBody,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) -> Result<(usize, Stated), CodecError> {
-    let (operation_poses, scene_sources, joints, followed) = placement;
+    let (poses, scene_sources, joints, followed) = placement;
     let scan = &session.scan;
     let table = xref_table_from_ir(ctx, session.token, ir)?;
 
@@ -82,7 +83,8 @@ pub(super) fn merge_archive(
         stack,
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
-        operation_poses,
+        operation_poses: poses.operations,
+        insertion_frames: poses.insertion_frames,
         scene_sources,
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
@@ -228,6 +230,8 @@ struct MergeSession<'r, 'a> {
     /// give-up states the failure for every reference to it.
     failed: std::collections::BTreeSet<String>,
     operation_poses: std::collections::BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    /// The compact legacy placements of the merged documents.
+    insertion_frames: InsertionFrames,
     scene_sources: &'r mut crate::scene::Sources,
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
@@ -299,6 +303,7 @@ impl MergeSession<'_, '_> {
             references: qualified,
             ..Default::default()
         };
+        let frame_transforms = self.insertion_frames.transforms(&parent_ir.model);
         let mut pose_index = None;
         let mut left_identity = place_contained_poses_in_members_cached(
             self.ctx,
@@ -352,12 +357,13 @@ impl MergeSession<'_, '_> {
                 Ok(placed)
             },
         )?;
+        let mut nested_placed = std::collections::BTreeSet::new();
         left_identity += place_contained_poses_in_members_cached(
             self.ctx,
             parent_ir,
             table,
             &mut parent_report.losses,
-            &mut std::collections::BTreeSet::new(),
+            &mut nested_placed,
             PoseScope {
                 token: self.session.token,
                 pass: ContainedPass::Nested,
@@ -376,6 +382,12 @@ impl MergeSession<'_, '_> {
             &mut parent_report.losses,
         )?;
         crate::design::assembly::release_joint_placed(&mut parent_report.losses, left_identity);
+        self.insertion_frames.charge(
+            &parent_ir.model,
+            &frame_transforms,
+            &[&self.operation_protected, &nested_placed],
+            &mut parent_report.losses,
+        );
         // A document that a member definition now stands for at every
         // placement was read.
         let placed = self::placed_documents(&parent_ir.model);
@@ -491,12 +503,17 @@ impl MergeSession<'_, '_> {
                             })?;
                             self.scene_sources.insert(key, pair);
                         }
-                        for (key, pose) in &component_poses {
+                        for (key, pose) in &component_poses.operations {
                             let key = rescope(key, &occurrence).ok_or_else(|| {
                                 CodecError::malformed("invalid F3Z operation-pose identity")
                             })?;
                             self.operation_poses.insert(key, pose.clone());
                         }
+                        self.insertion_frames.append(
+                            component_poses
+                                .insertion_frames
+                                .in_member(message_label, |id| rescope(id, &occurrence))?,
+                        );
                         (component, component_joints)
                     }
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -813,12 +830,22 @@ impl MergeSession<'_, '_> {
                         })?;
                         self.scene_sources.insert(key, pair);
                     }
-                    for (key, pose) in &component_poses {
+                    for (key, pose) in &component_poses.operations {
                         let key = rescope(key, &occurrence).ok_or_else(|| {
                             CodecError::malformed("invalid F3Z operation-pose identity")
                         })?;
                         self.operation_poses.insert(key, pose.clone());
                     }
+                    // No occurrence places a derive source.
+                    component_poses
+                        .insertion_frames
+                        .in_member(&name, |id| Some(id.to_owned()))?
+                        .charge(
+                            &Model::default(),
+                            &std::collections::BTreeMap::new(),
+                            &[],
+                            &mut parent_report.losses,
+                        );
                     (component, component_joints)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),

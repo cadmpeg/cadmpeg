@@ -152,6 +152,7 @@ fn check_repeated_owners(placements: usize) {
         failed: std::collections::BTreeSet::new(),
         scene_sources: &mut crate::scene::Sources::new(),
         operation_poses: std::collections::BTreeMap::new(),
+        insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames::default(),
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
         linked_assets: std::collections::BTreeMap::new(),

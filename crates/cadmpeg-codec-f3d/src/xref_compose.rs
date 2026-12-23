@@ -20,6 +20,8 @@ use crate::xref::{
     IDENTITY_ROWS,
 };
 
+pub(crate) mod insertion_frame;
+
 /// Repeat external placements below each instance of their local owner.
 pub(crate) fn project_occurrences(
     table: &XrefTable,
@@ -60,6 +62,7 @@ pub(crate) fn project_occurrences(
         definitions: Vec::new(),
         occurrences: Vec::new(),
         placements: Vec::new(),
+        at_current_pose: BTreeSet::new(),
         losses: table.identity_losses.clone(),
     };
     for reference in &table.references {
@@ -84,18 +87,18 @@ pub(crate) fn project_occurrences(
     }
     // An occurrence at the document root takes its current pose: the world
     // transform its component-path carrier stores.
-    let mut current_poses = 0usize;
+    let mut current_poses = BTreeSet::new();
     let mut native_poses = 0usize;
     let at_root = |mut occurrence: Occurrence,
                    reference: &XrefReference,
-                   current_poses: &mut usize|
+                   current_poses: &mut BTreeSet<_>|
      -> Result<Occurrence, CodecError> {
         if let Some(pose) = &reference.current_pose {
             occurrence.transform = Some(neutral_transform(pose.transform.map_or(
                 IDENTITY_ROWS,
                 crate::records::xref::XrefPlacementTransform::rows,
             ))?);
-            *current_poses += 1;
+            current_poses.insert(occurrence.id.clone());
         }
         Ok(occurrence)
     };
@@ -209,11 +212,13 @@ pub(crate) fn project_occurrences(
             projection.occurrences.push(child);
         }
     }
-    if current_poses != 0 {
+    if !current_poses.is_empty() {
         projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note(format!(
-            "{current_poses} external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames"
+            "{} external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames",
+            current_poses.len()
         )));
     }
+    projection.at_current_pose = current_poses;
     if native_poses != 0 {
         projection.losses.push(F3dLossCode::XrefCurrentPoseNative.note(format!(
             "{native_poses} external placement(s) below a local owner keep their occurrence-placement matrix in every projected instance; the world pose of their component-path carrier stays native"
