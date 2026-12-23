@@ -1160,12 +1160,12 @@ pub struct TessellationChannel {
     count: u32,
 }
 
-fn require_triangle_indices(
+fn require_triangle_indices<'a>(
     vertex_count: usize,
-    triangles: &[[u32; 3]],
+    triangles: impl IntoIterator<Item = &'a [u32; 3]>,
 ) -> Result<(), TessellationError> {
     if triangles
-        .iter()
+        .into_iter()
         .flatten()
         .any(|index| cadmpeg_core::decode::index_from_u32(*index) >= vertex_count)
     {
@@ -1174,6 +1174,30 @@ fn require_triangle_indices(
         ));
     }
     Ok(())
+}
+
+/// Requires each triangle of `mesh` to name vertices of it. A strip's
+/// triangles do so by construction: [`Strips::new`] proves that the vertex
+/// span fits a `u32` index, and [`Strip::new`] that a row holds a triangle.
+fn require_mesh_indices<P, N>(mesh: &TessellationMesh<P, N>) -> Result<(), TessellationError> {
+    match mesh {
+        TessellationMesh::List {
+            vertices,
+            triangles,
+        } => require_triangle_indices(vertices.len(), triangles),
+        TessellationMesh::ShadedList {
+            vertices,
+            triangles,
+        } => require_triangle_indices(vertices.len(), triangles),
+        TessellationMesh::CornerShadedList {
+            vertices,
+            triangles,
+        } => require_triangle_indices(
+            vertices.len(),
+            triangles.iter().map(|triangle| &triangle.corners),
+        ),
+        TessellationMesh::Strips { .. } | TessellationMesh::ShadedStrips { .. } => Ok(()),
+    }
 }
 
 fn require_channel_indices(
@@ -1267,6 +1291,26 @@ fn require_colors(
     }
 }
 
+/// Claims in `memberships` each triangle of `triangles`, which must rise
+/// strictly and name no triangle that is already claimed.
+fn claim_triangles(triangles: &[u32], memberships: &mut [bool]) -> bool {
+    triangles
+        .windows(2)
+        .all(|ordinals| ordinals[0] < ordinals[1])
+        && triangles.iter().all(|ordinal| {
+            usize::try_from(*ordinal)
+                .ok()
+                .and_then(|ordinal| memberships.get_mut(ordinal))
+                .is_some_and(|visited| {
+                    if *visited {
+                        return false;
+                    }
+                    *visited = true;
+                    true
+                })
+        })
+}
+
 fn require_triangle_groups(
     triangle_count: usize,
     triangle_groups: &[TessellationTriangleGroup],
@@ -1281,22 +1325,7 @@ fn require_triangle_groups(
     let mut faces = std::collections::BTreeSet::new();
     let valid = triangle_groups.iter().all(|group| {
         !group.triangles.is_empty()
-            && group
-                .triangles
-                .windows(2)
-                .all(|ordinals| ordinals[0] < ordinals[1])
-            && group.triangles.iter().all(|ordinal| {
-                usize::try_from(*ordinal)
-                    .ok()
-                    .and_then(|ordinal| memberships.get_mut(ordinal))
-                    .is_some_and(|visited| {
-                        if *visited {
-                            return false;
-                        }
-                        *visited = true;
-                        true
-                    })
-            })
+            && claim_triangles(&group.triangles, &mut memberships)
             && group.source_id.as_ref().is_none_or(|source_id| {
                 !source_id.is_empty() && source_ids.insert(source_id.as_str())
             })
@@ -1328,22 +1357,7 @@ fn require_texture_assignments(
                 Some(source_id) => !source_id.is_empty() && source_ids.insert(source_id),
                 None => anonymous_textures.insert(&assignment.texture),
             }
-            && assignment
-                .triangles
-                .windows(2)
-                .all(|ordinals| ordinals[0] < ordinals[1])
-            && assignment.triangles.iter().all(|ordinal| {
-                usize::try_from(*ordinal)
-                    .ok()
-                    .and_then(|ordinal| memberships.get_mut(ordinal))
-                    .is_some_and(|visited| {
-                        if *visited {
-                            return false;
-                        }
-                        *visited = true;
-                        true
-                    })
-            })
+            && claim_triangles(&assignment.triangles, &mut memberships)
     });
     if !valid {
         return Err(tessellation_error(
@@ -1372,18 +1386,8 @@ impl Tessellation {
         mesh: TessellationMesh<FinitePoint3, FiniteVector3>,
         channels: Vec<TessellationChannel>,
     ) -> Result<Self, TessellationError> {
-        let triangle_count = match &mesh {
-            TessellationMesh::Strips { .. } | TessellationMesh::ShadedStrips { .. } => {
-                // Strips::new proved the total vertex span fits a u32 index,
-                // and Strip::new proved each row has at least three vertices.
-                mesh.triangle_count()
-            }
-            _ => {
-                let triangles = mesh.triangles();
-                require_triangle_indices(mesh.vertex_count(), &triangles)?;
-                triangles.len()
-            }
-        };
+        require_mesh_indices(&mesh)?;
+        let triangle_count = mesh.triangle_count();
         require_channel_indices(triangle_count, &channels)?;
         Ok(Self {
             id,
@@ -1411,15 +1415,15 @@ impl Tessellation {
         mesh: TessellationMesh<FinitePoint3, FiniteVector3>,
         channels: Vec<TessellationChannel>,
     ) -> Result<Self, TessellationError> {
-        let triangles = mesh.triangles();
-        require_triangle_indices(mesh.vertex_count(), &triangles)?;
-        require_channel_indices(triangles.len(), &channels)?;
+        require_mesh_indices(&mesh)?;
+        let triangle_count = mesh.triangle_count();
+        require_channel_indices(triangle_count, &channels)?;
         require_feature_edges(mesh.vertex_count(), &self.feature_edges)?;
-        require_triangle_groups(triangles.len(), &self.triangle_groups)?;
-        require_texture_assignments(triangles.len(), &self.texture_assignments)?;
+        require_triangle_groups(triangle_count, &self.triangle_groups)?;
+        require_texture_assignments(triangle_count, &self.texture_assignments)?;
         require_texture_coordinates(
             mesh.vertex_count(),
-            triangles.len(),
+            triangle_count,
             &self.texture_coordinates,
         )?;
         require_colors(&mesh, self.colors.as_ref())?;

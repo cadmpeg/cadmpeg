@@ -415,22 +415,15 @@ pub(crate) fn unique_coordinate_bijection(
         domains: &[Vec<usize>],
         slots_by_class: &[Vec<usize>],
         slot_classes: &[usize],
-        forced: Option<(usize, usize)>,
     ) -> Result<Option<Vec<usize>>, CodecError> {
         let mut owner = ctx.alloc_filled(slot_classes.len(), None, "catia_bijection_owners")?;
         let mut order = Vec::new();
 
         for (vertex, domain) in domains.iter().enumerate() {
-            let count = if let Some((_, class)) =
-                forced.filter(|(forced_vertex, _)| *forced_vertex == vertex)
-            {
-                slots_by_class[class].len()
-            } else {
-                domain
-                    .iter()
-                    .map(|class| slots_by_class[*class].len())
-                    .sum()
-            };
+            let count = domain
+                .iter()
+                .map(|class| slots_by_class[*class].len())
+                .sum::<usize>();
             order.push((count, vertex));
         }
         order.sort_unstable_by(Ord::cmp);
@@ -450,17 +443,9 @@ pub(crate) fn unique_coordinate_bijection(
             let mut free_slot = None;
             while let Some(vertex) = queue.pop_front() {
                 let mut slots = Vec::new();
-                if let Some((_, class)) =
-                    forced.filter(|(forced_vertex, _)| *forced_vertex == vertex)
-                {
+                for &class in &domains[vertex] {
                     for &slot in &slots_by_class[class] {
                         slots.push(slot);
-                    }
-                } else {
-                    for &class in &domains[vertex] {
-                        for &slot in &slots_by_class[class] {
-                            slots.push(slot);
-                        }
                     }
                 }
                 for slot in slots {
@@ -569,24 +554,36 @@ pub(crate) fn unique_coordinate_bijection(
             slots_by_class[class].push(slot);
         }
     }
-    let Some(classes) = matching(ctx, &class_domains, &slots_by_class, &slot_classes, None)? else {
+    let Some(classes) = matching(ctx, &class_domains, &slots_by_class, &slot_classes)? else {
         return Ok(None);
     };
-    for (vertex, domain) in class_domains.iter().enumerate() {
+    // Every class is filled, so a second assignment exists only when vertices
+    // can exchange classes around a cycle of (assigned class, other class) edges.
+    let mut alternatives =
+        ctx.alloc_filled(class_count, Vec::new(), "catia_bijection_alternatives")?;
+    let mut incoming = ctx.alloc_filled(class_count, 0usize, "catia_bijection_class_incoming")?;
+    for (&assigned, domain) in classes.iter().zip(&class_domains) {
         for &class in domain {
-            if class != classes[vertex]
-                && matching(
-                    ctx,
-                    &class_domains,
-                    &slots_by_class,
-                    &slot_classes,
-                    Some((vertex, class)),
-                )?
-                .is_some()
-            {
-                return Ok(None);
+            if class != assigned {
+                alternatives[assigned].push(class);
+                incoming[class] += 1;
             }
         }
+    }
+    let mut acyclic = Vec::new();
+    acyclic.extend((0..class_count).filter(|&class| incoming[class] == 0));
+    let mut next = 0;
+    while let Some(&class) = acyclic.get(next) {
+        next += 1;
+        for &other in &alternatives[class] {
+            incoming[other] -= 1;
+            if incoming[other] == 0 {
+                acyclic.push(other);
+            }
+        }
+    }
+    if acyclic.len() != class_count {
+        return Ok(None);
     }
     let mut available = ctx.alloc_filled(class_count, Vec::new(), "catia_bijection_available")?;
     for (point, class) in point_classes.into_iter().enumerate() {
@@ -625,8 +622,6 @@ mod tests {
         });
     }
 
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     use super::{
         distinct_domain_matching_with_budget, repair_distinct_domain_matching_with_budget,
         retain_distinct_matching_supports, MatchingEdgeConstraint,
@@ -634,9 +629,7 @@ mod tests {
 
     #[test]
     fn repairs_matching_after_a_matched_edge_is_removed() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
+        catia_test_context!(ctx);
         let domains = [vec![1], vec![0, 2], vec![0, 1]];
         let repaired = repair_distinct_domain_matching_with_budget(
             &ctx,
@@ -653,9 +646,7 @@ mod tests {
 
     #[test]
     fn rejects_domains_when_a_removed_edge_cannot_be_repaired() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
+        catia_test_context!(ctx);
         let domains = [vec![0], vec![0]];
 
         assert!(repair_distinct_domain_matching_with_budget(
@@ -671,9 +662,7 @@ mod tests {
 
     #[test]
     fn matching_supports_retain_alternating_cycles_and_paths_to_free_points() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
+        catia_test_context!(ctx);
         let mut domains = [vec![0, 1], vec![0, 2]];
 
         assert_eq!(
@@ -686,9 +675,7 @@ mod tests {
 
     #[test]
     fn matching_supports_remove_edges_outside_every_complete_matching() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
+        catia_test_context!(ctx);
         let mut domains = [vec![0, 1], vec![0]];
 
         assert_eq!(
@@ -702,9 +689,7 @@ mod tests {
     #[test]
     fn matching_support_pruning_matches_forced_edge_search() {
         const POINT_COUNT: usize = 4;
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
+        catia_test_context!(ctx);
         for first_mask in 1u8..1 << POINT_COUNT {
             for second_mask in 1u8..1 << POINT_COUNT {
                 for third_mask in 1u8..1 << POINT_COUNT {
@@ -759,10 +744,7 @@ mod tests {
     #[test]
     fn matching_more_domains_than_points_has_no_solution() {
         let domains = [vec![0]];
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
-            .expect("build the decode context");
+        catia_test_context!(ctx);
         assert!(distinct_domain_matching_with_budget(
             &ctx,
             domains.iter().map(Vec::as_slice),
@@ -777,10 +759,7 @@ mod tests {
     #[test]
     fn repair_refuses_a_matching_of_the_wrong_length() {
         let domains = [vec![0]];
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
-            .expect("build the decode context");
+        catia_test_context!(ctx);
         assert!(repair_distinct_domain_matching_with_budget(
             &ctx,
             domains.iter().map(Vec::as_slice),
@@ -794,10 +773,7 @@ mod tests {
 
     #[test]
     fn matching_supports_refuse_a_point_outside_the_point_count() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
-            .expect("build the decode context");
+        catia_test_context!(ctx);
         let mut domains = [vec![0, 2]];
         assert!(
             retain_distinct_matching_supports(&ctx, &mut domains, 2, &[0], None)

@@ -11,6 +11,7 @@ type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::nurbs_pcurve_uv;
@@ -45,7 +46,7 @@ use crate::layout::{
     b5_torus_payload,
 };
 use crate::wire;
-use crate::wire::bytes::{f64_le, f64_point, read_f64_array};
+use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
 
 const EPS_B5_GRAPH_GEOMETRY: f64 = 1.0e-9;
 const EPS_B5_GRAPH_DEGENERATE: f64 = 1.0e-10;
@@ -877,8 +878,7 @@ fn parse_flat(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
     let frames = collect_object_stream_frames(bytes);
-    let records = records_from_frames(bytes, &frames, None);
-    parse_from_records(ctx, bytes, &records, &frames, true, None, refusal)
+    parse_from_frames(ctx, bytes, &frames, refusal)
 }
 
 pub(in crate::families) fn parse_from_frames(
@@ -1658,11 +1658,10 @@ fn parse_a8_class21_pcurve(
         let surface = wire::tokens::object_ref(payload, &mut position, true)?;
         (payload.get(position) == Some(&0x01)).then_some(())?;
         position += 1;
-        let degree = wire::tokens::compact_uint(payload, &mut position)?;
+        let degree = compact_int(payload, &mut position)?;
         (degree == 5 && payload.get(position..position + 2) == Some(&[0x01, 0x01])).then_some(())?;
         position += 2;
-        let knot_count =
-            usize::try_from(wire::tokens::compact_uint(payload, &mut position)?).ok()?;
+        let knot_count = usize::try_from(compact_int(payload, &mut position)?).ok()?;
         (knot_count >= 2).then_some(())?;
         matches!(payload.get(position), Some(0x01 | 0x11 | 0x19)).then_some(())?;
         position += 1;
@@ -1690,7 +1689,7 @@ fn parse_a8_class21_pcurve(
         }
         let mut multiplicities_valid = true;
         for index in 0..knot_count {
-            let multiplicity = wire::tokens::compact_uint(payload, &mut position)?;
+            let multiplicity = compact_int(payload, &mut position)?;
             multiplicities_valid &= multiplicity
                 == if index == 0 || index + 1 == knot_count {
                     degree + 1
@@ -1893,7 +1892,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
         let Some(object_id) = surface.object_id() else {
             continue;
         };
-        merge_targeted_surface(&mut resolved, object_id, B5Surface::Nurbs(surface.geometry));
+        insert_consistent(&mut resolved, object_id, B5Surface::Nurbs(surface.geometry));
     }
     let mut headers = HashMap::new();
     for frame in frames {
@@ -1934,7 +1933,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
         else {
             continue;
         };
-        merge_targeted_surface(
+        insert_consistent(
             &mut rolling,
             jet.object_id,
             B5Surface::RollingBall {
@@ -2042,21 +2041,6 @@ fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
     }
 }
 
-fn merge_targeted_surface(
-    candidates: &mut HashMap<u32, Option<B5Surface>>,
-    object_id: u32,
-    surface: B5Surface,
-) {
-    candidates
-        .entry(object_id)
-        .and_modify(|stored| {
-            if stored.as_ref().is_some_and(|stored| stored != &surface) {
-                *stored = None;
-            }
-        })
-        .or_insert(Some(surface));
-}
-
 /// Resolution calls for one requested surface. An analytic offset resolves
 /// both its carrier and its source, so shared offsets can branch.
 // resource-cap: MAX_TARGETED_SURFACE_RESOLUTION_STEPS = 4
@@ -2077,145 +2061,120 @@ fn resolve_targeted_surface(
     rolling: &HashMap<u32, Option<B5Surface>>,
     budget: &WorkBudget,
 ) -> Result<Option<B5Surface>, CodecError> {
-    resolve_targeted_surface_inner(
-        object_id,
+    let mut resolver = TargetedSurfaceResolver {
         records,
         headers,
         resolved,
         rolling,
-        (HashSet::new(), 0),
         budget,
-    )
+        active: HashSet::new(),
+    };
+    resolver.resolve(object_id, 0)
 }
 
-fn resolve_targeted_surface_inner(
-    mut object_id: u32,
-    records: &HashMap<u32, Option<B5Record>>,
-    headers: &HashMap<u32, crate::families::a5a8::records::A8SurfaceHeader>,
-    resolved: &HashMap<u32, Option<B5Surface>>,
-    rolling: &HashMap<u32, Option<B5Surface>>,
-    (mut visited, depth): (HashSet<u32>, usize),
-    budget: &WorkBudget,
-) -> Result<Option<B5Surface>, CodecError> {
-    if depth >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
-        budget.exhaust();
-        return Ok(None);
-    }
-    if !budget.charge() {
-        return Ok(None);
-    }
-    loop {
-        if !visited.insert(object_id) || records.get(&object_id).is_some_and(Option::is_none) {
+struct TargetedSurfaceResolver<'a> {
+    records: &'a HashMap<u32, Option<B5Record>>,
+    headers: &'a HashMap<u32, crate::families::a5a8::records::A8SurfaceHeader>,
+    resolved: &'a HashMap<u32, Option<B5Surface>>,
+    rolling: &'a HashMap<u32, Option<B5Surface>>,
+    budget: &'a WorkBudget,
+    /// Objects on the current resolution path.
+    active: HashSet<u32>,
+}
+
+impl TargetedSurfaceResolver<'_> {
+    fn resolve(&mut self, object_id: u32, depth: usize) -> Result<Option<B5Surface>, CodecError> {
+        if depth >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
+            self.budget.exhaust();
             return Ok(None);
         }
-        let rolling_surface = rolling
-            .get(&object_id)
-            .and_then(Option::as_ref)
-            .map(copy_surface)
-            .transpose()?;
-        let resolved_surface = resolved
-            .get(&object_id)
-            .and_then(Option::as_ref)
-            .map(copy_surface)
-            .transpose()?;
-        match (rolling_surface, resolved_surface) {
-            (Some(left), Some(right)) if left != right => return Ok(None),
-            (Some(surface), _) | (_, Some(surface)) => return Ok(Some(surface)),
-            (None, None) => {}
-        }
-        let Some(record) = records.get(&object_id).and_then(Option::as_ref) else {
+        if !self.budget.charge() {
             return Ok(None);
-        };
-        if let Some(target) = surface_alias_target(record) {
-            object_id = target;
-            continue;
         }
-        if let Some(construction) = parse_supported_surface(record) {
-            let Some(carrier) = resolve_targeted_surface_inner(
-                construction.carrier_surface,
-                records,
-                headers,
-                resolved,
-                rolling,
-                (visited.clone(), depth + 1),
-                budget,
-            )?
-            else {
+        let mut path = Vec::new();
+        let surface = self.resolve_path(object_id, depth, &mut path)?;
+        for member in path {
+            self.active.remove(&member);
+        }
+        Ok(surface)
+    }
+
+    /// Follow aliases from `object_id`, adding each object to `path` and to the
+    /// active set, up to the object that carries or constructs the surface.
+    fn resolve_path(
+        &mut self,
+        mut object_id: u32,
+        depth: usize,
+        path: &mut Vec<u32>,
+    ) -> Result<Option<B5Surface>, CodecError> {
+        loop {
+            if !self.active.insert(object_id) {
+                return Ok(None);
+            }
+            path.push(object_id);
+            if self.records.get(&object_id).is_some_and(Option::is_none) {
+                return Ok(None);
+            }
+            let rolling_surface = self.rolling.get(&object_id).and_then(Option::as_ref);
+            let resolved_surface = self.resolved.get(&object_id).and_then(Option::as_ref);
+            match (rolling_surface, resolved_surface) {
+                (Some(left), Some(right)) if left != right => return Ok(None),
+                (Some(surface), _) | (_, Some(surface)) => return copy_surface(surface).map(Some),
+                (None, None) => {}
+            }
+            let Some(record) = self.records.get(&object_id).and_then(Option::as_ref) else {
                 return Ok(None);
             };
-            return Ok(supported_surface_parameters_match_carrier(
-                &construction.parameters,
-                &carrier,
-            )
-            .then_some(carrier));
+            if let Some(target) = surface_alias_target(record) {
+                object_id = target;
+                continue;
+            }
+            if let Some(construction) = parse_supported_surface(record) {
+                let carrier = self.resolve(construction.carrier_surface, depth + 1)?;
+                return Ok(carrier.filter(|carrier| {
+                    supported_surface_parameters_match_carrier(&construction.parameters, carrier)
+                }));
+            }
+            if record.family == 0xb5 && record.class == 0x30 {
+                return self.resolve_analytic_offset(record, depth);
+            }
+            return Ok(surface_node(record, self.headers.get(&object_id)));
         }
-        if record.family == 0xb5 && record.class == 0x30 {
-            return resolve_targeted_analytic_offset(
-                record,
-                records,
-                headers,
-                resolved,
-                rolling,
-                (&visited, depth + 1),
-                budget,
-            );
-        }
-        return Ok(surface_node(record, headers.get(&object_id)));
     }
-}
 
-fn resolve_targeted_analytic_offset(
-    record: &B5Record,
-    records: &HashMap<u32, Option<B5Record>>,
-    headers: &HashMap<u32, crate::families::a5a8::records::A8SurfaceHeader>,
-    resolved: &HashMap<u32, Option<B5Surface>>,
-    rolling: &HashMap<u32, Option<B5Surface>>,
-    (visited, depth): (&HashSet<u32>, usize),
-    budget: &WorkBudget,
-) -> Result<Option<B5Surface>, CodecError> {
-    if record.payload.first() != Some(&0x82) {
-        return Ok(None);
-    }
-    let mut position = 1;
-    let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position, true) else {
-        return Ok(None);
-    };
-    let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position, true) else {
-        return Ok(None);
-    };
-    let Some(carrier) = resolve_targeted_surface_inner(
-        carrier_id,
-        records,
-        headers,
-        resolved,
-        rolling,
-        (visited.clone(), depth),
-        budget,
-    )?
-    else {
-        return Ok(None);
-    };
-    let mut surfaces = BTreeMap::new();
-    surfaces.insert(carrier_id, copy_surface(&carrier)?);
-    if !matches!(carrier, B5Surface::RollingBall { .. }) {
-        let Some(source) = resolve_targeted_surface_inner(
-            source_id,
-            records,
-            headers,
-            resolved,
-            rolling,
-            (visited.clone(), depth),
-            budget,
-        )?
+    fn resolve_analytic_offset(
+        &mut self,
+        record: &B5Record,
+        depth: usize,
+    ) -> Result<Option<B5Surface>, CodecError> {
+        if record.payload.first() != Some(&0x82) {
+            return Ok(None);
+        }
+        let mut position = 1;
+        let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position, true)
         else {
             return Ok(None);
         };
-        surfaces.insert(source_id, source);
+        let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position, true) else {
+            return Ok(None);
+        };
+        let Some(carrier) = self.resolve(carrier_id, depth + 1)? else {
+            return Ok(None);
+        };
+        let mut surfaces = BTreeMap::new();
+        surfaces.insert(carrier_id, copy_surface(&carrier)?);
+        if !matches!(carrier, B5Surface::RollingBall { .. }) {
+            let Some(source) = self.resolve(source_id, depth + 1)? else {
+                return Ok(None);
+            };
+            surfaces.insert(source_id, source);
+        }
+        Ok(
+            parse_offset_surface(record, &surfaces, &BTreeMap::new(), &HashMap::new())
+                .is_some()
+                .then_some(carrier),
+        )
     }
-    if parse_offset_surface(record, &surfaces, &BTreeMap::new(), &HashMap::new()).is_none() {
-        return Ok(None);
-    }
-    Ok(Some(carrier))
 }
 
 fn parse_edge(record: &B5Record) -> Option<B5Edge> {
@@ -2402,7 +2361,7 @@ fn parameter_incidence(record: &B5Record) -> Option<B5ParameterIncidence> {
         let parameter = f64_le(&record.payload, position)?;
         let next = position.checked_add(8)?;
         position = next;
-        let control = wire::tokens::compact_uint(&record.payload, &mut position)?;
+        let control = compact_int(&record.payload, &mut position)?;
         lanes.push(B5IncidenceLane {
             curve,
             parameter,
@@ -4217,13 +4176,10 @@ fn terminal_span_directrix(
     object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
 ) -> Option<B5ExtrusionDirectrix> {
     let mut first_position = 0;
-    let target_span_count = wire::tokens::compact_uint(&controls[..1], &mut first_position)?;
+    let target_span_count = compact_int(&controls[..1], &mut first_position)?;
     let mut second_position = 0;
-    let source_span_count = usize::try_from(wire::tokens::compact_uint(
-        &controls[1..],
-        &mut second_position,
-    )?)
-    .ok()?;
+    let source_span_count =
+        usize::try_from(compact_int(&controls[1..], &mut second_position)?).ok()?;
     (target_span_count == 1 && matches!(source_span_count, 5 | 6)).then_some(())?;
     let pcurve = object_stream_pcurves.get(&directrix_id)?;
     (pcurve.class == 0x20 && pcurve.distinct_knots.len() == source_span_count + 1).then_some(())?;
@@ -4256,13 +4212,10 @@ fn translated_directrix_span_count(
     object_stream_pcurves: &BTreeMap<u32, B5ObjectStreamPcurve>,
 ) -> Option<usize> {
     let mut first_position = 0;
-    let target_span_count = wire::tokens::compact_uint(&controls[..1], &mut first_position)?;
+    let target_span_count = compact_int(&controls[..1], &mut first_position)?;
     let mut second_position = 0;
-    let source_span_count = usize::try_from(wire::tokens::compact_uint(
-        &controls[1..],
-        &mut second_position,
-    )?)
-    .ok()?;
+    let source_span_count =
+        usize::try_from(compact_int(&controls[1..], &mut second_position)?).ok()?;
     (target_span_count == 1 && source_span_count > 1).then_some(())?;
     let support = directrix.support();
     let pcurve = object_stream_pcurves.get(&support.1)?;
@@ -4955,15 +4908,14 @@ fn parse_pcurve(record: &B5Record) -> Option<B5Pcurve> {
         return None;
     }
     position += 1;
-    let degree = wire::tokens::compact_uint(&record.payload, &mut position)?;
+    let degree = compact_int(&record.payload, &mut position)?;
     if !matches!(degree, 1 | 2 | 5)
         || record.payload.get(position..position + 2) != Some(&[0x01, 0x01])
     {
         return None;
     }
     position += 2;
-    let knot_count =
-        usize::try_from(wire::tokens::compact_uint(&record.payload, &mut position)?).ok()?;
+    let knot_count = usize::try_from(compact_int(&record.payload, &mut position)?).ok()?;
     if knot_count != 2 || record.payload.get(position) != Some(&0x01) {
         return None;
     }
@@ -4981,7 +4933,7 @@ fn parse_pcurve(record: &B5Record) -> Option<B5Pcurve> {
     }
     let mut multiplicities = Vec::new();
     for _ in 0..knot_count {
-        let multiplicity = wire::tokens::compact_uint(&record.payload, &mut position)?;
+        let multiplicity = compact_int(&record.payload, &mut position)?;
         multiplicities.push(multiplicity);
     }
     let endpoint_multiplicity = degree + 1;
@@ -5603,6 +5555,63 @@ fn admit_dependency_records(
     std::mem::take(records)
 }
 
+/// The topology records and exact dependency index of one frame pass.
+#[derive(Default)]
+struct TopologyScan {
+    records: Vec<(usize, B5Record)>,
+    seen: HashMap<u32, ObjectFrame>,
+    candidates: DependencyCandidates,
+}
+
+impl TopologyScan {
+    /// Index `frame` as a dependency candidate and report whether it carries a
+    /// topology record.
+    fn index(&mut self, bytes: &[u8], frame: &ObjectFrame) -> bool {
+        if is_reference_dependency_class(frame.family, frame.class)
+            && frame_payload(bytes, frame).is_some()
+        {
+            if let Some(slot) = self.candidates.get_mut(&frame.object_id) {
+                if slot
+                    .as_ref()
+                    .is_some_and(|existing| !same_object_frame(bytes, existing, frame))
+                {
+                    *slot = None;
+                }
+            } else {
+                self.candidates.insert(frame.object_id, Some(*frame));
+            }
+        }
+        (frame.family == 0xb5 && is_topology_class(frame.class))
+            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62))
+    }
+
+    fn repeats_admitted(&self, bytes: &[u8], frame: &ObjectFrame) -> bool {
+        self.seen.get(&frame.object_id).is_some_and(|previous| {
+            previous.class == frame.class
+                && frame_payload(bytes, previous) == frame_payload(bytes, frame)
+        })
+    }
+
+    fn admit(&mut self, frame: &ObjectFrame, record: B5Record) {
+        self.seen.insert(frame.object_id, *frame);
+        self.records.push((frame.end, record));
+    }
+
+    fn finish(mut self) -> (Vec<B5Record>, DependencyCandidates) {
+        self.records
+            .sort_unstable_by(|(left_end, left), (right_end, right)| {
+                left_end
+                    .cmp(right_end)
+                    .then_with(|| right.offset.cmp(&left.offset))
+            });
+        let mut ordered = Vec::new();
+        for (_, record) in self.records {
+            ordered.push(record);
+        }
+        (ordered, self.candidates)
+    }
+}
+
 /// Build the topology records and the exact dependency index in one frame
 /// pass. The two views used to scan the same frame slice independently, which
 /// spent the bounded selection budget twice before dependency closure began.
@@ -5615,55 +5624,17 @@ fn framed_records_and_dependency_candidates(
         return (Vec::new(), HashMap::new());
     }
 
-    let mut records = Vec::<(usize, B5Record)>::new();
-    let mut seen = HashMap::<u32, ObjectFrame>::new();
-    let mut candidates = DependencyCandidates::new();
+    let mut scan = TopologyScan::default();
     for frame in frames {
-        if is_reference_dependency_class(frame.family, frame.class)
-            && frame_payload(bytes, frame).is_some()
-        {
-            if let Some(slot) = candidates.get_mut(&frame.object_id) {
-                if slot
-                    .as_ref()
-                    .is_some_and(|existing| !same_object_frame(bytes, existing, frame))
-                {
-                    *slot = None;
-                }
-            } else {
-                candidates.insert(frame.object_id, Some(*frame));
-            }
-        }
-        if !((frame.family == 0xb5 && is_topology_class(frame.class))
-            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
-        {
+        if !scan.index(bytes, frame) || scan.repeats_admitted(bytes, frame) {
             continue;
-        }
-        if let Some(previous) = seen.get(&frame.object_id) {
-            if previous.class == frame.class {
-                let left = frame_payload(bytes, previous);
-                let right = frame_payload(bytes, frame);
-
-                if left == right {
-                    continue;
-                }
-            }
         }
         let Some(record) = record_from_frame(bytes, frame) else {
             continue;
         };
-        seen.insert(frame.object_id, *frame);
-        records.push((frame.end, record));
+        scan.admit(frame, record);
     }
-    records.sort_unstable_by(|(left_end, left), (right_end, right)| {
-        left_end
-            .cmp(right_end)
-            .then_with(|| right.offset.cmp(&left.offset))
-    });
-    let mut ordered = Vec::new();
-    for (_, record) in records {
-        ordered.push(record);
-    }
-    (ordered, candidates)
+    scan.finish()
 }
 
 /// Build topology records and dependency candidates from an existing frame
@@ -5674,56 +5645,21 @@ fn indexed_topology_records_and_dependency_candidates(
     frames: &[ObjectFrame],
     budget: Option<&WorkBudget>,
 ) -> Option<(Vec<B5Record>, DependencyCandidates)> {
-    let mut records = Vec::<(usize, B5Record)>::new();
-    let mut seen = HashMap::<u32, ObjectFrame>::new();
-    let mut candidates = DependencyCandidates::new();
+    let mut scan = TopologyScan::default();
     for frame in frames {
-        if is_reference_dependency_class(frame.family, frame.class)
-            && frame_payload(bytes, frame).is_some()
-        {
-            if let Some(slot) = candidates.get_mut(&frame.object_id) {
-                if slot
-                    .as_ref()
-                    .is_some_and(|existing| !same_object_frame(bytes, existing, frame))
-                {
-                    *slot = None;
-                }
-            } else {
-                candidates.insert(frame.object_id, Some(*frame));
-            }
-        }
-        if !((frame.family == 0xb5 && is_topology_class(frame.class))
-            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
-        {
+        if !scan.index(bytes, frame) {
             continue;
         }
         if budget.is_some_and(|budget| !budget.charge()) {
             return None;
         }
-        if let Some(previous) = seen.get(&frame.object_id) {
-            if previous.class == frame.class {
-                let left = frame_payload(bytes, previous);
-                let right = frame_payload(bytes, frame);
-
-                if left == right {
-                    continue;
-                }
-            }
+        if scan.repeats_admitted(bytes, frame) {
+            continue;
         }
         let record = record_from_frame(bytes, frame)?;
-        seen.insert(frame.object_id, *frame);
-        records.push((frame.end, record));
+        scan.admit(frame, record);
     }
-    records.sort_unstable_by(|(left_end, left), (right_end, right)| {
-        left_end
-            .cmp(right_end)
-            .then_with(|| right.offset.cmp(&left.offset))
-    });
-    let mut ordered = Vec::new();
-    for (_, record) in records {
-        ordered.push(record);
-    }
-    Some((ordered, candidates))
+    Some(scan.finish())
 }
 
 fn same_object_frame(bytes: &[u8], left: &ObjectFrame, right: &ObjectFrame) -> bool {
@@ -5736,7 +5672,7 @@ fn same_object_frame(bytes: &[u8], left: &ObjectFrame, right: &ObjectFrame) -> b
 }
 
 fn frame_payload<'a>(bytes: &'a [u8], frame: &ObjectFrame) -> Option<&'a [u8]> {
-    let header = if frame.family == 0xa8 { 11 } else { 8 };
+    let header = object_frame_header_len(frame.family);
     bytes.get(frame.start.checked_add(header)?..frame.end)
 }
 
@@ -6431,26 +6367,40 @@ fn is_opaque_surface_class(class: u8) -> bool {
     matches!(class, 0x2c | 0x2e | 0x30 | 0x37 | 0x38 | 0x3b)
 }
 
+/// The accepted second byte of an `A8` or `B5` object frame.
+pub(in crate::families) fn object_frame_flag(flag: u8) -> bool {
+    matches!(flag, 0x03 | 0x13 | 0x83)
+}
+
+/// Bytes between an object frame's start and its payload.
+pub(in crate::families) fn object_frame_header_len(family: u8) -> usize {
+    if family == 0xa8 {
+        11
+    } else {
+        8
+    }
+}
+
 pub(crate) fn object_frame(bytes: &[u8], start: usize) -> Option<(usize, u8, u8, u32)> {
-    if !matches!(bytes.get(start + 1), Some(0x03 | 0x13 | 0x83)) {
+    if !object_frame_flag(*bytes.get(start + 1)?) {
         return None;
     }
     let family = *bytes.get(start)?;
     let class = *bytes.get(start + 2)?;
-    let (header, length, object_id) = match family {
+    let (length, object_id) = match family {
         0xb5 => (
-            8usize,
             usize::from(*bytes.get(start + 3)?),
             View::u32_le_at(bytes, start + 4)?,
         ),
         0xa8 => (
-            11usize,
             usize::try_from(View::u32_le_at(bytes, start + 3)?).ok()?,
             View::u32_le_at(bytes, start + 7)?,
         ),
         _ => return None,
     };
-    let end = start.checked_add(header)?.checked_add(length)?;
+    let end = start
+        .checked_add(object_frame_header_len(family))?
+        .checked_add(length)?;
     (end <= bytes.len()).then_some((end, family, class, object_id))
 }
 
@@ -6535,6 +6485,20 @@ fn parse_face_payload(object_id: u32, payload: &[u8]) -> Option<B5FaceRecord> {
     }
 }
 
+/// Every record that `parse` admits, keyed by its object identity.
+fn typed_by_object_id<T>(
+    records: &[B5Record],
+    parse: impl Fn(&B5Record) -> Option<T>,
+) -> BTreeMap<u32, T> {
+    let mut typed = BTreeMap::new();
+    for record in records {
+        if let Some(value) = parse(record) {
+            typed.insert(record.object_id, value);
+        }
+    }
+    typed
+}
+
 /// Read every structurally complete face record independently of target
 /// resolution.
 #[cfg(test)]
@@ -6547,13 +6511,7 @@ fn typed_face_records(bytes: &[u8]) -> BTreeMap<u32, B5FaceRecord> {
 pub(in crate::families) fn typed_face_records_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5FaceRecord> {
-    let mut faces = BTreeMap::new();
-    for record in records {
-        if let Some(face) = parse_face_record(record) {
-            faces.insert(record.object_id, face);
-        }
-    }
-    faces
+    typed_by_object_id(records, parse_face_record)
 }
 
 /// Read every structurally complete loop record independently of target
@@ -6568,13 +6526,7 @@ fn typed_loop_records(bytes: &[u8]) -> BTreeMap<u32, B5Loop> {
 pub(in crate::families) fn typed_loop_records_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5Loop> {
-    let mut loops = BTreeMap::new();
-    for record in records {
-        if let Some(loop_) = parse_loop_record(record) {
-            loops.insert(record.object_id, loop_);
-        }
-    }
-    loops
+    typed_by_object_id(records, parse_loop_record)
 }
 
 /// Read every structurally complete physical-edge record independently of
@@ -6589,13 +6541,7 @@ fn typed_edge_records(bytes: &[u8]) -> BTreeMap<u32, B5Edge> {
 pub(in crate::families) fn typed_edge_records_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5Edge> {
-    let mut edges = BTreeMap::new();
-    for record in records {
-        if let Some(edge) = parse_edge(record) {
-            edges.insert(record.object_id, edge);
-        }
-    }
-    edges
+    typed_by_object_id(records, parse_edge)
 }
 
 /// Read every structurally complete vertex-incidence link independently of
@@ -6610,13 +6556,7 @@ fn typed_vertex_incidence_links(bytes: &[u8]) -> BTreeMap<u32, B5VertexIncidence
 pub(in crate::families) fn typed_vertex_incidence_links_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5VertexIncidenceLink> {
-    let mut links = BTreeMap::new();
-    for record in records {
-        if let Some(link) = parse_vertex_incidence_link(record) {
-            links.insert(record.object_id, link);
-        }
-    }
-    links
+    typed_by_object_id(records, parse_vertex_incidence_link)
 }
 
 /// Read every structurally complete class-`21` pcurve independently of
@@ -6631,13 +6571,7 @@ fn typed_class_21_pcurves(bytes: &[u8]) -> BTreeMap<u32, B5Pcurve> {
 pub(in crate::families) fn typed_class_21_pcurves_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5Pcurve> {
-    let mut pcurves = BTreeMap::new();
-    for record in records {
-        if let Some(pcurve) = parse_pcurve(record) {
-            pcurves.insert(record.object_id, pcurve);
-        }
-    }
-    pcurves
+    typed_by_object_id(records, parse_pcurve)
 }
 
 /// Read every structurally complete parameter incidence independently of
@@ -6652,13 +6586,7 @@ fn typed_parameter_incidences(bytes: &[u8]) -> BTreeMap<u32, B5ParameterIncidenc
 pub(in crate::families) fn typed_parameter_incidences_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, B5ParameterIncidence> {
-    let mut incidences = BTreeMap::new();
-    for record in records {
-        if let Some(incidence) = parameter_incidence(record) {
-            incidences.insert(record.object_id, incidence);
-        }
-    }
-    incidences
+    typed_by_object_id(records, parameter_incidence)
 }
 
 /// Read every structurally complete vertex-incidence roster independently of
@@ -6673,13 +6601,7 @@ fn typed_vertex_incidence_rosters(bytes: &[u8]) -> BTreeMap<u32, Vec<u32>> {
 pub(in crate::families) fn typed_vertex_incidence_rosters_from_records(
     records: &[B5Record],
 ) -> BTreeMap<u32, Vec<u32>> {
-    let mut rosters = BTreeMap::new();
-    for record in records {
-        if let Some(members) = counted_references(record, 0x05) {
-            rosters.insert(record.object_id, members);
-        }
-    }
-    rosters
+    typed_by_object_id(records, |record| counted_references(record, 0x05))
 }
 
 /// Read each face's leading surface reference independently of its loop grammar.

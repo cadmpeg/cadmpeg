@@ -2,7 +2,7 @@
 
 use super::{Member2d, ProfileFrame, Slots};
 
-fn classes(names: &[&'static str]) -> Vec<&'static str> {
+pub(super) fn classes(names: &[&'static str]) -> Vec<&'static str> {
     names
         .iter()
         .map(|name| match *name {
@@ -14,6 +14,8 @@ fn classes(names: &[&'static str]) -> Vec<&'static str> {
             "CLSID_JLine2d" => "Line Object",
             "CLSID_JCircle2d" => "Circle Object",
             "CLSID_JArc2d" => "Arc Object",
+            "CLSID_JHole2d" => "Hole2d Object",
+            "CLSID_JMHolePropData" => "Hole Data Holder",
             "CLSID_JPatternProfile" => "Pattern Profile Object",
             "CLSID_JDim" => "JDim Object",
             "CLSID_JMRefAxis" => "ReferenceAxisObject",
@@ -23,11 +25,12 @@ fn classes(names: &[&'static str]) -> Vec<&'static str> {
         .collect()
 }
 
-pub(crate) fn extent_document(
+fn extent_document_as(
     function: &str,
     frame: &ProfileFrame,
     members: &[Member2d],
     slots: Slots,
+    form: ProfileForm,
 ) -> Vec<u8> {
     super::extent_document_with_classes(
         function,
@@ -36,15 +39,29 @@ pub(crate) fn extent_document(
         slots,
         &[],
         &classes(&super::EXTENT_CLASSES),
-        ProfileForm::Current,
+        form,
     )
 }
 
-pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u8> {
+pub(crate) fn extent_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    slots: Slots,
+) -> Vec<u8> {
+    extent_document_as(function, frame, members, slots, ProfileForm::Current)
+}
+
+pub(crate) fn loft_document(
+    sections: &[(ProfileFrame, Vec<Member2d>)],
+    guides: &[(ProfileFrame, Vec<Member2d>)],
+    form: super::loft::GuideForm,
+) -> Vec<u8> {
     super::loft::loft_document_with_classes(
         sections,
-        &[],
+        guides,
         Some(44.0),
+        form,
         &classes(&super::loft::LOFT_CLASSES),
     )
 }
@@ -75,19 +92,12 @@ pub(crate) fn extended_extent_document(
     slots: Slots,
     current_reference: bool,
 ) -> Vec<u8> {
-    super::extent_document_with_classes(
-        function,
-        frame,
-        members,
-        slots,
-        &[],
-        &classes(&super::EXTENT_CLASSES),
-        if current_reference {
-            ProfileForm::Both
-        } else {
-            ProfileForm::Extended
-        },
-    )
+    let form = if current_reference {
+        ProfileForm::Both
+    } else {
+        ProfileForm::Extended
+    };
+    extent_document_as(function, frame, members, slots, form)
 }
 
 pub(crate) fn invalid_extended_extent_document(
@@ -96,13 +106,5 @@ pub(crate) fn invalid_extended_extent_document(
     members: &[Member2d],
     slots: Slots,
 ) -> Vec<u8> {
-    super::extent_document_with_classes(
-        function,
-        frame,
-        members,
-        slots,
-        &[],
-        &classes(&super::EXTENT_CLASSES),
-        ProfileForm::WrongMarkers,
-    )
+    extent_document_as(function, frame, members, slots, ProfileForm::WrongMarkers)
 }

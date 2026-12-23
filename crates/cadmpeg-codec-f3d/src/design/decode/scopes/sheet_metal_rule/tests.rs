@@ -1,24 +1,12 @@
 use super::*;
-use crate::test_support::{indexed_header, lp_utf16};
+use crate::test_support::indexed_header;
+use crate::test_support::optional_reference;
+use crate::test_support::sheet_metal_rule::Rule;
+use crate::test_support::sheet_metal_rule::ALLOWANCE_GUID;
 use cadmpeg_core::serde_erase::json;
 
-fn material_scalar(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    types: &Types<'_>,
-    index: u32,
-) -> Option<Located<FiniteReal>> {
-    rule_values(bytes, records, types, index).map(|values| values.material_scalar)
-}
-
 fn reference(out: &mut Vec<u8>, index: u32, guid: Option<&str>) {
-    out.push(1);
-    out.extend(u64::from(index).to_le_bytes());
-    if let Some(guid) = guid {
-        out.extend(36_u32.to_le_bytes());
-        out.extend(guid.as_bytes());
-    }
-    out.extend([0, 0]);
+    optional_reference(out, u64::from(index), guid);
 }
 
 const SELECTION_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
@@ -38,66 +26,23 @@ fn inline_reference_type_must_agree_with_registered_target() {
     .is_none());
 }
 
-fn rule_bytes(version: u32, scalar: f64, duplicate: bool) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"000", 60);
-    bytes.extend([0; 10]);
-    if version == 0 {
-        bytes.extend(1_u32.to_le_bytes());
-        reference(&mut bytes, 30, None);
-    }
-    bytes.extend(3_u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Thickness");
-    bytes.extend(0.125_f64.to_le_bytes());
-    bytes.extend([0; 12]);
-    for _ in 0..if duplicate { 2 } else { 1 } {
-        bytes.extend(scalar.to_le_bytes());
-        lp_utf16(&mut bytes, "Alloy");
-        lp_utf16(&mut bytes, "Thickness");
-        bytes.extend(0.125_f64.to_le_bytes());
-    }
-    indexed_header(&mut bytes, *b"001", 60);
-    bytes
-}
-
 #[test]
-fn rule_material_scalar_requires_one_finite_trailer_and_bounded_consumers() {
+fn rule_values_read_the_record_and_its_allowance() {
     for version in [0, 1] {
-        for scalar in [0.44, 1.0] {
-            let bytes = rule_bytes(version, scalar, false);
-            let records = IndexedRecordOffsets::build(&bytes);
-            let types = HashMap::from([(60, (RULE_GUID, version))]);
-            assert_eq!(
-                material_scalar(&bytes, &records, &types, 60)
-                    .unwrap()
-                    .value
-                    .get(),
-                scalar
-            );
-            let duplicated = rule_bytes(version, scalar, true);
-            assert!(material_scalar(
-                &duplicated,
-                &IndexedRecordOffsets::build(&duplicated),
-                &types,
-                60
-            )
-            .is_none());
-            let invalid = rule_bytes(version, f64::INFINITY, false);
-            assert!(
-                material_scalar(&invalid, &IndexedRecordOffsets::build(&invalid), &types, 60)
-                    .is_none()
-            );
-            if version == 0 {
-                let mut invalid = bytes.clone();
-                invalid[21..25].copy_from_slice(&u32::MAX.to_le_bytes());
-                assert!(material_scalar(
-                    &invalid,
-                    &IndexedRecordOffsets::build(&invalid),
-                    &types,
-                    60
-                )
-                .is_none());
-            }
+        let mut bytes = Vec::new();
+        Rule::new(version).write(&mut bytes);
+        let types = HashMap::from([(60, (RULE_GUID, version)), (61, (ALLOWANCE_GUID, 0))]);
+        let read = |bytes: &[u8], types: &Types<'_>| {
+            rule_values(bytes, &IndexedRecordOffsets::build(bytes), types, 60)
+        };
+        let values = read(&bytes, &types).unwrap();
+        assert_eq!(values.bend_radius.unwrap().value.get(), 0.5);
+        assert_eq!(values.thickness.unwrap().value.get(), 0.125);
+        assert_eq!(values.k_factor.unwrap().value.get(), 0.3);
+        assert!(read(&bytes, &HashMap::from([(60, (SETTINGS_GUID, version))])).is_none());
+        if version == 0 {
+            bytes[21..25].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert!(read(&bytes, &types).is_none());
         }
     }
 }
@@ -141,19 +86,32 @@ fn settings_rule_checks_versioned_optional_slots_and_owner_boundary() {
 }
 
 #[test]
-fn settings_rule_recovers_unique_typed_target_with_present_inputs() {
+fn settings_rule_assumes_a_version_three_frame_that_differs_from_the_stored_order() {
     for typed_references in [false, true] {
-        for ambiguous in [false, true] {
+        for (mask_first, ambiguous, tail) in [
+            (false, false, [1, 0, 0]),
+            (false, true, [1, 0, 0]),
+            (true, false, [1, 0, 0]),
+            (true, true, [1, 0, 0]),
+            (false, false, [1, 1, 0]),
+        ] {
             let mut bytes = Vec::new();
             indexed_header(&mut bytes, *b"000", 30);
             bytes.extend([0; 10]);
+            if mask_first {
+                bytes.extend(4_u32.to_le_bytes());
+            }
+            bytes.push(0);
             reference(&mut bytes, 70, typed_references.then_some(WRAPPER_GUID));
-            bytes.extend([0; 12]);
+            bytes.extend([0; 7]);
+            if !mask_first {
+                bytes.extend(4_u32.to_le_bytes());
+            }
             reference(&mut bytes, 60, typed_references.then_some(RULE_GUID));
             if ambiguous {
                 reference(&mut bytes, 61, typed_references.then_some(RULE_GUID));
             }
-            bytes.extend([1, 0, 0]);
+            bytes.extend(tail);
             reference(
                 &mut bytes,
                 31,
@@ -172,7 +130,7 @@ fn settings_rule_recovers_unique_typed_target_with_present_inputs() {
             let records = IndexedRecordOffsets::build(&bytes);
             assert_eq!(
                 settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
-                if ambiguous { None } else { Some((60, true)) }
+                (!ambiguous).then_some((60, mask_first || tail != [1, 0, 0]))
             );
             assert_eq!(
                 settings_rule(&bytes, &records, &types, 30, 81, UNFOLD_GUID),
@@ -188,22 +146,24 @@ fn settings_rule_recovers_unique_typed_target_with_present_inputs() {
 }
 
 #[test]
-fn independent_rule_entries_preserve_radius_and_explicit_thickness_separately() {
-    let mut bytes = rule_bytes(1, 0.44, false);
-    bytes[47..55].copy_from_slice(&0.2_f64.to_le_bytes());
+fn a_mask_first_frame_of_version_three_names_a_rule_of_any_version() {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"000", 30);
+    bytes.extend([0; 10]);
+    bytes.extend(4_u32.to_le_bytes());
+    bytes.extend([0; 9]);
+    reference(&mut bytes, 60, None);
+    bytes.extend([0; 2]);
+    reference(&mut bytes, 31, None);
+    bytes.push(0);
+    reference(&mut bytes, 80, None);
+    indexed_header(&mut bytes, *b"001", 30);
+    let types = HashMap::from([(30, (SETTINGS_GUID, 3)), (60, (RULE_GUID, 2))]);
     let records = IndexedRecordOffsets::build(&bytes);
-    let types = HashMap::from([(60, (RULE_GUID, 1))]);
     assert_eq!(
-        material_scalar(&bytes, &records, &types, 60)
-            .expect("independent scalar")
-            .value
-            .get(),
-        0.44
+        settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
+        Some((60, true))
     );
-    let value = rule_values(&bytes, &records, &types, 60).unwrap();
-    assert_eq!(value.first_value.value.get(), 0.2);
-    assert_eq!(value.thickness.value.get(), 0.125);
-    assert_eq!(value.material_scalar.value.get(), 0.44);
 }
 
 #[test]
@@ -214,7 +174,12 @@ fn linked_settings_rule_takes_the_decoded_record_for_the_owning_scope() {
         json::from_value(cadmpeg_core::json!({
             "id": format!("f3d:{stream}/BulkStream.dat:design-sheet-metal-settings#20"),
             "record_index": 30, "byte_offset": 20, "paired_byte_offset": 100,
-            "inputs": {"version": "v3_leading_reference", "first": 55, "rule_reference_tail": "0000"},
+            "mask": 0,
+            "inputs": {
+                "version": "v3",
+                "slots": [55, null, null, null, null, null, null, null, null],
+                "rule_reference_tail": "0000",
+            },
             "rule_record_index": 60, "presentation_record_index": 31,
             "owner_record_index": owner, "context_record_index": 32,
         }))

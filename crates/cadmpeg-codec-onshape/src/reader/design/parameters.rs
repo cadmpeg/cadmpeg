@@ -161,7 +161,7 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
 
 /// The design parameter of `parameter`, whose expression names variables that
 /// `resolve` gives.
-fn project_one<'a>(
+pub(super) fn project_one<'a>(
     parameter: &Parameter,
     position: Option<usize>,
     scope: &ProductDefinitionId,
@@ -635,6 +635,10 @@ impl<'a, 't, R: Fn(&str) -> Option<Variable<'a>>> Parser<'t, '_, R> {
         };
         Some((Node::Number { value, unit }, dimension))
     }
+}
+
+pub(in crate::reader) fn readable_limit(text: &str, dimension: expression::Dimension) -> bool {
+    neutral(text, dimension, &|_| None).is_some()
 }
 
 #[cfg(test)]

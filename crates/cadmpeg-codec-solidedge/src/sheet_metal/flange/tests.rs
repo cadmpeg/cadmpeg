@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{
@@ -14,7 +12,6 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{flange_document, variable_table, FlangeSpec};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
 /// one.
@@ -25,12 +22,7 @@ fn decode(specs: &[FlangeSpec]) -> DecodeResult {
 }
 
 fn decode_with(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)]) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(flange_document(specs, streams)),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(flange_document(specs, streams))
 }
 
 fn codes(result: &DecodeResult) -> Vec<String> {
@@ -340,6 +332,34 @@ fn radius_without_a_relation_overrides_the_rule() {
     let (key, value) = overrides[0];
     assert_eq!(key.as_str(), "solidedge:bend_radius_overrides_rule");
     assert_eq!(value, &NativeOption::Bool(Dimension::Literal(true)));
+}
+
+#[test]
+fn a_flange_keeps_its_readable_edge_beside_an_unread_record() {
+    let result = decode(&[FlangeSpec {
+        unread_edge_records: 1,
+        ..FlangeSpec::default()
+    }]);
+    let Picks::Named(picks) = &flange(&result, 0).edges.picks else {
+        panic!("expected the readable edge");
+    };
+    let picks = picks.as_slice();
+    assert_eq!(picks.len(), 2);
+    assert!(picks[0].witness.is_some());
+    assert!(picks[1].witness.is_none() && picks[1].native.is_some());
+    let reasons = |text: &str| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code.local_code() == "sheet-metal.flange-field-unread"
+                    && loss.message.contains(text)
+            })
+            .count()
+    };
+    assert_eq!(reasons("a record of the edge object does not read"), 1);
+    assert_eq!(reasons("does not store a straight edge"), 0);
 }
 
 #[test]

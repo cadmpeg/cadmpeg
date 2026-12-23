@@ -382,6 +382,7 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
         face_group_record_indices: vec![15],
         diameters: DesignThreadDiameters::new(0.3086, 0.2529, 0.2743).unwrap(),
         modeled: true,
+        full_length: None,
         extended: None,
     });
     let sketch = scope(STREAM, DesignFeatureKind::Sketch, 20);

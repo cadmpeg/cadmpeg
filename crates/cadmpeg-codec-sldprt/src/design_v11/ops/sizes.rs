@@ -2,6 +2,8 @@
 //! The sizes that the dimensions of a record hold.
 
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::Reader;
@@ -133,6 +135,19 @@ impl<'a> Reader<'a> {
     ) -> Option<Dimension<Q>> {
         let Value(value) = self.value(name, kind, of)?;
         self.bind(name, kind, value)
+    }
+
+    /// The native option that keeps the dimension `name` of the record, which
+    /// no neutral operand of the operation holds.
+    pub(super) fn kept<Q>(
+        &mut self,
+        name: &str,
+        kind: &ValueKind,
+        of: impl Fn(f64) -> Option<Q>,
+        option: impl Fn(Dimension<Q>) -> NativeOption,
+    ) -> Option<(CodecName, NativeOption)> {
+        let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name)?;
+        Some((key, option(self.named_size(name, kind, of)?)))
     }
 
     /// The length that `operand` of the feature holds, where it is read, else

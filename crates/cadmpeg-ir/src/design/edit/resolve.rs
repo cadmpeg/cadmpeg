@@ -3,19 +3,20 @@
 //! own where it states one, else its parent's resolved value, else the
 //! base's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use super::EditError;
 use crate::design::configuration::{
-    own_value_holds, Arrangement, DesignConfiguration, Overrides, ParameterOverride, Stated,
+    Arrangement, DesignConfiguration, Overrides, OwnValues, ParameterOverride, Stated,
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition};
-use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
 use crate::design::parameter::{DesignParameter, ParameterValue};
+use crate::design::program::ParameterProgram;
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
@@ -116,6 +117,69 @@ impl Design {
     }
 }
 
+/// A parameter's cache where `levels` are the parameter overrides that apply,
+/// nearest first: the value of the nearest that states the parameter, else the
+/// parameter's own value where `own_holds`.
+pub(super) fn level_value<'a>(
+    record: &'a DesignParameter,
+    levels: &[&'a ParameterOverrides],
+    own_holds: impl FnOnce() -> bool,
+) -> Option<&'a ParameterValue> {
+    match levels.iter().find_map(|level| level.get(&record.id)) {
+        Some(entry) => entry.value.as_ref(),
+        None => own_holds().then_some(record.value.as_ref()).flatten(),
+    }
+}
+
+/// The first parameter and the first parameter program of each id.
+pub(super) struct ParameterRecords<'a> {
+    parameters: HashMap<&'a ParameterId, &'a DesignParameter>,
+    programs: HashMap<&'a ParameterProgramId, &'a ParameterProgram>,
+}
+
+impl<'a> ParameterRecords<'a> {
+    pub(super) fn new(parameters: &'a [DesignParameter], programs: &'a [ParameterProgram]) -> Self {
+        let mut records = Self {
+            parameters: HashMap::with_capacity(parameters.len()),
+            programs: HashMap::with_capacity(programs.len()),
+        };
+        for parameter in parameters {
+            records.parameters.entry(&parameter.id).or_insert(parameter);
+        }
+        for program in programs {
+            records.programs.entry(&program.id).or_insert(program);
+        }
+        records
+    }
+
+    pub(super) fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+        self.parameters.get(id).copied()
+    }
+
+    pub(super) fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram> {
+        self.programs.get(id).copied()
+    }
+
+    /// A parameter's cache where `levels` are the parameter overrides that
+    /// apply, nearest first, and `stated` what else they state.
+    pub(super) fn cache_over(
+        &self,
+        record: &'a DesignParameter,
+        levels: &[&'a ParameterOverrides],
+        stated: Stated,
+    ) -> Option<&'a ParameterValue> {
+        level_value(record, levels, || {
+            OwnValues::new(
+                stated,
+                &|target| levels.iter().any(|level| level.contains_key(target)),
+                &|target| self.parameter(target),
+                &|program| self.program(program),
+            )
+            .hold(&record.id)
+        })
+    }
+}
+
 impl CadIr {
     pub(super) fn design_feature(&self, id: &FeatureId) -> Result<&Feature, EditError> {
         self.design
@@ -167,30 +231,27 @@ impl CadIr {
     /// A parameter's cache where `levels` are the parameter overrides that
     /// apply, nearest first, and `stated` what else they state: the value of
     /// the nearest that states the parameter, else the parameter's own value
-    /// where it holds there ([`own_value_holds`]).
-    pub(super) fn cache_over<'a>(
+    /// where it holds there ([`OwnValues`]).
+    fn cache_over<'a>(
         &'a self,
         record: &'a DesignParameter,
         levels: &[&'a ParameterOverrides],
         stated: Stated,
     ) -> Option<&'a ParameterValue> {
-        if let Some(entry) = levels.iter().find_map(|level| level.get(&record.id)) {
-            return entry.value.as_ref();
-        }
-        own_value_holds(
-            record,
-            stated,
-            &|target| levels.iter().any(|level| level.contains_key(target)),
-            &|target| self.design_parameter(target).ok(),
-            &|program| {
-                self.design
-                    .programs
-                    .iter()
-                    .find(|candidate| &candidate.id == program)
-            },
-        )
-        .then_some(record.value.as_ref())
-        .flatten()
+        level_value(record, levels, || {
+            OwnValues::new(
+                stated,
+                &|target| levels.iter().any(|level| level.contains_key(target)),
+                &|target| self.design_parameter(target).ok(),
+                &|program| {
+                    self.design
+                        .programs
+                        .iter()
+                        .find(|candidate| &candidate.id == program)
+                },
+            )
+            .hold(&record.id)
+        })
     }
 
     /// The configuration that the current geometry holds for a definition's

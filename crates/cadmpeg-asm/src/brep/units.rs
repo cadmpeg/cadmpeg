@@ -20,6 +20,8 @@
 //! The rows of each arena take the order that the decode of the whole table
 //! gives them: the order of the passes that emit them, then of the records.
 
+use cadmpeg_core::bytes::bytes_eq;
+use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -193,20 +195,6 @@ macro_rules! arena_names {
     };
 }
 asm_arenas!(arena_names);
-
-const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
 
 const fn arena_idx(name: &str) -> Option<usize> {
     let target = name.as_bytes();
@@ -658,13 +646,12 @@ impl TraceSummary {
     }
 }
 
-fn stats_add(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces += src.mesh_surface_faces;
-    dst.nurbs_surfaces += src.nurbs_surfaces;
-    dst.nurbs_curves += src.nurbs_curves;
-    dst.partial_procedural_supports += src.partial_procedural_supports;
-    dst.helix_axes_assumed += src.helix_axes_assumed;
-    for (target, source) in [
+/// One per-kind count map and the map of the same kind that changes it.
+type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
+
+/// The per-kind count maps of `dst`, each with the same map of `src`.
+fn kind_counts<'a>(dst: &'a mut Stats, src: &'a Stats) -> [KindCounts<'a>; 5] {
+    [
         (
             &mut dst.missing_face_surface_kinds,
             &src.missing_face_surface_kinds,
@@ -673,7 +660,16 @@ fn stats_add(dst: &mut Stats, src: &Stats) {
         (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
         (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
         (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ] {
+    ]
+}
+
+fn stats_add(dst: &mut Stats, src: &Stats) {
+    dst.mesh_surface_faces += src.mesh_surface_faces;
+    dst.nurbs_surfaces += src.nurbs_surfaces;
+    dst.nurbs_curves += src.nurbs_curves;
+    dst.partial_procedural_supports += src.partial_procedural_supports;
+    dst.helix_axes_assumed += src.helix_axes_assumed;
+    for (target, source) in kind_counts(dst, src) {
         for (kind, count) in source {
             *target.entry(kind.clone()).or_default() += count;
         }
@@ -686,16 +682,7 @@ fn stats_sub(dst: &mut Stats, src: &Stats) {
     dst.nurbs_curves -= src.nurbs_curves;
     dst.partial_procedural_supports -= src.partial_procedural_supports;
     dst.helix_axes_assumed -= src.helix_axes_assumed;
-    for (target, source) in [
-        (
-            &mut dst.missing_face_surface_kinds,
-            &src.missing_face_surface_kinds,
-        ),
-        (&mut dst.unknown_surface_kinds, &src.unknown_surface_kinds),
-        (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
-        (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
-        (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ] {
+    for (target, source) in kind_counts(dst, src) {
         for (kind, count) in source {
             if let std::collections::btree_map::Entry::Occupied(mut entry) =
                 target.entry(kind.clone())
@@ -776,15 +763,6 @@ fn references(record: &Record) -> impl Iterator<Item = usize> + '_ {
         Token::Ref(target) => usize::try_from(target).ok(),
         _ => None,
     })
-}
-
-fn find(parent: &mut [usize], mut at: usize) -> usize {
-    while parent[at] != at {
-        let up = parent[parent[at]];
-        parent[at] = up;
-        at = up;
-    }
-    at
 }
 
 fn malformed(what: &'static str) -> CodecError {
@@ -2156,20 +2134,17 @@ impl StreamUnits {
                 let Ok(local_target) = local_target else {
                     return Err(malformed("an ASM record refers into a unit it is not in"));
                 };
-                let (a, b) = (find(&mut parent, local_at), find(&mut parent, local_target));
-                if a != b {
-                    parent[a.max(b)] = a.min(b);
-                }
+                disjoint_set::union_to_least(&mut parent, local_at, local_target);
             }
         }
         let dangling = dangling
             .into_iter()
-            .map(|local_at| find(&mut parent, local_at))
+            .map(|local_at| disjoint_set::root(&mut parent, local_at))
             .collect::<FastSet<_>>();
         let mut members = BTreeMap::<usize, Vec<usize>>::new();
         for (local_at, &at) in dirty_positions.iter().enumerate() {
             members
-                .entry(find(&mut parent, local_at))
+                .entry(disjoint_set::root(&mut parent, local_at))
                 .or_default()
                 .push(at);
         }
@@ -2214,7 +2189,7 @@ impl StreamUnits {
                 .chunks(members.len().div_ceil(2 * workers))
                 .collect::<Vec<_>>();
             for fork in ctx.fork_each(workers, &chunks, |local, chunk| {
-                let carriers = super::carriers::StreamCarriers::new(table);
+                let carriers = super::carriers::StreamCarriers::reach_only(table);
                 chunk
                     .iter()
                     .map(|(_, positions)| {
@@ -2428,118 +2403,203 @@ impl StreamUnits {
         }
 
         // Reclaim equal stale rows on dirty runs only and finalize `ArenaOrigins`.
-        let mut scratch = Default::default();
+        let parallel_reclaim = workers > 1 && dirty_arenas_mask.count_ones() > 1;
         arena = 0;
-        macro_rules! reclaim_arena {
-            (annotation_records, $rec:expr) => {};
-            (unbounded_faces, $rec:expr) => {
-                reclaim_arena!(unbounded_faces, $rec, |row, old| row == old)
-            };
-            (withheld, $rec:expr) => {
-                reclaim_arena!(withheld, $rec, |row, old| row == old)
-            };
-            (undecoded_procedural_curve_edges, $rec:expr) => {
-                reclaim_arena!(undecoded_procedural_curve_edges, $rec, |row, old| row == old)
-            };
-            (approximated_procedural_curve_edges, $rec:expr) => {
-                reclaim_arena!(approximated_procedural_curve_edges, $rec, |row, old| {
-                    row.edge == old.edge
-                        && row.record_index == old.record_index
-                        && row.max_residual.to_bits() == old.max_residual.to_bits()
-                })
-            };
-            ($name:ident, $rec:expr $(, $same:expr)?) => {
-                let stale_rows = std::mem::take(&mut stale.$name);
-                let stale_r = std::mem::take(&mut stale_runs[arena]);
-                let new_runs = std::mem::take(&mut new_runs_arr[arena]);
-                if !stale_r.is_empty() && !new_runs.is_empty() {
+        let reclaim_err: Result<(), CodecError> = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            macro_rules! reclaim_same {
+                (annotation_records, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    // discarded-value: annotation records have no stale reclamation path.
+                    let _ = (
+                        $rows,
+                        $seg,
+                        $new_r,
+                        $stale_rows,
+                        $stale_orig,
+                        $stale_r,
+                        $rec,
+                    );
+                };
+                (unbounded_faces, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
                     reclaim_segments(
-                        &graph.$name,
-                        &mut tail_segments_arr[arena],
-                        &new_runs,
+                        $rows,
+                        $seg,
+                        $new_r,
                         &StaleSlice {
-                            rows: &stale_rows,
-                            origins: &stale_origins[arena],
-                            runs: &stale_r,
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
                         },
                         $rec,
-                        reclaim_arena!(@same $($same)?),
+                        |row, old| row == old,
                     );
-                }
-            };
-            (@same $same:expr) => { $same };
-            (@same) => {
-                |row, old| row == old && floats::same_bits(row, old, &mut scratch)
-            };
-        }
-        macro_rules! reclaim_and_finalize {
-            ($($name:ident),*) => {$(
-                if (dirty_arenas_mask & (1_u64 << arena)) != 0 {
-                    if let Some(removed_tail) = direct_removed_arr[arena].take() {
-                        let segments = std::mem::take(&mut tail_segments_arr[arena]);
-                        if removed_tail.is_empty()
-                            && segments.iter().all(|seg| matches!(seg, TailSegment::Copy { .. }))
-                        {
-                            let len_u32 = u32::try_from(graph.$name.len()).map_err(|_| too_long())?;
-                            origins.$name = ArenaOrigins::Identity(len_u32);
-                        } else {
-                            let prefix_u32 = u32::try_from(prefix_lens[arena])
-                                .map_err(|_| too_long())?;
-                            origins.$name = ArenaOrigins::PrefixIdentity {
-                                prefix_len: prefix_u32,
-                                segments,
-                                removed_tail,
-                            };
-                        }
-                    } else {
-                        let mut stale_reclaimed = Vec::new();
-                        stale_reclaimed.resize(stale_origins[arena].len(), false);
-                        reclaim_arena!($name, &mut stale_reclaimed);
-                        if !had_last {
-                            let mut full = Vec::with_capacity(graph.$name.len());
-                            for seg in std::mem::take(&mut tail_segments_arr[arena]) {
-                                match seg {
-                                    TailSegment::Copy { old_start, len } => {
-                                        full.extend(old_start..old_start + len);
+                };
+                (withheld, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (undecoded_procedural_curve_edges, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (approximated_procedural_curve_edges, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| {
+                            row.edge == old.edge
+                                && row.record_index == old.record_index
+                                && row.max_residual.to_bits() == old.max_residual.to_bits()
+                        },
+                    );
+                };
+                ($name:ident, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    let mut scratch = Vec::new();
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old && floats::same_bits(row, old, &mut scratch),
+                    );
+                };
+            }
+            macro_rules! reclaim_and_finalize {
+                ($($name:ident),*) => {$(
+                    let arena_idx = arena;
+                    arena += 1;
+                    if (dirty_arenas_mask & (1_u64 << arena_idx)) != 0 {
+                        let direct_removed = direct_removed_arr[arena_idx].take();
+                        let mut tail_segs = std::mem::take(&mut tail_segments_arr[arena_idx]);
+                        let stale_rows = std::mem::take(&mut stale.$name);
+                        let stale_r = std::mem::take(&mut stale_runs[arena_idx]);
+                        let new_r = std::mem::take(&mut new_runs_arr[arena_idx]);
+                        let stale_orig = std::mem::take(&mut stale_origins[arena_idx]);
+                        let prefix_len = prefix_lens[arena_idx];
+                        let rows_ref = &graph.$name;
+                        let out_origin = &mut origins.$name;
+                        let run = move || -> Result<(), CodecError> {
+                            if let Some(removed_tail) = direct_removed {
+                                if removed_tail.is_empty()
+                                    && tail_segs
+                                        .iter()
+                                        .all(|seg| matches!(seg, TailSegment::Copy { .. }))
+                                {
+                                    let len_u32 =
+                                        u32::try_from(rows_ref.len()).map_err(|_| too_long())?;
+                                    *out_origin = ArenaOrigins::Identity(len_u32);
+                                } else {
+                                    let prefix_u32 =
+                                        u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                    *out_origin = ArenaOrigins::PrefixIdentity {
+                                        prefix_len: prefix_u32,
+                                        segments: tail_segs,
+                                        removed_tail,
+                                    };
+                                }
+                            } else {
+                                let mut stale_reclaimed = Vec::new();
+                                stale_reclaimed.resize(stale_orig.len(), false);
+                                if !stale_r.is_empty() && !new_r.is_empty() {
+                                    reclaim_same!(
+                                        $name,
+                                        rows_ref,
+                                        &mut tail_segs,
+                                        &new_r,
+                                        &stale_rows,
+                                        &stale_orig,
+                                        &stale_r,
+                                        &mut stale_reclaimed
+                                    );
+                                }
+                                if !had_last {
+                                    let mut full = Vec::with_capacity(rows_ref.len());
+                                    for seg in tail_segs {
+                                        match seg {
+                                            TailSegment::Copy { old_start, len } => {
+                                                full.extend(old_start..old_start + len);
+                                            }
+                                            TailSegment::Rows(rows) => full.extend(rows),
+                                        }
                                     }
-                                    TailSegment::Rows(rows) => full.extend(rows),
+                                    *out_origin = if full.is_empty() {
+                                        ArenaOrigins::Identity(0)
+                                    } else {
+                                        ArenaOrigins::Full(full)
+                                    };
+                                } else {
+                                    let mut removed_tail = Vec::new();
+                                    for (origin, &used) in stale_orig.iter().zip(&stale_reclaimed) {
+                                        if !used {
+                                            removed_tail.push(*origin);
+                                        }
+                                    }
+                                    if tail_segs.is_empty() && removed_tail.is_empty() {
+                                        let prefix_u32 =
+                                            u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                        *out_origin = ArenaOrigins::Identity(prefix_u32);
+                                    } else {
+                                        let prefix_u32 =
+                                            u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                        *out_origin = ArenaOrigins::PrefixIdentity {
+                                            prefix_len: prefix_u32,
+                                            segments: tail_segs,
+                                            removed_tail,
+                                        };
+                                    }
                                 }
                             }
-                            origins.$name = if full.is_empty() {
-                                ArenaOrigins::Identity(0)
-                            } else {
-                                ArenaOrigins::Full(full)
-                            };
+                            Ok(())
+                        };
+                        if parallel_reclaim {
+                            handles.push(scope.spawn(run));
                         } else {
-                            let mut removed_tail = Vec::new();
-                            for (origin, &used) in
-                                stale_origins[arena].iter().zip(&stale_reclaimed)
-                            {
-                                if !used {
-                                    removed_tail.push(*origin);
-                                }
-                            }
-                            let segments = std::mem::take(&mut tail_segments_arr[arena]);
-                            if segments.is_empty() && removed_tail.is_empty() {
-                                let prefix_u32 = u32::try_from(prefix_lens[arena])
-                                    .map_err(|_| too_long())?;
-                                origins.$name = ArenaOrigins::Identity(prefix_u32);
-                            } else {
-                                let prefix_u32 = u32::try_from(prefix_lens[arena])
-                                    .map_err(|_| too_long())?;
-                                origins.$name = ArenaOrigins::PrefixIdentity {
-                                    prefix_len: prefix_u32,
-                                    segments,
-                                    removed_tail,
-                                };
-                            }
+                            run()?;
                         }
                     }
-                }
-                arena += 1;
-            )*};
-        }
-        asm_arenas!(reclaim_and_finalize);
+                )*};
+            }
+            asm_arenas!(reclaim_and_finalize);
+            for handle in handles {
+                handle
+                    .join()
+                    .unwrap_or_else(|err| std::panic::resume_unwind(err))?;
+            }
+            Ok(())
+        });
+        reclaim_err?;
         debug_assert_eq!(arena, ARENAS);
 
         // Update chain_order in O(|broken_slots| + |decoded|).

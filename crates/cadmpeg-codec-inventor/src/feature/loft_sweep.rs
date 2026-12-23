@@ -5,8 +5,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::{
-    property, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
+    parse_property, property, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
 };
 use crate::pmdc::{
     content_header, reference_list, type_id_string, Cursor, PmDcListMetadata, PmDcReference,
@@ -169,8 +169,8 @@ pub(super) fn parse_sections(
     let count = source.counted(u64::from(count), 4).ok_or_else(|| {
         CodecError::malformed("Inventor loft section list count exceeds remaining payload")
     })?;
-    let mut items = ctx.alloc_filled(
-        count.get(),
+    let mut items = ctx.alloc_filled_bounded(
+        count,
         PmDcReference::from_packed(0),
         "retain Inventor loft section references",
     )?;
@@ -197,30 +197,25 @@ pub(super) fn parse_section(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let entity_link = cursor.reference("loft section entity link")?;
-    let value = cursor.u8("loft section value")?;
-    let condition = cursor.reference("loft section condition")?;
-    let parameters = [
-        cursor.reference("loft section first parameter")?,
-        cursor.reference("loft section second parameter")?,
-    ];
-    let map_value = cursor.u32("loft section map value")?;
-    let marker = cursor.u32("loft section map marker")?;
-    let count = cursor.u32("loft section map count")?;
-    if map_value != 0 || marker != 0x3000_0007 || count != 0 {
-        return Err(CodecError::malformed(
-            "Inventor loft section requires an empty type-7 map",
-        ));
-    }
-    let source_value = cursor.u32("loft section source value")?;
-    let option = cursor.reference("loft section option")?;
-    cursor.finish("loft section")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::LoftSection {
+    parse_property(source, version, "loft section", |cursor| {
+        let entity_link = cursor.reference("loft section entity link")?;
+        let value = cursor.u8("loft section value")?;
+        let condition = cursor.reference("loft section condition")?;
+        let parameters = [
+            cursor.reference("loft section first parameter")?,
+            cursor.reference("loft section second parameter")?,
+        ];
+        let map_value = cursor.u32("loft section map value")?;
+        let marker = cursor.u32("loft section map marker")?;
+        let count = cursor.u32("loft section map count")?;
+        if map_value != 0 || marker != 0x3000_0007 || count != 0 {
+            return Err(CodecError::malformed(
+                "Inventor loft section requires an empty type-7 map",
+            ));
+        }
+        let source_value = cursor.u32("loft section source value")?;
+        let option = cursor.reference("loft section option")?;
+        Ok(PmDcFeaturePropertyKind::LoftSection {
             entity_link,
             value,
             condition,
@@ -228,8 +223,8 @@ pub(super) fn parse_section(
             map_value,
             source_value,
             option,
-        },
-    ))
+        })
+    })
 }
 
 /// Parses the slot-8 operand of a loft that maps points by hand: a
@@ -239,18 +234,13 @@ pub(super) fn parse_point_map(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let items = reference_list(&mut cursor, 2, "loft mapped-point list")?;
-    cursor.finish("loft mapped-point list")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::References {
+    parse_property(source, version, "loft mapped-point list", |cursor| {
+        let items = reference_list(cursor, 2, "loft mapped-point list")?;
+        Ok(PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::MappedPoints,
             items,
-        },
-    ))
+        })
+    })
 }
 
 /// Parses one mapped point: a reference to a sketch curve record and an
@@ -260,16 +250,11 @@ pub(super) fn parse_mapped_point(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let curve = cursor.reference("loft mapped-point curve")?;
-    let endpoint = cursor.f64("loft mapped-point endpoint")?;
-    cursor.finish("loft mapped point")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::MappedPoint { curve, endpoint },
-    ))
+    parse_property(source, version, "loft mapped point", |cursor| {
+        let curve = cursor.reference("loft mapped-point curve")?;
+        let endpoint = cursor.f64("loft mapped-point endpoint")?;
+        Ok(PmDcFeaturePropertyKind::MappedPoint { curve, endpoint })
+    })
 }
 
 pub(crate) fn valid_references<'a, 'b>(

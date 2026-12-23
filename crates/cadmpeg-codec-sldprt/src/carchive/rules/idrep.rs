@@ -9,7 +9,9 @@ mod tests;
 
 /// `moCStringHandle_c`.
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
-    Ok(V::Str(r.cstring()?))
+    let text = r.cstring()?;
+    r.note_string(&text);
+    Ok(V::Str(text))
 }
 
 /// The most document strings a `moExtObject_c` object writes before its gap.
@@ -189,6 +191,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
     }
     let f = r.obj(Some(&["moFR_c"]))?;
     if let Some(k) = wrap(&c) {
+        let outer = r.hop_marks();
         let kid = r.ptr(None)?;
         let mut tail = Vec::new();
         for i in 0..k {
@@ -236,6 +239,8 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             }
             tail.push(V::from(r.u32()?));
         }
+        let ids = r.fr_ids_of(&f);
+        r.note_wrapping_id_rep(&c, ids, outer, &tail);
         return Ok(V::map([
             ("fr", V::from(f)),
             ("kid", V::from(kid)),

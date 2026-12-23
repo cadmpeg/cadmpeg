@@ -25,6 +25,7 @@ use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
 use crate::loss::F3dLossCode;
+use crate::xref::message_name;
 
 /// The derive records of one archive member and the members its Redirections
 /// table lists as derived sources.
@@ -493,8 +494,15 @@ pub(super) fn apply(
                     })
                     .collect();
             }
+            let known = followed
+                .identities
+                .keys()
+                .map(String::as_str)
+                .chain([followed.root.as_str()]);
+            let from_name = message_name(from, known.clone());
+            let to_name = message_name(to, known);
             notes.push(format!(
-                "derive record {} ({}) of {from} follows member {to} ({}): {} result entit(ies), {} source element(s), {} stored feature(s) linked, source {}",
+                "derive record {} ({}) of {from_name} follows member {to_name} ({}): {} result entit(ies), {} source element(s), {} stored feature(s) linked, source {}",
                 derive.record_index,
                 derive.derived_name,
                 derive.source_name,

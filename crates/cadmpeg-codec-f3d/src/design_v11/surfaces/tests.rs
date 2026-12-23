@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    face_operand, group, names, picks, reference, referring, scope, Document, Stated, SCOPE, STREAM,
+    assert_splits_by_the_origin_xz_plane, face_operand, group, names, picks, reference, referring,
+    scope, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -10,11 +11,14 @@ use crate::records::feature::scope::{
 };
 use crate::records::feature::silhouette_split::DesignSilhouetteDirection;
 use crate::records::feature::surface_ops::{
-    DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord, DesignSurfaceTrimOperation,
-    DesignSurfaceTrimOperationWire,
+    DesignRuledSurfaceDirection, DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord,
+    DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire,
 };
 use crate::records::identity::{Located, ReferenceRun};
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::real;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::scalar::PositiveReal;
 
@@ -23,6 +27,7 @@ const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const SHEETS: DesignOperandRole = DesignOperandRole::ROLE_0X5;
 const FACE: DesignOperandRole = DesignOperandRole::ROLE_0X9;
 const EDGES: DesignOperandRole = DesignOperandRole::ROLE_0X21;
+const RULED_EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
 fn seeds<O: MemberOrder>(selection: &Selection<O>, rule: &SelectionRule) -> Vec<i64> {
     let Picks::Rule { terms, .. } = &selection.picks else {
@@ -465,6 +470,8 @@ fn an_untrim_with_an_unread_frame_does_not_state_its_loops() {
 
 fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfaceOperation {
     DesignRuledSurfaceOperation {
+        property_flag: 1,
+        property_block: true,
         method,
         method_offset: 0,
         corner: DesignRuledSurfaceCorner::Mitered,
@@ -475,18 +482,64 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
         distance_owner_record_index: 121,
         edge_group_record_indices: vec![100],
         auxiliary_record_indices: Vec::new(),
-        direction_entity_id: direction.then(|| {
-            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-                .to_owned()
-                .try_into()
-                .unwrap()
+        input_record_indices: if method == DesignRuledSurfaceMethod::Direction {
+            vec![110, 130]
+        } else {
+            vec![110]
+        },
+        entity_guid: None,
+        direction: direction.then(|| DesignRuledSurfaceDirection {
+            carrier_record_index: 130,
+            selector_record_index: 131,
+            vector: [0.0, 2.0, 0.0].map(crate::test_support::real),
         }),
     }
 }
 
+/// An edge operand whose recipe has `program`.
+fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("{STREAM}:design-edge-operand#{record}"),
+        "scope_record_index": SCOPE,
+        "scope_reference_ordinal": 0,
+        "record_index": record,
+        "byte_offset": 0,
+        "class_tag": "350",
+        "paired_byte_offset": 16,
+        "paired_class_tag": "260",
+        "recipe_record_index": record + 3,
+        "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{STREAM}:construction-recipe#{record}"),
+        "recipe_prefix_offset": 43,
+        "recipe_prefix_bytes": "",
+        "recipe_references": [],
+        "recipe_program_offset": 0,
+        "recipe_program": program,
+        "changed_boundary_edge_slots": [],
+        "deleted_boundary_edge_slots": [],
+        "next_record_index": record + 4,
+        "next_byte_offset": 160
+    }))
+    .unwrap()
+}
+
 fn ruled_surface(stored: DesignRuledSurfaceOperation, owners: bool) -> Stated {
-    let mut document = Document::new([scope(DesignScopePayload::SurfaceRuled(stored))])
-        .groups([group(2, 100, &[101], EDGES)]);
+    let groups = [
+        group(2, 100, &[101], RULED_EDGES),
+        group(4, 110, &[111], RULED_EDGES),
+    ];
+    ruled_surface_with(stored, owners, groups, [edge(101, &[7]), edge(111, &[7])])
+}
+
+fn ruled_surface_with(
+    stored: DesignRuledSurfaceOperation,
+    owners: bool,
+    groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
+    edges: impl IntoIterator<Item = DesignEdgeOperand>,
+) -> Stated {
+    let mut document =
+        Document::new([scope(DesignScopePayload::SurfaceRuled(stored))]).groups(groups);
+    document.records.design_edge_operands.extend(edges);
     if owners {
         document = document.owners([(120, 0.5), (121, 0.3)]);
     }
@@ -571,10 +624,82 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
     };
     assert_eq!(
         pick.native.as_ref().unwrap().value,
-        NativeNameValue::Text(NonBlankString::new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d").unwrap())
+        NativeNameValue::Integers(vec![131])
+    );
+    assert_eq!(
+        direction.resolved,
+        UnitVector3::normalized(Vector3::new(0.0, 1.0, 0.0))
     );
     let stored = ruling(DesignRuledSurfaceMethod::Direction, false);
     assert!(ruled_surface(stored, true).lost("the direction"));
+}
+
+#[test]
+fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_assumed_reading() {
+    use DesignRuledSurfaceMethod::{Direction, Normal};
+    let read = |method, inputs: &[u32], members: &[u32], edges: Vec<DesignEdgeOperand>| {
+        let stored = DesignRuledSurfaceOperation {
+            input_record_indices: inputs.to_vec(),
+            ..ruling(method, method == Direction)
+        };
+        let groups = [
+            group(2, 100, &[101], RULED_EDGES),
+            group(4, 110, members, RULED_EDGES),
+        ];
+        let stated = ruled_surface_with(stored, true, groups, edges);
+        let guide = match line(&stated).0 {
+            LineMode::Surface { guide, .. } | LineMode::Direction { guide, .. } => names(guide),
+            _ => panic!("expected a surface or a direction reference"),
+        };
+        assert_eq!(guide, [101]);
+        stated.noted(F3dLossCode::SurfaceRuledInputAssumed)
+    };
+    let edges = |input: &[i32]| vec![edge(101, &[7]), edge(111, input), edge(112, &[7])];
+
+    assert!(!read(Normal, &[110], &[111], edges(&[7])));
+    assert!(!read(Direction, &[110, 130], &[111], edges(&[7])));
+
+    assert!(read(Normal, &[], &[111], edges(&[7])));
+    assert!(read(Direction, &[], &[111], edges(&[7])));
+    assert!(read(Direction, &[130], &[111], edges(&[7])));
+    assert!(read(Normal, &[110], &[111], edges(&[8])));
+    assert!(read(Normal, &[110], &[111, 112], edges(&[7])));
+    assert!(read(Normal, &[110], &[111], vec![edge(101, &[7])]));
+    assert!(read(Normal, &[110], &[111], vec![edge(111, &[7])]));
+    assert!(read(Normal, &[110], &[111], Vec::new()));
+    assert!(read(Normal, &[140], &[111], edges(&[7])));
+    assert!(read(Normal, &[110, 130], &[111], edges(&[7])));
+    assert!(read(Direction, &[110, 130], &[111], edges(&[8])));
+
+    assert!(read(Direction, &[110, 130, 130], &[111], edges(&[7])));
+    let mut doubled = edges(&[7]);
+    doubled.push(edge(111, &[7]));
+    assert!(read(Normal, &[110], &[111], doubled));
+}
+
+#[test]
+fn a_group_of_a_ruled_surface_that_is_no_edge_group_charges_its_assumed_reading() {
+    let read = |boundary, members: &[u32], input| {
+        let groups = [
+            group(2, 100, members, boundary),
+            group(4, 110, &[111], input),
+        ];
+        let edges = [edge(101, &[7]), edge(111, &[7])];
+        let stored = ruling(DesignRuledSurfaceMethod::Normal, false);
+        let stated = ruled_surface_with(stored, true, groups, edges);
+        let LineMode::Surface { guide, .. } = line(&stated).0 else {
+            panic!("expected a surface reference")
+        };
+        assert_eq!(
+            names(guide),
+            members.iter().copied().map(i64::from).collect::<Vec<_>>()
+        );
+        stated.noted(F3dLossCode::SurfaceRuledInputAssumed)
+    };
+    assert!(!read(RULED_EDGES, &[101], RULED_EDGES));
+    assert!(read(FACES, &[101], RULED_EDGES));
+    assert!(read(RULED_EDGES, &[101, 102], RULED_EDGES));
+    assert!(read(RULED_EDGES, &[101], FACES));
 }
 
 #[test]
@@ -631,37 +756,13 @@ fn trimmed(table: Option<DesignSurfaceTrimOperation>) -> Stated {
 #[test]
 fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     use crate::design_v11::body::tests::entity;
-    use crate::test_support::origin_types::{component_row, origin_design_types};
-    use cadmpeg_ir::design::selection::PrincipalEntity;
-    let mut document = Document::new([scope(DesignFeatureKind::SurfaceTrim)])
+    let document = Document::new([scope(DesignFeatureKind::SurfaceTrim)])
         .groups([
             group(0, 100, &[101], BODIES),
             group(2, 110, &[111], DesignOperandRole::ROLE_0X21),
         ])
         .entities([entity(111, 44, None)]);
-    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
-    document
-        .records
-        .design_types
-        .push(component_row("f3d:Design/MetaStream.dat", [1]));
-    let stated = document.stated();
-    let FeatureOperation::Split(split) = &stated.operation else {
-        panic!("expected a split")
-    };
-    let SplitMode::ByTools {
-        tools: SplitTool::Plane(tool),
-        ..
-    } = &split.mode
-    else {
-        panic!("expected a split by a plane")
-    };
-    assert_eq!(
-        picks(reference(&tool.inputs[0]))[0].target,
-        PickTarget::Principal {
-            entity: PrincipalEntity::XzPlane,
-            container: None,
-        }
-    );
+    assert_splits_by_the_origin_xz_plane(document);
 }
 
 #[test]

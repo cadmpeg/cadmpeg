@@ -171,6 +171,10 @@
           },
           "id": "creo:model:feature#4",
           "name": "Round id 4",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          },
           "unstated": "members"
         }
       ],

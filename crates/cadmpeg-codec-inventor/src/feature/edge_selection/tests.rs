@@ -6,8 +6,86 @@ use crate::feature::operation::{
     Operation,
 };
 use crate::feature::result::FeatureResult;
+use cadmpeg_asm::test_support::sab::record;
 
 mod native;
+
+/// The records of an edge on a straight carrier with its two vertices.
+pub(super) fn line_edge_records() -> Vec<Record> {
+    vec![
+        record(
+            1,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Double(1.0),
+                Token::Ref(3),
+                Token::Double(5.0),
+                Token::Ref(-1),
+                Token::Ref(6),
+                Token::False,
+            ],
+        ),
+        record(
+            2,
+            "vertex",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Long(0),
+                Token::Ref(4),
+            ],
+        ),
+        record(
+            3,
+            "vertex",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Long(1),
+                Token::Ref(5),
+            ],
+        ),
+        record(
+            4,
+            "point",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([3.0, 0.0, 0.0]),
+            ],
+        ),
+        record(
+            5,
+            "point",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([11.0, 0.0, 0.0]),
+            ],
+        ),
+        record(
+            6,
+            "straight",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([1.0, 0.0, 0.0]),
+                Token::Vector3([2.0, 0.0, 0.0]),
+            ],
+        ),
+    ]
+}
 
 fn attribute(index: usize, owner: i64, family: &str, suffix: &[i64]) -> Record {
     let mut tokens = vec![
@@ -221,6 +299,7 @@ fn feature_with_generated_group() -> (Vec<Node>, Operations) {
     let consumer = node(1, "test-2");
     let operation = Operation::Fillet {
         sets: vec![FilletSet {
+            stations: Vec::new(),
             edges: EdgeRead::Generated {
                 edges: vec![GeneratedEdge {
                     feature: producer.id.clone(),
@@ -432,6 +511,95 @@ fn unknown_generated_name_forms_prevent_an_absence_proof() {
     .into();
     let (_, complete) = generated_sources(&[record], 44);
     assert!(!complete);
+}
+
+fn source_keys(records: &[Record]) -> (Vec<u32>, bool) {
+    let (sources, complete) = generated_sources(records, 44);
+    let mut keys = sources.into_keys().collect::<Vec<_>>();
+    keys.sort_unstable();
+    (keys, complete)
+}
+
+#[test]
+fn feature_dependency_attributes_do_not_prevent_an_absence_proof() {
+    let records = [
+        attribute(0, -1, "INV_NMX_FLANGE_TAG", &[1, 61, -1, 7]),
+        attribute(1, -1, "INV_NMX_FEATURE_DEPENDENCY_ATTRIB", &[1, 1658]),
+    ];
+    assert_eq!(source_keys(&records), (vec![61], true));
+}
+
+#[test]
+fn schema_44_names_keep_every_source_of_the_stated_count() {
+    for (suffix, expected) in [
+        (&[1, 1181, 66, 5][..], &[1181][..]),
+        (&[2, 1277, 66, 1179, -1, 5, 0, 18], &[1179, 1277]),
+        (
+            &[3, 1277, 36, 1202, 15, 1179, -1, 11, 0, 20],
+            &[1179, 1202, 1277],
+        ),
+    ] {
+        let record = attribute(0, -1, "INV_NMX_SWEEPGENERATED_TAG", suffix);
+        assert_eq!(source_keys(&[record]), (expected.to_vec(), true));
+    }
+}
+
+#[test]
+fn schema_44_feature_and_split_tags_supply_source_pairs() {
+    for family in [
+        "INV_NMX_FEATURE_TAG",
+        "INV_NMX_SPLIT_VERTEX_TAG",
+        "INV_NMX_SPLIT_EDGE_TAG",
+        "INV_NMX_SPLIT_FACE_TAG",
+    ] {
+        let record = attribute(0, -1, family, &[2, 1181, -1, 1202, 15, 7]);
+        assert_eq!(source_keys(&[record]), (vec![1181, 1202], true), "{family}");
+    }
+}
+
+#[test]
+fn a_tail_after_the_source_pairs_can_hold_other_values() {
+    let mut record = attribute(0, -1, "INV_NMX_SPLIT_FACE_TAG", &[2, 61, -1, 62, -1]);
+    let mut tokens = record.tokens.to_vec();
+    tokens.push(Token::Str("tail".into()));
+    record.tokens = tokens.into();
+    assert_eq!(source_keys(&[record]), (vec![61, 62], true));
+}
+
+#[test]
+fn malformed_pair_vectors_prevent_an_absence_proof() {
+    let valid = attribute(0, -1, "INV_NMX_GEN_TAG", &[2, 61, -1, 62, -1]);
+    assert_eq!(
+        source_keys(std::slice::from_ref(&valid)),
+        (vec![61, 62], true)
+    );
+    for suffix in [
+        &[0, 71, -1][..],
+        &[-1, 71, -1],
+        &[2, 71, -1, 72],
+        &[i64::MAX, 71, -1],
+        &[2, 71, -1, -72, -1],
+        &[2, 71, -1, i64::from(u32::MAX) + 1, -1],
+    ] {
+        let malformed = attribute(1, -1, "INV_NMX_GEN_TAG", suffix);
+        assert_eq!(
+            source_keys(&[valid.clone(), malformed]),
+            (vec![61, 62], false),
+            "{suffix:?}"
+        );
+    }
+    // Index 8 is the count; index 11 is the second source, index 12 its name value.
+    for position in [11, 12] {
+        let mut malformed = attribute(1, -1, "INV_NMX_GEN_TAG", &[2, 71, -1, 72, -1]);
+        let mut tokens = malformed.tokens.to_vec();
+        tokens[position] = Token::Str("72".into());
+        malformed.tokens = tokens.into();
+        assert_eq!(
+            source_keys(&[valid.clone(), malformed]),
+            (vec![61, 62], false),
+            "{position}"
+        );
+    }
 }
 
 #[test]

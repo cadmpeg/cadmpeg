@@ -32,8 +32,7 @@ use crate::layout::torus_payload as torus;
 use crate::layout::trimmed_curve_payload as trimmed;
 use crate::layout::vertex_node as vertex;
 use crate::pointer;
-use crate::xmt::NonNullXmt;
-use crate::xt::framing::{read_sequence_at, read_xmt, skip_sequence_at};
+use crate::xt::framing::{owned_frame, skip_sequence_at, MEMBER_OF_FEATURE};
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
@@ -94,6 +93,11 @@ impl FixedLayout for ParasolidFixedLayout {
         intersection_data_schema_header_end(stream, at)
     }
 
+    fn find_schema_declaration(&self, stream: &[u8], from: usize) -> Option<(usize, usize)> {
+        cadmpeg_core::bytes::find_from(stream, TYPE_38_SCHEMA_HEADER, from)
+            .map(|at| (at, at + TYPE_38_SCHEMA_HEADER.len()))
+    }
+
     fn nurbs(&self) -> NurbsLayout {
         NurbsLayout {
             surface_u_periodic: surf_desc::U_PERIODIC,
@@ -142,7 +146,7 @@ impl FixedLayout for ParasolidFixedLayout {
         let Some(&tag) = at.checked_add(1).and_then(|position| stream.get(position)) else {
             return false;
         };
-        tag == MEMBER_OF_FEATURE && member_of_feature_frame(stream, at)
+        tag == MEMBER_OF_FEATURE && owned_frame::<6>(stream, at, |_| Some(()))
     }
 }
 
@@ -159,27 +163,14 @@ pub const TYPE_38_SCHEMA_HEADER: &[u8] = &[
 
 /// The end offset of the complete type-38 schema header at `offset`.
 fn intersection_data_schema_header_end(stream: &[u8], offset: usize) -> Option<usize> {
+    if stream.get(offset) != Some(&0x00)
+        || stream.get(offset.checked_add(1)?) != Some(&0x26)
+        || stream.get(offset.checked_add(2)?) != Some(&0x0c)
+    {
+        return None;
+    }
     let end = offset.checked_add(TYPE_38_SCHEMA_HEADER.len())?;
     (stream.get(offset..end) == Some(TYPE_38_SCHEMA_HEADER)).then_some(end)
-}
-
-/// Parasolid `MEMBER_OF_FEATURE` record tag.
-const MEMBER_OF_FEATURE: u8 = 91;
-
-/// Return whether a complete `MEMBER_OF_FEATURE` frame with a non-null owner
-/// starts at `pos`.
-fn member_of_feature_frame(stream: &[u8], pos: usize) -> bool {
-    let frame = |identity_at: usize| -> Option<()> {
-        let (xmt, extra) = read_xmt(stream, identity_at)?;
-        NonNullXmt::try_from(xmt).ok()?;
-        let mut at = identity_at.checked_add(2 + extra + 4)?;
-        let references = read_sequence_at::<6>(stream, &mut at)?;
-        NonNullXmt::try_from(references[1]).ok()?;
-        stream.get(pos..at).map(|_| ())
-    };
-    let identity_at = pos + 2;
-    frame(identity_at).is_some()
-        || (stream.get(identity_at) == Some(&0xff) && frame(identity_at + 1).is_some())
 }
 
 pub(crate) fn payload_shift(

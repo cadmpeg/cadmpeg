@@ -22,28 +22,13 @@ fn concentric_sketch(
             )
         })
         .collect();
-    let sketches = [Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: entities
+    let sketches = [crate::design::test_support::sketch_of_loops(
+        sketch_id.clone(),
+        entities
             .iter()
-            .map(|entity| {
-                vec![SketchEntityUse {
-                    entity: entity.id().clone(),
-                    reversed: false,
-                }]
-            })
-            .collect::<Vec<_>>(),
-        native_ref: None,
-    }];
+            .map(|entity| vec![entity.id().clone()])
+            .collect(),
+    )];
     (sketch_id, entities, sketches)
 }
 
@@ -72,7 +57,7 @@ fn grouped_selection(
     ordinal: u32,
     groups: Vec<DesignProfileRegionGroup>,
 ) -> DesignProfileCurveSelection {
-    let mut selection = selection(record_index, ordinal, 11, true);
+    let mut selection = loop_selection(record_index, ordinal, &[11], true);
     let mut cursor = 576_u64;
     selection.groups = groups;
     for group in &mut selection.groups {
@@ -108,7 +93,11 @@ fn resolve_groups(
         );
     let placements = [placement()];
     let (_, entities, sketches) = concentric_sketch(&placements[0]);
-    let curves = [curve(31, 11, 0), curve(32, 12, 0), curve(33, 13, 0)];
+    let curves = [
+        stream_sketch_curve(31, 11, 0),
+        stream_sketch_curve(32, 12, 0),
+        stream_sketch_curve(33, 13, 0),
+    ];
     let mut resolution =
         planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
     resolution.profile_curves = selections;

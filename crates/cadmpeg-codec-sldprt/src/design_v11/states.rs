@@ -34,12 +34,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::NameEntry;
-use cadmpeg_ir::design::ops::body::PatternInstances;
-use cadmpeg_ir::design::ops::surface::MeshKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
@@ -49,6 +47,7 @@ use cadmpeg_ir::schema::{EntityKind, EntitySchema};
 use super::names::Names;
 
 pub(super) mod between;
+pub(super) mod booleans;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::history::project::neutral_configuration_id;
 use crate::loss::{NamedCount, SldprtLossCode};
@@ -396,31 +395,8 @@ fn resolved_stateless(
 /// the feature is suppressed, or its operation cannot change a state; an
 /// `Unresolved` operation is judged by its family.
 fn stateless(feature: &Feature) -> bool {
-    if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
-        return true;
-    }
-    match &feature.definition.operation {
-        FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_)
-        | FeatureOperation::Spreadsheet(_)
-        | FeatureOperation::Datum(_)
-        | FeatureOperation::TemplateInstance(_)
-        | FeatureOperation::Decal(_) => true,
-        FeatureOperation::Pattern(pattern) => {
-            matches!(pattern.instances, PatternInstances::Members(_))
-        }
-        FeatureOperation::Mesh(mesh) => matches!(mesh.kind, MeshKind::Section { .. }),
-        FeatureOperation::Unresolved { family, .. } => matches!(
-            family,
-            OperationFamily::Sketch
-                | OperationFamily::SpatialSketch
-                | OperationFamily::Spreadsheet
-                | OperationFamily::Datum
-                | OperationFamily::TemplateInstance
-                | OperationFamily::Decal
-        ),
-        _ => false,
-    }
+    matches!(feature.suppressed, Some(Dimension::Literal(true)))
+        || feature.definition.operation.cannot_change_state()
 }
 
 /// The evaluation id of a configuration's state, in the configuration id's

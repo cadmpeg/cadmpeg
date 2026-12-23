@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    bodies_containing_edges, evaluated_sweep_body_kind, evaluated_sweep_output_bodies,
-    FeatureOutputIndex,
+    evaluated_sweep_body_kind, evaluated_sweep_output_bodies, FeatureOutputIndex, TopologyOwners,
 };
+use crate::test_support::surface_row;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
@@ -111,10 +111,9 @@ fn generated_edge_outputs_follow_producer_history_before_ir_feature_insertion() 
     });
 
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, &[], 10)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(&[], 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#70:body".to_string()).expect("identity grammar")]
     );
 }
@@ -178,10 +177,9 @@ fn suffix_refresh_follows_an_earlier_producers_generated_input() {
         1
     ));
     let index = FeatureOutputIndex::new(&scan, &ir);
-    let outputs = crate::decode::with_service_context(|ctx| {
-        index.outputs_of_each_from(ctx, carriers.features(), &positions, 1)
-    })
-    .unwrap();
+    let outputs = index
+        .outputs_of_each_from(carriers.features(), &positions, 1)
+        .unwrap();
     assert_eq!(outputs, vec![Some(vec![body])]);
 }
 
@@ -215,22 +213,18 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
     let mut carriers = thickened_feature();
 
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, carriers.features(), 10)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(carriers.features(), 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
 
-    crate::decode::with_service_context(|ctx| {
-        super::super::dependencies::reconcile_feature_links(
-            ctx,
-            &scan,
-            &ir,
-            &mut carriers,
-            &BTreeMap::new(),
-        )
-    })
+    super::super::dependencies::reconcile_feature_links(
+        &scan,
+        &ir,
+        &mut carriers,
+        &BTreeMap::new(),
+    )
     .expect("the fixture feature links reconcile");
     assert_eq!(
         carriers.features()[0].outputs,
@@ -241,15 +235,9 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
 #[test]
 fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 10,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(7, crate::surface::SurfaceKind::Plane, 10, 0));
     let mut ir = CadIr::empty();
     ir.geometry.bodies.push(Body {
         id: BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar"),
@@ -294,10 +282,9 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     let carriers = thickened_feature();
 
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, carriers.features(), 10)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(carriers.features(), 10)
+            .expect("compute the feature output bodies"),
         vec![
             BodyId::mint("creo:generated:result#10".to_string()).expect("identity grammar"),
             BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar"),
@@ -310,9 +297,9 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         RegionId::mint("creo:ambiguous:region#10".to_string()).expect("identity grammar"),
     ));
     assert_eq!(
-        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(&scan, &duplicate_shell)
-            .output_bodies(ctx, carriers.features(), 10))
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &duplicate_shell)
+            .output_bodies(carriers.features(), 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
 
@@ -323,22 +310,141 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         Vec::new(),
     ));
     assert_eq!(
-        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
-            &scan,
-            &duplicate_region
-        )
-        .output_bodies(ctx, carriers.features(), 10))
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &duplicate_region)
+            .output_bodies(carriers.features(), 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
 
     let features = [carriers.features(), carriers.features()].concat();
     assert_eq!(
-        crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, &features, 10)
-        )
-        .expect("compute the feature output bodies"),
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(&features, 10)
+            .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:generated:result#10".to_string()).expect("identity grammar")]
+    );
+}
+
+/// Thicken features that each consume the results of the features they name.
+fn consuming_features(consumers: &[(u32, &[u32])]) -> Vec<FeatureRecord> {
+    let id = |id: u32| {
+        cadmpeg_ir::design::ids::FeatureId::mint(format!("creo:model:feature#{id}"))
+            .expect("identity grammar")
+    };
+    consumers
+        .iter()
+        .map(|(consumer, producers)| {
+            FeatureRecord::new(
+                id(*consumer),
+                Operation::Thicken(Thicken {
+                    faces: Operand::generated(
+                        producers
+                            .iter()
+                            .map(|&producer| (id(producer), 7))
+                            .collect(),
+                        format!("creo:generated-face#{consumer}"),
+                    ),
+                    offset: None,
+                }),
+            )
+        })
+        .collect()
+}
+
+fn extrusion_body(feature_id: u32) -> Body {
+    Body {
+        id: BodyId::mint(format!("creo:feature:extrusion#{feature_id}:body"))
+            .expect("identity grammar"),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    }
+}
+
+#[test]
+fn shared_producers_are_walked_once_per_query() {
+    const LAYERS: u32 = 60;
+    let producers = (0..LAYERS)
+        .map(|layer| [2 * layer + 3, 2 * layer + 4])
+        .collect::<Vec<_>>();
+    let mut consumers = Vec::new();
+    for (layer, next) in (0..LAYERS).zip(&producers) {
+        let next = next.as_slice();
+        consumers.push((2 * layer + 1, next));
+        consumers.push((2 * layer + 2, next));
+    }
+    let features = consuming_features(&consumers);
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies.extend([
+        extrusion_body(2 * LAYERS + 2),
+        extrusion_body(2 * LAYERS + 1),
+    ]);
+    let expected = vec![
+        ir.geometry.bodies[1].id.clone(),
+        ir.geometry.bodies[0].id.clone(),
+    ];
+    assert_eq!(
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(&features, 1)
+            .expect("compute the feature output bodies"),
+        expected
+    );
+}
+
+#[test]
+fn a_long_chain_of_consuming_features_has_the_bodies_of_each_link() {
+    const LINKS: u32 = 1_000;
+    let links: Vec<(u32, [u32; 1])> = (1..LINKS).map(|id| (id, [id + 1])).collect();
+    let consumers: Vec<(u32, &[u32])> = links
+        .iter()
+        .map(|(id, consumed)| (*id, &consumed[..]))
+        .collect();
+    let features = consuming_features(&consumers);
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = CadIr::empty();
+    ir.geometry
+        .bodies
+        .extend([extrusion_body(1), extrusion_body(LINKS)]);
+    assert_eq!(
+        FeatureOutputIndex::new(&scan, &ir)
+            .output_bodies(&features, 1)
+            .expect("compute the feature output bodies"),
+        [extrusion_body(1).id, extrusion_body(LINKS).id]
+    );
+}
+
+#[test]
+fn outputs_of_a_producer_cycle_do_not_depend_on_query_order() {
+    // 1 and 2 consume each other; 3 consumes both, and 2 also consumes 4.
+    let features = consuming_features(&[(1, &[2]), (2, &[1, 4]), (3, &[1, 2]), (4, &[])]);
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies.extend((1..=4).map(extrusion_body));
+    let index = FeatureOutputIndex::new(&scan, &ir);
+    let mut positions = BTreeMap::new();
+    FeatureOutputIndex::index_features(&mut positions, &features, 0);
+    let outputs = index
+        .outputs_of_each_from(&features, &positions, 0)
+        .expect("compute the feature output bodies");
+    let bodies = |ids: &[u32]| {
+        Some(
+            ids.iter()
+                .map(|&id| extrusion_body(id).id)
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        outputs,
+        vec![
+            bodies(&[1, 2, 4]),
+            bodies(&[2, 1, 4]),
+            bodies(&[3, 1, 2, 4]),
+            bodies(&[4]),
+        ]
     );
 }
 
@@ -405,7 +511,8 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         use_curve: None,
     });
     assert_eq!(
-        bodies_containing_edges(&ir, std::slice::from_ref(&edge_id))
+        TopologyOwners::new(&ir)
+            .bodies_containing_edges(std::slice::from_ref(&edge_id))
             .expect("find the bodies containing the edges"),
         vec![body_id.clone()]
     );
@@ -420,11 +527,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
                 .expect("valid loop ring"),
         ),
     });
-    assert!(
-        bodies_containing_edges(&duplicate_loop, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_loop)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 
     let mut duplicate_face = ir.clone();
     duplicate_face.geometry.faces.push(Face {
@@ -439,11 +545,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         color: None,
         tolerance: None,
     });
-    assert!(
-        bodies_containing_edges(&duplicate_face, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_face)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 
     let mut duplicate_shell = ir.clone();
     duplicate_shell.geometry.shells.push(Shell::new(
@@ -451,11 +556,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         RegionId::mint("test:model:entity#creo:ambiguous:region".to_string())
             .expect("identity grammar"),
     ));
-    assert!(
-        bodies_containing_edges(&duplicate_shell, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_shell)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 
     let mut duplicate_region = ir.clone();
     duplicate_region.geometry.regions.push(Region::new(
@@ -464,11 +568,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
             .expect("identity grammar"),
         Vec::new(),
     ));
-    assert!(
-        bodies_containing_edges(&duplicate_region, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_region)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 
     let mut duplicate_body = ir;
     duplicate_body.geometry.bodies.push(Body {
@@ -480,11 +583,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         visible: None,
         unstated: None,
     });
-    assert!(
-        bodies_containing_edges(&duplicate_body, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_body)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 }
 
 #[test]

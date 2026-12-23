@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve face-selection operands and extrude start planes.
 
-use crate::design::dimensions::{planar_point, sketch_normal_sign};
+use crate::design::dimensions::sketch_normal_sign;
 use crate::design::parameters::design_angle_unit;
 use crate::design::profiles::PlanarProfileRef;
 use crate::ids::native_stream;
@@ -859,6 +859,24 @@ fn split_face_complete_candidate_slots(operand: &DesignFaceOperand) -> Option<Ve
     (!slots.is_empty() && slots.iter().all(|slot| preceding.contains(slot))).then_some(slots)
 }
 
+/// Whether the recipe has nodes and each one has two endpoint clauses and
+/// valid operand ordinals.
+fn every_node_has_valid_operand_ordinals(operand: &DesignFaceOperand) -> bool {
+    use crate::records::topology::face::{prefix_operand_count, prefix_operand_ordinals};
+    if operand.recipe_nodes.is_empty() {
+        return false;
+    }
+    let Some(ordinals) = prefix_operand_ordinals(&operand.recipe_references) else {
+        return false;
+    };
+    let operand_count = prefix_operand_count(&ordinals);
+    operand.recipe_nodes.iter().all(|node| {
+        node.recipe_structure
+            .as_ref()
+            .is_some_and(|structure| structure.has_operand_ordinals_below(operand_count))
+    })
+}
+
 fn is_split_face_context_member(operand: &DesignFaceOperand) -> bool {
     operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
         && crate::design::decode::operands::face_recipe_program_kind(&operand.recipe_program)
@@ -868,12 +886,7 @@ fn is_split_face_context_member(operand: &DesignFaceOperand) -> bool {
                     crate::design::decode::operands::FaceRecipeProgramKind::Counted { .. }
                 )
             })
-        && !operand.recipe_nodes.is_empty()
-        && operand.recipe_nodes.iter().all(|node| {
-            node.recipe_structure.as_ref().is_some_and(|structure| {
-                structure.has_valid_operand_ordinals(&operand.recipe_references)
-            })
-        })
+        && every_node_has_valid_operand_ordinals(operand)
         && face_operand_candidates(operand).is_empty()
         && operand.alternate_selector_candidate_faces.is_empty()
         && operand.preceding_candidate_faces.is_empty()
@@ -951,13 +964,7 @@ fn complete_counted_face_recipe(operand: &DesignFaceOperand) -> Option<usize> {
     else {
         return None;
     };
-    if operand.recipe_nodes.is_empty()
-        || !operand.recipe_nodes.iter().all(|node| {
-            node.recipe_structure.as_ref().is_some_and(|structure| {
-                structure.has_valid_operand_ordinals(&operand.recipe_references)
-            })
-        })
-    {
+    if !every_node_has_valid_operand_ordinals(operand) {
         return None;
     }
     if operand.recipe_nodes.len() == header_value {
@@ -2096,7 +2103,8 @@ fn placement_origin_scale(placement: &DesignSketchPlacement) -> f64 {
     }
 }
 
-pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity) -> bool {
+pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity, linear_tolerance: f64) -> bool {
+    let planar_point = |point: &Point3| point.is_finite() && point.z.abs() <= linear_tolerance;
     match curve.geometry.as_ref() {
         Some(SketchCurveGeometry::Line { start, end, .. }) => {
             !(planar_point(start.as_raw()) && planar_point(end.as_raw()))
@@ -2348,6 +2356,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_counted_recipe_numbers_its_operands_once_for_all_nodes() {
+        let mut operand = legacy_face_candidate_limit_fixture();
+        let node = operand.recipe_nodes[0].clone();
+        operand.recipe_nodes = vec![node; 5];
+        operand.recipe_program[2] = 5;
+        let numberings = crate::records::topology::face::count_prefix_numberings(|| {
+            assert_eq!(super::complete_counted_face_recipe(&operand), Some(5));
+        });
+        assert_eq!(numberings, 1);
+        operand.recipe_references[0].candidate_faces = std::mem::take(&mut operand.candidate_faces);
+        let numberings = crate::records::topology::face::count_prefix_numberings(|| {
+            assert!(super::is_split_face_context_member(&operand));
+        });
+        assert_eq!(numberings, 1);
+    }
+
+    #[test]
+    fn a_node_with_one_endpoint_clause_leaves_the_counted_recipe_incomplete() {
+        let mut operand = legacy_face_candidate_limit_fixture();
+        assert_eq!(super::complete_counted_face_recipe(&operand), Some(1));
+        let structure = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
+        structure.prelude[1] = 1;
+        structure.sides.truncate(1);
+        assert!(structure.has_boundary_edge_ordinals_below(1));
+        assert_eq!(super::complete_counted_face_recipe(&operand), None);
+    }
+
+    #[test]
     fn complete_face_recipe_requires_grouped_zero_based_ordinals() {
         let mut operand = legacy_face_candidate_limit_fixture();
         let structure = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
@@ -2592,20 +2628,12 @@ pub(crate) mod tests {
     }
 
     fn reference(slot: i64, token: &str, design_reference: i64) -> DesignRecipeReference {
-        DesignRecipeReference {
-            selector: 1,
-            selector_offset: 0,
-            token: token.into(),
-            token_integer: 0,
-            token_offset: 0,
+        crate::test_support::history::unlocated_recipe_reference(
+            1,
+            token,
             design_reference,
-            design_reference_offset: 0,
-            candidate_faces: vec![face(slot)],
-            candidate_edges: Vec::new(),
-            alternate_selector_faces: Vec::new(),
-            alternate_selector_edges: Vec::new(),
-            operand_offset: None,
-        }
+            &[slot],
+        )
     }
 
     fn loft_scope() -> DesignParameterScope {

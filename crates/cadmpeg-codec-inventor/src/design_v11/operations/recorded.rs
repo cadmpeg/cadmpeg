@@ -195,12 +195,30 @@ fn project(
             body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
             kept(*keep),
         ),
+        Operation::TrimAtSketch {
+            targets,
+            native,
+            curves,
+            keep,
+        } => body::split_with_method(
+            selections::set(selections::state_body(Some(targets))?)?,
+            sketch_tool(native, curves)?,
+            Some(sketch_projection()),
+            kept(*keep),
+        ),
         Operation::SplitBody {
             targets,
             tool,
             extend,
         } => {
+            let method = match tool {
+                SplitTool::Sketch { .. } => sketch_projection(),
+                SplitTool::Plane { .. } | SplitTool::Surface { .. } => {
+                    body_ops::SplitMethod::Intersect
+                }
+            };
             let tool = match tool {
+                SplitTool::Sketch { native, curves } => sketch_tool(native, curves)?,
                 SplitTool::Plane { plane } if extend.is_some() => {
                     return Err("the split body states a tool extension beside a plane");
                 }
@@ -218,9 +236,10 @@ fn project(
                     }),
                 },
             };
-            body::split(
+            body::split_with_method(
                 selections::set(selections::state_body(Some(targets))?)?,
                 tool,
+                Some(method),
                 Some(body_ops::Kept::All {
                     form: Some(body_ops::PieceForm::Bodies),
                 }),
@@ -232,21 +251,9 @@ fn project(
                     body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
                     Some(body_ops::SplitMethod::Intersect),
                 ),
-                SplitFaceTool::Sketch { native, curves } => (
-                    body_ops::SplitTool::Geometry {
-                        tools: selections::grouped(
-                            curves
-                                .iter()
-                                .map(|id| selections::picked(PickTarget::SketchEntity(id.clone())))
-                                .collect(),
-                            native,
-                        )?,
-                        extend: None,
-                    },
-                    Some(body_ops::SplitMethod::Project(Box::new(
-                        ProjectionDirection::SketchNormal,
-                    ))),
-                ),
+                SplitFaceTool::Sketch { native, curves } => {
+                    (sketch_tool(native, curves)?, Some(sketch_projection()))
+                }
             };
             body::split_with_method(
                 selections::native(targets)?,
@@ -628,6 +635,12 @@ fn termination(end: &Termination) -> Projected<Limit<Length>> {
         Termination::ToFirst => Limit::Next,
         Termination::Unread => Limit::Unread,
         Termination::ToPlane(target) => Limit::ToPlane(plane_of(target)?),
+        Termination::JoinedFace(face) => Limit::ToGeometry {
+            target: selections::faces(face)?,
+            offset: None,
+            extend: None,
+            far: None,
+        },
         Termination::ToFace { native, .. } => Limit::ToGeometry {
             target: selections::native(native)?,
             offset: None,
@@ -643,6 +656,27 @@ fn plane_of(
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Plane>,
 > {
     swept::plane(target.plane, target.native.as_str(), Some(target.source))
+}
+
+/// The selected sketch curves as the tools of a split.
+fn sketch_tool(
+    native: &str,
+    curves: &[cadmpeg_ir::design::ids::SketchEntityId],
+) -> Projected<body_ops::SplitTool> {
+    Ok(body_ops::SplitTool::Geometry {
+        tools: selections::grouped(
+            curves
+                .iter()
+                .map(|id| selections::picked(PickTarget::SketchEntity(id.clone())))
+                .collect(),
+            native,
+        )?,
+        extend: None,
+    })
+}
+
+fn sketch_projection() -> body_ops::SplitMethod {
+    body_ops::SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal))
 }
 
 fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {

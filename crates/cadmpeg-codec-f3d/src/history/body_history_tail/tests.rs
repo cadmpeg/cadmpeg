@@ -2,9 +2,11 @@
 
 use super::*;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::test_support::history::delta_state;
+use crate::test_support::history::history_scope;
 use crate::test_support::producers::{FeatureRow, Made};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::products::ProductDefinition;
@@ -64,20 +66,13 @@ fn history_at(source: &str, previous: Option<i64>) -> AsmHistory {
         .map(|(state_id, node_index, next_ref, extra)| {
             (
                 AsmDeltaState {
-                    id: format!("f3d:BREP.{source}:asm-delta-state#{state_id}"),
-                    parent: history_id.clone(),
-                    byte_offset: 0,
-                    state_id,
-                    node_index,
                     next_ref,
-                    previous_ref: None,
-                    version_flag: 1,
-                    state_flag: 0,
-                    partner_ref: None,
-                    owner_ref: 0,
-                    bulletin_boards: Vec::new(),
-                    records: Vec::new(),
-                    transition: None,
+                    node_index,
+                    ..delta_state(
+                        format!("f3d:BREP.{source}:asm-delta-state#{state_id}"),
+                        &history_id,
+                        state_id,
+                    )
                 },
                 Some(topology(extra)),
                 Vec::new(),
@@ -127,19 +122,13 @@ fn changes<'a>(features: &'a [FeatureRow], placements: &[Option<PlacedState>]) -
 }
 
 fn scope(current: i64) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    history_scope(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::Extrude,
         1,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(current);
-            draft.previous_history_state_id = Some(2);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
+        Some(current),
+        Some(2),
+    )
 }
 
 fn feature(scope: &DesignParameterScope, slot: i64) -> FeatureRow {
@@ -149,6 +138,18 @@ fn feature(scope: &DesignParameterScope, slot: i64) -> FeatureRow {
         outputs: vec![body(slot)],
         ..FeatureRow::new(&format!("test:model:feature#{slot}"), &scope.id)
     }
+}
+
+/// What `collect` finds in `history` for the feature of `scope` that outputs the
+/// body of `slot`, with no scope binding and no primary BREP.
+fn tails_of(scope: DesignParameterScope, slot: i64, history: AsmHistory) -> BodyHistoryTails {
+    collect(
+        &[feature(&scope, slot)],
+        &[scope],
+        &[history],
+        &Default::default(),
+        None,
+    )
 }
 
 fn definition() -> ProductDefinition {
@@ -163,13 +164,7 @@ fn definition() -> ProductDefinition {
 /// One body history tail, and the body it retains, as `collect` finds it.
 pub(crate) fn one_tail() -> (BodyHistoryTails, BodyId) {
     let scope = scope(59);
-    let found = collect(
-        &[feature(&scope, 1)],
-        &[scope],
-        &[history()],
-        &Default::default(),
-        None,
-    );
+    let found = tails_of(scope, 1, history());
     assert_eq!(found.tails.len(), 1);
     (found, body(1))
 }
@@ -312,29 +307,13 @@ fn a_later_body_change_is_reported_with_the_definition_that_holds_the_body() {
 #[test]
 fn a_change_to_another_body_preserves_the_linked_history() {
     let scope = scope(59);
-    assert!(collect(
-        &[feature(&scope, 2)],
-        &[scope],
-        &[history()],
-        &Default::default(),
-        None
-    )
-    .tails
-    .is_empty());
+    assert!(tails_of(scope, 2, history()).tails.is_empty());
 }
 
 #[test]
 fn a_feature_that_reaches_the_head_has_no_tail() {
     let scope = scope(64);
-    assert!(collect(
-        &[feature(&scope, 1)],
-        &[scope],
-        &[history()],
-        &Default::default(),
-        None
-    )
-    .tails
-    .is_empty());
+    assert!(tails_of(scope, 1, history()).tails.is_empty());
 }
 
 /// A history of one body whose states 59, 61 and 64 follow in that order;
@@ -350,20 +329,13 @@ fn three_state_history(middle_changes: bool) -> AsmHistory {
     .map(|(state_id, node_index, next_ref, extra)| {
         (
             AsmDeltaState {
-                id: format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
-                parent: history_id.clone(),
-                byte_offset: 0,
-                state_id,
-                node_index,
                 next_ref,
-                previous_ref: None,
-                version_flag: 1,
-                state_flag: 0,
-                partner_ref: None,
-                owner_ref: 0,
-                bulletin_boards: Vec::new(),
-                records: Vec::new(),
-                transition: None,
+                node_index,
+                ..delta_state(
+                    format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
+                    &history_id,
+                    state_id,
+                )
             },
             Some(topology(extra)),
             Vec::new(),
@@ -414,15 +386,7 @@ fn a_geometry_unchanged_tail_preserves_the_linked_history() {
         .as_mut()
         .unwrap()
         .geometry_unchanged = true;
-    assert!(collect(
-        &[feature(&scope, 1)],
-        &[scope],
-        &[history],
-        &Default::default(),
-        None
-    )
-    .tails
-    .is_empty());
+    assert!(tails_of(scope, 1, history).tails.is_empty());
 }
 
 #[test]
@@ -475,15 +439,7 @@ fn matching_state_numbers_in_another_brep_do_not_claim_the_target() {
     let scope = scope(59);
     let mut other = history();
     other.id = "f3d:BREP.other.smbh:asm-history#0".into();
-    assert!(collect(
-        &[feature(&scope, 1)],
-        &[scope],
-        &[other],
-        &Default::default(),
-        None
-    )
-    .tails
-    .is_empty());
+    assert!(tails_of(scope, 1, other).tails.is_empty());
 }
 
 #[test]
@@ -781,6 +737,104 @@ fn the_shared_ceiling_bounds_remaining_body_proofs() {
     );
 }
 
+/// Three states, and the slot revisions after each, oldest first. The middle
+/// state updates slot 2. The newest updates slot 1, deletes slot 2 and inserts
+/// slot 11.
+fn revision_history() -> (AsmHistory, [Vec<(i64, i64)>; 3]) {
+    use crate::history_records::AsmEntityVersion;
+
+    let revisions = [
+        vec![(1, 1), (2, 2), (3, 3)],
+        vec![(1, 1), (2, 102), (3, 3)],
+        vec![(1, 201), (3, 3), (11, 211)],
+    ];
+    let source = three_state_history(true);
+    let states = source
+        .states()
+        .iter()
+        .zip(revisions.iter().rev())
+        .map(|(state, rows)| {
+            let versions = rows
+                .iter()
+                .map(|&(entity_ref, record_ref)| AsmEntityVersion {
+                    entity_ref,
+                    record_ref,
+                })
+                .collect();
+            (
+                state.clone(),
+                Some(AsmHistoricalTopology::default()),
+                versions,
+            )
+        })
+        .collect();
+    let history = crate::test_support::history::history(source.id.clone(), 0, None, false, states);
+    (history, revisions)
+}
+
+fn revision_rows(found: StateRevisions<'_>) -> Vec<(i64, i64)> {
+    (0..=11)
+        .filter_map(|slot| Some((slot, found.get(slot)?)))
+        .collect()
+}
+
+/// Every sequence of two comparisons of a state with the next one.
+#[test]
+fn state_revisions_do_not_depend_on_the_earlier_comparisons() {
+    let (history, revisions) = revision_history();
+    let state = |rank: usize| &history.states()[2 - rank];
+    for first in 0..2 {
+        for second in 0..2 {
+            let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+            let mut replay = Revisions::new(&history);
+            for before in [first, second] {
+                let [older, newer] = replay
+                    .pair(state(before), state(before + 1), &work)
+                    .unwrap()
+                    .map(revision_rows);
+                assert_eq!(older, revisions[before], "{first} then {second}");
+                assert_eq!(newer, revisions[before + 1], "{first} then {second}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_state_compares_only_with_the_state_after_it() {
+    let (history, _) = revision_history();
+    let [newest, _, oldest] = history.states() else {
+        panic!("three states");
+    };
+    let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+    let mut replay = Revisions::new(&history);
+    assert!(replay.pair(oldest, newest, &work).is_none());
+    assert!(replay.pair(newest, oldest, &work).is_none());
+}
+
+#[test]
+fn a_comparison_pays_only_for_the_states_it_replays() {
+    let (history, _) = revision_history();
+    let [newest, middle, oldest] = history.states() else {
+        panic!("three states");
+    };
+    // The oldest state has 3 changed slots and the middle state 1.
+    let work = WorkBudget::new(100);
+    let mut replay = Revisions::new(&history);
+    replay.pair(oldest, middle, &work).unwrap();
+    assert_eq!(work.remaining(), 97);
+    replay.pair(middle, newest, &work).unwrap();
+    assert_eq!(work.remaining(), 96);
+    replay.pair(middle, newest, &work).unwrap();
+    assert_eq!(work.remaining(), 96, "the state is already replayed");
+    replay.pair(oldest, middle, &work).unwrap();
+    assert_eq!(work.remaining(), 93, "an older state restarts the replay");
+
+    let work = WorkBudget::new(3);
+    let mut replay = Revisions::new(&history);
+    assert!(replay.pair(middle, newest, &work).is_none());
+    assert!(work.exhausted());
+}
+
 #[test]
 fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let history = history();
@@ -912,32 +966,13 @@ fn body_shape_update(key: i64, pattern: i64, lump: i64, wire: i64, transform: i6
 #[test]
 fn an_attribute_only_body_update_has_no_tail() {
     let scope = scope(59);
-    assert!(collect(
-        &[feature(&scope, 1)],
-        &[scope],
-        &[body_update(3, 4)],
-        &Default::default(),
-        None
-    )
-    .tails
-    .is_empty());
+    assert!(tails_of(scope, 1, body_update(3, 4)).tails.is_empty());
 }
 
 #[test]
 fn a_body_lump_update_retains_a_tail() {
     let scope = scope(59);
-    assert_eq!(
-        collect(
-            &[feature(&scope, 1)],
-            &[scope],
-            &[body_update(8, 4)],
-            &Default::default(),
-            None
-        )
-        .tails
-        .len(),
-        1
-    );
+    assert_eq!(tails_of(scope, 1, body_update(8, 4)).tails.len(), 1);
 }
 
 #[test]
@@ -1031,18 +1066,7 @@ fn interior_gaps_compare_only_the_output_bodys_records() {
 #[test]
 fn a_body_transform_update_retains_a_tail() {
     let scope = scope(59);
-    assert_eq!(
-        collect(
-            &[feature(&scope, 1)],
-            &[scope],
-            &[body_update(3, 8)],
-            &Default::default(),
-            None
-        )
-        .tails
-        .len(),
-        1
-    );
+    assert_eq!(tails_of(scope, 1, body_update(3, 8)).tails.len(), 1);
 }
 
 #[test]
@@ -1053,18 +1077,7 @@ fn a_body_key_pattern_or_wire_update_retains_a_tail() {
         body_shape_update(0, 7, 3, -1, 4),
         body_shape_update(0, -1, 3, 9, 4),
     ] {
-        assert_eq!(
-            collect(
-                &[feature(&scope, 1)],
-                &[scope.clone()],
-                &[history],
-                &Default::default(),
-                None
-            )
-            .tails
-            .len(),
-            1
-        );
+        assert_eq!(tails_of(scope.clone(), 1, history).tails.len(), 1);
     }
 }
 

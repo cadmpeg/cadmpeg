@@ -5,6 +5,9 @@ use crate::native::features::feature_datum_csys_constructions;
 use crate::native::features::feature_datum_csys_descriptors;
 use crate::native::features::feature_datum_plane_csys_identity_uses;
 use crate::native::features::feature_datum_plane_descriptors;
+use crate::native::features::feature_input_blocks;
+use crate::native::features::OperationStores;
+use crate::test_support::test_prt::composed_history_container;
 
 #[derive(Clone, Copy)]
 enum DatumDescriptorRoute {
@@ -14,14 +17,12 @@ enum DatumDescriptorRoute {
 }
 
 fn assert_datum_descriptor_admits(route: DatumDescriptorRoute) {
-    let container = {
-        crate::container::scan_bytes(crate::test_support::test_prt::composed_feature_history_prt())
-    }
-    .expect("composed feature-history container");
+    let container = composed_history_container();
     let (constructions, headers) = crate::test_support::with_decode_context(|ctx| {
+        let inputs = feature_input_blocks(&container)?;
         Ok::<_, cadmpeg_core::CodecError>((
-            feature_datum_csys_constructions(&container)?,
-            feature_datum_plane_headers(ctx, &container)?,
+            feature_datum_csys_constructions(&container, &OperationStores::new(&inputs))?,
+            feature_datum_plane_headers(ctx, &container, &OperationStores::new(&inputs))?,
         ))
     })
     .expect("datum descriptor inputs");

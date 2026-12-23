@@ -25,7 +25,7 @@ fn card(data: &[u8], section: u8, sequence: u32) -> io::Result<Vec<u8>> {
     if sequence > 9_999_999 {
         return Err(io::Error::other("card sequence exceeds seven columns"));
     }
-    let mut result = vec![b' '; 80];
+    let mut result = [b' '; 80].to_vec();
     result[..data.len()].copy_from_slice(data);
     result[CARD_DATA_COLUMNS] = section;
     result[CARD_DATA_COLUMNS + 1..].copy_from_slice(format!("{sequence:>7}").as_bytes());
@@ -48,7 +48,7 @@ fn parameter_card(data: &[u8], directory_sequence: u32, sequence: u32) -> io::Re
             data.len()
         )));
     }
-    let mut payload = vec![b' '; 72];
+    let mut payload = [b' '; 72].to_vec();
     payload[..data.len()].copy_from_slice(data);
     payload[PARAMETER_DATA_COLUMNS..]
         .copy_from_slice(format!("{directory_sequence:>8}").as_bytes());

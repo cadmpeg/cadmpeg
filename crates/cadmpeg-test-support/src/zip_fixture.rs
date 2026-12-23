@@ -97,6 +97,32 @@ pub const DEFLATE: u16 = 8;
 /// ZIP compression method number for a Zstandard entry (APPNOTE 6.3.7).
 pub const ZSTD: u16 = 93;
 
+/// A ZIP archive of stored members, in the given order.
+#[must_use]
+pub fn stored_archive(members: &[(&str, &[u8])]) -> Vec<u8> {
+    archive(
+        &members
+            .iter()
+            .map(|(name, bytes)| RawEntry::stored(name, bytes))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// `plain` as one final stored DEFLATE block (RFC 1951 section 3.2.4).
+///
+/// # Panics
+///
+/// Panics if `plain` is longer than 65535 bytes.
+#[must_use]
+pub fn deflate_stored_block(plain: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(plain.len()).expect("a stored block holds at most 65535 bytes");
+    let mut block = vec![0x01];
+    block.extend_from_slice(&len.to_le_bytes());
+    block.extend_from_slice(&(!len).to_le_bytes());
+    block.extend_from_slice(plain);
+    block
+}
+
 /// Lays the entries out as one ZIP archive: local headers, then the central directory, then EOCD.
 #[must_use]
 pub fn archive(entries: &[RawEntry]) -> Vec<u8> {

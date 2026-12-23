@@ -7,7 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::body::{Extract, Kept, PieceForm, Split, SplitMode, SplitTool};
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::surface::{
@@ -26,7 +26,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::body::{self, construction, input, Source, MM_PER_CM};
+use super::body::{self, input, Source, MM_PER_CM};
 use super::{read, selections};
 use crate::design::feature_project::reverse_normal::unverified_bodies;
 use crate::design::feature_project::unstitch::known_unstitch_frame;
@@ -38,7 +38,7 @@ use crate::records::feature::silhouette_split::DesignSilhouetteSplit;
 use crate::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceMethod, DesignRuledSurfaceOperation,
     DesignSurfaceExtendOperation, DesignSurfaceStitchOperation, DesignSurfaceUntrimLoops,
-    DesignSurfaceUntrimOperation,
+    DesignSurfaceUntrimOperation, RuledInputDeviation,
 };
 use crate::records::feature::unstitch::DesignUnstitchOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -320,10 +320,54 @@ pub(super) fn ruled(
     stored: &DesignRuledSurfaceOperation,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
+    if stored.property_flag != 1 {
+        source.assume(
+            F3dLossCode::SurfaceRuledHeaderAssumed,
+            format_args!(
+                "the property-block presence byte is {}; the controls that fit at offset {} are read (DR-4209)",
+                stored.property_flag,
+                stored.controls_offset()
+            ),
+        );
+    }
+    let mut native_options = NativeOptions::new();
+    if let Some(guid) = stored
+        .entity_guid
+        .as_ref()
+        .and_then(|guid| NonBlankString::new(guid.as_str()))
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:entity_guid"),
+            NativeOption::Text(Dimension::Literal(guid)),
+        );
+    }
     let guide = source.listed(
         stored.edge_group_record_indices.iter().copied(),
         "the ruled edges",
     );
+    let (read, scope) = (source.read, source.scope);
+    let group = |record: u32| read.group_at(scope, record);
+    let edge = |record: u32| read.edge_operand(scope, record);
+    let deviation = stored.input_deviation(group, edge);
+    if !stored.boundary_groups_hold(group, edge) {
+        source.assume(
+            F3dLossCode::SurfaceRuledInputAssumed,
+            "a boundary group has another role than an edge group, or a member without an edge recipe; its members are assumed to be ruled edges (DR-4209)",
+        );
+    }
+    match deviation {
+        Some(RuledInputDeviation::NoRepeatedEdge) => source.assume(
+            F3dLossCode::SurfaceRuledInputAssumed,
+            "no selection input repeats the first ruled edge; the edge groups alone are assumed to give the ruled edges (DR-4209)",
+        ),
+        Some(RuledInputDeviation::Unexplained(count)) => source.assume(
+            F3dLossCode::SurfaceRuledInputAssumed,
+            format_args!(
+                "{count} selection input(s) name neither the first ruled edge again nor the direction; they are assumed to add nothing to the ruled surface (DR-4209)",
+            ),
+        ),
+        None => {}
+    }
     let angle = source
         .scalar(stored.angle_owner_record_index, Quantity::ANGLE, Angle::new)
         .map(Law::Constant);
@@ -377,7 +421,7 @@ pub(super) fn ruled(
             body: Some(BodyForm::Sheet),
             boolean: Some(Boolean::NewBody),
         },
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }
@@ -386,21 +430,21 @@ fn direction(
     stored: &DesignRuledSurfaceOperation,
     source: &mut Source<'_>,
 ) -> Construction<kinds::Direction> {
-    let pick = stored
-        .direction_entity_id
-        .as_ref()
-        .and_then(|id| NonBlankString::new(id.as_str()))
-        .map(|id| Picked {
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("f3d"),
-                value: NativeNameValue::Text(id),
-            }),
-            ..selections::picked(PickTarget::Native { within: None })
-        });
-    let selection = source.selection(pick.into_iter().collect(), "the direction");
-    construction(
-        vec![input(selection, Some((Subject::Whole, Relation::Parallel)))],
-        None,
+    let direction = stored.direction.as_ref();
+    let selector = source.records(
+        direction.map(|direction| direction.selector_record_index),
+        "the direction",
+    );
+    let resolved = direction.and_then(|direction| {
+        let [x, y, z] = direction.vector.map(FiniteReal::get);
+        UnitVector3::normalized(Vector3::new(x, y, z))
+    });
+    if resolved.is_none() {
+        source.unstated("the vector of the direction");
+    }
+    Construction::new(
+        vec![input(selector, Some((Subject::Whole, Relation::Parallel)))],
+        resolved,
     )
 }
 
@@ -527,7 +571,7 @@ pub(super) fn silhouette(
     FeatureOperation::Split(Box::new(Split {
         mode: SplitMode::ByTools {
             targets: Some(targets),
-            tools: SplitTool::Silhouette(Box::new(construction(
+            tools: SplitTool::Silhouette(Box::new(Construction::new(
                 vec![input(selector, Some((Subject::Whole, Relation::Parallel)))],
                 resolved,
             ))),

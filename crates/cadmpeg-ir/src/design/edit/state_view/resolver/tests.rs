@@ -7,6 +7,7 @@ use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
 
 use super::*;
+use crate::design::edit::states::{remove, upsert};
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -75,6 +76,57 @@ fn eval_record(key: u32, scope_key: u32, base: StateBase, delta: StateDelta) -> 
     }
 }
 
+/// The state of an evaluation whose chain states every content, with each
+/// delta applied to a whole copy of the state before it.
+fn composed(ir: &CadIr, id: &EvaluationId) -> State {
+    fn overlaid<K: Ord + Clone, V: Clone>(
+        map: BTreeMap<K, V>,
+        delta: &BTreeMap<K, Option<V>>,
+    ) -> BTreeMap<K, V> {
+        let kept = map.into_iter().filter(|(key, _)| !delta.contains_key(key));
+        let set = delta
+            .iter()
+            .filter_map(|(key, value)| Some((key.clone(), value.clone()?)));
+        kept.chain(set).collect()
+    }
+    let mut deltas = Vec::new();
+    let mut next = Some(id);
+    let mut state = State::default();
+    while let Some(id) = next.take() {
+        let mut evaluations = ir.design.evaluations.iter();
+        let evaluation = evaluations.find(|found| &found.id == id).unwrap();
+        let content = evaluation.content.as_ref().unwrap();
+        deltas.push(&content.delta);
+        match &content.base {
+            StateBase::Evaluation(base) => next = Some(base),
+            StateBase::Current(at) => {
+                if let Some(current) = ir.current_state(&evaluation.scope, at) {
+                    state = ir.extent(&evaluation.scope, current).unwrap();
+                }
+            }
+            StateBase::Empty => {}
+        }
+    }
+    for delta in deltas.into_iter().rev() {
+        let removed = delta
+            .removed
+            .iter()
+            .map(|record| record.id().to_owned())
+            .collect();
+        remove(&mut state.records, &removed);
+        upsert(&mut state.records, delta.records.clone());
+        state = State {
+            records: state.records,
+            names: overlaid(state.names, &delta.names),
+            owners: overlaid(state.owners, &delta.owners),
+            members: overlaid(state.members, &delta.members),
+            instance_bodies: overlaid(state.instance_bodies, &delta.instance_bodies),
+            poses: overlaid(state.poses, &delta.poses),
+        };
+    }
+    state
+}
+
 fn assert_equivalent_to_independent(
     ir: &CadIr,
     resolver: &mut EvaluationResolver<'_>,
@@ -86,7 +138,7 @@ fn assert_equivalent_to_independent(
     assert_eq!(actual, expected, "mismatch for {eval_id}");
     if let Ok(ref state) = actual {
         if let Some(eval) = ir.design.evaluations.iter().find(|e| &e.id == eval_id) {
-            let mut raw = ir.resolved(eval_id).unwrap();
+            let mut raw = composed(ir, eval_id);
             let records = std::mem::take(&mut raw.records);
             let direct = ResolvedState::new(ir, &eval.scope, std::borrow::Cow::Owned(records), raw);
             assert_eq!(state, &direct, "direct compositor mismatch for {eval_id}");
@@ -809,7 +861,7 @@ fn empty_current_state_root_and_direct_compositor_equivalence() {
     for i in 1..=15 {
         let eval_id = id("evaluation", i);
         let resolved = resolver.resolve(&eval_id, &limits).unwrap();
-        let mut raw = ir.resolved(&eval_id).unwrap();
+        let mut raw = composed(&ir, &eval_id);
         let records = std::mem::take(&mut raw.records);
         let via_compositor = ResolvedState::new(
             &ir,

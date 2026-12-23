@@ -2,21 +2,14 @@
 
 use super::{membership, terminal_membership, COMPONENT_GUID};
 use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
-
-fn reference(bytes: &mut Vec<u8>, target: u64, guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&target.to_le_bytes());
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-}
+use crate::test_support::typed_local_reference;
 
 fn tail(bodies: &[u64], owner: u64) -> Vec<u8> {
     let mut bytes = u32::try_from(bodies.len()).unwrap().to_le_bytes().to_vec();
     for body in bodies {
-        reference(&mut bytes, *body, BODY_PRESENTATION_TYPE_GUID);
+        typed_local_reference(&mut bytes, *body, BODY_PRESENTATION_TYPE_GUID);
     }
-    reference(&mut bytes, owner, COMPONENT_GUID);
+    typed_local_reference(&mut bytes, owner, COMPONENT_GUID);
     bytes
 }
 
@@ -27,7 +20,7 @@ fn terminal_membership_uses_explicit_owner_for_late_body_ids() {
         let join = membership(&bytes).unwrap();
         assert_eq!(join.component, 40);
         assert_eq!(join.bodies().collect::<Vec<_>>(), bodies);
-        let mut frame = vec![7; 23];
+        let mut frame = [7; 23].to_vec();
         frame.extend_from_slice(&bytes);
         assert_eq!(terminal_membership(&frame), Some(23));
     }
@@ -98,7 +91,7 @@ fn paired_local_membership_checks_both_body_runs_and_the_fixed_words() {
         assert_eq!(join.bodies().collect::<Vec<_>>(), bodies);
         assert_eq!(join.component, 40);
         assert_eq!(bytes.len(), 19 + bodies.len() * 26);
-        let mut frame = vec![7; 23];
+        let mut frame = [7; 23].to_vec();
         frame.extend_from_slice(&bytes);
         assert_eq!(terminal_membership(&frame), Some(23));
         for (ordinal, body) in bodies.iter().enumerate() {
@@ -164,7 +157,7 @@ fn single_local_list_checks_count_extent_targets_and_identity() {
         let join = membership(&bytes).unwrap();
         assert_eq!(join.component, 40);
         assert_eq!(join.bodies().collect::<Vec<_>>(), bodies);
-        let mut frame = vec![7; 23];
+        let mut frame = [7; 23].to_vec();
         frame.extend_from_slice(&bytes);
         assert_eq!(terminal_membership(&frame), Some(23));
         for (ordinal, body) in bodies.iter().enumerate() {
@@ -204,7 +197,7 @@ fn single_local_zero_word_membership_keeps_explicit_owner() {
                 Some(40)
             );
         }
-        let mut frame = vec![7; 23];
+        let mut frame = [7; 23].to_vec();
         frame.extend_from_slice(&bytes);
         assert_eq!(terminal_membership(&frame), Some(23));
         bytes[4 + bodies.len() * 11] = 2;
@@ -243,9 +236,9 @@ fn local_ref(target: u64) -> Vec<u8> {
 fn back_reference_proof_accepts_matching_local_and_typed_forms_and_rejects_invalid_ones() {
     use super::{back_reference_proof, CONTAINER_GUID};
 
-    let mut local_body = vec![0xaa; 16];
+    let mut local_body = [0xaa; 16].to_vec();
     local_body.extend_from_slice(&local_ref(7));
-    let mut local_container = vec![0xbb; 12];
+    let mut local_container = [0xbb; 12].to_vec();
     local_container.extend_from_slice(&local_ref(3));
     let proof = back_reference_proof(&local_body, 100, |id| {
         (id == 7).then_some(local_container.as_slice())
@@ -266,10 +259,10 @@ fn back_reference_proof_accepts_matching_local_and_typed_forms_and_rejects_inval
     bad_ordinal.body_ordinal = 1;
     assert_eq!(bad_ordinal.component_for(900), None);
 
-    let mut typed_body = vec![0xcc; 20];
-    reference(&mut typed_body, 7, CONTAINER_GUID);
-    let mut typed_container = vec![0xdd; 12];
-    reference(&mut typed_container, 3, COMPONENT_GUID);
+    let mut typed_body = [0xcc; 20].to_vec();
+    typed_local_reference(&mut typed_body, 7, CONTAINER_GUID);
+    let mut typed_container = [0xdd; 12].to_vec();
+    typed_local_reference(&mut typed_container, 3, COMPONENT_GUID);
     let typed = back_reference_proof(&typed_body, 50, |id| {
         (id == 7).then_some(typed_container.as_slice())
     })
@@ -292,15 +285,15 @@ fn back_reference_proof_accepts_matching_local_and_typed_forms_and_rejects_inval
     // Dangling container ref is rejected.
     assert!(back_reference_proof(&local_body, 0, |_| None).is_none());
     // Zero owner target is rejected.
-    let mut zero_owner = vec![0xbb; 12];
+    let mut zero_owner = [0xbb; 12].to_vec();
     zero_owner.extend_from_slice(&local_ref(0));
     assert!(back_reference_proof(&local_body, 0, |id| {
         (id == 7).then_some(zero_owner.as_slice())
     })
     .is_none());
     // Wrong typed GUID on body ref is rejected.
-    let mut wrong_guid = vec![0xcc; 8];
-    reference(&mut wrong_guid, 7, COMPONENT_GUID);
+    let mut wrong_guid = [0xcc; 8].to_vec();
+    typed_local_reference(&mut wrong_guid, 7, COMPONENT_GUID);
     assert!(back_reference_proof(&wrong_guid, 0, |id| {
         (id == 7).then_some(typed_container.as_slice())
     })

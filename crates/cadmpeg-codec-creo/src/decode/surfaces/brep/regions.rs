@@ -16,6 +16,7 @@ use super::{
     bounded_planar_circle_loop_parameters, parameter_points_agree, vectors_are_parallel,
     NativeCurveEvidence,
 };
+use crate::decode::analytic::carriers::polygon_strictly_contains_polygon;
 
 const EPS_REGION: f64 = 1.0e-9;
 
@@ -192,7 +193,7 @@ fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
     })
 }
 
-fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
+pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
     if polygon.len() < 3 || polygon.iter().flatten().any(|value| !value.is_finite()) {
         return false;
     }
@@ -339,11 +340,23 @@ fn outer_region(
                     }
                 }
                 let [lower, upper] = &mut bounds;
-                for ((lower, upper), coordinate) in
-                    lower.iter_mut().zip(upper.iter_mut()).zip(carrier.0)
-                {
-                    *lower = lower.min(coordinate - carrier.1);
-                    *upper = upper.max(coordinate + carrier.1);
+                for point in [first, last] {
+                    for axis in 0..2 {
+                        lower[axis] = lower[axis].min(point[axis]);
+                        upper[axis] = upper[axis].max(point[axis]);
+                    }
+                }
+                for direction in [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
+                    let point = [
+                        carrier.0[0] + carrier.1 * direction[0],
+                        carrier.0[1] + carrier.1 * direction[1],
+                    ];
+                    if arc_contains(&bounded_arc, point) {
+                        for axis in 0..2 {
+                            lower[axis] = lower[axis].min(point[axis]);
+                            upper[axis] = upper[axis].max(point[axis]);
+                        }
+                    }
                 }
                 arcs.push(bounded_arc);
                 edges.push(RegionEdge::Arc(bounded_arc));
@@ -511,6 +524,104 @@ fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Op
         })
         .collect();
     Some(OuterRegion { edges, bounds })
+}
+
+/// Splits a planar face whose simple loop polygons are pairwise disjoint into
+/// one region per loop. Curved edges follow their stored two-chart samples.
+pub(super) fn disjoint_planar_regions<'a>(
+    two_chart_pcurves: &[crate::curve::TwoChartPcurveSamples],
+    loops: &[&'a crate::topology::Loop],
+    face: (u32, &SurfaceGeometry),
+    incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
+    vertices: &BTreeMap<u32, [f64; 3]>,
+) -> Option<Vec<Vec<&'a crate::topology::Loop>>> {
+    let (face_id, surface) = face;
+    if !matches!(
+        surface,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+    ) || loops.len() < 2
+    {
+        return None;
+    }
+    let project = |point: [f64; 3]| -> Option<[f64; 2]> {
+        let value =
+            cadmpeg_ir::eval::analytic_surface_parameters(surface, Point3::from(point))?.get();
+        Some([value.u, value.v])
+    };
+    let mut polygons = Vec::with_capacity(loops.len());
+    for lp in loops {
+        let mut polygon: Vec<[f64; 2]> = Vec::new();
+        for edge in lp.half_edges() {
+            let binding = incidence.get(edge)?;
+            let start_id = binding.start_vertex_id.get();
+            let end_id = binding.end_vertex_id?.get();
+            let start = project(*vertices.get(&start_id)?)?;
+            let end = project(*vertices.get(&end_id)?)?;
+            polygon.push(start);
+            let samples = two_chart_pcurves
+                .iter()
+                .filter(|record| record.curve_id == edge.curve_id)
+                .filter_map(|record| {
+                    let slot = record.faces.iter().position(|face| *face == face_id)?;
+                    Some(
+                        record
+                            .samples
+                            .iter()
+                            .map(|sample| sample[slot])
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .find(|samples| {
+                    let (Some(first), Some(last)) = (samples.first(), samples.last()) else {
+                        return false;
+                    };
+                    samples.len() >= 2
+                        && ((parameter_points_agree(*first, start)
+                            && parameter_points_agree(*last, end))
+                            || (parameter_points_agree(*first, end)
+                                && parameter_points_agree(*last, start)))
+                });
+            if let Some(mut samples) = samples {
+                if parameter_points_agree(samples[0], end) {
+                    samples.reverse();
+                }
+                polygon.extend_from_slice(&samples[1..samples.len() - 1]);
+            }
+        }
+        if !simple_polygon(&polygon) {
+            return None;
+        }
+        polygons.push(polygon);
+    }
+    for (index, first) in polygons.iter().enumerate() {
+        for second in polygons.iter().skip(index + 1) {
+            if polygon_strictly_contains_polygon(first, second)
+                || polygon_strictly_contains_polygon(second, first)
+            {
+                return None;
+            }
+            let scale = first
+                .iter()
+                .chain(second)
+                .flatten()
+                .map(|value| value.abs())
+                .fold(1.0_f64, f64::max);
+            let tolerance = EPS_REGION * scale;
+            for (first_index, a) in first.iter().enumerate() {
+                let a = *a;
+                let b = first[(first_index + 1) % first.len()];
+                for (second_index, c) in second.iter().enumerate() {
+                    let c = *c;
+                    let d = second[(second_index + 1) % second.len()];
+                    let [a, b, c, d] = [a, b, c, d].map(|point| Point2::new(point[0], point[1]));
+                    if cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, tolerance) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    Some(loops.iter().map(|lp| vec![*lp]).collect())
 }
 
 pub(super) fn partition<'a>(

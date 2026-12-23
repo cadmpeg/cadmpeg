@@ -861,57 +861,10 @@ struct ArenaLen(u64);
 
 impl<'de> Deserialize<'de> for ArenaLen {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct LenVisitor;
-
-        impl<'de> Visitor<'de> for LenVisitor {
-            type Value = ArenaLen;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an arena array")
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<ArenaLen, A::Error> {
-                let mut len = 0;
-                while seq.next_element::<IgnoredAny>()?.is_some() {
-                    len += 1;
-                }
-                Ok(ArenaLen(len))
-            }
-
-            fn visit_map<A: serde::de::MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> Result<ArenaLen, A::Error> {
-                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(ArenaLen(0))
-            }
-
-            fn visit_unit<E>(self) -> Result<ArenaLen, E> {
-                Ok(ArenaLen(0))
-            }
-
-            fn visit_bool<E>(self, _: bool) -> Result<ArenaLen, E> {
-                Ok(ArenaLen(0))
-            }
-
-            fn visit_i64<E>(self, _: i64) -> Result<ArenaLen, E> {
-                Ok(ArenaLen(0))
-            }
-
-            fn visit_u64<E>(self, _: u64) -> Result<ArenaLen, E> {
-                Ok(ArenaLen(0))
-            }
-
-            fn visit_f64<E>(self, _: f64) -> Result<ArenaLen, E> {
-                Ok(ArenaLen(0))
-            }
-
-            fn visit_str<E>(self, _: &str) -> Result<ArenaLen, E> {
-                Ok(ArenaLen(0))
-            }
-        }
-
-        deserializer.deserialize_any(LenVisitor)
+        Ok(Self(match SectionShape::deserialize(deserializer)? {
+            SectionShape::Array(len) => len,
+            _ => 0,
+        }))
     }
 }
 

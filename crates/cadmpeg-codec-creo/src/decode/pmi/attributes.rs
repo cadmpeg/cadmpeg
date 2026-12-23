@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count-bounded neutral attribute rows.
 
+use crate::psb::framing;
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -96,7 +97,7 @@ pub(super) fn attributes<'a>(
     {
         return Ok(Err(header));
     }
-    let mut rows = ctx.alloc_filled(count.get(), None, "Creo neutral attribute rows")?;
+    let mut rows = ctx.alloc_filled_bounded(count, None, "Creo neutral attribute rows")?;
     if rows.is_empty() {
         return Ok(Ok(rows));
     }
@@ -283,14 +284,6 @@ pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
 
 pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
-}
-
-/// Passes over the framing byte `f1`, where the field has one.
-pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&0xf1) {
-        view.skip(1)?;
-    }
-    Some(())
 }
 
 fn class_ref(view: &mut View<'_>) -> Option<()> {

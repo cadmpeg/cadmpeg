@@ -138,6 +138,7 @@ that gate.
 | Family | Admitted gate and semantics | Refusal loss and open items |
 | --- | --- | --- |
 | Quarter-turn positional cylinders | Shared compact rotation gate, stateful envelope scalars, positive radius, agreeing axial/radial intervals, and following canonical linkage references on closed compact plane frames. Coaxial circle boundaries select bounded intervals from the stored cylinder domain; planar circle pcurves retain the full arc with native endpoint constraints and full source compounds. | Synthetic checks cover carrier admission, conflicting-radius refusal, neutral validation, linkage framing, domain-bound circle intervals, and attributed losses. |
+| Nonvisible plane and rotation-frame carriers | Complete held-coordinate `NovisGeom` plane envelopes transfer under their `NovisGeom` surface identity with the neutral positive basis reference direction; torus prototypes and positional torus rows admit the complete right-handed rotation-matrix production, and cone/torus inline compact rotation images admit the complete compact basis with the compact origin. | Synthetic checks cover the `NovisGeom` identity and chart, the rotation-matrix torus row, the compact rotation cone suffix, and the oblique angular plane-envelope close. |
 | Bounded cylinder instances | Twelve-slot matrix, coordinate-axis, positive-radius, radial-envelope, and axial-bound gate; complete ten-slot envelopes bound following named cylinder prototypes; complete angular sample fields admit seven-byte `1d` and eight-byte `1e` scalar forms. | Synthetic checks cover both geometry namespaces, sample-field completion, extent/radius conflicts, neutral validation, and attributed refusals. |
 | Hole owners and generators | Explicit hole owners pair plane/cylinder samples to prove circular edge intervals and complete cap pcurves under bounded-carrier, sample-agreement, endpoint, and strict-ordering predicates. Hole generators pair two partial cylinder domains with matching endpoints, a shared angular boundary, opposing interiors, bounded full-chart travel, and the rotation placement gate. | `geometry.hole-circle-interval-unresolved` (curve and offset); `geometry.hole-generator-unresolved`; remaining small scalar forms in SE-15. |
 | Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
@@ -159,7 +160,21 @@ that gate.
   carrier remains excluded from cross-face pcurve endpoint reconciliation until
   the spline trim join is defined. Those uses require the common boundary and
   topology gates. Incomplete, duplicate, conflicting, or non-visible carriers
-  remain native.
+  remain native. Scoped non-visible topology rows join the visible graph only
+  when they close a same-face successor cycle; a missing successor can join
+  the unique same-face row whose stored parameter endpoint continues the
+  walk. Their curve, edge, and loop identities use the `NovisGeom` namespace.
+  A connected admitted-face shell whose faces all lack a visible surface row
+  (only active-datum or non-visible carrier faces) is a non-body carrier shell
+  and remains native; its retained rows neither open nor extend the closed
+  material shell. A component's material body is solid
+  when each curve used by its admitted face loops names faces of that component
+  on both native half-edge sides, including a side outside every closed loop.
+  Body ownership skips active-datum and non-visible-carrier faces without a
+  visible row, excluding a carrier face whose admitted loops do not connect it
+  to a body-owned face and dropping its exclusive loop curves; packed
+  surface-row owner `list_id` values at least `0x4000` keep quilt components
+  separate from material bodies.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
   directions, and bounded `crv_pnt_arr` endpoint witnesses. These rows use the
@@ -204,6 +219,15 @@ that gate.
   circular loops on one plane additionally require a common center, distinct
   radii, and antipodal endpoints so radius order proves outer versus inner;
   line-only and ambiguous circular loops remain native.
+- A non-planar face whose loops have simple parameter polygons with
+  pairwise disjoint parameter bounds splits into one region per loop.
+  Overlapping, nested, or non-simple parameter polygons remain native. When a
+  loop has no native pcurve or stored two-chart path, each solved curve carrier
+  is sampled at 24 uniform stations (lines use endpoints), mapped onto the
+  analytic surface chart within `1e-6` relative residual, and unwrapped across
+  a periodic U seam before the same simple-polygon and disjoint-bound rules.
+  Synthetic tests cover disconnected cylinder regions across the stored seam.
+  An off-surface station leaves the face native.
 - Legacy ASCII neutral body transfer requires one admitted component when body
   metadata does not resolve multi-quilt ownership. Ambiguous multi-component
   sets remain native until their body assignment is decoded.
@@ -959,15 +983,21 @@ boundary admission. The corner values and held-coordinate plane therefore use
 the same scalar interpretation. Leading-compact and structural-prefix terminal scalar frames retain
 their row-lane production. A bounded envelope without a complete scalar table
 emits `creo/geometry.plane-envelope-unresolved`. Synthetic tests cover nonzero
-repeats, signed units, bounds, and attributed refusal.
+repeats, signed units, bounds, and attributed refusal. An oblique standard
+envelope close is admitted when the following angular local system rotation
+reproduces the stored envelope extrema; a synthetic fixture covers that close
+proof.
 
 Complete signed axis-permutation plane matrices also use the shared unit, orthogonality, and
 handedness gate. Matrix columns define the chart, including signed axis
 permutations. Axis-aligned matrices retain envelope reconciliation. Compact
 analytic-prototype frames use the same complete plane-frame gate; named
 prototype pcurves use the same eight-slot parser as direct pcurve bodies.
-Synthetic tests assert complete admission and attributed refusal for both
-named forms.
+Cylinder and torus prototype general rotation matrices use the stateful
+pcurve and cylinder-rotation scalar stream, with columns as reference,
+transverse, and axis. Named analytic surface-radius fields read prefix `04` as
+the largest double below one. Synthetic tests assert complete admission and
+attributed refusal for both named forms.
 
 Pcurve scalar streams preserve the quarter-turn literal and positive counted
 repeats through both native token values and geometric endpoints. Counted
@@ -1003,6 +1033,15 @@ sampled-carrier loss for the admitted curve; a paired cylinder carrier that
 never reaches admission leaves the loss in place. Synthetic coverage admits a
 sampled line, refuses an endpoint chord with a displaced interior sample, and
 checks the paired-cylinder loss withdrawal and retention cases.
+
+Sampled two-chart mapping, endpoint evidence, and vertex-domain agreement use
+a `1e-5` relative tolerance on the largest coordinate, including non-angular
+paths whose stored chart samples carry rounding. A parallel-axis circular
+cylinder and cone pair with a complete paired sample path transfers by the
+sampled clamped cubic B-spline cone carrier and its polar cylinder and cone
+pcurves. Synthetic coverage checks stored sample rounding in mapping, endpoint
+evidence, and vertex domains, the parallel-axis cylinder-cone carrier, and the
+projected pcurves on both surfaces.
 
 A model curve from a row that only a complete sample count frames takes its
 placement from its incident surface charts alone. Each such transfer emits
@@ -1055,6 +1094,32 @@ carrier from a surface evaluation refusal. The first case retains
 `geometry.sampled-pcurve-carrier-unresolved`; the second retains
 `geometry.sampled-pcurve-evaluation-unresolved`. Both retain the sampled path.
 Synthetic tests assert the distinct outcomes and losses.
+
+Positional pcurve endpoint paths and their analytic vertex-domain
+intersections agree at the stored positional sample precision of `1e-7`
+relative. In the analytic vertex solver, the fixed-point candidate,
+endpoint-ambiguity, and analytic-candidate dedupe gates keep the strict `1e-9`
+relative comparison, while the fixed-endpoint conflict gate uses `1e-7`
+relative. Fitted analytic carrier intersections do not discard a stored
+endpoint within that precision of every incident analytic carrier. Incident
+analytic carrier membership and endpoint-domain agreement use the stored
+sample precision of `1e-5` relative, and line and circle containment compare
+their residuals against the model coordinate scale. Synthetic tests cover
+positional path agreement and analytic-domain retention.
+
+A placement-complete positional torus local system is a row-major 3x3 rotation
+matrix followed by three center coordinates. The matrix columns are the
+reference direction, transverse direction, and signed axis of a right-handed
+orthonormal frame. Direction slots decode `0f` as positive one, `10` as
+negative one, `18` as zero, and `e4` through `e6` as repeats of the preceding
+scalar; origin slots decode `0e` as positive one half. The frame gate requires
+equal-scale columns, pairwise orthogonality, and the stored axis equal to the
+column cross product. Synthetic tests cover the rotation frame, signed origin
+repeats, near-zero slot tokens, and the `41` signed coordinate form.
+
+An `fc 05` curve body whose byte after the prefix is `46` or `2d` remains the
+cap-circle point production. Other `fc 05` bodies are counted five-sample
+two-chart frames. Synthetic tests cover both branches.
 
 
 ### Reviewed scalar productions
@@ -1135,6 +1200,20 @@ pcurve endpoints, strict perimeter containment, and pairwise disk separation
 remain required. Synthetic coverage admits separated holes and refuses
 boundary tangency and intersecting holes.
 
+Planar face regions with multiple disjoint outer cycles compare axis-aligned
+bounds of each bounded boundary. A circular arc contributes only the bounds of
+its stored angular interval, including circle axis extrema inside that
+interval. Synthetic coverage separates two arc-bounded outer cycles whose
+complete-circle bounds overlap.
+
+Equal-radius cylinder pairs try either cylinder's angle parameter when the
+first lacks a monotone sample progression. At a first or last two-chart sample
+whose chart images differ, one chart image must match a solved edge endpoint
+and that endpoint is the sample's model point; an interior sample disagreement
+still refuses the carrier. Synthetic coverage admits an equal-radius
+skew-cylinder intersection and an endpoint-only chart mismatch, and refuses an
+interior mismatch.
+
 ### Bounded rotation carriers and cap charts
 
 The reader shares the complete rotation-frame gate across named parameters,
@@ -1193,6 +1272,26 @@ that a native pcurve midpoint selects, or the parabola or hyperbola branch
 interval, runs from the end vertex to the start vertex, the carrier reverses its
 parameter direction and the interval maps to the reversed parameters. A
 periodic start angle lies in `[0, tau)`; an angle that wraps to one full turn
-becomes zero. Synthetic checks cover reversed circle, parabola, and hyperbola
-intervals, an unchanged forward arc, a seam-crossing arc, and an endpoint just
-below the seam.
+becomes zero. A stored two-chart interior sample that is not the arc midpoint
+selects the ellipse arc that contains it; synthetic checks cover both arcs,
+endpoint-only ambiguity, and an off-curve point. Synthetic checks cover
+reversed circle, parabola, and hyperbola intervals, an unchanged forward arc, a
+seam-crossing arc, and an endpoint just below the seam.
+
+The legacy and pcurve stateful scalar streams read the four-byte `ea` literal
+with the angular and frame-slot reconstruction. Synthetic coverage checks the
+bit image and consumed length.
+
+A fillet NURBS carrier normalizes its longitudinal knot vector by
+`par_v_1 - par_v_0` and subdivides each angular quadrant into eight rational
+quadratic spans. Synthetic coverage checks the `[0, 1]` domain, linear
+longitudinal station coordinates, and cross-section angle agreement.
+
+Complete two-chart sample paths over any solved surface pair produce cubic
+NURBS intersection curves and two parameter-space NURBS pcurves when the charts
+agree at stored sample precision and dense chart-mapped samples remain on the
+3D curve. A solved NURBS carrier is typed non-linear geometry for a two-edge
+loop, and complete sample paths supply loop chart polygons when start-vertex
+polygons are degenerate. Synthetic coverage checks the curve and both chart
+pcurves, refuses a mismatched sample and an incomplete chart path, and checks
+the NURBS two-edge classification.

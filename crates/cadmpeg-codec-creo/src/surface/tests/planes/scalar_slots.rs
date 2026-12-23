@@ -2,18 +2,17 @@
 
 use crate::scalar;
 use crate::surface::SurfacePrototypeFamily;
+use crate::test_support::surface_row;
 
 fn with_surface_ctx<T>(
     input: &[u8],
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
 ) -> Result<T, cadmpeg_core::CodecError> {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(input, &arena, &policy).expect("input fits root byte limit");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        input,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        run,
+    )
 }
 
 #[test]
@@ -45,15 +44,7 @@ fn named_local_system_invalid_scalar_has_no_slots() {
 #[test]
 fn surface_parameter_reads_one_header() {
     let payload = [7, 0x22, 4, 0x01, 0, 0, 0xe4, 0xe3];
-    let rows = [crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }];
+    let rows = [surface_row(7, crate::surface::SurfaceKind::Plane, 4, 0)];
     let service = with_surface_ctx(&payload, |ctx| {
         crate::surface::parameter_records_for_rows(ctx, &payload, &rows, &mut Vec::new())
     })
@@ -121,15 +112,7 @@ fn plane_envelope_reader_reads_one_envelope() {
         7, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe4, 0x0d, 0x0f, 0x0f, 0x0f, 0xe4, 0x0d, 0x0f, 0x99, 1, 2,
         3, 4, 5, 6, 0xe3,
     ];
-    let rows = [crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }];
+    let rows = [surface_row(7, crate::surface::SurfaceKind::Plane, 4, 0)];
     let envelopes = with_surface_ctx(&payload, |ctx| {
         crate::surface::plane_envelopes_for_rows(ctx, &payload, &rows, &mut Vec::new(), |_| true)
     })
@@ -501,4 +484,97 @@ fn plane_envelope_literal_four_is_largest_double_below_one() {
     let slots = crate::surface::complete_plane_envelope_slots(&compact, 9, &cache)
         .expect("compact envelope with literal four");
     assert!(slots.slots.iter().all(|slot| slot.0 == Some(below_one)));
+}
+
+#[test]
+fn plane_envelope_close_admits_oblique_angular_local_system_through_envelope() {
+    let envelope = [
+        0xb9, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xf0, 0x46, 0x26, 0xac, 0x91, 0xb2, 0xf9, 0xc5, 0xbc,
+        0x71, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xb4, 0x2d, 0x26, 0xac, 0x91, 0xb2, 0xf9, 0xc5, 0xb8,
+        0x2d, 0x41, 0x95, 0xf6, 0x19, 0x98, 0x0c, 0x42, 0x34, 0xde, 0x00, 0xb2, 0x81, 0x96, 0x70,
+        0xae, 0xc2, 0xc0, 0x2d, 0x49, 0xf4, 0xb2, 0x33, 0x4f, 0x23, 0x45, 0x00, 0x04, 0xeb, 0x31,
+        0x30, 0x43, 0x71, 0xd9, 0xab, 0x73, 0xf7, 0x0c,
+    ];
+    let frame = [
+        0x00, 0x0e, 0x0b, 0x71, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xca, 0x29, 0xdf, 0xff, 0x71, 0xa0,
+        0x9e, 0x66, 0x7f, 0x3b, 0xc3, 0x18, 0xb9, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xd8, 0x43, 0xe0,
+        0x00, 0x71, 0xa0, 0x9e, 0x66, 0x7f, 0x3b, 0xd0, 0x41, 0xdf, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xee, 0x2d, 0x45, 0xc5, 0x54, 0x26, 0x73, 0x97, 0xc4, 0x00, 0x0e, 0x03, 0x2d, 0x1f, 0x92,
+        0xd6, 0xff, 0xd1, 0x6f, 0xea,
+    ];
+    let mut body = envelope.to_vec();
+    body.push(0xe3);
+    body.extend_from_slice(&frame);
+    body.push(0xe3);
+    let rows = [surface_row(7, crate::surface::SurfaceKind::Plane, 4, 0)];
+    let payload = {
+        let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
+        payload.extend_from_slice(&body);
+        payload
+    };
+    with_surface_ctx(&payload, |ctx| {
+        let mut losses = Vec::new();
+        let records =
+            crate::surface::plane_envelopes_for_rows(ctx, &payload, &rows, &mut losses, |_| true)?;
+        assert_eq!(records.len(), 1);
+        assert!(losses.is_empty());
+        Ok::<(), cadmpeg_core::CodecError>(())
+    })
+    .expect("oblique angular local system closes the envelope");
+}
+
+#[test]
+fn literal_plane_envelope_reads_world_coordinates_with_one_sign_in_every_slot() {
+    use super::plane_envelopes;
+    use crate::psb;
+    use crate::surface::PlaneEnvelope;
+
+    let world = |prefix: u8, ieee: f64| {
+        let mut token = ieee.to_be_bytes();
+        token[0] = prefix;
+        token
+    };
+    let body = [
+        &[0x0e][..],
+        &world(0x2d, 8.0),
+        &[0x0f],
+        &world(0x46, 2.0),
+        &world(0x2d, 2.0),
+        &[0x0f],
+        &world(0x2d, 4.0),
+        &world(0x46, 8.0),
+        &[0x0f],
+        &world(0x46, 4.0),
+    ]
+    .concat();
+    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
+    payload.extend_from_slice(&body);
+    payload.push(psb::token::COMPOUND_CLOSE);
+
+    let envelopes = plane_envelopes(&payload);
+
+    assert_eq!(envelopes.len(), 1);
+    assert_eq!(
+        envelopes[0].envelope,
+        PlaneEnvelope::Compact {
+            prefix: [8.0, 0.0, -2.0].map(Some),
+            corners_3d: [[2.0, 0.0, 4.0].map(Some), [-8.0, 0.0, -4.0].map(Some)],
+        }
+    );
+}
+
+#[test]
+fn literal_plane_envelope_short_of_a_world_coordinate_is_refused() {
+    use super::plane_envelopes;
+    use crate::psb;
+    use crate::surface::rows;
+
+    let mut body = vec![0x0e, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f];
+    body.extend_from_slice(&[0x2d, 0, 0, 0, 0, 0, 0, 0]);
+    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
+    payload.extend_from_slice(&body);
+    payload.push(psb::token::COMPOUND_CLOSE);
+
+    assert_eq!(rows(&payload).len(), 1);
+    assert!(plane_envelopes(&payload).is_empty());
 }

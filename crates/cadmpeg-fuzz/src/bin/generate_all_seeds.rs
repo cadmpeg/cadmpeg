@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use cadmpeg_fuzz::seed_paths::seed_dir;
+use cadmpeg_fuzz::seed_paths::{seed_dir, write_container_seeds};
 use cadmpeg_fuzz::seeds;
 
 type SeedError = Box<dyn std::error::Error>;
@@ -27,35 +27,28 @@ fn main() -> Result<(), SeedError> {
 // ============================================================================
 
 fn generate_f3d_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/f3d_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty_zip", seeds::f3d::empty_zip()?),
-        ("bare_zip_with_txt", seeds::f3d::bare_zip_with_txt()?),
-        (
-            "synthetic_smbh_header_only",
-            seeds::f3d::f3d_with_smbh(&seeds::f3d::synthetic_smbh()?)?,
-        ),
-        (
-            "synthetic_geometry",
-            seeds::f3d::f3d_with_smbh(&f3d::synthetic_geometry_smbh()?)?,
-        ),
-        (
-            "synthetic_mixed",
-            seeds::f3d::f3d_with_smbh(&seeds::f3d::synthetic_mixed_smbh()?)?,
-        ),
-        ("full_f3d_with_smbh", seeds::f3d::synthetic_f3d(true)?),
-        ("full_f3d_smb_only", seeds::f3d::synthetic_f3d(false)?),
-        ("corrupt_zip_magic", seeds::f3d::corrupt_zip_magic()?),
-        ("truncated_smbh", seeds::f3d::truncated_smbh()?),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  f3d/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("f3d", || {
+        Ok(vec![
+            ("empty_zip", seeds::f3d::empty_zip()?),
+            ("bare_zip_with_txt", seeds::f3d::bare_zip_with_txt()?),
+            (
+                "synthetic_smbh_header_only",
+                seeds::f3d::f3d_with_smbh(&seeds::f3d::synthetic_smbh()?)?,
+            ),
+            (
+                "synthetic_geometry",
+                seeds::f3d::f3d_with_smbh(&f3d::synthetic_geometry_smbh()?)?,
+            ),
+            (
+                "synthetic_mixed",
+                seeds::f3d::f3d_with_smbh(&seeds::f3d::synthetic_mixed_smbh()?)?,
+            ),
+            ("full_f3d_with_smbh", seeds::f3d::synthetic_f3d(true)?),
+            ("full_f3d_smb_only", seeds::f3d::synthetic_f3d(false)?),
+            ("corrupt_zip_magic", seeds::f3d::corrupt_zip_magic()?),
+            ("truncated_smbh", seeds::f3d::truncated_smbh()?),
+        ])
+    })
 }
 
 mod f3d {
@@ -200,28 +193,21 @@ mod f3d {
 // ============================================================================
 
 fn generate_sldprt_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/sldprt_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", vec![]),
-        ("just_header", seeds::sldprt::outer_header()),
-        ("synthetic_sldprt", seeds::sldprt::synthetic_sldprt()?),
-        (
-            "with_triangle_body",
-            seeds::sldprt::sldprt_with_body(&seeds::sldprt::triangle_body())?,
-        ),
-        (
-            "with_cylinder",
-            seeds::sldprt::sldprt_with_body(&seeds::sldprt::closed_cylinder_body())?,
-        ),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  sldprt/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("sldprt", || {
+        Ok(vec![
+            ("empty", vec![]),
+            ("just_header", seeds::sldprt::outer_header()),
+            ("synthetic_sldprt", seeds::sldprt::synthetic_sldprt()?),
+            (
+                "with_triangle_body",
+                seeds::sldprt::sldprt_with_body(&seeds::sldprt::triangle_body())?,
+            ),
+            (
+                "with_cylinder",
+                seeds::sldprt::sldprt_with_body(&seeds::sldprt::closed_cylinder_body())?,
+            ),
+        ])
+    })
 }
 
 // ============================================================================
@@ -229,21 +215,14 @@ fn generate_sldprt_seeds() -> Result<(), SeedError> {
 // ============================================================================
 
 fn generate_catia_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/catia_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", vec![]),
-        ("just_magic", seeds::catia::outer_magic()),
-        ("zero_entity", seeds::catia::zero_entity_catpart()),
-        ("standard_nested", seeds::catia::standard_catpart()?),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  catia/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("catia", || {
+        Ok(vec![
+            ("empty", vec![]),
+            ("just_magic", seeds::catia::outer_magic()),
+            ("zero_entity", seeds::catia::zero_entity_catpart()),
+            ("standard_nested", seeds::catia::standard_catpart()?),
+        ])
+    })
 }
 
 // ============================================================================
@@ -251,21 +230,14 @@ fn generate_catia_seeds() -> Result<(), SeedError> {
 // ============================================================================
 
 fn generate_creo_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/creo_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", vec![]),
-        ("just_magic", seeds::creo::just_magic()),
-        ("minimal_prt", seeds::creo::minimal_prt()),
-        ("with_visibgeom", seeds::creo::with_visibgeom()),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  creo/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("creo", || {
+        Ok(vec![
+            ("empty", vec![]),
+            ("just_magic", seeds::creo::just_magic()),
+            ("minimal_prt", seeds::creo::minimal_prt()),
+            ("with_visibgeom", seeds::creo::with_visibgeom()),
+        ])
+    })
 }
 
 // ============================================================================
@@ -273,21 +245,14 @@ fn generate_creo_seeds() -> Result<(), SeedError> {
 // ============================================================================
 
 fn generate_nx_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/nx_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", vec![]),
-        ("just_magic", seeds::nx::just_magic()),
-        ("single_part", seeds::nx::single_part_prt()?),
-        ("assembly", seeds::nx::assembly_prt()?),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  nx/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("nx", || {
+        Ok(vec![
+            ("empty", vec![]),
+            ("just_magic", seeds::nx::just_magic()),
+            ("single_part", seeds::nx::single_part_prt()?),
+            ("assembly", seeds::nx::assembly_prt()?),
+        ])
+    })
 }
 
 // ============================================================================
@@ -343,7 +308,7 @@ fn generate_ir_seeds() -> Result<(), SeedError> {
     let custom = seed_dir("seeds/step_writer_custom");
     replace_seed_directory(&custom)?;
     for (index, (name, data)) in canonical.iter().enumerate() {
-        let mut input = vec![u8::try_from(index)?; 8];
+        let mut input = [u8::try_from(index)?; 8].to_vec();
         input.extend_from_slice(data);
         fs::write(custom.join(name), input)?;
     }

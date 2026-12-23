@@ -164,7 +164,11 @@ fn duplicate_owner(record: &Record, fields: &[&Token], schema: u32) -> Option<i6
 fn generated_candidate(record: &Record) -> bool {
     if custom(record) {
         return matches!(record.chunk(5), Some(Token::Str(family))
-            if family.starts_with("INV_NMX_") && family != "INV_NMX_MATCHED_ATTRIB");
+        if family.starts_with("INV_NMX_")
+            && !matches!(
+                family.as_str(),
+                "INV_NMX_MATCHED_ATTRIB" | "INV_NMX_FEATURE_DEPENDENCY_ATTRIB"
+            ));
     }
     record.name.contains("NMx_Brep_Name_tag")
         || record
@@ -214,7 +218,7 @@ pub(super) fn source_names(
         if !matches!(schema, 41 | 44) {
             return None;
         }
-        let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), ..] =
+        let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(count), values @ ..] =
             rest
         else {
             return None;
@@ -226,10 +230,15 @@ pub(super) fn source_names(
                 | "INV_NMX_BLEND_TAG"
                 | "INV_NMX_FLANGE_TAG"
                 | "INV_NMX_BEND_TAG"
+                | "INV_NMX_FEATURE_TAG"
+                | "INV_NMX_SPLIT_VERTEX_TAG"
+                | "INV_NMX_SPLIT_EDGE_TAG"
+                | "INV_NMX_SPLIT_FACE_TAG"
         ) {
             return None;
         }
-        return Some((*owner, HashSet::from([u32::try_from(*source).ok()?])));
+        let end = pair_vector_end(*count)?;
+        return Some((*owner, pair_sources(values.get(..end)?)?));
     }
     let family = legacy_family(record)?;
     let tail_len = match family {
@@ -246,22 +255,32 @@ pub(super) fn source_names(
     if !class_chain_matched_schema(schema) || *stored_schema != i64::from(schema) {
         return None;
     }
-    let count = usize::try_from(*count).ok()?;
-    let end = count.checked_mul(2)?;
-    if count == 0
-        || values.len() != end.checked_add(tail_len)?
+    let end = pair_vector_end(*count)?;
+    if values.len() != end.checked_add(tail_len)?
         || !values.iter().all(|value| matches!(value, Token::Long(_)))
     {
         return None;
     }
-    let mut sources = HashSet::new();
-    for pair in values.get(..end)?.chunks_exact(2) {
-        let Token::Long(source) = pair[0] else {
-            return None;
-        };
-        sources.insert(u32::try_from(*source).ok()?);
-    }
-    Some((*owner, sources))
+    Some((*owner, pair_sources(values.get(..end)?)?))
+}
+
+/// The number of values in the pair vector of a positive source-name count.
+fn pair_vector_end(count: i64) -> Option<usize> {
+    usize::try_from(count)
+        .ok()
+        .filter(|count| *count > 0)?
+        .checked_mul(2)
+}
+
+/// The feature sources of `(feature_source_index, name_value)` integer pairs.
+fn pair_sources(pairs: &[&Token]) -> Option<HashSet<u32>> {
+    pairs
+        .chunks_exact(2)
+        .map(|pair| match pair {
+            [Token::Long(source), Token::Long(_)] => u32::try_from(*source).ok(),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The family of a generated-name attribute that `source_names` admits.
@@ -388,6 +407,28 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
     ))
 }
 
+/// Whether the `role` and `tail` of a name tag admit it, and whether it rests
+/// on a sweep tail outside the verified form. `family` is admitted only when it
+/// is the `plain` or the `sweep` tag name.
+fn tag_admission(
+    family: &str,
+    plain: &str,
+    sweep: &str,
+    role: i64,
+    tail: &[&Token],
+) -> (bool, bool) {
+    if family == plain {
+        (tail.is_empty() && matches!(role, 2 | 10 | 18), false)
+    } else if family == sweep {
+        let verified = matches!(role, 10 | 18)
+            && tail.len() == 7
+            && tail.iter().all(|token| matches!(token, Token::Long(0)));
+        (matches!(role, 10 | 18 | 4106), !verified)
+    } else {
+        (false, false)
+    }
+}
+
 /// The generated name of a naming attribute, and whether the name rests on a
 /// sweep tail outside the verified form: a role outside 10 and 18, or
 /// trailing integers other than seven zeros.
@@ -404,16 +445,13 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
     else {
         return None;
     };
-    let (admitted, tail_assumed) = match family.as_str() {
-        "INV_NMX_GEN_TAG" => (tail.is_empty() && matches!(role, 2 | 10 | 18), false),
-        "INV_NMX_SWEEPGENERATED_TAG" => {
-            let verified = matches!(role, 10 | 18)
-                && tail.len() == 7
-                && tail.iter().all(|token| matches!(token, Token::Long(0)));
-            (matches!(role, 10 | 18 | 4106), !verified)
-        }
-        _ => (false, false),
-    };
+    let (admitted, tail_assumed) = tag_admission(
+        family,
+        "INV_NMX_GEN_TAG",
+        "INV_NMX_SWEEPGENERATED_TAG",
+        *role,
+        tail,
+    );
     if *owner < 0 || *associative_id < 0 || !admitted {
         return None;
     }
@@ -444,16 +482,13 @@ fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool
     if *owner < 0 || *associative_id < 0 || *stored_schema != i64::from(schema) {
         return None;
     }
-    let (admitted, tail_assumed) = match family {
-        "NMx_Generated_Brep_tag" => (tail.is_empty() && matches!(role, 2 | 10 | 18), false),
-        "NMx_Sweep_Generated_Brep_tag" => {
-            let verified = matches!(role, 10 | 18)
-                && tail.len() == 7
-                && tail.iter().all(|token| matches!(token, Token::Long(0)));
-            (matches!(role, 10 | 18 | 4106), !verified)
-        }
-        _ => (false, false),
-    };
+    let (admitted, tail_assumed) = tag_admission(
+        family,
+        "NMx_Generated_Brep_tag",
+        "NMx_Sweep_Generated_Brep_tag",
+        *role,
+        tail,
+    );
     if !admitted {
         return None;
     }
@@ -979,29 +1014,41 @@ pub(crate) enum ItemReason {
     Unresolved,
 }
 
+/// The items an edge collection lists. `None` when the record is not an edge
+/// collection.
+fn collection_items(kind: &PmDcFeaturePropertyKind) -> Option<&[crate::pmdc::PmDcReference]> {
+    match kind {
+        PmDcFeaturePropertyKind::References {
+            family: super::PmDcFeatureReferenceFamily::EdgeCollection,
+            items,
+        } => Some(items.references()),
+        _ => None,
+    }
+}
+
+/// Whether an edge item stores an empty index-reference list. `None` when the
+/// record is absent or is not an edge item.
+fn is_empty_item(kind: Option<&PmDcFeaturePropertyKind>) -> Option<bool> {
+    match kind? {
+        PmDcFeaturePropertyKind::EdgeItem {
+            index_references, ..
+        } => Some(index_references.values().is_empty()),
+        _ => None,
+    }
+}
+
 pub(crate) fn check_items<'a>(
     collection: &PmDcFeatureProperty,
     property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
 ) -> Result<(), ItemReason> {
-    let PmDcFeaturePropertyKind::References {
-        family: super::PmDcFeatureReferenceFamily::EdgeCollection,
-        items,
-    } = &collection.kind
-    else {
-        return Err(ItemReason::Unresolved);
-    };
-    if items.references().is_empty() {
-        return Err(ItemReason::Unresolved);
-    }
-    for reference in items.references() {
-        let Some(PmDcFeaturePropertyKind::EdgeItem {
-            index_references, ..
-        }) = property(*reference).map(|p| &p.kind)
-        else {
-            return Err(ItemReason::Unresolved);
-        };
-        if index_references.values().is_empty() {
-            return Err(ItemReason::Empty);
+    let items = collection_items(&collection.kind)
+        .filter(|items| !items.is_empty())
+        .ok_or(ItemReason::Unresolved)?;
+    for reference in items {
+        match is_empty_item(property(*reference).map(|p| &p.kind)) {
+            None => return Err(ItemReason::Unresolved),
+            Some(true) => return Err(ItemReason::Empty),
+            Some(false) => {}
         }
     }
     Ok(())
@@ -1022,28 +1069,13 @@ pub(crate) fn count_items<'a>(
     collection: &PmDcFeatureProperty,
     property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<ItemCounts> {
-    let PmDcFeaturePropertyKind::References {
-        family: super::PmDcFeatureReferenceFamily::EdgeCollection,
-        items,
-    } = &collection.kind
-    else {
-        return None;
-    };
-    if items.references().is_empty() {
-        return None;
-    }
+    let items = collection_items(&collection.kind).filter(|items| !items.is_empty())?;
     let mut counts = ItemCounts {
         listed: 0,
         empty: 0,
     };
-    for reference in items.references() {
-        let Some(PmDcFeaturePropertyKind::EdgeItem {
-            index_references, ..
-        }) = property(*reference).map(|p| &p.kind)
-        else {
-            return None;
-        };
-        if index_references.values().is_empty() {
+    for reference in items {
+        if is_empty_item(property(*reference).map(|p| &p.kind))? {
             counts.empty += 1;
         } else {
             counts.listed += 1;
@@ -1058,21 +1090,12 @@ pub(crate) fn all_items_empty<'a>(
     collection: &PmDcFeatureProperty,
     property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
 ) -> bool {
-    let PmDcFeaturePropertyKind::References {
-        family: super::PmDcFeatureReferenceFamily::EdgeCollection,
-        items,
-    } = &collection.kind
-    else {
-        return false;
-    };
-    !items.references().is_empty()
-        && items.references().iter().all(|reference| {
-            matches!(
-                property(*reference).map(|p| &p.kind),
-                Some(PmDcFeaturePropertyKind::EdgeItem { index_references, .. })
-                    if index_references.values().is_empty()
-            )
-        })
+    collection_items(&collection.kind).is_some_and(|items| {
+        !items.is_empty()
+            && items
+                .iter()
+                .all(|reference| is_empty_item(property(*reference).map(|p| &p.kind)) == Some(true))
+    })
 }
 
 pub(crate) fn native_losses(
@@ -1106,17 +1129,10 @@ fn collection_has_empty_item<'a>(
     kind: &PmDcFeaturePropertyKind,
     property_at: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeaturePropertyKind>,
 ) -> bool {
-    let PmDcFeaturePropertyKind::References {
-        family: super::PmDcFeatureReferenceFamily::EdgeCollection,
-        items,
-    } = kind
-    else {
-        return false;
-    };
-    items.references().iter().any(|reference| {
-        matches!(property_at(*reference), Some(PmDcFeaturePropertyKind::EdgeItem {
-            index_references, ..
-        }) if index_references.values().is_empty())
+    collection_items(kind).is_some_and(|items| {
+        items
+            .iter()
+            .any(|reference| is_empty_item(property_at(*reference)) == Some(true))
     })
 }
 

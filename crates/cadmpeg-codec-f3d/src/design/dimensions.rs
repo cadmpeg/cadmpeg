@@ -31,11 +31,13 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// Kind stem of an angular dimension.
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
@@ -129,7 +131,6 @@ const EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_SKETCH_POINTS_CLOSE_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_PLANAR_POINT_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_SKETCH_NORMAL_SIGN_E9: f64 = 1.0e-9;
 
 const PRESENTATION_MIN_LINE_LENGTH: f64 = 1.0e-12;
@@ -228,33 +229,94 @@ pub(crate) fn container_only_dimension_companions<'a>(
 /// constraints. Solved linear measurements use the source kernel's absolute
 /// resolution. Two-locus dimensions have neutral semantics; aggregate and
 /// role-dependent forms remain explicit native constraints.
-/// Also returns the identities of the typed-reference frames whose relation
-/// differs from the kept relation of their parameter.
+/// Also returns the typed-reference frames whose relation is not the companion
+/// relation of their parameter.
 pub(crate) fn project_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     linear_tolerance: f64,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
-    let (constraints, kept) =
-        project_read_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
+    let spatial = planar_ids_of_spatial_sketches(inputs.placements, spatial_sketches);
+    let (constraints, conflicts) =
+        project_read_dimension_constraints(inputs, presentation_frames, &spatial, linear_tolerance);
     (
         retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints),
-        kept,
+        conflicts,
     )
 }
 
+/// The typed-reference dimension frames whose relation is not the companion
+/// relation of their parameter, by identity.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TypedFrameConflicts {
+    /// The companion relation is kept.
+    pub(crate) kept: Vec<String>,
+    /// The relation of the frame replaces the companion relation.
+    pub(crate) replaced: Vec<ReplacedMeasures>,
+}
+
+/// The repeated measures that the relation of a typed-reference frame replaces.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReplacedMeasures {
+    /// The identity of the frame.
+    pub(crate) frame: String,
+    /// The repeated measures of the parameter of the frame.
+    pub(crate) measures: Rc<[RepeatedMeasure]>,
+}
+
+/// A constraint that a search of the solved sketch for the length of its
+/// parameter fills with several members.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RepeatedMeasure {
+    /// The identity of the constraint.
+    pub(crate) constraint: String,
+    /// The members of the constraint.
+    pub(crate) members: MeasuredMembers,
+}
+
+/// The number of members of a repeated measure, by what measures the value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeasuredMembers {
+    /// The length of each line.
+    Lines(usize),
+    /// The distance of each pair.
+    Pairs(usize),
+    /// The distance of the two parallel carriers that hold the lines.
+    CarrierLines(usize),
+}
+
+impl std::fmt::Display for MeasuredMembers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Lines(count) => write!(f, "{count} lines that are each as long as the value"),
+            Self::Pairs(count) => write!(f, "{count} pairs that each measure the value"),
+            Self::CarrierLines(count) => {
+                write!(
+                    f,
+                    "{count} lines on two parallel carriers that are the value apart"
+                )
+            }
+        }
+    }
+}
+
 /// Project the dimension constraints of `inputs`. The plain frames project as
-/// in a document whose typed-reference frames are not read. A typed frame then
-/// adds its constraint only for a parameter that has no constraint there or
-/// only native constraints, which its constraint replaces. Also returns the
-/// typed frames whose constraint differs from every kept constraint of its
-/// parameter.
+/// in a document whose typed-reference frames are not read. The constraints of
+/// the typed frames are then merged ([`merge_typed_frame_constraints`]).
+/// `spatial` holds the planar identities of the spatial sketches.
 fn project_read_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    spatial: &HashSet<SketchId>,
     linear_tolerance: f64,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
     let typed = inputs
         .annotation_frames
         .iter()
@@ -264,7 +326,7 @@ fn project_read_dimension_constraints(
     if typed.is_empty() {
         return (
             project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance),
-            Vec::new(),
+            TypedFrameConflicts::default(),
         );
     }
     let plain_frames = inputs
@@ -282,28 +344,138 @@ fn project_read_dimension_constraints(
         linear_tolerance,
     );
     let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
-    merge_typed_frame_constraints(constraints, read, &typed)
+    let searched = inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| {
+            frame
+                .operands()
+                .iter()
+                .filter(|operand| operand.geometry_record_index.is_some())
+                .count()
+                < 2
+        })
+        .map(|frame| frame.id.as_str())
+        .collect::<HashSet<_>>();
+    let mut geometry_owners = HashMap::new();
+    for point in inputs.points {
+        geometry_owners.insert(
+            (native_stream(&point.id), point.record_index),
+            point.owner_reference,
+        );
+    }
+    for curve in inputs.curves {
+        geometry_owners.insert(
+            (native_stream(&curve.id), curve.record_index),
+            curve.owner_reference,
+        );
+    }
+    let foreign = inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| {
+            frame
+                .operands()
+                .iter()
+                .filter_map(|operand| operand.geometry_record_index)
+                .filter_map(|index| geometry_owners.get(&(native_stream(&frame.id), index.get())))
+                .any(|owner| *owner != Some(frame.owner_reference))
+        })
+        .map(|frame| frame.id.as_str())
+        .collect::<HashSet<_>>();
+    merge_typed_frame_constraints(
+        constraints,
+        read,
+        &TypedFrames {
+            ids: typed,
+            searched,
+            foreign,
+        },
+        spatial,
+    )
 }
 
-/// Add to `constraints` the constraint of each typed-reference frame of `typed`
-/// in `read` whose parameters have no constraint in `constraints` other than
-/// native ones, which it replaces. Typed constraints that share an identity
-/// and differ are not added. A kept constraint with no driving state takes
-/// the driving state that `read` gives its parameter. Also returns the typed
-/// frames whose constraint differs from every kept constraint of its
-/// parameter.
+/// The typed-reference frames of a merge, by identity.
+#[derive(Default)]
+struct TypedFrames<'a> {
+    ids: HashSet<&'a str>,
+    /// The frames that name one member at most.
+    searched: HashSet<&'a str>,
+    /// The frames that name a member that their container does not own.
+    foreign: HashSet<&'a str>,
+}
+
+/// The members of a repeated measure ([`RepeatedMeasure`]). `None` for another
+/// definition.
+fn repeated_measure_members(
+    definition: &crate::design::sketches::SketchConstraintDefinition,
+) -> Option<MeasuredMembers> {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
+
+    match definition {
+        Definition::RepeatedLength { entities, .. } => Some(MeasuredMembers::Lines(entities.len())),
+        Definition::RepeatedDistance { measurements, .. } => {
+            Some(MeasuredMembers::Pairs(measurements.len()))
+        }
+        Definition::ParallelLineSetDistance { first, second, .. } => {
+            Some(MeasuredMembers::CarrierLines(first.len() + second.len()))
+        }
+        _ => None,
+    }
+}
+
+/// Add to `constraints` the constraint of each frame of `typed` in `read` whose
+/// parameters have no constraint in `constraints` other than native ones and
+/// repeated measures, which it replaces. These constraints replace no repeated
+/// measure by themselves: an offset of a frame of `searched`, which names one
+/// curve and not the other, a constraint in another sketch than the repeated
+/// measure or in a sketch of `spatial`, and a constraint of a frame of
+/// `foreign`. Typed constraints that share an identity and differ, these
+/// included, are not added. A kept constraint with no driving state takes the
+/// driving state that `read` gives its parameter. Also returns the typed frames
+/// whose constraint differs from every kept constraint of its parameter, and
+/// those whose constraint replaces a repeated measure.
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
-    typed: &HashSet<&str>,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
+    typed: &TypedFrames<'_>,
+    spatial: &HashSet<SketchId>,
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
+    use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
 
+    let yields = |constraint: &SketchConstraint| {
+        matches!(constraint.definition, Definition::Native { .. })
+            || repeated_measure_members(&constraint.definition).is_some()
+    };
+    let mut repeated = HashMap::<_, Vec<_>>::new();
+    let mut repeated_sketches = HashMap::<_, HashSet<_>>::new();
+    for constraint in &constraints {
+        let Some(members) = repeated_measure_members(&constraint.definition) else {
+            continue;
+        };
+        for parameter in constraint_parameters(&constraint.definition) {
+            repeated_sketches
+                .entry(parameter.clone())
+                .or_default()
+                .insert(constraint.sketch.clone());
+            repeated
+                .entry(parameter.clone())
+                .or_default()
+                .push(RepeatedMeasure {
+                    constraint: constraint.id.as_str().to_owned(),
+                    members,
+                });
+        }
+    }
+    let repeated = repeated
+        .into_iter()
+        .map(|(parameter, measures)| (parameter, Rc::<[RepeatedMeasure]>::from(measures)))
+        .collect::<HashMap<_, _>>();
     let mut related = HashMap::<_, Vec<_>>::new();
-    for constraint in constraints
-        .iter()
-        .filter(|constraint| !matches!(constraint.definition, Definition::Native { .. }))
-    {
+    for constraint in constraints.iter().filter(|constraint| !yields(constraint)) {
         for parameter in constraint_parameters(&constraint.definition) {
             related
                 .entry(parameter.clone())
@@ -325,7 +497,7 @@ fn merge_typed_frame_constraints(
         let Some(frame) = constraint
             .native_ref
             .as_deref()
-            .filter(|native_ref| typed.contains(native_ref))
+            .filter(|native_ref| typed.ids.contains(native_ref))
         else {
             continue;
         };
@@ -345,6 +517,37 @@ fn merge_typed_frame_constraints(
             kept.insert(frame.to_owned());
         }
     }
+    let measures = |constraint: &SketchConstraint| {
+        constraint_parameters(&constraint.definition)
+            .find_map(|parameter| repeated.get(parameter))
+            .cloned()
+    };
+    let is_of = |constraint: &SketchConstraint, frames: &HashSet<&str>| {
+        constraint
+            .native_ref
+            .as_deref()
+            .is_some_and(|frame| frames.contains(frame))
+    };
+    let is_searched_offset = |constraint: &SketchConstraint| {
+        matches!(constraint.definition, Definition::Offset { .. })
+            && is_of(constraint, &typed.searched)
+    };
+    let replaces = |constraint: &SketchConstraint| {
+        let mut sketches = constraint_parameters(&constraint.definition)
+            .filter_map(|parameter| repeated_sketches.get(parameter))
+            .flatten()
+            .peekable();
+        sketches.peek().is_none()
+            || !is_searched_offset(constraint)
+                && !is_of(constraint, &typed.foreign)
+                && !spatial.contains(&constraint.sketch)
+                && sketches.all(|sketch| *sketch == constraint.sketch)
+    };
+    let replacing = added
+        .iter()
+        .filter(|constraint| replaces(constraint))
+        .map(|constraint| constraint.id.clone())
+        .collect::<HashSet<_>>();
     let mut definitions = HashMap::<_, Vec<_>>::new();
     for constraint in &added {
         definitions
@@ -352,22 +555,33 @@ fn merge_typed_frame_constraints(
             .or_default()
             .push(constraint.definition.clone());
     }
+    let mut replaced = BTreeMap::new();
     let mut seen = HashSet::new();
     added.retain(|constraint| {
-        definitions.get(&constraint.id).is_some_and(|all| {
+        let agrees = definitions.get(&constraint.id).is_some_and(|all| {
             all.iter()
                 .all(|definition| *definition == constraint.definition)
-        }) && seen.insert(constraint.id.clone())
+        });
+        let holds = agrees && replacing.contains(&constraint.id);
+        if let (Some(measures), Some(frame)) = (measures(constraint), constraint.native_ref.clone())
+        {
+            if holds {
+                replaced.insert(frame, measures);
+            } else {
+                kept.insert(frame);
+            }
+        }
+        holds && replaces(constraint) && seen.insert(constraint.id.clone())
     });
-    let replaced = added
+    let stated = added
         .iter()
         .flat_map(|constraint| constraint_parameters(&constraint.definition))
         .cloned()
         .collect::<HashSet<_>>();
     constraints.retain(|constraint| {
-        !matches!(constraint.definition, Definition::Native { .. })
+        !yields(constraint)
             || constraint_parameters(&constraint.definition)
-                .all(|parameter| !replaced.contains(parameter))
+                .all(|parameter| !stated.contains(parameter))
     });
     for constraint in constraints
         .iter_mut()
@@ -377,20 +591,40 @@ fn merge_typed_frame_constraints(
             .find_map(|parameter| driving.get(parameter).copied());
     }
     constraints.extend(added);
-    (constraints, kept.into_iter().collect())
+    (
+        constraints,
+        TypedFrameConflicts {
+            kept: kept.into_iter().collect(),
+            replaced: replaced
+                .into_iter()
+                .map(|(frame, measures)| ReplacedMeasures { frame, measures })
+                .collect(),
+        },
+    )
 }
 
 fn retain_planar_dimension_constraints(
     placements: &[DesignSketchPlacement],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
-    constraints: Vec<crate::design::sketches::SketchConstraint>,
+    mut constraints: Vec<crate::design::sketches::SketchConstraint>,
 ) -> Vec<crate::design::sketches::SketchConstraint> {
+    let spatial = planar_ids_of_spatial_sketches(placements, spatial_sketches);
+    constraints.retain(|constraint| !spatial.contains(&constraint.sketch));
+    constraints
+}
+
+/// The planar identities of the placements that give a sketch of
+/// `spatial_sketches`.
+fn planar_ids_of_spatial_sketches(
+    placements: &[DesignSketchPlacement],
+    spatial_sketches: &[crate::design::sketches::SpatialSketch],
+) -> HashSet<SketchId> {
     let mut spatial_sketch_ids = HashSet::new();
     for sketch in spatial_sketches {
         spatial_sketch_ids.insert(&sketch.id);
     }
     if spatial_sketch_ids.is_empty() {
-        return constraints;
+        return HashSet::new();
     }
     let mut spatial_by_planar = HashMap::new();
     for placement in placements {
@@ -401,9 +635,9 @@ fn retain_planar_dimension_constraints(
                     .contains(&crate::record_ids::neutral_spatial_sketch_id(placement))
             });
     }
-    constraints
+    spatial_by_planar
         .into_iter()
-        .filter(|constraint| spatial_by_planar.get(&constraint.sketch) != Some(&true))
+        .filter_map(|(planar, spatial)| spatial.then_some(planar))
         .collect()
 }
 
@@ -2238,15 +2472,7 @@ fn concentric_circle_dimension_definition(
         SketchConstraintDefinition as Definition, SketchDistanceMeasurement as Measurement,
     };
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let evaluated_mm = parameter.evaluated_value().get() * 10.0;
-    if !evaluated_mm.is_finite() {
-        return None;
-    }
+    let evaluated_mm = linear_dimension_length(parameter)?;
     let circles = entities
         .iter()
         .filter(|entity| {
@@ -2302,6 +2528,90 @@ fn concentric_circle_dimension_definition(
     }
 }
 
+/// The length in millimetres that a linear dimension parameter evaluates to.
+fn linear_dimension_length(parameter: &DesignParameter) -> Option<f64> {
+    if !parameter.source_kind_str().starts_with("Linear Dimension")
+        || !design_dimension_unit(parameter)
+    {
+        return None;
+    }
+    let millimetres = parameter.evaluated_value().get() * 10.0;
+    millimetres.is_finite().then_some(millimetres)
+}
+
+/// The item of `items`, or `None` when there is not exactly one.
+fn only_item<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let item = items.next()?;
+    items.next().is_none().then_some(item)
+}
+
+/// Each pair of `items`, in order of the first member and then the second.
+fn unordered_pairs<T: Copy>(
+    items: impl Iterator<Item = T> + Clone,
+) -> impl Iterator<Item = (T, T)> {
+    items.clone().enumerate().flat_map(move |(ordinal, first)| {
+        items
+            .clone()
+            .skip(ordinal + 1)
+            .map(move |second| (first, second))
+    })
+}
+
+/// Group `lines` into carriers of mutually collinear members, and return the
+/// only two carriers, not both of one line, whose span distance `rejects`
+/// does not drop. `None` also when a line joins more than one carrier.
+fn only_line_carrier_pair<T: Copy>(
+    lines: Vec<T>,
+    collinear: impl Fn(T, T) -> bool,
+    span_distance: impl Fn(T, T) -> Option<f64>,
+    rejects: impl Fn(f64) -> bool,
+) -> Option<(Vec<T>, Vec<T>)> {
+    let mut carriers = Vec::<Vec<T>>::new();
+    for line in lines {
+        let matches = carriers
+            .iter()
+            .enumerate()
+            .filter_map(|(index, carrier)| {
+                carrier
+                    .iter()
+                    .all(|member| collinear(*member, line))
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [] => carriers.push(vec![line]),
+            [index] => carriers[*index].push(line),
+            _ => return None,
+        }
+    }
+    let mut matched = None;
+    for first in 0..carriers.len() {
+        for second in first + 1..carriers.len() {
+            if carriers[first].len() == 1 && carriers[second].len() == 1 {
+                continue;
+            }
+            let measured = carriers[first].iter().find_map(|first| {
+                carriers[second]
+                    .iter()
+                    .find_map(|second| span_distance(*first, *second))
+            });
+            let Some(measured) = measured else {
+                continue;
+            };
+            if rejects(measured) {
+                continue;
+            }
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some((first, second));
+        }
+    }
+    let (first, second) = matched?;
+    let second = carriers.swap_remove(second);
+    Some((carriers.swap_remove(first), second))
+}
+
 /// Resolve an owner-scoped linear dimension when exactly one point-line pair
 /// has the evaluated perpendicular separation.
 fn unique_point_line_dimension_definition(
@@ -2313,15 +2623,7 @@ fn unique_point_line_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let evaluated_mm = parameter.evaluated_value().get() * 10.0;
-    if !evaluated_mm.is_finite() {
-        return None;
-    }
+    let evaluated_mm = linear_dimension_length(parameter)?;
     let points = entities.iter().filter(|entity| {
         &entity.sketch == sketch
             && matches!(
@@ -2338,18 +2640,13 @@ fn unique_point_line_dimension_definition(
                 )
         })
     };
-    let mut matched = None;
-    for point in points {
-        for line in lines() {
-            if point_line_separation(point, line, evaluated_mm, linear_tolerance) {
-                if matched.is_some() {
-                    return None;
-                }
-                matched = Some((point, line));
-            }
-        }
-    }
-    let (point, line) = matched?;
+    let (point, line) = only_item(
+        points
+            .flat_map(|point| lines().map(move |line| (point, line)))
+            .filter(|(point, line)| {
+                point_line_separation(point, line, evaluated_mm, linear_tolerance)
+            }),
+    )?;
     Some(Definition::Distance {
         entities: vec![point.id().clone(), line.id().clone()],
         parameter: parameter_id.clone(),
@@ -2367,15 +2664,7 @@ fn unique_parallel_line_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let evaluated_mm = parameter.evaluated_value().get() * 10.0;
-    if !evaluated_mm.is_finite() {
-        return None;
-    }
+    let evaluated_mm = linear_dimension_length(parameter)?;
     let lines = || {
         entities.iter().filter(|entity| {
             &entity.sketch == sketch
@@ -2385,18 +2674,9 @@ fn unique_parallel_line_dimension_definition(
                 )
         })
     };
-    let mut matched = None;
-    for (first_ordinal, first) in lines().enumerate() {
-        for second in lines().skip(first_ordinal + 1) {
-            if parallel_line_separation(first, second, evaluated_mm, linear_tolerance) {
-                if matched.is_some() {
-                    return None;
-                }
-                matched = Some((first, second));
-            }
-        }
-    }
-    let (first, second) = matched?;
+    let (first, second) = only_item(unordered_pairs(lines()).filter(|(first, second)| {
+        parallel_line_separation(first, second, evaluated_mm, linear_tolerance)
+    }))?;
     Some(Definition::Distance {
         entities: vec![first.id().clone(), second.id().clone()],
         parameter: parameter_id.clone(),
@@ -2413,17 +2693,10 @@ fn owner_scoped_parallel_line_set_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let evaluated_mm = parameter.evaluated_value().get() * 10.0;
-    if !evaluated_mm.is_finite() {
-        return None;
-    }
+    let evaluated_mm = linear_dimension_length(parameter)?;
     let lines = entities
         .iter()
         .filter(|entity| {
@@ -2434,69 +2707,25 @@ fn owner_scoped_parallel_line_set_dimension_definition(
                 )
         })
         .collect::<Vec<_>>();
-    let collinear = |first: &crate::design::sketches::SketchEntity,
-                     second: &crate::design::sketches::SketchEntity| {
-        parallel_line_distance(first, second).is_some_and(|distance| distance <= linear_tolerance)
-    };
-    let mut carriers = Vec::<Vec<&crate::design::sketches::SketchEntity>>::new();
-    for line in lines {
-        let matches = carriers
-            .iter()
-            .enumerate()
-            .filter_map(|(index, carrier)| {
-                carrier
-                    .iter()
-                    .all(|member| collinear(member, line))
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        match matches.as_slice() {
-            [] => {
-                let carrier = vec![line];
-                carriers.push(carrier);
-            }
-            [index] => carriers[*index].push(line),
-            _ => return None,
-        }
-    }
-    let mut matched = None;
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            if carriers[first].len() == 1 && carriers[second].len() == 1 {
-                continue;
-            }
-            let measured = carriers[first].iter().find_map(|first| {
-                carriers[second]
-                    .iter()
-                    .find_map(|second| parallel_line_span_distance(first, second, linear_tolerance))
-            });
-            let Some(measured) = measured else {
-                continue;
-            };
+    let (first, second) = only_line_carrier_pair(
+        lines,
+        |first, second| {
+            parallel_line_distance(first, second)
+                .is_some_and(|distance| distance <= linear_tolerance)
+        },
+        |first, second| parallel_line_span_distance(first, second, linear_tolerance),
+        |measured| {
             let expected = evaluated_mm.abs();
             let tolerance = linear_tolerance.max(
                 EPS_DIMENSIONS_OWNER_SCOPED_PARALLEL_LINE_SET_DIMENSION_DEFINITION_E9
                     * (1.0 + measured.abs().max(expected.abs())),
             );
-            if (measured - expected).abs() > tolerance {
-                continue;
-            }
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some((first, second));
-        }
-    }
-    let (first, second) = matched?;
+            (measured - expected).abs() > tolerance
+        },
+    )?;
     Some(Definition::ParallelLineSetDistance {
-        first: carriers[first]
-            .iter()
-            .map(|entity| entity.id().clone())
-            .collect(),
-        second: carriers[second]
-            .iter()
-            .map(|entity| entity.id().clone())
-            .collect(),
+        first: first.iter().map(|entity| entity.id().clone()).collect(),
+        second: second.iter().map(|entity| entity.id().clone()).collect(),
         parameter: parameter_id.clone(),
     })
 }
@@ -2511,17 +2740,10 @@ fn owner_scoped_line_length_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let expected = parameter.evaluated_value().get() * 10.0;
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?;
     let matches = entities
         .iter()
         .filter(|entity| {
@@ -2563,17 +2785,10 @@ fn unique_point_class_dimension_definition(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?.abs();
     let points = entities
         .iter()
         .filter(|entity| &entity.sketch == sketch)
@@ -2979,7 +3194,12 @@ pub(crate) fn project_spatial_dimension_constraints(
             parameter,
         );
     }
-    let (source_constraints, _) = project_read_dimension_constraints(inputs, &[], linear_tolerance);
+    let (source_constraints, _) = project_read_dimension_constraints(
+        inputs,
+        &[],
+        &planar_ids_of_spatial_sketches(placements, spatial_sketches),
+        linear_tolerance,
+    );
     let mut parameter_constraint_counts = HashMap::new();
     for parameter in source_constraints
         .iter()
@@ -3338,17 +3558,10 @@ fn owner_scoped_spatial_line_length_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?.abs();
     let mut matches = Vec::new();
     for entity in entities
         .iter()
@@ -3391,38 +3604,13 @@ fn unique_spatial_parallel_line_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
-    let lines = entities
-        .iter()
-        .filter(|entity| {
-            &entity.sketch == sketch
-                && matches!(entity.geometry, SpatialSketchGeometry::Line { .. })
-        })
-        .collect::<Vec<_>>();
-    let mut matched = None;
-    for first in 0..lines.len() {
-        for second in first + 1..lines.len() {
-            if spatial_parallel_line_distance_matches(
-                &lines[first].geometry,
-                &lines[second].geometry,
-                expected,
-            ) {
-                if matched.is_some() {
-                    return None;
-                }
-                matched = Some((lines[first], lines[second]));
-            }
-        }
-    }
-    let (first, second) = matched?;
+    let expected = linear_dimension_length(parameter)?.abs();
+    let lines = entities.iter().filter(|entity| {
+        &entity.sketch == sketch && matches!(entity.geometry, SpatialSketchGeometry::Line { .. })
+    });
+    let (first, second) = only_item(unordered_pairs(lines).filter(|(first, second)| {
+        spatial_parallel_line_distance_matches(&first.geometry, &second.geometry, expected)
+    }))?;
     Some(Definition::ParallelLineDistance {
         first: first.id().clone(),
         second: second.id().clone(),
@@ -3439,15 +3627,7 @@ fn owner_scoped_spatial_repeated_profile_line_distance_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-    {
-        return None;
-    }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?.abs();
     let mut entities_by_id = HashMap::new();
     for entity in entities.iter().filter(|entity| &entity.sketch == sketch) {
         entities_by_id.insert(entity.id(), entity);
@@ -3504,17 +3684,10 @@ fn owner_scoped_spatial_parallel_line_set_dimension_definition(
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
-    if !parameter.source_kind_str().starts_with("Linear Dimension")
-        || !design_dimension_unit(parameter)
-        || !linear_tolerance.is_finite()
-        || linear_tolerance < 0.0
-    {
+    if !linear_tolerance.is_finite() || linear_tolerance < 0.0 {
         return None;
     }
-    let expected = (parameter.evaluated_value().get() * 10.0).abs();
-    if !expected.is_finite() {
-        return None;
-    }
+    let expected = linear_dimension_length(parameter)?.abs();
     let lines = entities
         .iter()
         .filter(|entity| {
@@ -3522,76 +3695,29 @@ fn owner_scoped_spatial_parallel_line_set_dimension_definition(
                 && matches!(entity.geometry, SpatialSketchGeometry::Line { .. })
         })
         .collect::<Vec<_>>();
-    let collinear = |first: &crate::design::sketches::SpatialSketchEntity,
-                     second: &crate::design::sketches::SpatialSketchEntity| {
-        spatial_parallel_line_distance(&first.geometry, &second.geometry)
-            .is_some_and(|distance| distance <= linear_tolerance)
-    };
-    let mut carriers = Vec::<Vec<&crate::design::sketches::SpatialSketchEntity>>::new();
-    for line in lines {
-        let matches = carriers
-            .iter()
-            .enumerate()
-            .filter_map(|(index, carrier)| {
-                carrier
-                    .iter()
-                    .all(|member| collinear(member, line))
-                    .then_some(index)
-            })
-            .collect::<Vec<_>>();
-        match matches.as_slice() {
-            [] => {
-                let carrier = vec![line];
-                carriers.push(carrier);
-            }
-            [index] => carriers[*index].push(line),
-            _ => return None,
-        }
-    }
-    let mut matched = None;
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            if carriers[first].len() == 1 && carriers[second].len() == 1 {
-                continue;
-            }
-            let measured = carriers[first].iter().find_map(|first| {
-                carriers[second].iter().find_map(|second| {
-                    spatial_parallel_line_span_distance(
-                        &first.geometry,
-                        &second.geometry,
-                        linear_tolerance,
-                    )
-                })
-            });
-            let Some(measured) = measured else {
-                continue;
-            };
+    let (first, second) = only_line_carrier_pair(
+        lines,
+        |first, second| {
+            spatial_parallel_line_distance(&first.geometry, &second.geometry)
+                .is_some_and(|distance| distance <= linear_tolerance)
+        },
+        |first, second| {
+            spatial_parallel_line_span_distance(&first.geometry, &second.geometry, linear_tolerance)
+        },
+        |measured| {
             if !measured.is_finite() {
-                continue;
+                return true;
             }
             let tolerance = linear_tolerance.max(
                 EPS_DIMENSIONS_OWNER_SCOPED_SPATIAL_PARALLEL_LINE_SET_DIMENSION_DEFINITION_E9
                     * (1.0 + measured.abs().max(expected.abs())),
             );
-            if (measured - expected).abs() > tolerance {
-                continue;
-            }
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some((first, second));
-        }
-    }
-    let (first, second) = matched?;
+            (measured - expected).abs() > tolerance
+        },
+    )?;
     Some(Definition::ParallelLineSetDistance {
-        first: carriers[first]
-            .iter()
-            .map(|entity| entity.id().clone())
-            .collect(),
-        second: carriers[second]
-            .iter()
-            .map(|entity| entity.id().clone())
-            .collect(),
+        first: first.iter().map(|entity| entity.id().clone()).collect(),
+        second: second.iter().map(|entity| entity.id().clone()).collect(),
         parameter: parameter_id.clone(),
     })
 }
@@ -3860,16 +3986,25 @@ fn spatial_radial_dimension_definition(
     } else {
         return None;
     };
+    distance_matches(
+        measured,
+        expected,
+        EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9,
+    )
+    .then(|| SpatialSketchConstraintDefinition::Radial {
+        entity: entity.id().clone(),
+        measure,
+        parameter: parameter.clone(),
+    })
+}
+
+/// Whether the finite distance `measured` is the magnitude of `expected` within
+/// `relative` of one plus the larger of the two.
+fn distance_matches(measured: f64, expected: f64, relative: f64) -> bool {
     let scale = 1.0 + measured.max(expected.abs());
-    (measured.is_finite()
-        && expected.is_finite()
-        && (measured - expected.abs()).abs()
-            <= EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9 * scale)
-        .then(|| SpatialSketchConstraintDefinition::Radial {
-            entity: entity.id().clone(),
-            measure,
-            parameter: parameter.clone(),
-        })
+    expected.is_finite()
+        && measured.is_finite()
+        && (measured - expected.abs()).abs() <= relative * scale
 }
 
 fn spatial_point_distance_matches(
@@ -3885,11 +4020,11 @@ fn spatial_point_distance_matches(
         return false;
     };
     let measured = first.distance(second.get());
-    let scale = 1.0 + measured.max(expected.abs());
-    expected.is_finite()
-        && measured.is_finite()
-        && (measured - expected.abs()).abs()
-            <= EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9 * scale
+    distance_matches(
+        measured,
+        expected,
+        EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9,
+    )
 }
 
 fn spatial_parallel_line_distance_matches(
@@ -3900,11 +4035,11 @@ fn spatial_parallel_line_distance_matches(
     let Some(measured) = spatial_parallel_line_distance(first, second) else {
         return false;
     };
-    let scale = 1.0 + measured.max(expected.abs());
-    expected.is_finite()
-        && measured.is_finite()
-        && (measured - expected.abs()).abs()
-            <= EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_MATCHES_E9 * scale
+    distance_matches(
+        measured,
+        expected,
+        EPS_DIMENSIONS_SPATIAL_PARALLEL_LINE_DISTANCE_MATCHES_E9,
+    )
 }
 
 /// The point and the line of a point-line pair whose point lies at the
@@ -7658,10 +7793,6 @@ pub(super) fn relation_kind_name(relation: &SketchRelation) -> String {
         names[20] = Some("unknown_bits");
     }
     Names(names).to_string()
-}
-
-pub(super) fn planar_point(point: &Point3) -> bool {
-    point.is_finite() && point.z.abs() <= EPS_DIMENSIONS_PLANAR_POINT_E9
 }
 
 pub(super) fn sketch_normal_sign(normal: &Vector3) -> Option<f64> {

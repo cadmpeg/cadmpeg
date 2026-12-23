@@ -16,6 +16,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
 
@@ -26,7 +27,7 @@ use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{ops, sheet_metal, sketch, swept};
+use super::{break_corner, ops, sheet_metal, sketch, swept};
 use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
@@ -60,6 +61,9 @@ pub(super) struct Typed<'a> {
     pub(super) sketch_notes: SketchNotes,
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
+    /// The operands that no record states, as the notes of `operations` name
+    /// them ([`ops::operand_note`]) before the stored states settle any.
+    pub(super) unread: Vec<(FeatureId, &'static str)>,
     /// The extrudes whose `Sketch` pick's closed regions differ from the
     /// stored profile loops, noted ([`profile_differs`]) once the stored
     /// states settle each extrude's picks.
@@ -73,6 +77,10 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
+    /// What the records of the break corners state.
+    pub(super) corner_breaks: break_corner::Stated,
+    /// The assemblies that picks of other documents run through.
+    pub(super) external: Vec<ProductDefinition>,
 }
 
 impl Typed<'_> {
@@ -244,6 +252,7 @@ pub(super) fn project<'a>(
         .into_iter()
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
     operations.bound.extend(walls);
+    let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -266,6 +275,7 @@ pub(super) fn project<'a>(
     context.surfaces = &no_solid.surfaces;
     context.faces = &no_solid.faces;
     let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
+    let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
         context.read = read;
         context.compare_keywords = scope.active == Some(configuration);
@@ -282,6 +292,7 @@ pub(super) fn project<'a>(
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
+        external.extend(projected.foreign.definitions);
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
         unread.extend(projected.configuration_conflicts);
@@ -412,11 +423,14 @@ pub(super) fn project<'a>(
         dimension_circles,
         sketch_notes,
         operations: notes,
+        unread: operations.unread_operands(),
         extrude_profiles_differ: operations.extrude_profiles_differ(),
         configured,
         active,
         named,
         inferred: operations.inferred,
+        corner_breaks,
+        external: external.into_values().collect(),
     })
 }
 
@@ -718,20 +732,35 @@ pub(super) fn listed(named: impl Iterator<Item = String>) -> String {
     }
 }
 
+/// One `code` note that counts `items`, says `what` they are and names them.
+/// No note without an item.
+pub(super) fn counted_note<T>(
+    code: SldprtLossCode,
+    items: &[T],
+    what: std::fmt::Arguments<'_>,
+    name: impl Fn(&T) -> String,
+) -> Option<LossNote> {
+    (!items.is_empty()).then(|| {
+        code.note(format!(
+            "{} {what}: {}",
+            items.len(),
+            listed(items.iter().map(name))
+        ))
+    })
+}
+
 /// One note naming each sketch curve the design states construction because
 /// its curve record has state `0`, which the decoder reads as a curve outside
 /// the profile (open item EV-32), with its record's construction bit clear.
 pub(super) fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote> {
-    if entities.is_empty() {
-        return None;
-    }
-    Some(
-        SldprtLossCode::DesignSketchConstructionAssumed.note(format!(
-            "{} sketch curves whose curve record has state 0 and no construction bit are \
-             construction, as curves outside their sketch's profile (EV-32): {}",
-            entities.len(),
-            listed(entities.iter().map(|entity| entity.as_str().to_owned())),
-        )),
+    counted_note(
+        SldprtLossCode::DesignSketchConstructionAssumed,
+        entities,
+        format_args!(
+            "sketch curves whose curve record has state 0 and no construction bit are \
+             construction, as curves outside their sketch's profile (EV-32)"
+        ),
+        |entity| entity.as_str().to_owned(),
     )
 }
 
@@ -765,24 +794,26 @@ pub(super) fn profile_differs(
     kind: &str,
     features: &[(FeatureId, Option<String>, Vec<Difference>)],
 ) -> Option<LossNote> {
-    if features.is_empty() {
-        return None;
-    }
-    Some(code.note(format!(
-        "{} {kind} pick their whole sketch, whose closed regions differ from the profile \
-         the decoder read from the stored records: {}",
-        features.len(),
-        listed(features.iter().map(|(feature, name, differences)| format!(
-            "{} ({})",
-            named(feature, name.as_deref()),
-            differences
-                .iter()
-                .copied()
-                .map(Difference::text)
-                .collect::<Vec<_>>()
-                .join("; ")
-        ))),
-    )))
+    counted_note(
+        code,
+        features,
+        format_args!(
+            "{kind} pick their whole sketch, whose closed regions differ from the profile \
+             the decoder read from the stored records"
+        ),
+        |(feature, name, differences)| {
+            format!(
+                "{} ({})",
+                named(feature, name.as_deref()),
+                differences
+                    .iter()
+                    .copied()
+                    .map(Difference::text)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        },
+    )
 }
 
 /// One note naming each typed extrude whose `Sketch` pick takes no region,
@@ -791,19 +822,15 @@ pub(super) fn profile_differs(
 pub(super) fn sketch_empty(
     extrudes: &[&(FeatureId, Option<String>, Unchecked)],
 ) -> Option<LossNote> {
-    if extrudes.is_empty() {
-        return None;
-    }
-    Some(SldprtLossCode::DesignExtrudeSketchEmpty.note(format!(
-        "{} extrudes pick their whole sketch, which holds no profile curve, so the pick takes \
-         no region: {}",
-        extrudes.len(),
-        listed(
-            extrudes
-                .iter()
-                .map(|(feature, name, _)| named(feature, name.as_deref()))
+    counted_note(
+        SldprtLossCode::DesignExtrudeSketchEmpty,
+        extrudes,
+        format_args!(
+            "extrudes pick their whole sketch, which holds no profile curve, so the pick takes \
+             no region"
         ),
-    )))
+        |(feature, name, _)| named(feature, name.as_deref()),
+    )
 }
 
 /// One note naming each sketch that an extrude or a revolve picks and that
@@ -857,19 +884,15 @@ pub(super) fn profile_unchecked(
     kind: &str,
     features: &[&(FeatureId, Option<String>, Unchecked)],
 ) -> Option<LossNote> {
-    if features.is_empty() {
-        return None;
-    }
-    Some(code.note(format!(
-        "{} {kind} pick their whole sketch, whose closed regions the decoder did not compare \
-         with the stored profile: {}",
-        features.len(),
-        listed(features.iter().map(|(feature, name, why)| format!(
-            "{} ({})",
-            named(feature, name.as_deref()),
-            why.text()
-        ))),
-    )))
+    counted_note(
+        code,
+        features,
+        format_args!(
+            "{kind} pick their whole sketch, whose closed regions the decoder did not compare \
+             with the stored profile"
+        ),
+        |(feature, name, why)| format!("{} ({})", named(feature, name.as_deref()), why.text()),
+    )
 }
 
 /// A feature's id, and its name where it has one.

@@ -249,23 +249,23 @@ impl DesignCanvasPrologue {
     fn bytes(self) -> Vec<u8> {
         let mut bytes = match self.layout {
             DesignCanvasGeometryLayout::Legacy | DesignCanvasGeometryLayout::TypedLegacy => {
-                vec![0; 13]
+                [0; 13].to_vec()
             }
             DesignCanvasGeometryLayout::Transitional
             | DesignCanvasGeometryLayout::TypedTransitional => {
-                let mut bytes = vec![0; 14];
+                let mut bytes = [0; 14].to_vec();
                 bytes[10] = 1;
                 bytes
             }
             DesignCanvasGeometryLayout::Expanded
             | DesignCanvasGeometryLayout::ExpandedPlaneless => {
-                let mut bytes = vec![0; 19];
+                let mut bytes = [0; 19].to_vec();
                 bytes[9] = 1;
                 bytes[14] = u8::from(self.first_flag);
                 bytes
             }
             _ => {
-                let mut bytes = vec![0; 15];
+                let mut bytes = [0; 15].to_vec();
                 bytes[10] = u8::from(self.first_flag);
                 bytes
             }

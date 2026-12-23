@@ -7,7 +7,7 @@ use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
-use crate::nurbs::reader::LEN_TO_MM;
+use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::nurbs::support_chart::{cone_axis_reversed, cone_is_circular_cylinder};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::geometry::analytic::{
@@ -107,10 +107,6 @@ pub(super) fn collect_carrier(rec: &Record) -> Carrier {
     c
 }
 
-pub(super) fn scale_point(p: [f64; 3]) -> Point3 {
-    Point3::new(p[0] * LEN_TO_MM, p[1] * LEN_TO_MM, p[2] * LEN_TO_MM)
-}
-
 pub(super) fn norm3(v: [f64; 3]) -> f64 {
     Vector3::from(v).norm()
 }
@@ -180,7 +176,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
     match rec.head() {
         "plane" => Some((
             SolvedSurfaceGeometry::Plane(PlaneSurface::new(
-                FinitePoint3::new(scale_point(origin))?,
+                FinitePoint3::new(millimetres(origin))?,
                 frame(*vectors.first()?, *vectors.get(1)?)?,
             )),
             false,
@@ -205,7 +201,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
             if cone_is_circular_cylinder(sine, ratio) {
                 Some((
                     SolvedSurfaceGeometry::Cylinder(CylinderSurface::new(
-                        FinitePoint3::new(scale_point(origin))?,
+                        FinitePoint3::new(millimetres(origin))?,
                         OrthonormalFrame3::from_units(axis, ref_direction)?,
                         PositiveLength::new(radius)?,
                     )),
@@ -223,7 +219,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
                 };
                 Some((
                     SolvedSurfaceGeometry::Cone(ConeSurface::new(
-                        FinitePoint3::new(scale_point(origin))?,
+                        FinitePoint3::new(millimetres(origin))?,
                         OrthonormalFrame3::from_units(axis, ref_direction)?,
                         NonNegativeLength::new(radius)?,
                         PositiveReal::new(ratio)?,
@@ -237,7 +233,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
             let signed = *doubles.first()?;
             Some((
                 SolvedSurfaceGeometry::Sphere(SphereSurface::new(
-                    FinitePoint3::new(scale_point(origin))?,
+                    FinitePoint3::new(millimetres(origin))?,
                     frame(*vectors.get(1)?, *vectors.first()?)?,
                     NonZeroLength::new(signed * LEN_TO_MM)?,
                 )),
@@ -251,7 +247,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
             let minor = *doubles.get(1)?;
             Some((
                 SolvedSurfaceGeometry::Torus(TorusSurface::new(
-                    FinitePoint3::new(scale_point(origin))?,
+                    FinitePoint3::new(millimetres(origin))?,
                     frame(axis, ref_direction)?,
                     PositiveLength::new(major.abs() * LEN_TO_MM)?,
                     NonZeroLength::new(minor * LEN_TO_MM)?,
@@ -511,6 +507,28 @@ pub(super) fn pcurve_ranges_on_domain(
     Some(ranges)
 }
 
+/// Index of the start of a tolerant coedge's parameter interval: chunk 11
+/// after the reserved integer in the modern layout, chunk 10 without it.
+pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
+    match record.chunk(9) {
+        Some(Token::Long(_)) => 11,
+        _ => 10,
+    }
+}
+
+/// The finite parameter interval a tolerant coedge record states.
+pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
+    let start = tolerant_coedge_parameter_start(record);
+    match (record.chunk(start), record.chunk(start + 1)) {
+        (Some(Token::Double(first)), Some(Token::Double(last)))
+            if first.is_finite() && last.is_finite() =>
+        {
+            Some([*first, *last])
+        }
+        _ => None,
+    }
+}
+
 /// Decode an analytic curve carrier.
 pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
     decode_curve_carrier(rec, &collect_carrier(rec))
@@ -523,7 +541,7 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
     match rec.head() {
         "straight" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::new(
-                FinitePoint3::new(scale_point(base))?,
+                FinitePoint3::new(millimetres(base))?,
                 direction(*vectors.first()?)?,
             ),
         ))),
@@ -532,7 +550,7 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
             let reference = *vectors.get(1)?;
             let ratio = *doubles.first()?;
             let major_radius = norm3(reference) * LEN_TO_MM;
-            let center = FinitePoint3::new(scale_point(base))?;
+            let center = FinitePoint3::new(millimetres(base))?;
             let conic_frame = frame(axis, reference)?;
             if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
                 Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
@@ -551,7 +569,7 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
             }
         }
         "degenerate_curve" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-            cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(scale_point(base)).ok()?,
+            cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(base)).ok()?,
         ))),
         _ => None,
     }
@@ -1467,18 +1485,8 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
 #[cfg(test)]
 mod analytic_surface_tests {
     use super::{collect_carrier, decode_surface};
-    use crate::sab::{Record, Token};
-
-    fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
-        Record {
-            index: 1,
-            name: format!("{head}-surface"),
-
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
-    }
+    use crate::sab::Token;
+    use crate::test_support::sab::surface_record;
 
     #[test]
     fn finite_cone_intervals_do_not_shift_the_carrier_scalars() {

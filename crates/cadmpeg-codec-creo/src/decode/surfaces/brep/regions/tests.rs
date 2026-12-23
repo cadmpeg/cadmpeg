@@ -3,10 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
@@ -117,13 +115,10 @@ fn disjoint_planar_regions_keep_each_hole_with_its_outer_ring() {
             .iter()
             .map(|binding| (binding.half_edge, binding))
             .collect();
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
+        let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
         ));
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -211,13 +206,10 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
             })
             .collect(),
     );
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let mut curves = Vec::new();
     curves.push(Curve {
@@ -410,13 +402,10 @@ fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
             .iter()
             .map(|binding| (binding.half_edge, binding))
             .collect();
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane"),
+        let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
         ));
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
@@ -458,6 +447,133 @@ fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
     assert_eq!(groups([0.0, 0.0], 1.0), Some(vec![vec![1, 5]]));
     assert_eq!(groups([0.0, 12.0], 1.0), None);
     assert_eq!(groups([0.0, 0.0], 10.5), None);
+}
+
+#[test]
+fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
+    fn line_curve(id: u32, start: [f64; 3], end: [f64; 3]) -> Curve {
+        let direction = Point3::from(end)
+            .vector_from(Point3::from(start))
+            .unit()
+            .expect("direction");
+        Curve {
+            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::from(start), direction).expect("line"),
+            )),
+            parameter_range: None,
+            source_object: None,
+        }
+    }
+
+    fn arc_curve(id: u32, reference: [f64; 3], radius: f64, range: [f64; 2]) -> Curve {
+        Curve {
+            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 4.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::from(reference),
+                    radius,
+                )
+                .expect("circle"),
+            )),
+            parameter_range: IncreasingParameterInterval::new(range),
+            source_object: None,
+        }
+    }
+
+    let third = 3.0_f64.sqrt();
+    let vertices_by_id = BTreeMap::from([
+        (1, [-third, 3.0, 0.0]),
+        (2, [third, 3.0, 0.0]),
+        (3, [third, 1.0, 0.0]),
+        (4, [-third, 1.0, 0.0]),
+        (5, [third, 5.0, 0.0]),
+        (6, [-third, 5.0, 0.0]),
+        (7, [-third, 7.0, 0.0]),
+        (8, [third, 7.0, 0.0]),
+    ]);
+    let span = 2.0 * std::f64::consts::FRAC_PI_3;
+    let lower_reference = [-third / 2.0, -0.5, 0.0];
+    let upper_reference = [third / 2.0, 0.5, 0.0];
+    let curves = vec![
+        arc_curve(1, lower_reference, 2.0, [0.0, span]),
+        line_curve(2, [third, 3.0, 0.0], [third, 1.0, 0.0]),
+        line_curve(3, [third, 1.0, 0.0], [-third, 1.0, 0.0]),
+        line_curve(4, [-third, 1.0, 0.0], [-third, 3.0, 0.0]),
+        arc_curve(5, upper_reference, 2.0, [0.0, span]),
+        line_curve(6, [-third, 5.0, 0.0], [-third, 7.0, 0.0]),
+        line_curve(7, [-third, 7.0, 0.0], [third, 7.0, 0.0]),
+        line_curve(8, [third, 7.0, 0.0], [third, 5.0, 0.0]),
+    ];
+    let bindings: Vec<_> = [
+        (1, 1, 2),
+        (2, 2, 3),
+        (3, 3, 4),
+        (4, 4, 1),
+        (5, 5, 6),
+        (6, 6, 7),
+        (7, 7, 8),
+        (8, 8, 5),
+    ]
+    .into_iter()
+    .map(
+        |(curve_id, start, end)| crate::topology::HalfEdgeVertexIncidence {
+            half_edge: HalfEdgeId {
+                curve_id,
+                side: crate::topology::Side::Zero,
+            },
+            start_vertex_id: NonZeroU32::new(start).expect("vertex"),
+            end_vertex_id: NonZeroU32::new(end),
+        },
+    )
+    .collect();
+    let incidence = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect();
+    let half_edge = |curve_id| HalfEdgeId {
+        curve_id,
+        side: crate::topology::Side::Zero,
+    };
+    let loops = [
+        crate::test_support::closed_loop(NonZeroU32::new(1), (1..=4).map(half_edge).collect()),
+        crate::test_support::closed_loop(NonZeroU32::new(1), (5..=8).map(half_edge).collect()),
+    ];
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+        .expect("context");
+    let nonlinear = BTreeSet::from([1, 5]);
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let groups = partition(
+        &ctx,
+        &loops.iter().collect::<Vec<_>>(),
+        (1, &surface),
+        &incidence,
+        &vertices_by_id,
+        &NativePcurveCandidates::new(),
+        NativeCurveEvidence {
+            typed_nonlinear_curve_ids: &nonlinear,
+            model_curves: &curves,
+            curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                curves.iter().map(|curve| curve.id.as_str()),
+                "creo:visibgeom:curve#",
+            ),
+            source_carriers: &carriers,
+        },
+    )
+    .expect("partition operation")
+    .expect("disjoint outer regions");
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0][0].half_edges()[0].curve_id, 1);
+    assert_eq!(groups[1][0].half_edges()[0].curve_id, 5);
 }
 
 #[test]

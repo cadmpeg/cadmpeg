@@ -13,12 +13,12 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
 use cadmpeg_ir::topology::Sense;
 
 use super::expression;
+use super::item::body_faces::BodyFaces;
 use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, PlannedSketch};
@@ -106,7 +106,8 @@ enum Amount<'a> {
 /// The rows of `extrude` after the shared rows of `rows`, in order; the
 /// first that fails names the reason. A depth that binds a user parameter
 /// takes it out of `parameters`; the two owned parameters take the source
-/// ordinals `ordinal` and `ordinal + 1`.
+/// ordinals `ordinal` and `ordinal + 1`. A failed plan leaves `parameters` as
+/// it was.
 pub(super) fn plan<'a>(
     rows: &Rows<'a, '_>,
     extrude: &'a Extrude,
@@ -138,9 +139,14 @@ pub(super) fn plan<'a>(
     new_solid(&extrude.output)?;
     let result = body
         .map(|body| {
-            let faces = Faces::new(target, body, linear, target.tolerances.angular.get())
-                .matched(planned, &loops, distance, reversed)
-                .ok_or("its faces do not match its profile")?;
+            let faces = Faces::new(
+                rows.body_faces(),
+                body,
+                linear,
+                target.tolerances.angular.get(),
+            )
+            .matched(planned, &loops, distance, reversed)
+            .ok_or("its faces do not match its profile")?;
             Ok::<_, &'static str>(ExtrudeResult {
                 body,
                 start_cap: faces.start_cap,
@@ -266,12 +272,9 @@ enum Shape {
 }
 
 /// The body's faces and the edges they share.
-struct Faces<'a> {
+struct Faces<'a, 'p> {
     shapes: Vec<(&'a FaceId, Shape)>,
-    /// Each edge's coedges with their faces.
-    edges: HashMap<&'a EdgeId, Vec<(&'a CoedgeId, &'a FaceId)>>,
-    /// The model points of each edge's start and end vertex.
-    ends: HashMap<&'a EdgeId, [[f64; 3]; 2]>,
+    bodies: &'p BodyFaces<'a>,
     linear: f64,
     angular: f64,
 }
@@ -284,81 +287,34 @@ struct Matched<'a> {
     links: Vec<Vec<&'a CoedgeId>>,
 }
 
-impl<'a> Faces<'a> {
-    fn new(target: &'a CadIr, body: &BodyId, linear: f64, angular: f64) -> Self {
-        let geometry = &target.geometry;
-        let children = geometry.child_lists();
-        let surfaces = geometry
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, surface))
-            .collect::<HashMap<_, _>>();
-        let mut shapes = Vec::new();
-        for region in children.stated_body_regions(body) {
-            for shell in region.stated_shells() {
-                for face in children.stated_shell_faces(shell) {
-                    let sign = match face.sense {
-                        Sense::Forward => 1.0,
-                        Sense::Reversed => -1.0,
-                    };
-                    let shape = match surfaces
-                        .get(&face.surface)
-                        .and_then(|surface| surface.geometry.solved())
-                    {
-                        Some(SolvedSurfaceGeometry::Plane(plane)) => Shape::Plane {
-                            origin: point(plane.origin().get()),
-                            normal: scale(vector(plane.frame().axis().as_raw()), sign),
-                        },
-                        Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => Shape::Cylinder {
-                            origin: point(cylinder.origin().get()),
-                            axis: vector(cylinder.frame().axis().as_raw()),
-                            radius: cylinder.radius().get(),
-                        },
-                        _ => Shape::Other,
-                    };
-                    shapes.push((&face.id, shape));
-                }
-            }
-        }
-        let face_of_loop = geometry
-            .loops
-            .iter()
-            .map(|face_loop| (&face_loop.id, &face_loop.face))
-            .collect::<HashMap<_, _>>();
-        let mut edges = HashMap::<_, Vec<_>>::new();
-        for coedge in &geometry.coedges {
-            if let Some(face) = face_of_loop.get(&coedge.owner_loop) {
-                edges
-                    .entry(&coedge.edge)
-                    .or_default()
-                    .push((&coedge.id, *face));
-            }
-        }
-        let points = geometry
-            .points
-            .iter()
-            .map(|at| (&at.id, point(at.position().get())))
-            .collect::<HashMap<_, _>>();
-        let vertices = geometry
-            .vertices
-            .iter()
-            .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
-            .collect::<HashMap<_, _>>();
-        let ends = geometry
-            .edges
-            .iter()
-            .filter_map(|edge| {
-                let ends = edge.ends.as_ref()?;
-                Some((
-                    &edge.id,
-                    [*vertices.get(&ends.start)?, *vertices.get(&ends.end)?],
-                ))
+impl<'a, 'p> Faces<'a, 'p> {
+    fn new(bodies: &'p BodyFaces<'a>, body: &BodyId, linear: f64, angular: f64) -> Self {
+        let shapes = bodies
+            .of(body)
+            .into_iter()
+            .map(|(face, surface)| {
+                let sign = match face.sense {
+                    Sense::Forward => 1.0,
+                    Sense::Reversed => -1.0,
+                };
+                let shape = match surface {
+                    Some(SolvedSurfaceGeometry::Plane(plane)) => Shape::Plane {
+                        origin: point(plane.origin().get()),
+                        normal: scale(vector(plane.frame().axis().as_raw()), sign),
+                    },
+                    Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => Shape::Cylinder {
+                        origin: point(cylinder.origin().get()),
+                        axis: vector(cylinder.frame().axis().as_raw()),
+                        radius: cylinder.radius().get(),
+                    },
+                    _ => Shape::Other,
+                };
+                (&face.id, shape)
             })
             .collect();
         Self {
             shapes,
-            edges,
-            ends,
+            bodies,
             linear,
             angular,
         }
@@ -401,13 +357,14 @@ impl<'a> Faces<'a> {
         let start_cap = cap(scale(travel, -1.0), 0.0)?;
         let end_cap = cap(travel, sign * distance)?;
         let mut on_start_cap = HashMap::<&'a FaceId, Vec<&'a EdgeId>>::new();
-        for (edge, coedges) in &self.edges {
-            if coedges.iter().any(|(_, face)| *face == start_cap) {
-                for (_, face) in coedges.iter().filter(|(_, face)| *face != start_cap) {
-                    let shared = on_start_cap.entry(*face).or_default();
-                    if !shared.contains(edge) {
-                        shared.push(*edge);
-                    }
+        for &edge in self.bodies.edges_of(start_cap) {
+            for (_, face) in self.bodies.edges[edge]
+                .iter()
+                .filter(|(_, face)| *face != start_cap)
+            {
+                let shared = on_start_cap.entry(*face).or_default();
+                if !shared.contains(&edge) {
+                    shared.push(edge);
                 }
             }
         }
@@ -418,7 +375,7 @@ impl<'a> Faces<'a> {
         let between = |face: &FaceId, [a, b]: [[f64; 3]; 2]| {
             on_start_cap.get(face).is_some_and(|shared| {
                 shared.iter().any(|edge| {
-                    self.ends.get(edge).is_some_and(|&[p, q]| {
+                    self.bodies.ends.get(edge).is_some_and(|&[p, q]| {
                         (near(p, a) && near(q, b)) || (near(p, b) && near(q, a))
                     })
                 })
@@ -474,7 +431,7 @@ impl<'a> Faces<'a> {
                 let shared = on_start_cap
                     .get(side)?
                     .iter()
-                    .filter_map(|edge| self.edges.get(edge))
+                    .filter_map(|edge| self.bodies.edges.get(edge))
                     .flat_map(|coedges| {
                         coedges
                             .iter()
@@ -644,7 +601,7 @@ pub(super) fn name_result<'f>(
     };
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::attributes::AttributeTarget;
-    let identity = super::roster::swept::persistent_id(preceding)?;
+    let identity = super::base_feature::persistent_id(preceding)?;
     let reference = i64::try_from(identity)
         .map_err(|_| CodecError::malformed(format_args!("{family} identity")))?;
     native.persistent_design_links.push(PersistentDesignLink {

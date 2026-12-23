@@ -251,11 +251,8 @@ fn retain_list(
         .bytes
         .counted(u64::from(raw.count.value), 1)
         .ok_or_else(|| CodecError::malformed("placement reference list exceeds its source"))?;
-    let mut members = ctx.alloc_filled(
-        bounded.get(),
-        PlacementReference::null(),
-        "placement references",
-    )?;
+    let mut members =
+        ctx.alloc_filled_bounded(bounded, PlacementReference::null(), "placement references")?;
     let mut view = raw.bytes;
     for member in &mut members {
         let raw = reference(&mut view)

@@ -722,6 +722,36 @@ fn f3z_archive_reports_reference_cycles_without_recursing() {
 }
 
 #[test]
+fn f3z_messages_state_no_folder_of_a_missing_member() {
+    let root = f3d_without_brep(
+        "assembly-design",
+        "root.f3d",
+        &[("D:/invented-account/Cache/gone.f3d", XREF_ROLE)],
+    );
+    let archive = f3z_archive("root.f3d", &[("root.f3d", root.as_slice())]);
+
+    let decoded = crate::test_support::archive_session::decode(
+        &mut Cursor::new(archive),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
+
+    let report = decoded.report();
+    assert!(report.losses.iter().any(|loss| {
+        loss.code == F3dLossCode::XrefMemberMissing.kind()
+            && loss.message.contains("member gone.f3d is not present")
+    }));
+    for message in report
+        .losses
+        .iter()
+        .map(|loss| &loss.message)
+        .chain(&report.notes)
+    {
+        assert!(!message.contains("invented-account"), "{message}");
+    }
+}
+
+#[test]
 fn f3z_prefix_detects_as_f3d() {
     let component = f3d_with_smbh(&synthetic_geometry_smbh());
     let root = f3d_without_brep("assembly-design", "root.f3d", &[("comp.f3d", XREF_ROLE)]);

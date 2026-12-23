@@ -4,6 +4,13 @@ use crate::feature::node::{Node, Nodes};
 use crate::feature::operation::{operands::FaceRead, Operation};
 use crate::feature::tests::{test_feature, test_property};
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
+use crate::test_support::context;
+use crate::test_support::records::entity_head;
+use crate::test_support::reference_list::counted_list;
+use crate::test_support::selector::{DirectSelector, SELECTOR_KEY, SELECTOR_SOURCE};
+use cadmpeg_asm::test_support::sab::record;
+
+mod extrusion;
 
 #[derive(Clone)]
 struct Feature {
@@ -61,9 +68,6 @@ fn selected_count(selection: &FaceRead) -> usize {
     }
 }
 
-const SELECTOR_SOURCE: u32 = 9;
-const SELECTOR_KEY: u32 = 7;
-
 /// Fields of a synthetic face selector.
 struct Fields {
     state: u32,
@@ -99,42 +103,17 @@ impl Fields {
     }
 
     fn bytes(&self, version: u8) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u16.to_le_bytes());
-        for word in [0_u32, 0] {
-            bytes.extend_from_slice(&word.to_le_bytes());
+        let mut bytes = DirectSelector {
+            state: self.state,
+            form: self.form,
+            topology: self.topology,
+            qualifier: self.qualifier,
+            naming: self.naming,
+            generators: self.generators.clone(),
+            secondary: self.secondary.clone(),
+            suffix: self.suffix,
         }
-        if version >= 28 {
-            bytes.extend_from_slice(&0_u32.to_le_bytes());
-        }
-        for word in [0x8000_0003_u32, SELECTOR_SOURCE, self.state] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes.extend_from_slice(&[1, self.form]);
-        for word in [0x8000_000a_u32, self.topology] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        if !matches!(version, 16 | 17 | 19..=21) {
-            bytes.extend_from_slice(&self.qualifier.to_le_bytes());
-        }
-        bytes.extend_from_slice(&self.naming.to_le_bytes());
-        for values in [&self.generators, &self.secondary] {
-            bytes.extend_from_slice(&8_u16.to_le_bytes());
-            bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-            bytes.extend_from_slice(
-                &u32::try_from(values.len())
-                    .expect("small list")
-                    .to_le_bytes(),
-            );
-            if !values.is_empty() {
-                bytes.extend_from_slice(&[8, 0, 0, 0]);
-            }
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        bytes.push(self.suffix);
+        .head(version);
         for word in [self.context, self.key, self.count] {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
@@ -145,15 +124,6 @@ impl Fields {
         bytes.extend_from_slice(&0x8000_0008_u32.to_le_bytes());
         bytes
     }
-}
-
-fn context() -> DecodeContext<'static> {
-    // The arena outlives every test context.
-    let arena: &'static cadmpeg_core::decode::DecodeArena =
-        Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
-    DecodeContext::from_root_bytes(&[], arena, &cadmpeg_core::decode::DecodePolicy::service())
-        .expect("context")
-        .0
 }
 
 fn parse_bytes(bytes: &[u8], version: u8) -> Result<Option<FaceSelector>, CodecError> {
@@ -275,62 +245,49 @@ fn face_selector_references_require_qualified_typed_targets() {
     }
 }
 
-fn record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index,
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
-
-fn common(owner: i64) -> Vec<Token> {
-    vec![
-        Token::Ref(-1),
-        Token::Long(-1),
-        Token::Ref(-1),
-        Token::Ref(-1),
-        Token::Ref(owner),
-    ]
+/// The naming attribute record of `owner` with the values `values`. Schema 44
+/// states the class `tag` in a generic record; earlier schemas name the record
+/// `class`.
+fn naming_record(
+    index: usize,
+    owner: i64,
+    schema: u32,
+    tag: &str,
+    class: &str,
+    values: &[i64],
+) -> Record {
+    let mut tokens = entity_head(owner);
+    let name = if schema == 44 {
+        tokens.extend([Token::Str(tag.into()), Token::Long(1), Token::Long(44)]);
+        "ATTRIB_CUSTOM-attrib"
+    } else {
+        tokens.push(Token::Long(i64::from(schema)));
+        class
+    };
+    tokens.extend(values.iter().copied().map(Token::Long));
+    record(index, name, tokens)
 }
 
 fn matched(index: usize, owner: i64, schema: u32, source: i64, key: i64, qualifier: i64) -> Record {
-    let mut tokens = common(owner);
-    if schema == 44 {
-        tokens.extend([
-            Token::Str("INV_NMX_MATCHED_ATTRIB".into()),
-            Token::Long(1),
-            Token::Long(44),
-        ]);
-        tokens.extend([1, source, -1, key, qualifier].map(Token::Long));
-        record(index, "ATTRIB_CUSTOM-attrib", tokens)
-    } else {
-        tokens.push(Token::Long(i64::from(schema)));
-        tokens.extend([1, source, -1, key, qualifier].map(Token::Long));
-        record(index, "NMx_Matched_Entity-NamingMatching-attrib", tokens)
-    }
+    naming_record(
+        index,
+        owner,
+        schema,
+        "INV_NMX_MATCHED_ATTRIB",
+        "NMx_Matched_Entity-NamingMatching-attrib",
+        &[1, source, -1, key, qualifier],
+    )
 }
 
 fn generated(index: usize, owner: i64, schema: u32, generator: i64) -> Record {
-    let mut tokens = common(owner);
-    if schema == 44 {
-        tokens.extend([
-            Token::Str("INV_NMX_GEN_TAG".into()),
-            Token::Long(1),
-            Token::Long(44),
-        ]);
-        tokens.extend([1, generator, -1, 23, 0, 20].map(Token::Long));
-        record(index, "ATTRIB_CUSTOM-attrib", tokens)
-    } else {
-        tokens.push(Token::Long(i64::from(schema)));
-        tokens.extend([1, generator, -1, 23, 0, 20].map(Token::Long));
-        record(
-            index,
-            "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
-            tokens,
-        )
-    }
+    naming_record(
+        index,
+        owner,
+        schema,
+        "INV_NMX_GEN_TAG",
+        "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
+        &[1, generator, -1, 23, 0, 20],
+    )
 }
 
 fn face(index: usize) -> Record {
@@ -379,26 +336,41 @@ fn a_matched_face_owner_with_the_face_qualifier_and_a_shared_generator_is_select
     }
 }
 
+#[test]
+fn feature_and_split_tags_leave_the_face_join_unchanged() {
+    for family in [
+        "INV_NMX_FEATURE_TAG",
+        "INV_NMX_SPLIT_VERTEX_TAG",
+        "INV_NMX_SPLIT_EDGE_TAG",
+        "INV_NMX_SPLIT_FACE_TAG",
+    ] {
+        let mut tokens = entity_head(1);
+        tokens.push(Token::Str(family.into()));
+        tokens.extend([1, 44, 1, 99, -1].map(Token::Long));
+        let tag = record(12, "ATTRIB_CUSTOM-attrib", tokens);
+        let mut bare = archive(44);
+        bare.pop();
+        bare.push(tag.clone());
+        assert_eq!(run(&bare, 44).expect("selected").owner, 1, "{family}");
+        let mut named = archive(44);
+        named.push(tag);
+        assert!(
+            !run(&named, 44).expect("selected").unshared_family,
+            "{family}"
+        );
+    }
+}
+
 /// A generated name of a second family, the blend family.
 fn blend(index: usize, owner: i64, schema: u32, generator: i64) -> Record {
-    let mut tokens = common(owner);
-    if schema == 44 {
-        tokens.extend([
-            Token::Str("INV_NMX_BLEND_TAG".into()),
-            Token::Long(1),
-            Token::Long(44),
-        ]);
-        tokens.extend([1, generator, -1, 23, 0, 20].map(Token::Long));
-        record(index, "ATTRIB_CUSTOM-attrib", tokens)
-    } else {
-        tokens.push(Token::Long(i64::from(schema)));
-        tokens.extend([1, generator, -1, 1, 2, 3, 4, 5, 6, 7].map(Token::Long));
-        record(
-            index,
-            "NMx_blend_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
-            tokens,
-        )
-    }
+    naming_record(
+        index,
+        owner,
+        schema,
+        "INV_NMX_BLEND_TAG",
+        "NMx_blend_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib",
+        &[1, generator, -1, 1, 2, 3, 4, 5, 6, 7],
+    )
 }
 
 #[test]
@@ -571,18 +543,13 @@ fn reference(index: u32) -> PmDcReference {
 }
 
 fn reference_list(ordinals: &[u32]) -> PmDcReferenceList {
-    PmDcReferenceList::new(
+    counted_list(
         2,
-        (!ordinals.is_empty()).then_some(PmDcListMetadata::U32([
-            u32::try_from(ordinals.len()).expect("small list"),
-            0,
-        ])),
         ordinals
             .iter()
             .map(|ordinal| reference(ordinal + 1))
             .collect(),
     )
-    .expect("valid synthetic list")
 }
 
 fn face_item(ordinal: u32, sources: &[u32]) -> PmDcFeatureProperty {
@@ -659,6 +626,7 @@ fn selected_face(owner: i64, item: u32, surface: Surface) -> SelectedFace {
         unshared_family: false,
         form: SelectorForm::Naming,
         surface,
+        sample: None,
         state: 0,
         feature_sources: Vec::new(),
     }
@@ -800,12 +768,7 @@ fn faces_that_join_nothing_or_collide_stay_native_with_a_loss() {
 fn a_repeated_selector_source_in_a_collection_stays_native() {
     let ctx = context();
     let (inventory, mut feature) = fixture(&ctx, [&[41], &[41]]);
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
 #[test]
@@ -824,12 +787,7 @@ fn an_empty_face_item_selects_no_face_and_an_all_empty_collection_stays_native()
     assert_eq!(selected.as_slice().len(), 1);
     // A collection of empty items selects no face.
     let (inventory, mut feature) = fixture(&ctx, [&[], &[]]);
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
 #[test]
@@ -871,12 +829,7 @@ fn shell_removed_faces_join_like_a_face_collection_and_keep_no_partial_selection
     let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
     retarget(&mut feature, "shell", shell(inventory.properties[0].id()));
     inventory.edge_inputs.faces.remove(&(TOKEN.to_owned(), 43));
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
 fn thread(native: String, diameter: Option<f64>) -> Operation {
@@ -1034,12 +987,7 @@ fn a_thread_selects_exactly_one_face() {
             selected_face(owner, item, cylinder),
         );
     }
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
 /// A Thicken feature whose selection list holds two wrappers. Each wrapper
@@ -1107,17 +1055,15 @@ fn thicken_fixture(_ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventor
     (inventory, feature)
 }
 
-#[test]
-fn a_thicken_selection_list_joins_the_faces_of_every_wrapper() {
-    let ctx = context();
-    let (inventory, mut feature) = thicken_fixture(&ctx);
-    let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
-    assert_eq!(states.len(), 1);
+/// Asserts that `feature` reads the input faces 41 and 43 through its first
+/// property.
+#[track_caller]
+fn assert_joined_faces(inventory: &crate::feature::FeatureInventory, feature: &Feature) {
     let FaceRead::Historical {
         faces: selected,
         native,
         ..
-    } = faces(&feature)
+    } = faces(feature)
     else {
         panic!("historical faces")
     };
@@ -1133,6 +1079,29 @@ fn a_thicken_selection_list_joins_the_faces_of_every_wrapper() {
             format!("inventor:input-face#{TOKEN}-43")
         ]
     );
+}
+
+/// Asserts that the projection joins no state and leaves the faces of
+/// `feature` native.
+#[track_caller]
+fn assert_faces_stay_native(
+    ctx: &DecodeContext<'_>,
+    inventory: &crate::feature::FeatureInventory,
+    feature: &mut Feature,
+) {
+    assert!(project(ctx, std::slice::from_mut(feature), inventory)
+        .expect("project")
+        .is_empty());
+    assert!(matches!(faces(feature), FaceRead::Native(_)));
+}
+
+#[test]
+fn a_thicken_selection_list_joins_the_faces_of_every_wrapper() {
+    let ctx = context();
+    let (inventory, mut feature) = thicken_fixture(&ctx);
+    let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
+    assert_eq!(states.len(), 1);
+    assert_joined_faces(&inventory, &feature);
     // A wrapper that does not name a face collection leaves the list native.
     let (mut inventory, mut feature) = thicken_fixture(&ctx);
     inventory.properties[1] = test_property(
@@ -1150,12 +1119,7 @@ fn a_thicken_selection_list_joins_the_faces_of_every_wrapper() {
     // One unresolved face leaves the list native: a Thicken has no partial selection.
     let (mut inventory, mut feature) = thicken_fixture(&ctx);
     inventory.edge_inputs.faces.remove(&(TOKEN.to_owned(), 43));
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
 fn offset_thicken_fixture(ctx: &DecodeContext<'_>) -> (crate::feature::FeatureInventory, Feature) {
@@ -1180,26 +1144,7 @@ fn a_thicken_face_offset_joins_the_faces_of_every_wrapper_and_keeps_no_partial_s
     assert_eq!(thicken_losses(&feature).len(), 1);
     let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
     assert_eq!(states.len(), 1);
-    let FaceRead::Historical {
-        faces: selected,
-        native,
-        ..
-    } = faces(&feature)
-    else {
-        panic!("historical faces")
-    };
-    assert_eq!(native.as_str(), inventory.properties[0].id());
-    assert_eq!(
-        selected
-            .as_slice()
-            .iter()
-            .map(|face| face.id.as_str())
-            .collect::<Vec<_>>(),
-        [
-            format!("inventor:input-face#{TOKEN}-41"),
-            format!("inventor:input-face#{TOKEN}-43")
-        ]
-    );
+    assert_joined_faces(&inventory, &feature);
     // The joined selection no longer counts as a native Thicken operand, and
     // it states the input-revision assumption like every joined face.
     assert!(thicken_losses(&feature).is_empty());
@@ -1210,24 +1155,14 @@ fn a_thicken_face_offset_joins_the_faces_of_every_wrapper_and_keeps_no_partial_s
     // One unresolved face leaves the list native: only Move Face keeps a partial selection.
     let (mut inventory, mut feature) = offset_thicken_fixture(&ctx);
     inventory.edge_inputs.faces.remove(&(TOKEN.to_owned(), 43));
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
     // A repeated owner is a collision and leaves the list native.
     let (mut inventory, mut feature) = offset_thicken_fixture(&ctx);
     inventory
         .edge_inputs
         .faces
         .insert((TOKEN.to_owned(), 43), selected_face(5, 37, Surface::Other));
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
 fn cone(index: usize, sine: f64, radius: f64) -> Record {
@@ -1408,76 +1343,6 @@ fn assumption_losses_state_identical_owners_for_every_face_selecting_kind() {
     assert!(notes[1].message.contains("identical surface geometry"));
 }
 
-/// Fields of a synthetic direct face selector.
-struct Direct {
-    state: u32,
-    form: u8,
-    topology: u32,
-    qualifier: u32,
-    naming: u32,
-    generators: Vec<u32>,
-    secondary: Vec<u32>,
-    suffix: u8,
-}
-
-impl Direct {
-    fn new() -> Self {
-        Self {
-            state: u32::MAX,
-            form: 5,
-            topology: 2,
-            qualifier: 0,
-            naming: 2,
-            generators: vec![31, 37],
-            secondary: vec![3],
-            suffix: 0,
-        }
-    }
-
-    fn bytes(&self, version: u8) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u16.to_le_bytes());
-        for word in [0_u32, 0] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        if version >= 28 {
-            bytes.extend_from_slice(&0_u32.to_le_bytes());
-        }
-        for word in [0x8000_0003_u32, SELECTOR_SOURCE, self.state] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes.extend_from_slice(&[1, self.form]);
-        for word in [0x8000_000a_u32, self.topology] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        if !matches!(version, 16 | 17 | 19..=21) {
-            bytes.extend_from_slice(&self.qualifier.to_le_bytes());
-        }
-        bytes.extend_from_slice(&self.naming.to_le_bytes());
-        for values in [&self.generators, &self.secondary] {
-            bytes.extend_from_slice(&8_u16.to_le_bytes());
-            bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
-            bytes.extend_from_slice(
-                &u32::try_from(values.len())
-                    .expect("small list")
-                    .to_le_bytes(),
-            );
-            if !values.is_empty() {
-                bytes.extend_from_slice(&[8, 0, 0, 0]);
-            }
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        bytes.push(self.suffix);
-        for word in [0x8000_0008_u32, 0x8000_0004, SELECTOR_KEY] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes
-    }
-}
-
 fn parse_direct_bytes(bytes: &[u8], version: u8) -> Result<Option<FaceSelector>, CodecError> {
     parse_direct(&context(), View::over_retained(bytes), version)
 }
@@ -1493,7 +1358,7 @@ fn a_direct_face_selector_has_the_type_and_field_order_of_the_direct_edge_select
     );
     assert_ne!(DIRECT_SELECTOR_TYPE, SELECTOR_TYPE);
     for version in [16, 17, 19, 20, 21, 23, 29] {
-        let bytes = Direct::new().bytes(version);
+        let bytes = DirectSelector::new().bytes(version);
         let selector = parse_direct_bytes(&bytes, version)
             .expect("framed")
             .expect("direct selector");
@@ -1517,7 +1382,7 @@ fn a_direct_face_selector_has_the_type_and_field_order_of_the_direct_edge_select
         };
         assert!(!links(&selector, edge_item, |ordinal| (ordinal == 9).then_some(2)));
         for count in 1..=4_u32 {
-            let mut fields = Direct::new();
+            let mut fields = DirectSelector::new();
             fields.generators = (1..=count).map(|value| value * 10).collect();
             let parsed = parse_direct_bytes(&fields.bytes(version), version).expect("framed");
             assert_eq!(
@@ -1525,7 +1390,7 @@ fn a_direct_face_selector_has_the_type_and_field_order_of_the_direct_edge_select
                 usize::try_from(count).expect("count")
             );
         }
-        let mut empty = Direct::new();
+        let mut empty = DirectSelector::new();
         empty.secondary.clear();
         assert!(parse_direct_bytes(&empty.bytes(version), version)
             .expect("framed")
@@ -1535,7 +1400,7 @@ fn a_direct_face_selector_has_the_type_and_field_order_of_the_direct_edge_select
 
 #[test]
 fn a_direct_face_selector_that_differs_in_any_control_stays_unparsed() {
-    type Edit = fn(&mut Direct);
+    type Edit = fn(&mut DirectSelector);
     let edits: [(&str, Edit); 11] = [
         ("state is zero", |f| f.state = 0),
         ("form", |f| f.form = 4),
@@ -1553,7 +1418,7 @@ fn a_direct_face_selector_that_differs_in_any_control_stays_unparsed() {
     ];
     for version in [16, 19, 23, 29] {
         for (label, edit) in edits {
-            let mut fields = Direct::new();
+            let mut fields = DirectSelector::new();
             edit(&mut fields);
             // A qualifier word exists only outside versions 16 and 19 to 21.
             if label == "qualifier" && matches!(version, 16 | 17 | 19..=21) {
@@ -1566,7 +1431,7 @@ fn a_direct_face_selector_that_differs_in_any_control_stays_unparsed() {
                 "{label} in version {version}"
             );
         }
-        let bytes = Direct::new().bytes(version);
+        let bytes = DirectSelector::new().bytes(version);
         assert!(parse_direct_bytes(&bytes[..bytes.len() - 1], version).is_err());
         let mut extra = bytes.clone();
         extra.push(0);
@@ -1582,7 +1447,7 @@ fn feature_tag(
     family: &str,
     pairs: &[(i64, i64)],
 ) -> Record {
-    let mut tokens = common(owner);
+    let mut tokens = entity_head(owner);
     tokens.push(Token::Long(i64::from(schema)));
     tokens.push(Token::Long(i64::try_from(pairs.len()).expect("small")));
     for (source, name) in pairs {
@@ -1716,16 +1581,11 @@ fn a_state_two_selector_joins_a_thicken_operand_only_through_its_own_feature_tag
         .get_mut(&(TOKEN.to_owned(), 41))
         .expect("face")
         .state = 2;
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
-    );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
 }
 
 #[test]
-fn a_state_two_selector_requires_an_owned_move_face_or_thicken_operand() {
+fn a_state_two_selector_requires_one_owner_and_outside_shell_its_feature_tag() {
     let face = |state| SelectedFace {
         state,
         feature_sources: vec![4],
@@ -1739,12 +1599,18 @@ fn a_state_two_selector_requires_an_owned_move_face_or_thicken_operand() {
         Kind::ThickenOffset,
     ] {
         assert!(state_admitted(kind, &face(0), 4), "{kind:?}");
+        assert_eq!(state_admitted(kind, &face(2), 4), kind != Kind::Thread);
         assert_eq!(
-            state_admitted(kind, &face(2), 4),
-            matches!(kind, Kind::MoveFace | Kind::Thicken | Kind::ThickenOffset)
+            state_admitted(kind, &face(2), 5),
+            kind == Kind::Shell,
+            "{kind:?}"
         );
-        assert!(!state_admitted(kind, &face(2), 5), "{kind:?}");
         assert!(!state_admitted(kind, &face(-1), 4), "{kind:?}");
+        let several = SelectedFace {
+            owners: vec![5, 6],
+            ..face(2)
+        };
+        assert!(!state_admitted(kind, &several, 4), "{kind:?}");
     }
 }
 
@@ -1816,10 +1682,124 @@ fn a_modified_schema_43_move_face_requires_its_input_revision_rule() {
         face.state = 2;
         face.feature_sources = vec![own];
     }
-    assert!(
-        project(&ctx, std::slice::from_mut(&mut feature), &inventory)
-            .expect("project")
-            .is_empty()
+    assert_faces_stay_native(&ctx, &inventory, &mut feature);
+}
+
+/// The history snapshot of a surface record.
+fn snapshot(surface: &Record) -> Record {
+    let mut tokens = vec![
+        Token::Ident(surface.head().into()),
+        Token::Ident("surface".into()),
+    ];
+    tokens.extend(surface.tokens.iter().cloned());
+    record(surface.index, "End-of-ASM-History-Section", tokens)
+}
+
+fn sample_of(surface: Record, reversed: bool) -> Option<InlineSurface> {
+    let mut records = archive(44);
+    records[0] = face_on(1, 3, reversed);
+    records.push(surface);
+    run(&records, 44).expect("selected").sample
+}
+
+#[test]
+fn a_plane_sample_points_along_the_face_sense() {
+    for surface in [plane(3), snapshot(&plane(3))] {
+        for (reversed, normal) in [(false, 1.0), (true, -1.0)] {
+            let Some(InlineSurface::Plane(sample)) = sample_of(surface.clone(), reversed) else {
+                panic!("plane sample");
+            };
+            assert_eq!(
+                *sample.origin().as_raw(),
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 10.0)
+            );
+            assert_eq!(sample.frame().axis().as_raw().z, normal);
+        }
+    }
+}
+
+#[test]
+fn only_an_exact_circular_cylinder_among_cones_has_a_sample() {
+    for surface in [cone(3, 0.0, 0.25), snapshot(&cone(3, 0.0, 0.25))] {
+        let Some(InlineSurface::Cylinder(sample)) = sample_of(surface, true) else {
+            panic!("cylinder sample");
+        };
+        assert_eq!(sample.radius().get(), 2.5);
+    }
+    assert_eq!(sample_of(cone(3, 0.1, 0.25), false), None);
+    assert_eq!(sample_of(cone(3, 5e-10, 0.25), false), None);
+    assert_eq!(
+        sample_of(record(3, "torus-surface", vec![Token::Ref(-1)]), false),
+        None
     );
-    assert!(matches!(faces(&feature), FaceRead::Native(_)));
+}
+
+fn plane_sample() -> InlineSurface {
+    sample_of(plane(3), false).expect("plane sample")
+}
+
+#[test]
+fn only_a_shell_keeps_the_surface_sample_of_a_joined_face() {
+    let ctx = context();
+    for is_shell in [false, true] {
+        let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+        if is_shell {
+            retarget(&mut feature, "shell", shell(inventory.properties[0].id()));
+        }
+        for face in inventory.edge_inputs.faces.values_mut() {
+            face.sample = Some(plane_sample());
+        }
+        project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
+        let FaceRead::Historical {
+            faces: selected, ..
+        } = faces(&feature)
+        else {
+            panic!("historical faces")
+        };
+        assert_eq!(selected.len(), 2);
+        assert!(selected
+            .iter()
+            .all(|face| face.sample == is_shell.then(plane_sample)));
+    }
+}
+
+#[test]
+fn a_shell_that_joins_a_state_two_face_states_the_assumption() {
+    let ctx = context();
+    // The state-2 face is a removed face, or a face with its own thickness
+    // beside an empty removed set.
+    for (state, override_only) in [(0, false), (2, false), (0, true), (2, true)] {
+        let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+        let native = inventory.properties[0].id();
+        let mut operation = shell(native.clone());
+        if override_only {
+            let Operation::Shell {
+                removed, overrides, ..
+            } = &mut operation
+            else {
+                panic!("shell");
+            };
+            *removed = FaceRead::Empty;
+            overrides.push((
+                FaceRead::Native(native),
+                cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("thickness"),
+                String::new(),
+            ));
+        }
+        retarget(&mut feature, "shell", operation);
+        for face in inventory.edge_inputs.faces.values_mut() {
+            face.state = state;
+        }
+        project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
+        let notes = assumption_losses(std::slice::from_ref(&feature), &inventory);
+        let stated = notes
+            .iter()
+            .find(|note| note.code.local_code() == "feature.face-join-state-assumed");
+        assert_eq!(stated.is_some(), state == 2, "{state} {override_only}");
+        if let Some(note) = stated {
+            assert!(note
+                .message
+                .contains("1 face-selecting feature(s) select a face"));
+        }
+    }
 }

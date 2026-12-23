@@ -4,131 +4,25 @@ use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
+use crate::test_support::history::four_face_bounded_operand;
+use crate::test_support::history::tetrahedron_topology;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
+mod feature_side;
 mod profile_cap;
-
-fn topology() -> AsmHistoricalTopology {
-    let mut topology = AsmHistoricalTopology {
-        faces: vec![100, 101, 102, 103],
-        edges: vec![10, 11, 12, 13, 14, 15],
-        vertices: vec![1, 2, 3, 4],
-        edge_vertices: [
-            (10, 1, 2),
-            (11, 2, 3),
-            (12, 3, 1),
-            (13, 1, 4),
-            (14, 4, 2),
-            (15, 3, 4),
-        ]
-        .into_iter()
-        .map(|(edge, start_vertex, end_vertex)| AsmHistoricalEdge {
-            edge,
-            start_vertex,
-            end_vertex,
-        })
-        .collect(),
-        ..Default::default()
-    };
-    for (ordinal, edges) in [[10, 11, 12], [10, 13, 14], [11, 14, 15], [12, 15, 13]]
-        .into_iter()
-        .enumerate()
-    {
-        let face = 100 + i64::try_from(ordinal).unwrap();
-        let loop_ = face + 100;
-        let first = face * 10;
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: face,
-            member_refs: vec![loop_],
-        });
-        let coedges: Vec<_> = (first..first + 3).collect();
-        topology.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: loop_,
-            member_refs: coedges.clone(),
-        });
-        for (position, edge) in edges.into_iter().enumerate() {
-            topology.coedge_topology.push(AsmHistoricalCoedge {
-                coedge: coedges[position],
-                owner_loop: loop_,
-                edge,
-                next: coedges[(position + 1) % 3],
-                previous: coedges[(position + 2) % 3],
-                radial_next: 0,
-            });
-        }
-    }
-    topology
-}
-
-fn operand() -> DesignFaceOperand {
-    let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:face-operand#21", "scope_record_index": 10, "scope_reference_ordinal": 1,
-        "group_record_index": 20, "group_member_ordinal": 0, "record_index": 21, "byte_offset": 0,
-        "class_tag": "282", "paired_byte_offset": 12, "paired_class_tag": "259",
-        "recipe_record_index": 24, "recipe_record_byte_offset": 24, "recipe_id": "f3d:test:recipe#22",
-        "recipe_prefix_offset": 35, "recipe_prefix_bytes": "", "recipe_references": [],
-        "recipe_kind": "bounded_face", "recipe_program_offset": 0, "recipe_program": [0, -1, 3],
-        "recipe_node_offsets": [], "recipe_nodes": [], "next_record_index": 23, "next_byte_offset": 36
-    })).unwrap();
-    for ordinal in 0..4 {
-        operand
-            .recipe_references
-            .push(crate::records::dimensions::DesignRecipeReference {
-                selector: 1,
-                selector_offset: ordinal,
-                token: format!("face{ordinal}"),
-                token_integer: 0,
-                token_offset: ordinal,
-                design_reference: i64::try_from(ordinal).unwrap(),
-                design_reference_offset: ordinal,
-                candidate_faces: vec![crate::ids::brep_face_id(
-                    100 + i64::try_from(ordinal).unwrap(),
-                )],
-                alternate_selector_faces: Vec::new(),
-                candidate_edges: Vec::new(),
-                alternate_selector_edges: Vec::new(),
-                operand_offset: None,
-            });
-    }
-    for (other, fans) in [
-        (1, [[0, 1, 3], [0, 1, 2]]),
-        (2, [[0, 1, 2], [0, 2, 3]]),
-        (3, [[0, 2, 3], [0, 1, 3]]),
-    ] {
-        let mut fields = vec![0, -1, other, -1, 2, -1];
-        for fan in fans {
-            fields.extend([3, fan[0], -1, fan[1], -1, fan[2], -1, 0, 0, -1]);
-        }
-        let structure = crate::test_support::with_decode_context(|ctx| {
-            crate::design::decode::operands::recipe_structure::face_recipe_structure(ctx, &fields)
-                .unwrap()
-                .unwrap()
-        });
-        let mut program = vec![-1, -1, 2];
-        program.extend(fields);
-        operand.recipe_program.extend(&program);
-        operand.recipe_nodes.push(DesignFaceRecipeNode {
-            byte_offset: 0,
-            end_byte_offset: 12,
-            program,
-            recipe_structure: Some(structure),
-        });
-    }
-    operand
-}
 
 #[test]
 fn bounded_face_nodes_resolve_the_complete_referenced_boundary() {
-    let topology = topology();
-    let operand = operand();
+    let topology = tetrahedron_topology();
+    let operand = four_face_bounded_operand();
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
     assert!(operand.preceding_candidate_faces.is_empty());
     assert!(operand.candidate_faces.is_empty());
 }
 
 fn topology_with_four_face_edge() -> AsmHistoricalTopology {
-    let mut topology = topology();
+    let mut topology = tetrahedron_topology();
     topology.edges.push(16);
     topology.edge_vertices.push(AsmHistoricalEdge {
         edge: 16,
@@ -136,27 +30,7 @@ fn topology_with_four_face_edge() -> AsmHistoricalTopology {
         end_vertex: 4,
     });
     for face in [104, 105] {
-        let loop_ = face + 100;
-        let first = face * 10;
-        topology.faces.push(face);
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: face,
-            member_refs: vec![loop_],
-        });
-        topology.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: loop_,
-            member_refs: vec![first, first + 1],
-        });
-        for (coedge, edge, other) in [(first, 13, first + 1), (first + 1, 16, first)] {
-            topology.coedge_topology.push(AsmHistoricalCoedge {
-                coedge,
-                owner_loop: loop_,
-                edge,
-                next: other,
-                previous: other,
-                radial_next: 0,
-            });
-        }
+        add_two_edge_face(&mut topology, face, [13, 16]);
     }
     topology
 }
@@ -187,7 +61,7 @@ fn set_node_fans(operand: &mut DesignFaceOperand, index: usize, fans: [&[i32]; 2
 #[test]
 fn bounded_face_nodes_use_the_clause_to_cross_a_four_face_edge() {
     let index = FaceRecipeIndex::new(&topology_with_four_face_edge());
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     for ordinal in [4, 5] {
         let mut reference = operand.recipe_references[0].clone();
         reference.selector_offset = ordinal;
@@ -222,7 +96,7 @@ fn bounded_face_nodes_use_the_clause_to_cross_a_four_face_edge() {
 /// Face 100 gains an inner loop whose one closed edge 20, at vertex 5, it
 /// shares with face 104.
 fn topology_with_inner_loop() -> AsmHistoricalTopology {
-    let mut topology = topology();
+    let mut topology = tetrahedron_topology();
     topology.faces.push(104);
     topology.edges.push(20);
     topology.vertices.push(5);
@@ -257,7 +131,7 @@ fn topology_with_inner_loop() -> AsmHistoricalTopology {
 fn bounded_face_nodes_resolve_a_complete_loop_of_a_face_with_an_inner_loop() {
     let topology = topology_with_inner_loop();
     let index = FaceRecipeIndex::new(&topology);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     assert_eq!(index.resolve(&operand), None);
     assert_eq!(index.resolve_loop(&operand), Some(100));
     operand.recipe_nodes.truncate(2);
@@ -297,7 +171,7 @@ fn add_closed_edge_node(operand: &mut DesignFaceOperand, fan: [i32; 2]) {
 #[test]
 fn a_one_clause_node_binds_a_closed_edge_by_the_fan_at_its_one_vertex() {
     let index = FaceRecipeIndex::new(&topology_with_inner_loop());
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     add_closed_edge_node(&mut operand, [4, 0]);
     assert_eq!(operand.recipe_program[2], 4);
     assert_eq!(
@@ -309,14 +183,14 @@ fn a_one_clause_node_binds_a_closed_edge_by_the_fan_at_its_one_vertex() {
         [2, 2, 2, 1]
     );
     assert_eq!(index.resolve(&operand), Some(100));
-    let mut operand = self::operand();
+    let mut operand = four_face_bounded_operand();
     add_closed_edge_node(&mut operand, [4, 1]);
     assert_eq!(index.resolve(&operand), None);
 }
 
 #[test]
 fn a_one_clause_node_refuses_a_closed_edge_whose_vertex_meets_another_edge() {
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     add_closed_edge_node(&mut operand, [4, 0]);
     let mut topology = topology_with_inner_loop();
     topology.edges.push(21);
@@ -423,14 +297,24 @@ fn a_branching_fan_refuses_an_edge_without_a_corner_at_its_vertex() {
 }
 
 #[test]
+fn a_counted_recipe_numbers_its_prefix_operands_once_for_all_nodes() {
+    let operand = four_face_bounded_operand();
+    assert_eq!(operand.recipe_nodes.len(), 3);
+    let numberings = crate::records::topology::face::count_prefix_numberings(|| {
+        assert!(FaceRecipeIndex::counted(&operand).is_some());
+    });
+    assert_eq!(numberings, 1);
+}
+
+#[test]
 fn a_candidate_face_without_a_complete_boundary_vetoes_the_group() {
-    let mut topology = topology();
+    let mut topology = tetrahedron_topology();
     topology.faces.push(104);
     topology.face_loops.push(AsmHistoricalRelation {
         owner_ref: 104,
         member_refs: vec![204],
     });
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_references[0]
         .candidate_faces
         .push(crate::ids::brep_face_id(104));
@@ -445,7 +329,7 @@ fn a_candidate_face_without_a_complete_boundary_vetoes_the_group() {
 #[test]
 fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     let index = FaceRecipeIndex::new(&topology_with_inner_loop());
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     add_closed_edge_node(&mut operand, [4, 0]);
     let node = operand.recipe_nodes.pop().unwrap();
     operand.recipe_program = vec![0, -1, 1];
@@ -457,7 +341,7 @@ fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     assert!(operand.resolved_face_slots.is_empty());
     assert_eq!(operand.group_record_index(), Some(20));
     let mut lanes: Vec<_> = (100..=104).map(|face| BTreeSet::from([face])).collect();
-    assert!(index.node_matches(structure, 20, &lanes));
+    assert!(index.node_matches(structure, 20, &lanes, super::ClauseDirection::Either));
     assert_eq!(index.resolve_loop(&operand), None);
 
     let mut topology = topology_with_inner_loop();
@@ -468,14 +352,14 @@ fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     lanes[4] = lanes[0].clone();
     let index = FaceRecipeIndex::new(&topology);
     assert_eq!(index.edge_faces[&20], [100, 100]);
-    assert!(index.node_matches(structure, 20, &lanes));
+    assert!(index.node_matches(structure, 20, &lanes, super::ClauseDirection::Either));
     assert_eq!(index.resolve_loop(&operand), None);
 }
 
 #[test]
 fn a_one_clause_node_does_not_bind_an_open_edge() {
-    let index = FaceRecipeIndex::new(&topology());
-    let mut operand = operand();
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
+    let mut operand = four_face_bounded_operand();
     let structure = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
     structure.sides.truncate(1);
     assert_eq!(index.resolve(&operand), None);
@@ -483,7 +367,7 @@ fn a_one_clause_node_does_not_bind_an_open_edge() {
 
 #[test]
 fn bounded_face_loop_proof_requires_one_face_across_all_candidate_lanes() {
-    let mut topology = topology();
+    let mut topology = tetrahedron_topology();
     let mut other = topology.clone();
     for face in &mut other.faces {
         *face += 1000;
@@ -511,7 +395,7 @@ fn bounded_face_loop_proof_requires_one_face_across_all_candidate_lanes() {
     topology.face_loops.extend(other.face_loops);
     topology.loop_coedges.extend(other.loop_coedges);
     topology.coedge_topology.extend(other.coedge_topology);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     for (ordinal, reference) in operand.recipe_references.iter_mut().enumerate() {
         reference.candidate_faces.push(crate::ids::brep_face_id(
             1100 + i64::try_from(ordinal).unwrap(),
@@ -522,8 +406,8 @@ fn bounded_face_loop_proof_requires_one_face_across_all_candidate_lanes() {
 
 #[test]
 fn bounded_face_nodes_keep_grouped_reference_ordinals() {
-    let topology = topology();
-    let mut operand = operand();
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     let mut additional = operand.recipe_references[0].clone();
     additional.design_reference = 999;
     additional.candidate_faces.clear();
@@ -533,8 +417,8 @@ fn bounded_face_nodes_keep_grouped_reference_ordinals() {
 
 #[test]
 fn bounded_face_nodes_join_a_packed_token_reference_to_the_preceding_operand() {
-    let topology = topology();
-    let mut operand = operand();
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     let mut packed = operand.recipe_references[0].clone();
     packed.selector_offset = 10;
     packed.token_offset = 14;
@@ -545,8 +429,8 @@ fn bounded_face_nodes_join_a_packed_token_reference_to_the_preceding_operand() {
 
 #[test]
 fn a_negative_design_reference_adds_no_face_to_its_lane() {
-    let topology = topology();
-    let mut operand = operand();
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     let every_face: Vec<_> = [100, 101, 102, 103]
         .into_iter()
         .map(crate::ids::brep_face_id)
@@ -564,20 +448,20 @@ fn a_negative_design_reference_adds_no_face_to_its_lane() {
 
 #[test]
 fn a_leading_packed_token_reference_resolves_no_face() {
-    let topology = topology();
-    let mut operand = operand();
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_references[0].token_offset = operand.recipe_references[0].selector_offset + 4;
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
 }
 
 #[test]
 fn bounded_face_nodes_require_every_distinct_boundary_edge_and_fan() {
-    let topology = topology();
+    let topology = tetrahedron_topology();
     let index = FaceRecipeIndex::new(&topology);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_nodes[2] = operand.recipe_nodes[0].clone();
     assert_eq!(index.resolve(&operand), None);
-    let mut operand = self::operand();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_nodes[0]
         .recipe_structure
         .as_mut()
@@ -585,20 +469,20 @@ fn bounded_face_nodes_require_every_distinct_boundary_edge_and_fan() {
         .sides[0]
         .scalars[0] = 2;
     assert_eq!(index.resolve(&operand), None);
-    let mut operand = self::operand();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_nodes[0].recipe_structure = None;
     assert_eq!(index.resolve(&operand), None);
-    let mut operand = self::operand();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_program[2] = 4;
     assert_eq!(index.resolve(&operand), None);
 }
 
 #[test]
 fn boundary_lookup_accepts_unordered_rows_but_rejects_repeated_keys() {
-    let mut topology = topology();
+    let mut topology = tetrahedron_topology();
     topology.face_loops.reverse();
     topology.loop_coedges.reverse();
-    let operand = operand();
+    let operand = four_face_bounded_operand();
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
 
     topology.loop_coedges.reverse();
@@ -609,16 +493,22 @@ fn boundary_lookup_accepts_unordered_rows_but_rejects_repeated_keys() {
 
 #[test]
 fn bounded_face_nodes_require_unique_topology_rows_and_candidate_faces() {
-    let mut topology = topology();
+    let mut topology = tetrahedron_topology();
     let first_edge = topology.edge_vertices[0].clone();
     topology.edge_vertices.push(first_edge);
-    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand()), None);
-    let mut topology = self::topology();
+    assert_eq!(
+        FaceRecipeIndex::new(&topology).resolve(&four_face_bounded_operand()),
+        None
+    );
+    let mut topology = tetrahedron_topology();
     let first_face_loop = topology.face_loops[0].clone();
     topology.face_loops.push(first_face_loop);
-    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand()), None);
-    let topology = self::topology();
-    let mut operand = operand();
+    assert_eq!(
+        FaceRecipeIndex::new(&topology).resolve(&four_face_bounded_operand()),
+        None
+    );
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_references[0].candidate_faces.clear();
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
 }
@@ -661,7 +551,7 @@ fn delete_face_selection_retains_native_group_until_every_member_has_boundary_pr
         .unwrap();
     let native = FaceSelection::Native(group.id.clone());
     let mut selection = native.clone();
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     operand.candidate_faces = vec![crate::ids::brep_face_id(101)];
     operand.preceding_candidate_faces = operand.candidate_faces.clone();
     super::super::selection::bind_face_selection(
@@ -672,7 +562,7 @@ fn delete_face_selection_retains_native_group_until_every_member_has_boundary_pr
         &[101],
     );
     assert_eq!(selection, native);
-    operand.resolved_face_slots = FaceRecipeIndex::new(&topology())
+    operand.resolved_face_slots = FaceRecipeIndex::new(&tetrahedron_topology())
         .resolve(&operand)
         .into_iter()
         .collect();
@@ -693,7 +583,7 @@ fn delete_face_selection_retains_native_group_until_every_member_has_boundary_pr
 
 #[test]
 fn bounded_face_nodes_select_by_incidence_across_both_pair_lanes() {
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_references.swap(0, 1);
     let remap = |value| match value {
         0 => 1,
@@ -712,14 +602,14 @@ fn bounded_face_nodes_select_by_incidence_across_both_pair_lanes() {
         }
     }
     assert_eq!(
-        FaceRecipeIndex::new(&topology()).resolve(&operand),
+        FaceRecipeIndex::new(&tetrahedron_topology()).resolve(&operand),
         Some(100)
     );
 }
 
-#[test]
-fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
-    let mut topology = topology();
+/// Three faces of two edges each between two vertices.
+fn two_edge_loops() -> AsmHistoricalTopology {
+    let mut topology = tetrahedron_topology();
     topology.faces = vec![100, 101, 102];
     topology.edge_vertices.truncate(3);
     for edge in &mut topology.edge_vertices {
@@ -743,7 +633,13 @@ fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
             });
         }
     }
-    let mut operand = operand();
+    topology
+}
+
+#[test]
+fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
+    let topology = two_edge_loops();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_program[2] = 2;
     operand.recipe_nodes.truncate(2);
     for (index, node) in operand.recipe_nodes.iter_mut().enumerate() {
@@ -759,9 +655,122 @@ fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
 }
 
 #[test]
+fn edge_clauses_match_two_edge_loops_in_either_direction() {
+    let index = FaceRecipeIndex::new(&two_edge_loops());
+    let lanes = [100, 101, 102].map(|face| BTreeSet::from([face]));
+    let mut operand = four_face_bounded_operand();
+    let node = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
+    node.root = 0;
+    node.prelude[0] = 1;
+    for scalars in [vec![1, 2], vec![2, 1]] {
+        for side in &mut node.sides {
+            side.header_value = 0;
+            side.scalars.clone_from(&scalars);
+        }
+        assert_eq!(index.node_edges(node, &lanes, &[10, 11, 12]), vec![11]);
+    }
+}
+
+/// The index of the faces of `loops`, a `(face, edges of its one loop)` list,
+/// over the `(edge, start vertex, end vertex)` list `edges`.
+fn index_of_loops(edges: &[(i64, i64, i64)], loops: &[(i64, &[i64])]) -> FaceRecipeIndex {
+    let mut topology = AsmHistoricalTopology::default();
+    for &(edge, start_vertex, end_vertex) in edges {
+        topology.edge_vertices.push(AsmHistoricalEdge {
+            edge,
+            start_vertex,
+            end_vertex,
+        });
+    }
+    for &(face, edges) in loops {
+        let loop_ = face * 10;
+        let coedges = (loop_ * 10..).take(edges.len()).collect::<Vec<_>>();
+        topology.faces.push(face);
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face,
+            member_refs: vec![loop_],
+        });
+        for (&coedge, &edge) in coedges.iter().zip(edges) {
+            topology.coedge_topology.push(AsmHistoricalCoedge {
+                coedge,
+                owner_loop: loop_,
+                edge,
+                next: 0,
+                previous: 0,
+                radial_next: 0,
+            });
+        }
+        topology.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: loop_,
+            member_refs: coedges,
+        });
+    }
+    FaceRecipeIndex::new(&topology)
+}
+
+/// The edges of `edges` that endpoint clauses `clauses` bind between the
+/// faces 100 and 101, which are prefix operands zero and one.
+fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> Vec<i64> {
+    let node = crate::records::topology::face::DesignFaceRecipeStructure {
+        root: 0,
+        prelude: [1, i32::try_from(clauses.len()).unwrap()],
+        sides: clauses
+            .iter()
+            .map(
+                |clause| crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+                    header_value: clause[0],
+                    scalars: clause[1..].to_vec(),
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+            )
+            .collect(),
+        postlude_value: None,
+    };
+    let lanes = [100, 101].map(|face| BTreeSet::from([face]));
+    index.node_edges(&node, &lanes, edges)
+}
+
+#[test]
+fn a_one_clause_fan_counts_a_face_twice_where_its_seam_meets_the_closed_edge() {
+    // Face 100 is a cylinder with the seam 2 between the circles 1 and 3.
+    let index = index_of_loops(
+        &[(1, 5, 5), (2, 5, 6), (3, 6, 6)],
+        &[(100, &[1, 2, 3, 2]), (101, &[1]), (102, &[3])],
+    );
+    for clause in [[0, 1, 0], [1, 0, 0], [0, 0, 1]] {
+        assert_eq!(clause_edges(&index, &[&clause], &[1, 2, 3]), vec![1]);
+    }
+    for clause in [&[0, 1][..], &[0, 1, 1], &[0, 1, 0, 0]] {
+        assert_eq!(
+            clause_edges(&index, &[clause], &[1, 2, 3]),
+            Vec::<i64>::new()
+        );
+    }
+}
+
+#[test]
+fn a_loop_can_run_along_an_edge_and_back() {
+    // The edges 1 and 2 bound face 101. Edge 3 starts at one of their
+    // vertices and ends inside face 100, which uses it twice in succession.
+    let index = index_of_loops(
+        &[(1, 5, 6), (2, 6, 5), (3, 6, 7)],
+        &[(100, &[1, 3, 3, 2]), (101, &[2, 1])],
+    );
+    assert_eq!(
+        clause_edges(&index, &[&[0, 1, 0], &[0, 1]], &[1, 2]),
+        vec![1, 2]
+    );
+    assert_eq!(
+        clause_edges(&index, &[&[0, 1], &[0, 1]], &[1, 2]),
+        Vec::<i64>::new()
+    );
+}
+
+#[test]
 fn a_one_clause_node_leaves_the_bounded_face_member_unresolved() {
-    let topology = topology();
-    let mut operand = operand();
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     let structure = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
     structure.prelude[1] = 1;
     structure.sides.truncate(1);
@@ -776,7 +785,7 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
     let other = topology.face_loops.pop().unwrap();
     topology.face_loops[0].member_refs.extend(other.member_refs);
     let index = FaceRecipeIndex::new(&topology);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     add_closed_edge_node(&mut operand, [4, 0]);
     operand.recipe_references[4].candidate_faces = vec![crate::ids::brep_face_id(100)];
     let node = operand.recipe_nodes.pop().unwrap();
@@ -786,7 +795,12 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
     let recipe = index.prepare(&operand, super::Lanes::Any).unwrap();
     assert_eq!(recipe.nodes[0].prelude[1], 1);
     assert_eq!(recipe.candidates, BTreeSet::from([100]));
-    assert!(index.node_matches(recipe.nodes[0], 20, &recipe.lanes));
+    assert!(index.node_matches(
+        recipe.nodes[0],
+        20,
+        &recipe.lanes,
+        super::ClauseDirection::Either
+    ));
     assert_eq!(
         index
             .resolve_loop_program(
@@ -808,8 +822,8 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
 
 #[test]
 fn counted_shell_program_binds_aliased_neighbor_faces() {
-    let index = FaceRecipeIndex::new(&topology());
-    let mut operand = operand();
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
+    let mut operand = four_face_bounded_operand();
     let neighbors = vec![crate::ids::brep_face_id(101), crate::ids::brep_face_id(102)];
     operand.recipe_references[1].candidate_faces = neighbors.clone();
     operand.recipe_references[2].candidate_faces = neighbors;
@@ -826,10 +840,72 @@ fn counted_shell_program_binds_aliased_neighbor_faces() {
 }
 
 #[test]
+fn offset_faces_assigns_aliased_nodes_to_a_complete_input_boundary() {
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
+    let neighbors = vec![crate::ids::brep_face_id(101), crate::ids::brep_face_id(102)];
+    operand.recipe_references[1].candidate_faces = neighbors.clone();
+    operand.recipe_references[2].candidate_faces = neighbors;
+    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert_eq!(operand.resolved_face_slots, [100]);
+}
+
+#[test]
+fn offset_faces_does_not_select_a_boundary_with_an_uncovered_edge() {
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
+    operand.recipe_nodes[1] = operand.recipe_nodes[0].clone();
+    operand.recipe_program = [0, -1, 3]
+        .into_iter()
+        .chain(
+            operand
+                .recipe_nodes
+                .iter()
+                .flat_map(|node| node.program.iter().copied()),
+        )
+        .collect();
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert!(operand.resolved_face_slots.is_empty());
+}
+
+#[test]
+fn offset_faces_keeps_multiple_complete_boundary_assignments_unresolved() {
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
+    for reference in &mut operand.recipe_references {
+        reference.candidate_faces = (100..104).map(crate::ids::brep_face_id).collect();
+    }
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert!(operand.resolved_face_slots.is_empty());
+}
+
+#[test]
 fn counted_shell_program_reports_work_exhaustion() {
-    let index = FaceRecipeIndex::new(&topology());
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
     assert!(index
-        .resolve_loop_program(&operand(), &cadmpeg_core::decode::WorkBudget::new(0))
+        .resolve_loop_program(
+            &four_face_bounded_operand(),
+            &cadmpeg_core::decode::WorkBudget::new(0)
+        )
         .is_err());
 }
 
@@ -861,8 +937,8 @@ fn complete_assignment_reports_work_exhaustion() {
 
 #[test]
 fn a_complete_profile_boundary_can_name_one_prior_feature() {
-    let topology = topology();
-    let mut operand = operand();
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     for reference in &mut operand.recipe_references {
         reference.design_reference = -5;
     }
@@ -876,8 +952,8 @@ fn a_complete_profile_boundary_can_name_one_prior_feature() {
 
 #[test]
 fn prior_feature_references_require_every_boundary_node() {
-    let topology = topology();
-    let mut operand = operand();
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     for reference in &mut operand.recipe_references {
         reference.design_reference = -5;
     }
@@ -890,8 +966,8 @@ fn prior_feature_references_require_every_boundary_node() {
 
 #[test]
 fn prior_feature_references_require_bound_face_lanes() {
-    let topology = topology();
-    let mut operand = operand();
+    let topology = tetrahedron_topology();
+    let mut operand = four_face_bounded_operand();
     for reference in &mut operand.recipe_references {
         reference.design_reference = -5;
     }
@@ -904,9 +980,9 @@ fn prior_feature_references_require_bound_face_lanes() {
 
 #[test]
 fn only_a_counted_bounded_face_recipe_reads_the_index() {
-    let topology = topology();
+    let topology = tetrahedron_topology();
     let index = FaceRecipeIndex::new(&topology);
-    let operand = operand();
+    let operand = four_face_bounded_operand();
     assert!(FaceRecipeIndex::reads(&operand));
     assert_eq!(index.resolve(&operand), Some(100));
     let mut uncounted = operand.clone();
@@ -926,8 +1002,8 @@ fn only_a_counted_bounded_face_recipe_reads_the_index() {
 /// Add a second tetrahedron, faces 110 to 113, with the shape of faces 100 to
 /// 103.
 fn twin_tetrahedra() -> AsmHistoricalTopology {
-    let mut topology = topology();
-    let twin = self::topology();
+    let mut topology = tetrahedron_topology();
+    let twin = tetrahedron_topology();
     topology
         .faces
         .extend(twin.faces.iter().map(|face| face + 10));
@@ -1008,27 +1084,27 @@ fn name_twins(operand: &mut DesignFaceOperand, second: impl Fn(i64) -> Vec<i64>)
 fn every_name_selects_the_one_complete_boundary_whose_faces_carry_all_references() {
     let topology = twin_tetrahedra();
     let index = FaceRecipeIndex::new(&topology);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     name_twins(&mut operand, |ordinal| vec![100 + ordinal]);
     assert_eq!(index.resolve(&operand), None);
     assert_eq!(index.complete_boundaries(&operand), Some(vec![100, 110]));
     assert_eq!(index.resolve_every_name(&operand), Some(100));
 
-    let mut both = self::operand();
+    let mut both = four_face_bounded_operand();
     name_twins(&mut both, |ordinal| vec![100 + ordinal, 110 + ordinal]);
     assert_eq!(index.complete_boundaries(&both), Some(vec![100, 110]));
     assert_eq!(index.resolve_every_name(&both), None);
 
-    let unique = self::operand();
+    let unique = four_face_bounded_operand();
     assert_eq!(index.complete_boundaries(&unique), Some(vec![100]));
     assert_eq!(index.resolve_every_name(&unique), None);
 }
 
 #[test]
 fn boundary_program_binds_aliased_neighbor_faces_and_vetoes_incomplete_candidate() {
-    let topology = topology();
+    let topology = tetrahedron_topology();
     let index = FaceRecipeIndex::new(&topology);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     let neighbors = vec![crate::ids::brep_face_id(101), crate::ids::brep_face_id(102)];
     operand.recipe_references[1].candidate_faces = neighbors.clone();
     operand.recipe_references[2].candidate_faces = neighbors;
@@ -1067,7 +1143,7 @@ fn boundary_program_binds_aliased_neighbor_faces_and_vetoes_incomplete_candidate
 fn boundary_program_rejects_ambiguous_twin_faces() {
     let topology = twin_tetrahedra();
     let index = FaceRecipeIndex::new(&topology);
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     for (ordinal, reference) in (0..).zip(&mut operand.recipe_references) {
         reference
             .candidate_faces
@@ -1104,7 +1180,7 @@ fn edge_ref(ordinal: u64, edge: i64) -> crate::records::dimensions::DesignRecipe
 }
 
 fn mixed_edge_pair_operand(edge_10_ref: i64, edge_12_ref: i64) -> DesignFaceOperand {
-    let mut operand = operand();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_references.push(edge_ref(4, edge_10_ref));
     operand.recipe_references.push(edge_ref(5, edge_12_ref));
     let mut program = vec![0, -1, 3];
@@ -1130,7 +1206,7 @@ fn mixed_edge_pair_operand(edge_10_ref: i64, edge_12_ref: i64) -> DesignFaceOper
 
 #[test]
 fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() {
-    let index = FaceRecipeIndex::new(&topology());
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
     let valid = mixed_edge_pair_operand(10, 12);
     assert!(FaceRecipeIndex::reads(&valid));
     assert_eq!(
@@ -1185,48 +1261,11 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
     );
 }
 
-/// An open two-face sheet sharing edge 10 (vertices 1-2):
-/// face 100 has outer boundary edges [10, 11, 12] (triangle 1-2-3),
-/// face 101 has outer boundary edges [10, 13, 14] (triangle 1-2-4).
 fn open_two_face_sheet() -> AsmHistoricalTopology {
-    let mut topology = AsmHistoricalTopology {
-        faces: vec![100, 101],
-        edges: vec![10, 11, 12, 13, 14],
-        vertices: vec![1, 2, 3, 4],
-        edge_vertices: [(10, 1, 2), (11, 2, 3), (12, 3, 1), (13, 1, 4), (14, 4, 2)]
-            .into_iter()
-            .map(|(edge, start_vertex, end_vertex)| AsmHistoricalEdge {
-                edge,
-                start_vertex,
-                end_vertex,
-            })
-            .collect(),
-        ..Default::default()
-    };
-    for (face, edges) in [(100, [10, 11, 12]), (101, [10, 13, 14])] {
-        let loop_ = face + 100;
-        let first = face * 10;
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: face,
-            member_refs: vec![loop_],
-        });
-        let coedges: Vec<_> = (first..first + 3).collect();
-        topology.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: loop_,
-            member_refs: coedges.clone(),
-        });
-        for (position, edge) in edges.into_iter().enumerate() {
-            topology.coedge_topology.push(AsmHistoricalCoedge {
-                coedge: coedges[position],
-                owner_loop: loop_,
-                edge,
-                next: coedges[(position + 1) % 3],
-                previous: coedges[(position + 2) % 3],
-                radial_next: 0,
-            });
-        }
-    }
-    topology
+    crate::test_support::history::triangle_face_topology(
+        &[(10, 1, 2), (11, 2, 3), (12, 3, 1), (13, 1, 4), (14, 4, 2)],
+        &[[10, 11, 12], [10, 13, 14]],
+    )
 }
 
 #[test]

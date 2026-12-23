@@ -3,6 +3,7 @@
 //! walker, and its `KeyWords` and class map take the native form.
 
 use super::{ids, skeleton, Body, Facts, Numbering};
+use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 fn streams(bodies: usize) -> Vec<(String, Vec<u8>)> {
@@ -55,7 +56,7 @@ fn object_streams_walk_to_their_end_with_a_reconciled_class_map() {
             .expect("the Config-0 map reaches the ResolvedFeatures count");
         assert_eq!(map.get(&2).map(String::as_str), Some("moPart_c"));
         assert_eq!(map.get(&4).map(String::as_str), Some("moNodeName_c"));
-        let version = crate::carchive::walk_version(None, config);
+        let version = crate::carchive::walk_version(None, config, None);
         assert_eq!(version, Some(super::VERSION));
         let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
             .expect("walk")
@@ -502,7 +503,7 @@ fn a_sheet_body_takes_the_surface_body_class() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(config, &arena, &DecodePolicy::desktop()).expect("context");
-    let version = crate::carchive::walk_version(None, config);
+    let version = crate::carchive::walk_version(None, config, None);
     let count = crate::archive::resolved_count(resolved).expect("map count");
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
@@ -511,13 +512,6 @@ fn a_sheet_body_takes_the_surface_body_class() {
         .expect("walk")
         .expect("the walk runs");
     assert_eq!(walk.status, crate::carchive::Status::End);
-}
-
-/// The `CString` holding `text`.
-fn cstring(text: &str) -> Vec<u8> {
-    let mut needle = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
-    needle.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-    needle
 }
 
 /// The offset of the first `CString` holding `text` in `bytes`.

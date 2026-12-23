@@ -75,6 +75,8 @@ fn appearance(look: &Value) -> Option<(String, Value)> {
 pub(crate) struct Looks<'a> {
     /// The document's appearances: bodies by name, and faces.
     appearances: Option<&'a Value>,
+    /// The face looks of each body name, in document order.
+    faces: BTreeMap<Option<&'a str>, Vec<&'a Value>>,
     /// The document's material of each body name.
     materials: Option<&'a Map<String, Value>>,
     /// The document's user materials.
@@ -93,8 +95,22 @@ impl<'a> Looks<'a> {
     pub(crate) fn new(object: Option<&'a Map<String, Value>>) -> Self {
         let get = |key: &str| object.and_then(|object| object.get(key));
         let visibility = get("visibility");
+        let appearances = get("appearances");
+        let mut faces: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for look in appearances
+            .and_then(|appearances| appearances.get("faces"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            faces
+                .entry(look.get("body").and_then(Value::as_str))
+                .or_default()
+                .push(look);
+        }
         Self {
-            appearances: get("appearances"),
+            appearances,
+            faces,
             materials: get("materials").and_then(Value::as_object),
             user_materials: get("user_materials")
                 .and_then(Value::as_array)
@@ -108,6 +124,11 @@ impl<'a> Looks<'a> {
             records: BTreeMap::new(),
             bindings: Vec::new(),
         }
+    }
+
+    /// The face looks that name the body `body`, in document order.
+    pub(crate) fn of_faces<'s>(&'s self, body: Option<&'s str>) -> &'s [&'a Value] {
+        self.faces.get(&body).map_or(&[], Vec::as_slice)
     }
 
     /// The identity of the appearance of `look`, recording it.
@@ -190,13 +211,10 @@ impl<'a> Looks<'a> {
                 &channels,
             );
         }
-        let Some(looks) = self
-            .appearances
-            .and_then(|appearances| appearances.get("faces"))
-            .and_then(Value::as_array)
-        else {
+        let looks = self.of_faces(Some(&name)).to_vec();
+        if looks.is_empty() {
             return;
-        };
+        }
         let indices: BTreeMap<_, _> = face_names
             .iter()
             .enumerate()
@@ -204,9 +222,6 @@ impl<'a> Looks<'a> {
             .map(|(i, n)| (n.as_str(), i))
             .collect();
         for face in looks {
-            if face.get("body").and_then(Value::as_str) != Some(name.as_str()) {
-                continue;
-            }
             let found = face
                 .get("name")
                 .and_then(Value::as_str)

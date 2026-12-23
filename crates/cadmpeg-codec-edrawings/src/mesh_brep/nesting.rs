@@ -6,12 +6,13 @@
 //! depth). Triangles wind counter-clockwise seen from outside the material, so
 //! an outer component has a positive signed volume and a void a negative one.
 
-use super::geom::{cross, dot, sub, Slot, NONE, V3};
+use super::geom::{dot, sub, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{
     MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, MIN_SHEET_AREA_MM2,
     NESTING_BBOX_SLACK_MM, PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
 };
+use cadmpeg_ir::math::array::cross;
 
 /// Ray directions of the parity test; a majority of the hits decides.
 const RAY_DIRECTIONS: [V3; 3] = [
@@ -191,6 +192,130 @@ fn ray_hits(origin: V3, direction: V3, tri: [V3; 3]) -> bool {
     dot(edge2, side) / det > 0.0
 }
 
+/// Whether `inner` lies within `outer`, within the slack.
+fn box_within(inner: [V3; 2], outer: [V3; 2]) -> bool {
+    let [inner_low, inner_high] = inner;
+    let [outer_low, outer_high] = outer;
+    inner_low
+        .iter()
+        .zip(outer_low)
+        .all(|(i, o)| *i >= o - NESTING_BBOX_SLACK_MM)
+        && inner_high
+            .iter()
+            .zip(outer_high)
+            .all(|(i, o)| *i <= o + NESTING_BBOX_SLACK_MM)
+}
+
+/// The most components in a leaf of a [`BoxTree`].
+const BOX_TREE_LEAF: usize = 4;
+
+/// A hierarchy of the bounding boxes of components.
+struct BoxTree {
+    order: Vec<usize>,
+    nodes: Vec<BoxNode>,
+}
+
+struct BoxNode {
+    /// The union of the boxes of the node.
+    bbox: [V3; 2],
+    /// The components of the node, in `BoxTree::order`.
+    members: std::ops::Range<usize>,
+    children: Option<[usize; 2]>,
+}
+
+impl BoxTree {
+    fn new(components: &[Component], mut order: Vec<usize>) -> Result<Self, MeshBrepError> {
+        let mut nodes = vec![BoxNode::of(components, &order, 0..order.len())?];
+        let mut next = 0;
+        while let Some(node) = nodes.get(next) {
+            let members = node.members.clone();
+            let [low, high] = node.bbox;
+            next += 1;
+            if members.len() <= BOX_TREE_LEAF {
+                continue;
+            }
+            let extent = sub(high, low);
+            let axis = (0..3)
+                .max_by(|a, b| {
+                    let length = |axis: usize| extent.get(axis).copied().unwrap_or(0.0);
+                    length(*a).total_cmp(&length(*b))
+                })
+                .unwrap_or(0);
+            let center = |component: &usize| {
+                components
+                    .get(*component)
+                    .and_then(|component| {
+                        let [low, high] = component.bbox;
+                        Some(low.get(axis)? + high.get(axis)?)
+                    })
+                    .unwrap_or(0.0)
+            };
+            let middle = members.start + members.len() / 2;
+            if let Some(slice) = order.get_mut(members.clone()) {
+                slice.sort_unstable_by(|a, b| {
+                    center(a).total_cmp(&center(b)).then_with(|| a.cmp(b))
+                });
+            }
+            let children = [nodes.len(), nodes.len() + 1];
+            nodes.push(BoxNode::of(components, &order, members.start..middle)?);
+            nodes.push(BoxNode::of(components, &order, middle..members.end)?);
+            nodes.slot_mut(next - 1)?.children = Some(children);
+        }
+        Ok(Self { order, nodes })
+    }
+
+    /// Replaces `found` with the components whose box contains `bbox`.
+    fn containing(
+        &self,
+        components: &[Component],
+        bbox: [V3; 2],
+        found: &mut Vec<usize>,
+    ) -> Result<(), MeshBrepError> {
+        found.clear();
+        let mut pending = vec![0];
+        while let Some(index) = pending.pop() {
+            let node = self.nodes.slot(index)?;
+            if !box_within(bbox, node.bbox) {
+                continue;
+            }
+            if let Some(children) = node.children {
+                pending.extend(children);
+                continue;
+            }
+            for &component in self.order.get(node.members.clone()).into_iter().flatten() {
+                if box_within(bbox, components.slot(component)?.bbox) {
+                    found.push(component);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl BoxNode {
+    fn of(
+        components: &[Component],
+        order: &[usize],
+        members: std::ops::Range<usize>,
+    ) -> Result<Self, MeshBrepError> {
+        let mut bbox = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        for &component in order.get(members.clone()).into_iter().flatten() {
+            let [low, high] = components.slot(component)?.bbox;
+            for (bound, value) in bbox[0].iter_mut().zip(low) {
+                *bound = bound.min(value);
+            }
+            for (bound, value) in bbox[1].iter_mut().zip(high) {
+                *bound = bound.max(value);
+            }
+        }
+        Ok(Self {
+            bbox,
+            members,
+            children: None,
+        })
+    }
+}
+
 impl Nesting {
     /// Whether a point of `inner` lies inside the closed component `outer`.
     fn inside(
@@ -240,7 +365,8 @@ impl Nesting {
             }
         }
         let mut budget = MAX_NESTING_RAY_TESTS;
-        let mut found: Vec<(usize, usize, f64)> = Vec::new();
+        let boxes = BoxTree::new(&self.components, solids.clone())?;
+        let mut outers = Vec::new();
         for &inner in &solids {
             let tri = *mesh.tris.slot(*largest.slot(inner)?)?;
             let mut probe = [0.0; 3];
@@ -251,26 +377,15 @@ impl Nesting {
                 }
             }
             let inner_box = self.components.slot(inner)?.bbox;
-            for &outer in &solids {
-                if outer == inner {
-                    continue;
-                }
+            let inner_volume = self.components.slot(inner)?.volume.abs();
+            boxes.containing(&self.components, inner_box, &mut outers)?;
+            outers.sort_unstable();
+            let (mut depth, mut parent, mut parent_volume) = (0, None, f64::INFINITY);
+            for &outer in &outers {
                 let candidate = self.components.slot(outer)?;
-                let contained = (0..3).all(|k| {
-                    inner_box[0]
-                        .get(k)
-                        .zip(candidate.bbox[0].get(k))
-                        .is_some_and(|(i, o)| *i >= *o - NESTING_BBOX_SLACK_MM)
-                        && inner_box[1]
-                            .get(k)
-                            .zip(candidate.bbox[1].get(k))
-                            .is_some_and(|(i, o)| *i <= *o + NESTING_BBOX_SLACK_MM)
-                });
-                if !contained {
-                    continue;
-                }
-                let bigger = candidate.volume.abs() > self.components.slot(inner)?.volume.abs();
-                if !bigger {
+                let volume = candidate.volume.abs();
+                let bigger = volume > inner_volume;
+                if outer == inner || !bigger {
                     continue;
                 }
                 let exhausted = candidate
@@ -278,19 +393,16 @@ impl Nesting {
                     .checked_mul(RAY_DIRECTIONS.len())
                     .is_none_or(|need| budget < need);
                 if exhausted || Self::inside(mesh, probe, groups.slot(outer)?, &mut budget)? {
-                    found.push((inner, outer, candidate.volume.abs()));
+                    depth += 1;
+                    if volume < parent_volume {
+                        parent_volume = volume;
+                        parent = Some(outer);
+                    }
                 }
             }
-        }
-        let mut parent_volume = vec![f64::INFINITY; self.components.len()];
-        for (inner, outer, volume) in found {
             let component = self.components.slot_mut(inner)?;
-            component.depth += 1;
-            let best = parent_volume.slot_mut(inner)?;
-            if volume < *best {
-                *best = volume;
-                component.parent = Some(outer);
-            }
+            component.depth = depth;
+            component.parent = parent;
         }
         Ok(())
     }

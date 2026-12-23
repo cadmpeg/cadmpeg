@@ -163,33 +163,35 @@ fn from_to_plane_sources_have_independent_polarity() {
     }
 }
 
-#[test]
-fn face_surface_projection_requires_the_surface_class() {
-    let mut surface = plane_surface(21);
-    surface.identity.type_id =
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_POINT_TYPE);
-    assert!(extent_extrusion(
-        7,
-        false,
-        &[(13, 20), (18, 21)],
+/// Asserts that a to-face surface extrusion needs the record class of its
+/// input at `position`: a work-point class in that place keeps the feature
+/// native and leaves the operands unstated. `class` names the case.
+#[track_caller]
+fn assert_extent_requires_the_class_of(position: usize, class: &str) {
+    let inputs = || {
         vec![
             test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            surface.clone()
+            plane_surface(21),
         ]
-    )
-    .is_none());
+    };
+    let mut changed_inputs = inputs();
+    changed_inputs[position].identity.type_id =
+        crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_POINT_TYPE);
+    let wrong = changed_inputs[position].clone();
+    assert!(
+        extent_extrusion(7, false, &[(13, 20), (18, 21)], changed_inputs).is_none(),
+        "{class}"
+    );
+    let control = format!("{class} positive control");
     configured_extent_extrusion(
         7,
         false,
         &[(13, 20), (18, 21)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_surface(21),
-        ],
+        inputs(),
         |_| {},
         |source, label, index, projected| {
             let mut properties = index.properties.clone();
-            properties.insert(("generated", 21), Some(&surface));
+            properties.insert(("generated", wrong.identity.record_ordinal), Some(&wrong));
             let changed = crate::feature::ProjectionIndex {
                 properties,
                 directions: index.directions.clone(),
@@ -197,15 +199,18 @@ fn face_surface_projection_requires_the_surface_class() {
                 parameter_values: index.parameter_values.clone(),
                 ..crate::feature::ProjectionIndex::default()
             };
-            assert!(!operands_state(
-                &changed,
-                source,
-                label,
-                projected.expect("surface class positive control")
-            ));
+            assert!(
+                !operands_state(&changed, source, label, projected.expect(&control)),
+                "{class}"
+            );
         },
     )
-    .expect("surface class positive control");
+    .expect(&control);
+}
+
+#[test]
+fn face_surface_projection_requires_the_surface_class() {
+    assert_extent_requires_the_class_of(1, "surface class");
 }
 
 #[test]
@@ -218,7 +223,7 @@ fn face_surface_reads_the_versioned_extension_form() {
         (19, Some(0), false),
         (22, None, false),
     ] {
-        let mut surface = plane_surface_with(21, extension);
+        let mut surface = plane_surface_with(21, extension, 4.0);
         surface.edit(|payload| payload.save_version_major = version);
         assert_eq!(
             extent_extrusion(
@@ -238,44 +243,7 @@ fn face_surface_reads_the_versioned_extension_form() {
 
 #[test]
 fn face_target_requires_the_termination_flag_class() {
-    let mut flag = test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 });
-    flag.identity.type_id =
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_POINT_TYPE);
-    assert!(extent_extrusion(
-        7,
-        false,
-        &[(13, 20), (18, 21)],
-        vec![flag.clone(), plane_surface(21)]
-    )
-    .is_none());
-    configured_extent_extrusion(
-        7,
-        false,
-        &[(13, 20), (18, 21)],
-        vec![
-            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-            plane_surface(21),
-        ],
-        |_| {},
-        |source, label, index, projected| {
-            let mut properties = index.properties.clone();
-            properties.insert(("generated", 20), Some(&flag));
-            let changed = crate::feature::ProjectionIndex {
-                properties,
-                directions: index.directions.clone(),
-                parameters: index.parameters.clone(),
-                parameter_values: index.parameter_values.clone(),
-                ..crate::feature::ProjectionIndex::default()
-            };
-            assert!(!operands_state(
-                &changed,
-                source,
-                label,
-                projected.expect("flag class positive control")
-            ));
-        },
-    )
-    .expect("flag class positive control");
+    assert_extent_requires_the_class_of(0, "flag class");
 }
 
 #[test]

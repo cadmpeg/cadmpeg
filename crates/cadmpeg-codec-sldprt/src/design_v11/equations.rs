@@ -23,6 +23,8 @@ mod line;
 mod stored;
 mod translate;
 
+use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -131,7 +133,7 @@ pub(crate) fn managers(scan: &ContainerScan) -> Managers {
 /// The relation list of the manager in `payload`, `None` where it holds
 /// none.
 fn walk(payload: &[u8]) -> Option<Walk> {
-    let at = find(payload, MANAGER, 0)?;
+    let at = find_from(payload, MANAGER, 0)?;
     let count_at = at + MANAGER.len();
     let Some(count) = View::u16_le_at(payload, count_at) else {
         return Some(Walk::Stopped);
@@ -184,7 +186,7 @@ struct Found {
 /// The first relation after `from`: its class declaration, its text, the six
 /// bytes after it, and the declaration of its first side.
 fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
-    let at = find(payload, RELATION, from)?;
+    let at = find_from(payload, RELATION, from)?;
     let (text, end) = counted(payload, at + RELATION.len())?;
     let (side, form) = after_text(payload, end)?;
     (payload.get(side..side.checked_add(SIDE.len())?) == Some(SIDE)).then(|| Found {
@@ -199,7 +201,7 @@ fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
 /// `t` (the same token for every later relation), the six bytes after it,
 /// and the side token `t + 2`.
 fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Option<Found> {
-    let mut at = find(payload, STRING, from)?;
+    let mut at = find_from(payload, STRING, from)?;
     loop {
         let candidate = at
             .checked_sub(2)
@@ -220,7 +222,7 @@ fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Optio
                 }
             }
         }
-        at = find(payload, STRING, at + 1)?;
+        at = find_from(payload, STRING, at + 1)?;
     }
 }
 
@@ -251,14 +253,6 @@ fn counted(payload: &[u8], at: usize) -> Option<(String, usize)> {
         .collect::<Result<String, _>>()
         .ok()?;
     Some((text, end))
-}
-
-fn find(payload: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    payload
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|position| from + position)
 }
 
 /// The slot of the active configuration's stream: its `SourceIndex`.
@@ -354,7 +348,9 @@ pub(super) fn stored_values(
 /// them gives: every name the line reads resolves, the relation stores a
 /// value beside each, and that value is the parameter's cache; the line's
 /// tree with a length target, evaluated over those caches, is that length to
-/// one part in 10⁹.
+/// one part in 10⁹. A line that reads global variables only can instead give
+/// that length as a number in document units. A dimension of a known kind
+/// other than a length has no value in metres.
 pub(super) fn results(
     parameters: &[DesignParameter],
     manager: &HashMap<ParameterId, f64>,
@@ -363,6 +359,9 @@ pub(super) fn results(
     let Ok(lines) = active_lines(linking.managers, linking.active) else {
         return HashSet::new();
     };
+    let mut parameters = parameters.to_vec();
+    mint(&mut parameters, &lines, linking);
+    let parameters = parameters.as_slice();
     let names = Names::new(parameters, linking.features);
     let length = ValueKind::Quantity(Quantity::LENGTH);
     lines
@@ -370,7 +369,9 @@ pub(super) fn results(
         .flatten()
         .filter_map(|(line, stored)| {
             let target = &parameters[names.resolve(&line.name)?];
-            if matches!(target.definition, ParameterDefinition::Driven) {
+            if matches!(target.definition, ParameterDefinition::Driven)
+                || !may_be_length(target.kind.as_ref())
+            {
                 return None;
             }
             let metres = *manager.get(&target.id)?;
@@ -393,27 +394,50 @@ pub(super) fn results(
             if !confirmed {
                 return None;
             }
-            let tree = translate::tree(
-                &line.expression,
-                &names,
-                &translate::Typing {
-                    parameters,
-                    target: Some(&length),
-                    length_unit: linking.length_unit,
-                },
-            )?;
-            let Value::Number {
-                value: millimetres,
-                quantity: Quantity::LENGTH,
-            } = evaluated(parameters, &tree, &reads)?
-            else {
-                return None;
+            let value = |target: &ValueKind| {
+                let tree = translate::tree(
+                    &line.expression,
+                    &names,
+                    &translate::Typing {
+                        parameters,
+                        target: Some(target),
+                        length_unit: linking.length_unit,
+                    },
+                )?;
+                match evaluated(parameters, &tree, &reads)? {
+                    Value::Number { value, quantity } => Some((value.get(), quantity)),
+                    _ => None,
+                }
             };
-            let gives = millimetres.get() / MM_PER_M;
+            // A line whose names are global variables gives a number in document units.
+            let number = ValueKind::Quantity(Quantity::REAL);
+            let gives = match value(&length) {
+                Some((millimetres, Quantity::LENGTH)) => millimetres / MM_PER_M,
+                _ if reads.iter().all(|&read| {
+                    let read = &parameters[read];
+                    read.owner.is_none() && read.kind.as_ref() == Some(&number)
+                }) =>
+                {
+                    let (number, _) = value(&number)?;
+                    let (_, scale) = super::parameters::canonical(linking.length_unit?)?;
+                    number * scale / MM_PER_M
+                }
+                _ => return None,
+            };
             ((gives - metres).abs() <= STORED_RELATIVE * gives.abs().max(metres.abs()))
                 .then(|| target.id.clone())
         })
         .collect()
+}
+
+/// Whether a dimension of `kind` can hold a length: it is one, or no source
+/// gives its kind.
+fn may_be_length(kind: Option<&ValueKind>) -> bool {
+    match kind {
+        None | Some(ValueKind::Native(_)) => true,
+        Some(ValueKind::Quantity(quantity)) => *quantity == Quantity::LENGTH,
+        Some(ValueKind::Integer | ValueKind::Boolean | ValueKind::Text) => false,
+    }
 }
 
 /// What the lines are read against.
@@ -505,7 +529,7 @@ pub(super) fn link(parameters: &mut Vec<DesignParameter>, linking: &Linking<'_>)
     };
     let mut unread = Losses::default();
     let mut kept = Losses::default();
-    for minted in mint(parameters, &lines, linking.scope) {
+    for minted in mint(parameters, &lines, linking) {
         let parameter = &parameters[minted];
         kept.push(
             (Kept::Untranslated, parameter.value.is_some()),
@@ -694,15 +718,70 @@ fn manager_unread(why: Unread) -> LossNote {
     ))
 }
 
+/// The number that the manager evaluated for each global variable, by its name
+/// in lower case: the one number stored beside the name in every line that
+/// reads it.
+fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
+    let mut globals = HashMap::<String, Option<f64>>::new();
+    for (line, stored) in lines.iter().flatten() {
+        let names = line.segments.iter().filter_map(|segment| match segment {
+            Segment::Name(name) => Some(name),
+            Segment::Text(_) => None,
+        });
+        let values = stored.iter().flat_map(|stored| &stored.reads);
+        for (name, value) in names.zip(values) {
+            let Some(value) = value.filter(|_| !name.contains('@')) else {
+                continue;
+            };
+            globals
+                .entry(name.to_lowercase())
+                .and_modify(|held| *held = held.filter(|held| same_number(*held, value)))
+                .or_insert(Some(value));
+        }
+    }
+    globals
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect()
+}
+
+/// Whether two stored numbers are one, within a relative 1e-9.
+fn same_number(left: f64, right: f64) -> bool {
+    (left - right).abs() <= STORED_RELATIVE * left.abs().max(right.abs())
+}
+
+/// The tree of the constant expression `text` of a global variable, where its
+/// evaluation is `value`, the number that the manager evaluated.
+fn constant(text: &str, value: FiniteReal, linking: &Linking<'_>) -> Option<Node<ParameterRef>> {
+    let tree = translate::tree(
+        text,
+        &Names::new(&[], &[]),
+        &translate::Typing {
+            parameters: &[],
+            target: Some(&ValueKind::Quantity(Quantity::REAL)),
+            length_unit: linking.length_unit,
+        },
+    )?;
+    let Value::Number { value: number, .. } = evaluated(&[], &tree, &[])? else {
+        return None;
+    };
+    let printed = expr::print(&tree).ok()?;
+    (same_number(number.get(), value.get()) && expr::read(&printed).ok().as_ref() == Some(&tree))
+        .then_some(tree)
+}
+
 /// Mints a user parameter for each global variable a line assigns that no
-/// parameter is named, ignoring letter case, and returns the positions of
-/// those whose line is neither one literal nor reads a name: their
+/// parameter is named, ignoring letter case, with the number that the manager
+/// evaluated for it, and returns the positions of those whose line is no
+/// literal, reads no name, and is not confirmed by that number: their
 /// expression is the line's text.
 fn mint(
     parameters: &mut Vec<DesignParameter>,
     lines: &[LineResult],
-    scope: &ProductDefinitionId,
+    linking: &Linking<'_>,
 ) -> Vec<usize> {
+    let scope = linking.scope;
+    let globals = evaluated_globals(lines);
     let known = Names::new(parameters, &[]);
     let mut minted_names = HashSet::new();
     let mut textual = Vec::new();
@@ -730,21 +809,30 @@ fn mint(
                 FiniteReal::new(value).map(ParameterValue::Number),
             ),
             None => {
-                if !line
+                let value = globals
+                    .get(&line.name.to_lowercase())
+                    .and_then(|value| FiniteReal::new(*value));
+                let reads_none = !line
                     .segments
                     .iter()
-                    .any(|segment| matches!(segment, Segment::Name(_)))
-                {
+                    .any(|segment| matches!(segment, Segment::Name(_)));
+                let tree = value
+                    .filter(|_| reads_none)
+                    .and_then(|value| constant(&line.expression, value, linking));
+                if reads_none && tree.is_none() {
                     textual.push(parameters.len());
                 }
                 (
                     ValueKind::Quantity(Quantity::REAL),
-                    Expression::Source {
-                        dialect: ExpressionDialect::SolidWorks,
-                        tokens: vec![ExpressionToken::Text(line.expression.clone())],
-                        unplaced: Vec::new(),
-                    },
-                    None,
+                    tree.map_or_else(
+                        || Expression::Source {
+                            dialect: ExpressionDialect::SolidWorks,
+                            tokens: vec![ExpressionToken::Text(line.expression.clone())],
+                            unplaced: Vec::new(),
+                        },
+                        |tree| Expression::Neutral(Neutral(tree)),
+                    ),
+                    value.map(ParameterValue::Number),
                 )
             }
         };
@@ -1124,8 +1212,8 @@ impl Names {
                 }
                 Some(ParameterOwner::Container(_) | ParameterOwner::Attribute(_)) => continue,
             };
-            insert(&mut names.folded, key.to_lowercase(), position);
-            insert(&mut names.exact, key, position);
+            insert_consistent(&mut names.folded, key.to_lowercase(), position);
+            insert_consistent(&mut names.exact, key, position);
         }
         names
     }
@@ -1141,16 +1229,6 @@ impl Names {
             None => self.folded.get(&name.to_lowercase()).copied().flatten(),
         }
     }
-}
-
-fn insert(map: &mut HashMap<String, Option<usize>>, key: String, position: usize) {
-    map.entry(key)
-        .and_modify(|found| {
-            if *found != Some(position) {
-                *found = None;
-            }
-        })
-        .or_insert(Some(position));
 }
 
 /// The lines not read, or stated as `Source`, by reason.

@@ -5,13 +5,39 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::parallelism::{parallelism, stream, Window};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
 use super::{
     EntryRecord, PayloadJob, PayloadJobs, PropertyRecord, ShapePayloadMeta, ShapePayloadRecord,
 };
 use crate::topology_transfer::{self, TopologyOccurrence};
+
+/// Whether `error` states that the content of one shape does not read or does
+/// not transfer, which costs that shape only. A resource refusal,
+/// cancellation or I/O failure ends the decode.
+pub(crate) fn costs_one_shape(error: &CodecError) -> bool {
+    matches!(
+        error,
+        CodecError::Malformed(_) | CodecError::Truncated { .. } | CodecError::NotImplemented(_)
+    )
+}
+
+/// The loss of the shape `record` of `property`, given up for `error`.
+pub(crate) fn shape_given_up(
+    record: String,
+    property: &PropertyRecord,
+    error: &CodecError,
+) -> Result<LossNote, CodecError> {
+    let record = Identity::new(record).map_err(CodecError::malformed)?;
+    Ok(
+        GivenUpRecord::new(record, Cause::Unreadable.of(error), error)
+            .costing(format_args!("property {} states no shape", property.id))
+            .loss(),
+    )
+}
 
 /// A payload owns its carrier ids. Tables precede application geometry,
 /// which precedes the located geometry the topology adds.
@@ -175,6 +201,10 @@ pub(crate) fn read<'p>(
         tessellations: Vec::new(),
         error: None,
     };
+    for (property, error) in &jobs.refused {
+        let record = crate::native::native_child_id("shape-payload", &property.id, "carrier");
+        output.losses.push(shape_given_up(record, property, error)?);
+    }
     let workers = parallelism().min(jobs.jobs.len());
     let checkpoint = ctx.checkpoint();
     let run = |worker: &DecodeContext<'_>, job: &PayloadJob<'_, '_>| {
@@ -198,22 +228,38 @@ pub(crate) fn read<'p>(
         },
         |_| 0,
         |index, (result, trace)| {
+            let job = &jobs.jobs[index];
             let result = if ctx.accept_trace(&trace) {
                 result
             } else {
                 drop(result);
-                run(ctx, &jobs.jobs[index])
+                run(ctx, job)
             };
-            match result {
-                Ok((meta, outcome)) => {
+            // Each payload transfers into its own document, so a given-up
+            // shape leaves no record, position or occurrence behind.
+            let failed = match result {
+                Ok((meta, Ok(item))) => {
                     output.shapes.push(meta);
-                    match outcome {
-                        Ok(item) if output.error.is_none() => output.merge(item),
-                        Ok(_) => {}
-                        Err(error) => {
-                            output.error.get_or_insert(error);
-                        }
+                    if output.error.is_none() {
+                        output.merge(item);
                     }
+                    return true;
+                }
+                Ok((meta, Err(error))) if !costs_one_shape(&error) => {
+                    output.shapes.push(meta);
+                    output.error.get_or_insert(error);
+                    return true;
+                }
+                Ok((_, Err(error))) | Err(error) => error,
+            };
+            let loss = if costs_one_shape(&failed) {
+                shape_given_up(job.payload_id(), job.property, &failed)
+            } else {
+                Err(failed)
+            };
+            match loss {
+                Ok(loss) => {
+                    output.losses.push(loss);
                     true
                 }
                 Err(error) => {

@@ -1,3 +1,6 @@
+use crate::test_support::{
+    cube_with_unreadable_point, source_fidelity, two_file_assembly, write_sidecar,
+};
 #[cfg(feature = "rhino")]
 use cadmpeg_test_support::wire;
 
@@ -1066,19 +1069,6 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     assert_eq!(binary.request(), TargetRequest::Explicit("usd:usdc-0.8.0"));
 }
 
-/// A decode report that states nothing, for a sidecar.
-fn empty_decode_report() -> cadmpeg_ir::report::decode::DecodeReport {
-    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "identity": {"kind": "unclassified", "format": "test"},
-        "transfer": {"kind": "design", "geometry_transferred": false},
-        "coverage": {},
-        "losses": [],
-        "notes": [],
-        "transfer_ledger": {"entries": []},
-    }))
-    .unwrap()
-}
-
 /// Writes `ir` as CADIR to `path` from `origin`, with the origin's fidelity,
 /// and returns the provenance keys of the sidecar the write leaves.
 fn sidecar_keys_of_cadir_write(
@@ -1125,41 +1115,9 @@ fn sidecar_keys_of_cadir_write(
 fn the_sidecar_of_a_document_written_after_a_give_up_names_no_removed_record() {
     let directory = tempfile::tempdir().unwrap();
     let input = directory.path().join("part.cadir.json");
-    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let given_up = ir.geometry.points[0].id.as_str().to_owned();
-    let kept = ir.geometry.points[1].id.as_str().to_owned();
-    let mut value = cadmpeg_core::serde_erase::json::to_value(&ir).unwrap();
-    value["geometry"]["points"][0]["position"] = cadmpeg_core::json!("not a point");
-    let text = value.to_string();
+    let (text, given_up, kept) = cube_with_unreadable_point();
     std::fs::write(&input, &text).unwrap();
-    let stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test:source"));
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    annotations.note(
-        cadmpeg_ir::ids::Identity::new(given_up.as_str()).expect("identity grammar"),
-        &stream,
-        0,
-        None,
-    );
-    annotations.note(
-        cadmpeg_ir::ids::Identity::new(kept.as_str()).expect("identity grammar"),
-        &stream,
-        0,
-        None,
-    );
-    let mut fidelity =
-        cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
-    fidelity.annotations = annotations.build();
-    let sidecar = cadmpeg_ir::DecodeSidecar::bind_sha256(
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
-        empty_decode_report(),
-        fidelity,
-    );
-    std::fs::write(
-        cadmpeg_ir::decode_sidecar_path(&input).unwrap(),
-        sidecar.to_canonical_json().unwrap(),
-    )
-    .unwrap();
+    write_sidecar(&input, &text, source_fidelity(&[&given_up, &kept]));
     let loaded = crate::loader::load_artifact(
         &cadmpeg_registry::InputCatalog::with_builtins(),
         &input,
@@ -1253,34 +1211,6 @@ impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
             "the test encoder does not plan",
         ))
     }
-}
-
-/// A root definition that places a part stored in a file of its own.
-fn two_file_assembly() -> CadIr {
-    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
-    let id =
-        |key: &str| ProductDefinitionId::try_from(format!("test:model:definition#{key}")).unwrap();
-    let mut ir = CadIr::empty();
-    let mut root = ProductDefinition::root(id("root"), ExternalDocument::default());
-    let occurrence = OccurrenceId::try_from("test:model:occurrence#part".to_owned()).unwrap();
-    root.occurrences.push(occurrence.clone());
-    let part = ProductDefinition::new(
-        id("part"),
-        Storage::File {
-            document: ExternalDocument::path("part.source"),
-            source: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                "identity": {"kind": "unclassified", "format": "step"},
-                "attributes": {},
-            }))
-            .unwrap(),
-        },
-    );
-    ir.model.product_definitions = vec![root, part];
-    ir.model
-        .occurrences
-        .push(Occurrence::new(occurrence, id("part"), None));
-    ir
 }
 
 #[test]

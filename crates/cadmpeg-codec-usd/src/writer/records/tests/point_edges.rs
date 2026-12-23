@@ -31,7 +31,7 @@ use crate::brep::EdgeRecord;
 /// record, and whether the B-rep stays valid.
 fn exported(ir: &CadIr, key: &str) -> (EdgeRecord, usize, bool) {
     let index = ModelIndex::new_model_only(ir);
-    let mut exporter = Exporter::new(ir, &index);
+    let mut exporter = Exporter::new(&index);
     let edge = ir
         .geometry
         .edges
@@ -127,7 +127,7 @@ fn a_point_edge_keeps_its_stated_range_for_its_pcurves() {
     edge.carrier = EdgeCarrier::new(edge.curve().cloned(), Some([0.0, 2.0])).expect("carrier");
     let id = edge.id.clone();
     let index = ModelIndex::new_model_only(&ir);
-    let mut exporter = Exporter::new(&ir, &index);
+    let mut exporter = Exporter::new(&index);
     exporter.edge(&id).expect("the edge has its vertices");
     assert_eq!(exporter.edge_ranges.get(&id), Some(&[0.0, 2.0]));
 }
@@ -311,7 +311,7 @@ fn converted(ir: &CadIr) -> Result<crate::brep::Brep, String> {
     let index = ModelIndex::new_model_only(ir);
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(ir, cadmpeg_tessellate::Options::default());
-    let exported = export(ir, &index, &ir.geometry.bodies[0], &mut tessellator.batch())
+    let exported = export(&index, &ir.geometry.bodies[0], &mut tessellator.batch())
         .expect("the sheet has a face");
     assert_eq!((exported.unwritten.faces, exported.unwritten.edges), (0, 0));
     nurbs_only(&exported.brep).map(|converted| {

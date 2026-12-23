@@ -14,6 +14,7 @@ pub(crate) mod revolution;
 pub(crate) mod row_prefix;
 mod ruled_arc_z;
 
+use crate::decode::uniqueness::exactly_one;
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -810,11 +811,11 @@ pub(crate) fn unique_surface_parameter(
     records: &[SurfaceParameterRecord],
     surface_id: u32,
 ) -> Option<&SurfaceParameterRecord> {
-    let mut matches = records
-        .iter()
-        .filter(|record| record.surface_id == surface_id);
-    let record = matches.next()?;
-    matches.next().is_none().then_some(record)
+    exactly_one(
+        records
+            .iter()
+            .filter(|record| record.surface_id == surface_id),
+    )
 }
 
 /// Six-slot model-space envelope frame following a tabulated-cylinder marker.
@@ -2258,33 +2259,19 @@ impl SurfaceParameterRecord {
         cache: &scalar::ScalarCache,
     ) -> Option<Type24RoundEnvelope> {
         self.is_type24_first_coordinate_round_body().then_some(())?;
-        let decode_at = |offset| {
-            let (value, end) =
-                scalar::decode_tabulated_cylinder_first_coordinate(&self.body, offset, cache)?;
-            value.is_finite().then_some((value, end))
-        };
-        let (first_diameter, first_end) = decode_at(type24_round::FIRST_DIAMETER_ENDPOINT)?;
-        (first_end == type24_round::SEPARATOR).then_some(())?;
-        let (second_diameter, mut cursor) = decode_at(type24_round::SECOND_DIAMETER_ENDPOINT)?;
-        (cursor == type24_round::EXTENT_SCALARS).then_some(())?;
-        let mut coordinates = [0.0; 6];
-        for coordinate in coordinates.iter_mut().take(5) {
-            let (value, next) = decode_at(cursor)?;
-            *coordinate = value;
-            cursor = next;
-        }
-        (cursor == type24_round::TERMINAL).then_some(())?;
-        let [a0, a1, a2, b0, b1, b2] = coordinates;
-        let diameter = (second_diameter - first_diameter).abs();
-        let scale = [first_diameter, second_diameter]
-            .into_iter()
-            .chain(coordinates.iter().copied())
-            .map(f64::abs)
-            .fold(1.0, f64::max);
-        (diameter > EPS_SURFACE_NONZERO * scale).then_some(Type24RoundEnvelope {
-            diameter,
-            extent_endpoints: [[a0, a1, a2], [b0, b1, b2]],
-        })
+        self.type24_first_coordinate_round_envelope(
+            cache,
+            [
+                type24_round::FIRST_DIAMETER_ENDPOINT,
+                type24_round::SEPARATOR,
+            ],
+            [
+                type24_round::SECOND_DIAMETER_ENDPOINT,
+                type24_round::EXTENT_SCALARS,
+            ],
+            5,
+            type24_round::TERMINAL,
+        )
     }
 
     fn type24_segmented_first_coordinate_round_layout(
@@ -2293,22 +2280,44 @@ impl SurfaceParameterRecord {
     ) -> Option<Type24RoundEnvelope> {
         self.is_type24_segmented_first_coordinate_round_body()
             .then_some(())?;
+        self.type24_first_coordinate_round_envelope(
+            cache,
+            [type24_seg::FIRST_DIAMETER_ENDPOINT, type24_seg::LITERAL_RUN],
+            [
+                type24_seg::SECOND_DIAMETER_ENDPOINT,
+                type24_seg::EXTENT_COORDINATES,
+            ],
+            6,
+            type24_seg::TRAILER,
+        )
+    }
+
+    /// Read two diameter endpoints, each a `[start, end]` pair, and then
+    /// `coordinate_count` extent coordinates that stop at `end`.
+    fn type24_first_coordinate_round_envelope(
+        &self,
+        cache: &scalar::ScalarCache,
+        first: [usize; 2],
+        second: [usize; 2],
+        coordinate_count: usize,
+        end: usize,
+    ) -> Option<Type24RoundEnvelope> {
         let decode_at = |offset| {
             let (value, end) =
                 scalar::decode_tabulated_cylinder_first_coordinate(&self.body, offset, cache)?;
             value.is_finite().then_some((value, end))
         };
-        let (first_diameter, first_end) = decode_at(type24_seg::FIRST_DIAMETER_ENDPOINT)?;
-        (first_end == type24_seg::LITERAL_RUN).then_some(())?;
-        let (second_diameter, mut cursor) = decode_at(type24_seg::SECOND_DIAMETER_ENDPOINT)?;
-        (cursor == type24_seg::EXTENT_COORDINATES).then_some(())?;
+        let (first_diameter, first_end) = decode_at(first[0])?;
+        (first_end == first[1]).then_some(())?;
+        let (second_diameter, mut cursor) = decode_at(second[0])?;
+        (cursor == second[1]).then_some(())?;
         let mut coordinates = [0.0; 6];
-        for coordinate in &mut coordinates {
+        for coordinate in coordinates.iter_mut().take(coordinate_count) {
             let (value, next) = decode_at(cursor)?;
             *coordinate = value;
             cursor = next;
         }
-        (cursor == type24_seg::TRAILER).then_some(())?;
+        (cursor == end).then_some(())?;
         let [a0, a1, a2, b0, b1, b2] = coordinates;
         let diameter = (second_diameter - first_diameter).abs();
         let scale = [first_diameter, second_diameter]
@@ -2771,9 +2780,7 @@ pub(crate) fn unique_outline_plane(
     planes: &[OutlinePlane],
     surface_id: u32,
 ) -> Option<&OutlinePlane> {
-    let mut matches = planes.iter().filter(|plane| plane.surface_id == surface_id);
-    let plane = matches.next()?;
-    matches.next().is_none().then_some(plane)
+    exactly_one(planes.iter().filter(|plane| plane.surface_id == surface_id))
 }
 
 /// Derive axis-aligned plane equations from complete, non-degenerate outline
@@ -3988,8 +3995,10 @@ fn parsed_named_surface_value(
                 && slot_count == 12)
                 .then(|| scalar::decode_compact_plane_rotation(remaining, cache))
                 .flatten();
-            let cylinder_rotation = (matches!(family, SurfacePrototypeFamily::Cylinder)
-                && slot_count == 12)
+            let cylinder_rotation = (matches!(
+                family,
+                SurfacePrototypeFamily::Cylinder | SurfacePrototypeFamily::Torus(_)
+            ) && slot_count == 12)
                 .then(|| scalar::decode_cylinder_rotation_prefix(remaining, cache))
                 .flatten()
                 .filter(|(_, end)| {
@@ -5979,20 +5988,23 @@ fn inline_surface_suffix_carrier(
     }
 }
 
-fn inline_suffix_frame_directions(
+fn inline_vector_norm(vector: [f64; 3]) -> f64 {
+    vector
+        .into_iter()
+        .map(|component| component * component)
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// The unit first direction, the stored axis, and the axis length of a prefix
+/// whose three stored directions are orthonormal.
+fn orthonormal_inline_frame(
     prefix: ResolvedInlineLocalSystemFrame,
-) -> Option<([f64; 3], [f64; 3])> {
+) -> Option<([f64; 3], [f64; 3], f64)> {
     let [first, second, stored_axis, _] = local_system_lanes(prefix.values);
-    let norm = |vector: [f64; 3]| {
-        vector
-            .into_iter()
-            .map(|component| component * component)
-            .sum::<f64>()
-            .sqrt()
-    };
-    let first_norm = norm(first);
-    let second_norm = norm(second);
-    let axis_norm = norm(stored_axis);
+    let first_norm = inline_vector_norm(first);
+    let second_norm = inline_vector_norm(second);
+    let axis_norm = inline_vector_norm(stored_axis);
     let direction_scale = first_norm.max(second_norm).max(axis_norm).max(1.0);
     let close_unit = |value: f64| (value - 1.0).abs() <= EPS_INLINE_FRAME;
     (close_unit(first_norm) && close_unit(second_norm) && close_unit(axis_norm)).then_some(())?;
@@ -6006,7 +6018,17 @@ fn inline_suffix_frame_directions(
         && dot(first, stored_axis).abs() <= EPS_INLINE_FRAME * direction_scale
         && dot(second, stored_axis).abs() <= EPS_INLINE_FRAME * direction_scale)
         .then_some(())?;
-    let reference_direction = first.map(|value| value / first_norm);
+    Some((
+        first.map(|value| value / first_norm),
+        stored_axis,
+        axis_norm,
+    ))
+}
+
+fn inline_suffix_frame_directions(
+    prefix: ResolvedInlineLocalSystemFrame,
+) -> Option<([f64; 3], [f64; 3])> {
+    let (reference_direction, stored_axis, axis_norm) = orthonormal_inline_frame(prefix)?;
     let axis = stored_axis.map(|value| value / axis_norm);
     Some((axis, reference_direction))
 }
@@ -6017,30 +6039,7 @@ fn inline_suffix_frame_directions(
 /// The axis coordinate is the one model axis the stored axis direction lies
 /// along; a stored axis that names no single coordinate has no reading here.
 fn inline_frame_directions(prefix: ResolvedInlineLocalSystemFrame) -> Option<(usize, [f64; 3])> {
-    let [first, second, stored_axis, _] = local_system_lanes(prefix.values);
-    let norm = |vector: [f64; 3]| {
-        vector
-            .into_iter()
-            .map(|component| component * component)
-            .sum::<f64>()
-            .sqrt()
-    };
-    let first_norm = norm(first);
-    let second_norm = norm(second);
-    let axis_norm = norm(stored_axis);
-    let direction_scale = first_norm.max(second_norm).max(axis_norm).max(1.0);
-    let close_unit = |value: f64| (value - 1.0).abs() <= EPS_INLINE_FRAME;
-    (close_unit(first_norm) && close_unit(second_norm) && close_unit(axis_norm)).then_some(())?;
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left.into_iter()
-            .zip(right)
-            .map(|(left, right)| left * right)
-            .sum::<f64>()
-    };
-    (dot(first, second).abs() <= EPS_INLINE_FRAME * direction_scale
-        && dot(first, stored_axis).abs() <= EPS_INLINE_FRAME * direction_scale
-        && dot(second, stored_axis).abs() <= EPS_INLINE_FRAME * direction_scale)
-        .then_some(())?;
+    let (first, stored_axis, _) = orthonormal_inline_frame(prefix)?;
     let mut indices = (0..3).filter(|index| {
         stored_axis[*index].abs() >= 1.0 - EPS_INLINE_FRAME
             && (0..3)
@@ -6049,12 +6048,12 @@ fn inline_frame_directions(prefix: ResolvedInlineLocalSystemFrame) -> Option<(us
     });
     let axis_index = indices.next()?;
     indices.next().is_none().then_some(())?;
-    let mut reference_direction = first.map(|value| value / first_norm);
+    let mut reference_direction = first;
     if reference_direction[axis_index].abs() > EPS_INLINE_FRAME {
         return None;
     }
     reference_direction[axis_index] = 0.0;
-    let reference_norm = norm(reference_direction);
+    let reference_norm = inline_vector_norm(reference_direction);
     (reference_norm.is_finite() && reference_norm > EPS_INLINE_WITNESS).then_some(())?;
     reference_direction = reference_direction.map(|value| value / reference_norm);
     Some((axis_index, reference_direction))
@@ -6739,8 +6738,9 @@ fn decode_positional_torus_after_envelope(
     local_start: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalTorusFrame> {
-    let (slots, frame_end) =
-        scalar::decode_positional_torus_local_system_prefix(body.get(local_start..)?, cache)?;
+    let local = body.get(local_start..)?;
+    let (slots, frame_end) = scalar::decode_positional_torus_local_system_prefix(local, cache)
+        .or_else(|| scalar::decode_cylinder_rotation_prefix(local, cache))?;
     let cursor = local_start.checked_add(frame_end)?;
     let (major_radius, next) = scalar::decode_type26_radius_slot(body, cursor, cache)?;
     let (minor_radius, end) = scalar::decode_type26_radius_slot(body, next, cache)?;
@@ -6751,34 +6751,58 @@ fn decode_positional_torus_after_envelope(
         && minor_radius > 0.0)
         .then_some(())?;
 
-    let [first, _, second, origin] = local_system_lanes(slots.get());
-    let first_norm = first.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let second_norm = second.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let scale = first_norm.max(second_norm).max(1.0);
-    (first_norm.is_finite()
-        && second_norm.is_finite()
-        && first_norm > EPS_SURFACE_NONZERO
-        && second_norm > EPS_SURFACE_NONZERO
-        && (first_norm - second_norm).abs() <= EPS_FRAME_AGREEMENT * scale)
-        .then_some(())?;
-    let ref_direction = first.map(|value| value / first_norm);
-    let second = second.map(|value| value / second_norm);
-    let orthogonality = ref_direction
-        .iter()
-        .zip(second)
-        .map(|(first, second)| first * second)
-        .sum::<f64>();
-    (orthogonality.abs() <= EPS_TORUS_FRAME_COLUMN_DOT).then_some(())?;
-    let axis = [
-        ref_direction[1] * second[2] - ref_direction[2] * second[1],
-        ref_direction[2] * second[0] - ref_direction[0] * second[2],
-        ref_direction[0] * second[1] - ref_direction[1] * second[0],
+    let slots = slots.get();
+    let [ref_x, transverse_x, axis_x, ref_y, transverse_y, axis_y, ref_z, transverse_z, axis_z, origin_x, origin_y, origin_z] =
+        slots;
+    let origin = [origin_x, origin_y, origin_z];
+    let ref_direction = [ref_x, ref_y, ref_z];
+    let transverse = [transverse_x, transverse_y, transverse_z];
+    let stored_axis = [axis_x, axis_y, axis_z];
+    let norms = [ref_direction, transverse, stored_axis].map(|vector| {
+        vector
+            .into_iter()
+            .map(|value| value * value)
+            .sum::<f64>()
+            .sqrt()
+    });
+    let scale = norms.into_iter().fold(1.0, f64::max);
+    if norms
+        .into_iter()
+        .any(|norm| !norm.is_finite() || norm <= EPS_SURFACE_NONZERO)
+        || norms
+            .into_iter()
+            .any(|norm| (norm - norms[0]).abs() > EPS_FRAME_AGREEMENT * scale)
+    {
+        return None;
+    }
+    let unit = |vector: [f64; 3]| vector.map(|value| value / norms[0]);
+    let ref_direction = unit(ref_direction);
+    let transverse = unit(transverse);
+    let stored_axis = unit(stored_axis);
+    let dot = |left: [f64; 3], right: [f64; 3]| {
+        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+    };
+    if dot(ref_direction, transverse).abs() > EPS_TORUS_FRAME_COLUMN_DOT
+        || dot(ref_direction, stored_axis).abs() > EPS_TORUS_FRAME_COLUMN_DOT
+        || dot(transverse, stored_axis).abs() > EPS_TORUS_FRAME_COLUMN_DOT
+    {
+        return None;
+    }
+    let cross = [
+        ref_direction[1] * transverse[2] - ref_direction[2] * transverse[1],
+        ref_direction[2] * transverse[0] - ref_direction[0] * transverse[2],
+        ref_direction[0] * transverse[1] - ref_direction[1] * transverse[0],
     ];
-    let axis_norm = axis.iter().map(|value| value * value).sum::<f64>().sqrt();
-    (axis_norm.is_finite() && axis_norm > EPS_SURFACE_NONZERO).then_some(())?;
-    let axis = axis.map(|value| value / axis_norm);
-
-    PositionalTorusFrame::new(origin, axis, ref_direction, major_radius, minor_radius)
+    if (0..3).any(|axis| (cross[axis] - stored_axis[axis]).abs() > EPS_FRAME_AGREEMENT) {
+        return None;
+    }
+    PositionalTorusFrame::new(
+        origin,
+        stored_axis,
+        ref_direction,
+        major_radius,
+        minor_radius,
+    )
 }
 
 fn support_apex_cone_operands<'a>(
@@ -7911,27 +7935,18 @@ fn envelope_scalar_slots(
     Some(slots)
 }
 
-/// The angular literal an envelope token selects.
-fn envelope_angle(token: u8) -> Option<f64> {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    match token {
-        0x11 => Some(PI),
-        0x12 => Some(FRAC_PI_2),
-        0x13 => Some(TAU),
-        0x14 => Some(3.0 * FRAC_PI_2),
-        0x15 => Some(-PI),
-        0x16 => Some(-FRAC_PI_2),
-        _ => None,
-    }
-}
-
 /// Decode one envelope scalar whose first byte `head` was already read.
 fn envelope_scalar(head: u8, view: &mut cadmpeg_core::decode::View<'_>) -> Option<f64> {
-    if let Some(angle) = envelope_angle(head) {
+    if let Some(angle) = scalar::sweep::angle(head) {
         return Some(angle);
     }
     let replaced_angle = (head <= 0x02)
-        .then(|| view.unread().first().copied().and_then(envelope_angle))
+        .then(|| {
+            view.unread()
+                .first()
+                .copied()
+                .and_then(scalar::sweep::angle)
+        })
         .flatten();
     let Some(angle) = replaced_angle else {
         return crate::assembly::frame_scalar(head, view);
@@ -7996,23 +8011,38 @@ fn scalar_slots_with_tokens_and_end<'a>(
     count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
+    token_slots(body, count, |cursor| surface_row_token(body, cursor, cache))
+}
+
+/// Read one surface row scalar token and the offset that follows it.
+fn surface_row_token(
+    body: &[u8],
+    cursor: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(f64, usize)> {
+    if body[cursor] == 0x18 && cursor + 1 == body.len() {
+        Some((0.0, cursor + 1))
+    } else {
+        scalar::decode_in_surface_row_lane(body, cursor, cache)
+    }
+}
+
+/// Fill `count` slots with one scalar token each.
+fn token_slots(
+    body: &[u8],
+    count: usize,
+    read: impl Fn(usize) -> Option<(f64, usize)>,
+) -> Option<ScalarTokenTable<'_>> {
     let mut slots = Vec::new();
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
-        if body[cursor] == 0x18 && cursor + 1 == body.len() {
-            slots.push((Some(0.0), &body[cursor..=cursor]));
-            cursor += 1;
-        } else if let Some((value, next)) = scalar::decode_in_surface_row_lane(body, cursor, cache)
-        {
-            // Every arm of `decode_in_surface_row_lane` reads the bytes it
-            // reports, so `cursor < next <= body.len()`. The `get` is the
-            // bounded access, not a second test of that range.
-            let token = body.get(cursor..next)?;
-            slots.push((Some(value), token));
-            cursor = next;
-        } else {
-            return None;
-        }
+        let (value, next) = read(cursor)?;
+        // Every reader reports the bytes it reads, so
+        // `cursor < next <= body.len()`. The `get` is the bounded access, not
+        // a second test of that range.
+        let token = body.get(cursor..next)?;
+        slots.push((Some(value), token));
+        cursor = next;
     }
     (slots.len() == count).then_some(ScalarTokenTable {
         slots,
@@ -8028,18 +8058,29 @@ fn plane_envelope_stateful_scalar_slots_with_tokens_and_end<'a>(
     if count != 10 {
         return plane_envelope_scalar_slots_with_tokens_and_end(body, count, cache);
     }
-    let mut slots = Vec::new();
-    let mut cursor = 0;
-    let mut previous = None;
-    while cursor < body.len() && slots.len() < count {
-        let start = cursor;
-        let (value, repeat, next) = scalar::decode_stateful_scalar_run(
+    plane_envelope_run_slots(body, count, |cursor, previous| {
+        scalar::decode_stateful_scalar_run(
             body,
             cursor,
             previous,
             cache,
             scalar::StatefulScalarKind::Plane,
-        )?;
+        )
+    })
+}
+
+/// Fill `count` slots from runs that each repeat one finite value.
+fn plane_envelope_run_slots(
+    body: &[u8],
+    count: usize,
+    run: impl Fn(usize, Option<f64>) -> Option<(f64, usize, usize)>,
+) -> Option<ScalarTokenTable<'_>> {
+    let mut slots = Vec::new();
+    let mut cursor = 0;
+    let mut previous = None;
+    while cursor < body.len() && slots.len() < count {
+        let start = cursor;
+        let (value, repeat, next) = run(cursor, previous)?;
         if !value.is_finite() || slots.len().checked_add(repeat)? > count {
             return None;
         }
@@ -8061,36 +8102,14 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
     count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
-    let mut slots = Vec::new();
-    let mut cursor = 0;
-    while cursor < body.len() && slots.len() < count {
-        if body[cursor] == 0x04 {
-            slots.push((
-                Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
-                &body[cursor..=cursor],
-            ));
-            cursor += 1;
-        } else if body[cursor] == 0x0e {
-            slots.push((Some(0.5), &body[cursor..=cursor]));
-            cursor += 1;
-        } else if body[cursor] == 0x18 && cursor + 1 == body.len() {
-            slots.push((Some(0.0), &body[cursor..=cursor]));
-            cursor += 1;
-        } else if let Some((value, next)) = scalar::decode_in_surface_row_lane(body, cursor, cache)
-        {
-            // Every arm of `decode_in_surface_row_lane` reads the bytes it
-            // reports, so `cursor < next <= body.len()`. The `get` is the
-            // bounded access, not a second test of that range.
+    token_slots(body, count, |cursor| match body[cursor] {
+        0x04 => Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1)),
+        0x0e => Some((0.5, cursor + 1)),
+        _ => {
+            let (value, next) = surface_row_token(body, cursor, cache)?;
             let token = body.get(cursor..next)?;
-            slots.push((Some(value), token));
-            cursor = next;
-        } else {
-            return None;
+            Some((signed_world_coordinate(token).unwrap_or(value), next))
         }
-    }
-    (slots.len() == count).then_some(ScalarTokenTable {
-        slots,
-        consumed: cursor,
     })
 }
 
@@ -8099,25 +8118,8 @@ fn plane_envelope_angular_scalar_slots_with_tokens_and_end<'a>(
     count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
-    let mut slots = Vec::new();
-    let mut cursor = 0;
-    let mut previous = None;
-    while cursor < body.len() && slots.len() < count {
-        let start = cursor;
-        let (value, repeat, next) = scalar::sweep::run(body, cursor, previous, cache)?;
-        if !value.is_finite() || slots.len().checked_add(repeat)? > count {
-            return None;
-        }
-        let raw = body.get(start..next)?;
-        for _ in 0..repeat {
-            slots.push((Some(value), raw));
-        }
-        previous = Some(value);
-        cursor = next;
-    }
-    (slots.len() == count).then_some(ScalarTokenTable {
-        slots,
-        consumed: cursor,
+    plane_envelope_run_slots(body, count, |cursor, previous| {
+        scalar::sweep::run(body, cursor, previous, cache)
     })
 }
 
@@ -8248,14 +8250,19 @@ fn plane_envelope_boundary_has_local_system(
     else {
         return Ok(false);
     };
-    Ok(matches!(
-        plane_local_system_reading(
-            ctx,
-            &body[local_system_start..local_system_close],
-            cache,
-            losses,
-        )?,
+    let frame_body = &body[local_system_start..local_system_close];
+    if matches!(
+        plane_local_system_reading(ctx, frame_body, cache, losses)?,
         PlaneLocalSystemReading::Frame(..)
+    ) {
+        return Ok(true);
+    }
+    let Some(envelope) = scalar::sheet_frames::envelope(&body[..envelope_close], cache) else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        scalar::sheet_frames::plane_with_envelope(frame_body, cache, &envelope),
+        Some(scalar::sheet_frames::EnvelopeRotation::Unique(_))
     ))
 }
 
@@ -8496,6 +8503,16 @@ fn plane_frame(slots: &[Option<f64>]) -> PlaneFrame {
 }
 
 fn plane_direct_frame(slots: &[Option<f64>]) -> PlaneFrame {
+    plane_triple_frame(slots, [[0, 1, 2], [3, 4, 5], [6, 7, 8]])
+}
+
+fn plane_matrix_frame(slots: &[Option<f64>]) -> PlaneFrame {
+    plane_triple_frame(slots, [[0, 3, 6], [1, 4, 7], [2, 5, 8]])
+}
+
+/// The frame whose stored `[u axis, zero rank, normal]` slots are at the given
+/// indices, with the origin in slots 9 to 11.
+fn plane_triple_frame(slots: &[Option<f64>], axes: [[usize; 3]; 3]) -> PlaneFrame {
     let triple = |indices: [usize; 3]| {
         Some([
             slots.get(indices[0]).copied()??,
@@ -8505,7 +8522,7 @@ fn plane_direct_frame(slots: &[Option<f64>]) -> PlaneFrame {
     };
     let origin = triple([9, 10, 11]);
     let (Some(u_axis), Some(zero_rank), Some(normal)) =
-        (triple([0, 1, 2]), triple([3, 4, 5]), triple([6, 7, 8]))
+        (triple(axes[0]), triple(axes[1]), triple(axes[2]))
     else {
         return PlaneFrame::without_directions(origin);
     };
@@ -8531,53 +8548,6 @@ fn plane_direct_frame(slots: &[Option<f64>]) -> PlaneFrame {
         origin,
         plane_unit_direction(u_axis, u_magnitude),
         plane_unit_direction(normal, normal_magnitude),
-    )
-}
-
-fn plane_matrix_frame(slots: &[Option<f64>]) -> PlaneFrame {
-    let triple = |indices: [usize; 3]| {
-        Some([
-            slots.get(indices[0]).copied()??,
-            slots.get(indices[1]).copied()??,
-            slots.get(indices[2]).copied()??,
-        ])
-    };
-    let origin = triple([9, 10, 11]);
-    let (Some(u_column), Some(rank_column), Some(normal_column)) =
-        (triple([0, 3, 6]), triple([1, 4, 7]), triple([2, 5, 8]))
-    else {
-        return PlaneFrame::without_directions(origin);
-    };
-    if rank_column.into_iter().any(|value| value != 0.0) {
-        return PlaneFrame::without_directions(origin);
-    }
-    let magnitudes = [u_column, normal_column].map(|direction| {
-        direction
-            .into_iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            .sqrt()
-    });
-    let [u_magnitude, normal_magnitude] = magnitudes;
-    let scale = u_magnitude.max(normal_magnitude);
-    let dot = u_column
-        .into_iter()
-        .zip(normal_column)
-        .map(|(u, normal)| u * normal)
-        .sum::<f64>();
-    if !u_magnitude.is_finite()
-        || !normal_magnitude.is_finite()
-        || u_magnitude <= EPS_PLANE_FRAME_NONZERO
-        || normal_magnitude <= EPS_PLANE_FRAME_NONZERO
-        || (u_magnitude - normal_magnitude).abs() > EPS_PLANE_FRAME_SCALE * scale.max(1.0)
-        || dot.abs() > EPS_PLANE_FRAME_ORTHOGONAL * u_magnitude * normal_magnitude
-    {
-        return PlaneFrame::without_directions(origin);
-    }
-    PlaneFrame::with_directions(
-        origin,
-        plane_unit_direction(u_column, u_magnitude),
-        plane_unit_direction(normal_column, normal_magnitude),
     )
 }
 
@@ -9286,14 +9256,8 @@ fn complete_plane_compact_scalar_suffix<'a>(
     if frame.offset == 0 || frame.slots.len() != 9 {
         return None;
     }
-    let mut slots =
-        plane_envelope_scalar_slots_with_tokens_and_end(&body[frame.offset..], 9, cache)?;
+    let slots = plane_envelope_scalar_slots_with_tokens_and_end(&body[frame.offset..], 9, cache)?;
     (slots.consumed == body.len() - frame.offset).then_some(())?;
-    for (value, token) in &mut slots.slots[3..] {
-        if let Some(signed) = signed_world_coordinate(token) {
-            *value = Some(signed);
-        }
-    }
     slots
         .slots
         .iter()

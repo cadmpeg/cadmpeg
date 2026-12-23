@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A CC0 Fusion save whose `Assemble` scope stores associated tail references
-//! and a closing self-reference.
+//! CC0 Fusion saves whose `Assemble` scopes store associated tail references
+//! with a closing self-reference, and the state of a suppressed joint.
 
+use cadmpeg_test_support::decode::demanding;
 use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -91,15 +92,12 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
 #[test]
 fn geometry_depth_charges_omitted_joints() {
     let bytes = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(&bytes[..]),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let result = demanding(
+        &F3dCodec,
+        &bytes[..],
+        cadmpeg_core::decode::DecodeDepth::Geometry,
+    )
+    .unwrap();
     assert!(result.ir().design.features.is_empty());
     assert!(result
         .report()
@@ -107,4 +105,63 @@ fn geometry_depth_charges_omitted_joints() {
         .iter()
         .any(|loss| loss.code.to_string() == "decode/depth.not-delivered"
             && loss.message.contains("design")));
+}
+
+#[test]
+fn a_joint_with_a_suppressed_timeline_item_projects_suppressed_without_an_assumption() {
+    let bytes = include_bytes!("../../../../corpus/f3d/joint_suppressed.f3d");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    let joints = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+            )
+        })
+        .collect::<Vec<_>>();
+    let [joint] = joints.as_slice() else {
+        panic!("one joint: {joints:#?}")
+    };
+    assert_eq!(
+        joint.suppressed,
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(true))
+    );
+
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let flags = native
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| scope.assembly_alignment().is_some())
+        .map(|scope| scope.tail_flags.expect("the state of the feature"))
+        .collect::<Vec<_>>();
+    let [flags] = flags.as_slice() else {
+        panic!("one joint scope: {flags:#?}")
+    };
+    assert_eq!(flags.stored_state(), [1, 1, 0]);
+    assert!(flags.no_result);
+    assert!(!flags.rolled_back);
+
+    for code in [
+        crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed,
+        crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed,
+        crate::loss::F3dLossCode::AssemblyJointActivationAssumed,
+    ] {
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .all(|loss| loss.code != code.kind()),
+            "{:#?}",
+            result.report().losses
+        );
+    }
 }

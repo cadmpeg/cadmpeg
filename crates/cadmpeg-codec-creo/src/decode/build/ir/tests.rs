@@ -14,7 +14,7 @@ use crate::surface::{LocalSystemClassification, PlaneLocalSystem};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -34,6 +34,34 @@ fn inch_strip(positions: Vec<[f64; 3]>) -> ContainerScan<'static> {
         .expect("build the triangle strip"),
     );
     scan
+}
+
+fn push_support_plane(scan: &mut ContainerScan<'_>, surface_id: u32, slots: [Option<f64>; 12]) {
+    scan.planes.local_systems.push(PlaneLocalSystem {
+        surface_id,
+        body: Vec::new(),
+        slots,
+        layout: Some(PlaneSupportFrameLayout::SupportTriples),
+        classification: LocalSystemClassification::Simple,
+        row_offset: 0,
+        offset: 0,
+    });
+}
+
+fn transfer_surface_planes(
+    scan: &ContainerScan<'_>,
+    ir: &mut CadIr,
+    source_carriers: &mut SourceUnitCarriers,
+) -> Result<(), CodecError> {
+    crate::decode::with_service_context(|ctx| {
+        transfer_placed_plane_surfaces_into_ir(
+            ctx,
+            scan,
+            ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            source_carriers,
+        )
+    })
 }
 
 #[test]
@@ -194,29 +222,16 @@ fn positional_plane_cross_overflow_refuses_at_ir_transfer() {
     let a = f64::from_bits(0x5fed_817d_bb14_96d1);
     let b = f64::from_bits(0x5fd8_c57e_64a4_a42f);
     let mut scan = scan_bytes_ok(crate::test_support::build_prt("plane", &[]));
-    scan.planes.local_systems.push(PlaneLocalSystem {
-        surface_id: 17,
-        body: Vec::new(),
-        slots: [a, b, 0.0, -b, a, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0].map(Some),
-        layout: Some(PlaneSupportFrameLayout::SupportTriples),
-        classification: LocalSystemClassification::Simple,
-        row_offset: 0,
-        offset: 0,
-    });
+    push_support_plane(
+        &mut scan,
+        17,
+        [a, b, 0.0, -b, a, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0].map(Some),
+    );
     let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    crate::decode::with_service_context(|ctx| {
-        let error = transfer_placed_plane_surfaces_into_ir(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut annotations,
-            &mut SourceUnitCarriers::default(),
-        )
+    let error = transfer_surface_planes(&scan, &mut ir, &mut SourceUnitCarriers::default())
         .expect_err("finite plane support cross overflows the frame");
-        assert!(matches!(error, CodecError::NotImplemented(_)));
-        assert!(ir.geometry.surfaces.is_empty());
-    });
+    assert!(matches!(error, CodecError::NotImplemented(_)));
+    assert!(ir.geometry.surfaces.is_empty());
 }
 
 #[test]
@@ -224,28 +239,70 @@ fn positional_plane_missing_slots_remain_unplaced() {
     let mut scan = scan_bytes_ok(crate::test_support::build_prt("plane", &[]));
     let mut slots = [Some(0.0); 12];
     slots[0] = None;
-    scan.planes.local_systems.push(PlaneLocalSystem {
-        surface_id: 17,
-        body: Vec::new(),
-        slots,
-        layout: Some(PlaneSupportFrameLayout::SupportTriples),
-        classification: LocalSystemClassification::Simple,
-        row_offset: 0,
-        offset: 0,
-    });
+    push_support_plane(&mut scan, 17, slots);
     let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    crate::decode::with_service_context(|ctx| {
-        transfer_placed_plane_surfaces_into_ir(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut annotations,
-            &mut SourceUnitCarriers::default(),
-        )
+    transfer_surface_planes(&scan, &mut ir, &mut SourceUnitCarriers::default())
         .expect("a missing support slot does not define a frame");
-        assert!(ir.geometry.surfaces.is_empty());
-    });
+    assert!(ir.geometry.surfaces.is_empty());
+}
+
+#[test]
+fn nonvisible_plane_envelope_transfers_in_novisgeom_namespace() {
+    let mut scan = scan_bytes_ok(crate::test_support::build_prt("plane", &[]));
+    scan.surfaces
+        .nonvisible_rows
+        .push(crate::surface::SurfaceRow {
+            id: 17,
+            kind: crate::surface::SurfaceKind::Plane,
+            feature_id: 1,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::CodeF6,
+            next_surface: 0,
+            offset: 0,
+        });
+    scan.planes
+        .nonvisible_envelopes
+        .push(crate::surface::PlaneEnvelopeRecord {
+            surface_id: 17,
+            body: Vec::new(),
+            envelope: crate::surface::PlaneEnvelope::Standard {
+                bounds_2d: [[Some(0.0), Some(0.0)], [Some(1.0), Some(1.0)]],
+                corners_3d: [
+                    [Some(5.5), Some(14.7), Some(-13.0)],
+                    [Some(5.5), Some(18.0), Some(30.0)],
+                ],
+            },
+            corner_coordinate_equal: [Some(true), Some(false), Some(false)],
+            scalar_tokens: Vec::new(),
+            row_offset: 0,
+            offset: 0,
+        });
+    let mut ir = CadIr::empty();
+    transfer_surface_planes(&scan, &mut ir, &mut SourceUnitCarriers::default())
+        .expect("nonvisible plane transfer");
+    let Some(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane),
+    )) = ir
+        .geometry
+        .surfaces
+        .first()
+        .map(|surface| &surface.geometry)
+    else {
+        panic!("nonvisible plane was not admitted");
+    };
+    assert_eq!(
+        ir.geometry.surfaces[0].id.as_str(),
+        "creo:novisgeom:surface#17"
+    );
+    assert_eq!(
+        ir.geometry.surfaces[0]
+            .source_object
+            .as_ref()
+            .map(|source| source.object_id.as_str()),
+        Some("NovisGeom:17")
+    );
+    assert_eq!(plane.origin().get(), Point3::new(5.5, 14.7, -13.0));
+    assert_eq!(*plane.frame().axis().as_raw(), Vector3::new(1.0, 0.0, 0.0));
 }
 
 #[test]
@@ -266,19 +323,9 @@ fn placed_plane_origin_is_in_millimeters_at_ir_admission() {
     ));
     scan.framing.principal_unit = Some(PrincipalUnitSystem::InchPoundMassSecond);
     let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     let scale = PositiveReal::new(25.4).expect("inch scale");
     let mut source_carriers = SourceUnitCarriers::new(Some(scale));
-    crate::decode::with_service_context(|ctx| {
-        transfer_placed_plane_surfaces_into_ir(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut annotations,
-            &mut source_carriers,
-        )
-        .expect("placed plane transfer");
-    });
+    transfer_surface_planes(&scan, &mut ir, &mut source_carriers).expect("placed plane transfer");
     let Some(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane),
     )) = ir
@@ -316,10 +363,10 @@ fn placed_plane_origin_is_in_millimeters_at_ir_admission() {
 #[test]
 fn placed_plane_scaled_origin_overflow_refuses_unrepresentable_ir() {
     let mut scan = scan_bytes_ok(crate::test_support::build_prt("plane", &[]));
-    scan.planes.local_systems.push(PlaneLocalSystem {
-        surface_id: 18,
-        body: Vec::new(),
-        slots: [
+    push_support_plane(
+        &mut scan,
+        18,
+        [
             1.0,
             0.0,
             0.0,
@@ -334,26 +381,13 @@ fn placed_plane_scaled_origin_overflow_refuses_unrepresentable_ir() {
             0.0,
         ]
         .map(Some),
-        layout: Some(PlaneSupportFrameLayout::SupportTriples),
-        classification: LocalSystemClassification::Simple,
-        row_offset: 0,
-        offset: 0,
-    });
+    );
     scan.framing.principal_unit = Some(PrincipalUnitSystem::InchPoundMassSecond);
     let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-    crate::decode::with_service_context(|ctx| {
-        let error = transfer_placed_plane_surfaces_into_ir(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut annotations,
-            &mut source_carriers,
-        )
+    let error = transfer_surface_planes(&scan, &mut ir, &mut source_carriers)
         .expect_err("the millimeter plane origin is not representable");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-    });
+    assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
     assert!(ir.geometry.surfaces.is_empty());
 }
 
@@ -430,9 +464,41 @@ fn datum_plane_scaled_origin_overflow_refuses_unrepresentable_ir() {
     assert!(ir.geometry.surfaces.is_empty());
 }
 
+/// A scan whose `reference` section holds no records.
+fn reference_scan() -> crate::container::ContainerScan<'static> {
+    scan_bytes_ok(crate::test_support::build_prt("reference", &[]))
+}
+
+/// Transfers one reference family at 25.4 millimetres per source unit.
+#[track_caller]
+fn admit_inch_references(
+    scan: &crate::container::ContainerScan<'_>,
+    transfer: fn(
+        &cadmpeg_core::decode::DecodeContext<'_>,
+        &crate::container::ContainerScan<'_>,
+        &mut CadIr,
+        &mut cadmpeg_ir::AnnotationBuilder,
+        &mut SourceUnitCarriers,
+    ) -> Result<(), CodecError>,
+) -> (CadIr, SourceUnitCarriers) {
+    let mut ir = CadIr::empty();
+    let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+    crate::decode::with_service_context(|ctx| {
+        transfer(
+            ctx,
+            scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut carriers,
+        )
+    })
+    .expect("reference transfer");
+    (ir, carriers)
+}
+
 #[test]
 fn reference_line_origin_is_in_millimeters_at_ir_admission() {
-    let mut scan = scan_bytes_ok(crate::test_support::build_prt("reference", &[]));
+    let mut scan = reference_scan();
     scan.references.lines.push(
         crate::reference::ReferenceLine::try_new(
             crate::reference::ReferenceLineKind::Line,
@@ -444,18 +510,7 @@ fn reference_line_origin_is_in_millimeters_at_ir_admission() {
         )
         .expect("checked reference geometry"),
     );
-    let mut ir = CadIr::empty();
-    let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-    crate::decode::with_service_context(|ctx| {
-        transfer_reference_lines(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut cadmpeg_ir::AnnotationBuilder::new(),
-            &mut carriers,
-        )
-        .expect("reference line transfer");
-    });
+    let (ir, carriers) = admit_inch_references(&scan, transfer_reference_lines);
     let curve = ir.geometry.curves.first().expect("reference line");
     let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &curve.geometry else {
         panic!("reference line changed family");
@@ -476,7 +531,7 @@ fn reference_line_origin_is_in_millimeters_at_ir_admission() {
 
 #[test]
 fn reference_line_scaled_origin_overflow_refuses_before_ir_admission() {
-    let mut scan = scan_bytes_ok(crate::test_support::build_prt("reference", &[]));
+    let mut scan = reference_scan();
     scan.references.lines.push(
         crate::reference::ReferenceLine::try_new(
             crate::reference::ReferenceLineKind::Line,
@@ -506,7 +561,7 @@ fn reference_line_scaled_origin_overflow_refuses_before_ir_admission() {
 
 #[test]
 fn reference_circle_radius_is_in_millimeters_at_ir_admission() {
-    let mut scan = scan_bytes_ok(crate::test_support::build_prt("reference", &[]));
+    let mut scan = reference_scan();
     scan.references.circles.push(
         crate::reference::ReferenceCircle::try_new(
             7,
@@ -526,18 +581,7 @@ fn reference_circle_radius_is_in_millimeters_at_ir_admission() {
         )
         .expect("checked reference geometry"),
     );
-    let mut ir = CadIr::empty();
-    let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-    crate::decode::with_service_context(|ctx| {
-        transfer_reference_circles(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut cadmpeg_ir::AnnotationBuilder::new(),
-            &mut carriers,
-        )
-        .expect("reference circle transfer");
-    });
+    let (ir, carriers) = admit_inch_references(&scan, transfer_reference_circles);
     let curve = ir.geometry.curves.first().expect("reference circle");
     let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &curve.geometry else {
         panic!("reference circle changed family");
@@ -554,7 +598,7 @@ fn reference_circle_radius_is_in_millimeters_at_ir_admission() {
 
 #[test]
 fn reference_ellipse_radii_are_in_millimeters_at_ir_admission() {
-    let mut scan = scan_bytes_ok(crate::test_support::build_prt("reference", &[]));
+    let mut scan = reference_scan();
     scan.references.ellipses.push(
         crate::reference::ReferenceEllipse::try_new(
             8,
@@ -570,18 +614,7 @@ fn reference_ellipse_radii_are_in_millimeters_at_ir_admission() {
         )
         .expect("checked reference geometry"),
     );
-    let mut ir = CadIr::empty();
-    let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-    crate::decode::with_service_context(|ctx| {
-        transfer_reference_ellipses(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut cadmpeg_ir::AnnotationBuilder::new(),
-            &mut carriers,
-        )
-        .expect("reference ellipse transfer");
-    });
+    let (ir, carriers) = admit_inch_references(&scan, transfer_reference_ellipses);
     let curve = ir.geometry.curves.first().expect("reference ellipse");
     let CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)) = &curve.geometry else {
         panic!("reference ellipse changed family");

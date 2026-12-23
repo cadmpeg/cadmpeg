@@ -112,7 +112,7 @@ fn parse_collection(
     let count = view
         .counted(u64::from(declared), owner_ref::LEN)
         .ok_or_else(|| invalid(view))?;
-    let mut members = ctx.alloc_filled(count.get(), 0, "F3D sketch collection members")?;
+    let mut members = ctx.alloc_filled_bounded(count, 0, "F3D sketch collection members")?;
     let mut run_is_typed = None;
     for member in &mut members {
         let mut end = 0;

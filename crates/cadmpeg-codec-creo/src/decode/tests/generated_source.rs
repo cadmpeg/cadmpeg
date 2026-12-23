@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: generated source.
 
-use super::{simple_drilled_recipe_surface_rows, simple_drilled_recipe_table, surface_row};
-use crate::decode::feature_history::draft::schema_operation;
+use super::service_schema_operation;
+use super::{simple_drilled_recipe_surface_rows, simple_drilled_recipe_table};
 use crate::decode::feature_history::link::{
     analytic_surface_id_for_feature, generated_surface_id_for_feature,
     ordered_analytic_surface_id_for_feature, ordered_family_surface_bindings_for_feature,
@@ -22,6 +22,12 @@ use crate::decode::holes::drilled::{
     simple_drilled_hole_dimension_values, simple_drilled_hole_recipe, SimpleDrilledDimensionFamily,
 };
 use crate::decode::operation::{Hole, HoleForm, HolePlacement, Operation};
+use crate::test_support::dimension_table;
+use crate::test_support::feature_entity_table;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::resolved_dimension;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
 use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::decode::surfaces::cylinders::rowless_round_table_candidates;
@@ -44,34 +50,14 @@ fn admitted_spans(raw: [[Option<f64>; 2]; 3]) -> [[Option<PositiveLength>; 2]; 3
 
 #[test]
 fn generated_source_ids_bind_carriers_independently_of_table_position() {
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         17,
         80,
         vec![
-            crate::feature::entity::FeatureEntityTableEntry {
-                entity_id: 42,
-                payload: crate::feature::entity::entry_payload(200, Some(10), None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            },
-            crate::feature::entity::FeatureEntityTableEntry {
-                entity_id: 41,
-                payload: crate::feature::entity::entry_payload(200, Some(8), None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            },
-            crate::feature::entity::FeatureEntityTableEntry {
-                entity_id: 43,
-                payload: crate::feature::entity::entry_payload(200, Some(9), None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            },
+            table_entry(42, 200, Some(10)),
+            table_entry(41, 200, Some(8)),
+            table_entry(43, 200, Some(9)),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([41, 42, 43]);
     let order = crate::feature::definitions::FeatureOrderTable {
@@ -94,15 +80,7 @@ fn generated_source_ids_bind_carriers_independently_of_table_position() {
         ],
         offset: 0,
     };
-    let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, kind: crate::surface::SurfaceKind| surface_row(id, kind, 17, 0);
     let rows = vec![
         row(41, crate::surface::SurfaceKind::Cylinder),
         row(42, crate::surface::SurfaceKind::Cone),
@@ -291,14 +269,7 @@ fn generated_source_ids_bind_carriers_independently_of_table_position() {
 #[test]
 fn paired_cylinder_sources_and_planar_support_identify_counterbore_form() {
     let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
+        |entity_id, class_id, source_entity_id| table_entry(entity_id, class_id, source_entity_id);
     let entries = vec![
         entry(21, 204, None),
         entry(22, 203, None),
@@ -316,23 +287,8 @@ fn paired_cylinder_sources_and_planar_support_identify_counterbore_form() {
         entry(34, 200, Some(6)),
         entry(35, 200, Some(7)),
     ];
-    let table = crate::feature::entity::FeatureEntityTable::new(
-        9,
-        29,
-        entries,
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([11, 12, 13, 15, 16]);
-    let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 9,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let table = feature_entity_table(9, 29, entries).with_surface_ids([11, 12, 13, 15, 16]);
+    let row = |id, kind: crate::surface::SurfaceKind| surface_row(id, kind, 9, 0);
     let mut rows = vec![
         row(11, crate::surface::SurfaceKind::Cylinder),
         row(12, crate::surface::SurfaceKind::Cylinder),
@@ -357,14 +313,7 @@ fn split_patch_counterbore_fixture() -> (
     Vec<crate::surface::SurfaceRow>,
 ) {
     let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
+        |entity_id, class_id, source_entity_id| table_entry(entity_id, class_id, source_entity_id);
     let entries = vec![
         entry(21, 204, None),
         entry(22, 203, None),
@@ -381,23 +330,8 @@ fn split_patch_counterbore_fixture() -> (
         entry(32, 200, Some(6)),
         entry(33, 200, Some(7)),
     ];
-    let table = crate::feature::entity::FeatureEntityTable::new(
-        9,
-        29,
-        entries,
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([15, 16, 30, 31, 33]);
-    let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 9,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let table = feature_entity_table(9, 29, entries).with_surface_ids([15, 16, 30, 31, 33]);
+    let row = |id, kind: crate::surface::SurfaceKind| surface_row(id, kind, 9, 0);
     let rows = vec![
         row(15, crate::surface::SurfaceKind::Cylinder),
         row(16, crate::surface::SurfaceKind::Cylinder),
@@ -485,28 +419,9 @@ fn paired_cone_and_cylinder_sources_identify_simple_drilled_recipe() {
 
 #[test]
 fn simple_drilled_dimensions_require_complete_agreeing_tables() {
-    let table =
-        |radius: f64, angle: f64, depth: f64| crate::feature::definitions::FeatureDimensionTable {
-            declared_count: 3,
-            entity_ref: Some(88),
-            rows: [(2, radius, 0), (10, angle, 1), (2, depth, 2)]
-                .into_iter()
-                .map(|(dimension_type, value, external_id)| {
-                    crate::feature::definitions::FeatureDimension {
-                        dimension_type,
-                        value: crate::feature::definitions::DimensionValue::Resolved(value),
-                        value_body: Vec::new(),
-                        direction_byte: 0,
-                        auxiliary_value: Some(0.0),
-                        auxiliary_body: Vec::new(),
-                        external_id,
-                        references: None,
-                        offset: 0,
-                    }
-                })
-                .collect(),
-            offset: 0,
-        };
+    let table = |radius: f64, angle: f64, depth: f64| {
+        dimension_table(&[(2, radius, 0), (10, angle, 1), (2, depth, 2)])
+    };
     let angle = 118.0_f64.to_radians();
     let id2 = SimpleDrilledDimensionFamily::ExternalId2Depth;
     let first = table(4.2, angle, -25.0);
@@ -814,17 +729,7 @@ fn unowned_drilled_templates_do_not_supply_dimensions_or_hide_independent_geomet
         .extend(simple_drilled_recipe_surface_rows(9));
     let drill_point_angle = 118.0_f64.to_radians();
     let dimension =
-        |dimension_type, external_id, value| crate::feature::definitions::FeatureDimension {
-            dimension_type,
-            value: crate::feature::definitions::DimensionValue::Resolved(value),
-            value_body: Vec::new(),
-            direction_byte: 0,
-            auxiliary_value: Some(0.0),
-            auxiliary_body: Vec::new(),
-            external_id,
-            references: None,
-            offset: 0,
-        };
+        |dimension_type, external_id, value| resolved_dimension(dimension_type, value, external_id);
     scan.features
         .definitions
         .push(crate::feature::definitions::FeatureDefinition {
@@ -863,15 +768,7 @@ fn unowned_drilled_templates_do_not_supply_dimensions_or_hide_independent_geomet
                 owner_feature_id: replay_owner,
             };
         assert!(matches!(
-            crate::decode::with_service_context(|ctx| schema_operation(
-                ctx,
-                &scan,
-                &CadIr::empty(),
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                9,
-                Some(SchemaClass::Hole),
-                "Hole",
-            )).expect("valid test fixture"),
+            service_schema_operation(&scan, &CadIr::empty(), 9, Some(SchemaClass::Hole), "Hole"),
             Operation::Hole(Hole {
                 form: HoleForm::Unread,
                 diameter: None,
@@ -883,80 +780,78 @@ fn unowned_drilled_templates_do_not_supply_dimensions_or_hide_independent_geomet
         ));
     }
 
-    let compact_entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             9,
             29,
             vec![
-                compact_entry(21, 204, None),
-                compact_entry(22, 203, None),
-                compact_entry(23, 200, Some(0)),
-                compact_entry(24, 200, None),
+                table_entry(21, 204, None),
+                table_entry(22, 203, None),
+                table_entry(23, 200, Some(0)),
+                table_entry(24, 200, None),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([24]),
     );
     scan.surfaces
         .rows
-        .push(surface_row(24, 9, crate::surface::SurfaceKind::Cylinder));
+        .push(surface_row(24, crate::surface::SurfaceKind::Cylinder, 9, 0));
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &CadIr::empty(),
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            9,
-            Some(SchemaClass::Hole),
-            "Hole",
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &CadIr::empty(), 9, Some(SchemaClass::Hole), "Hole"),
         Operation::Hole(Hole {
             form: HoleForm::Simple,
+            direction_from_axis: false,
             diameter: None,
             depth: None,
             ..
         })
     ));
+
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        [0.0; 3],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        0.75,
+        Some(2.0),
+    )
+    .expect("cylinder frame");
+    scan.surfaces
+        .parameters
+        .push(crate::surface::SurfaceParameterRecord {
+            surface_id: 24,
+            body: Vec::new(),
+            scalar_tokens: Vec::new(),
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: crate::surface::SurfaceParameterCarrier::Resolved(
+                crate::surface::InlineSurfaceCarrier::Cylinder {
+                    frame,
+                    split_bounds: None,
+                },
+            ),
+            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+            offset: 0,
+            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+            body_offset: 0,
+        });
+    let operation =
+        service_schema_operation(&scan, &CadIr::empty(), 9, Some(SchemaClass::Hole), "Hole");
+    let Operation::Hole(hole) = operation else {
+        panic!("hole");
+    };
+    assert!(matches!(
+        hole.placements[..],
+        [HolePlacement::Directed { .. }]
+    ));
+    assert!(hole.direction_from_axis);
 }
 
 #[test]
 fn counterbore_sources_require_materialized_table_membership() {
-    let entry = |entity_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-        entity_id,
-        payload: crate::feature::entity::entry_payload(200, Some(source_entity_id), None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
+    let entry = |entity_id, source_entity_id| table_entry(entity_id, 200, Some(source_entity_id));
     let entries = vec![entry(11, 4), entry(12, 4), entry(15, 7), entry(16, 7)];
-    let table = crate::feature::entity::FeatureEntityTable::new(
-        9,
-        29,
-        entries,
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([11, 15, 16]);
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Cylinder,
-        feature_id: 9,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let table = feature_entity_table(9, 29, entries).with_surface_ids([11, 15, 16]);
+    let row = |id| surface_row(id, crate::surface::SurfaceKind::Cylinder, 9, 0);
     let mut scan = crate::test_support::empty_container_scan();
     let duplicate_productive_table = table.clone();
     scan.features.entity_tables.push(table);
@@ -990,31 +885,13 @@ fn counterbore_sources_require_materialized_table_membership() {
 
 #[test]
 fn counterbore_dimensions_require_complete_agreeing_radius_anchored_tables() {
-    let table = |depth: f64| crate::feature::definitions::FeatureDimensionTable {
-        declared_count: 4,
-        entity_ref: Some(88),
-        rows: [
+    let table = |depth: f64| {
+        dimension_table(&[
             (2, 0.098, 0),
             (2, 0.463_628_944_932_919_5, 1),
             (1, depth, 2),
             (2, 0.3125, 3),
-        ]
-        .into_iter()
-        .map(
-            |(dimension_type, value, external_id)| crate::feature::definitions::FeatureDimension {
-                dimension_type,
-                value: crate::feature::definitions::DimensionValue::Resolved(value),
-                value_body: Vec::new(),
-                direction_byte: 0,
-                auxiliary_value: Some(0.0),
-                auxiliary_body: Vec::new(),
-                external_id,
-                references: None,
-                offset: 0,
-            },
-        )
-        .collect(),
-        offset: 0,
+        ])
     };
     let first = table(0.15);
     let second = table(0.15);
@@ -1036,27 +913,7 @@ fn counterbore_dimensions_require_complete_agreeing_radius_anchored_tables() {
 
 #[test]
 fn overflowing_counterbore_diameter_is_not_admitted() {
-    let table = crate::feature::definitions::FeatureDimensionTable {
-        declared_count: 4,
-        entity_ref: Some(88),
-        rows: [(2, 0.098, 0), (2, 0.46, 1), (1, 0.15, 2), (2, f64::MAX, 3)]
-            .into_iter()
-            .map(|(dimension_type, value, external_id)| {
-                crate::feature::definitions::FeatureDimension {
-                    dimension_type,
-                    value: crate::feature::definitions::DimensionValue::Resolved(value),
-                    value_body: Vec::new(),
-                    direction_byte: 0,
-                    auxiliary_value: Some(0.0),
-                    auxiliary_body: Vec::new(),
-                    external_id,
-                    references: None,
-                    offset: 0,
-                }
-            })
-            .collect(),
-        offset: 0,
-    };
+    let table = dimension_table(&[(2, 0.098, 0), (2, 0.46, 1), (1, 0.15, 2), (2, f64::MAX, 3)]);
     assert_eq!(
         counterbore_dimension_values(std::iter::once(&table), &[f64::MAX]),
         None
@@ -1076,19 +933,9 @@ fn counterbore_envelope_family_accepts_signed_depth_and_optional_drill_angle() {
             (4, 2, -295.661),
         ]
         .into_iter()
-        .map(
-            |(external_id, dimension_type, value)| crate::feature::definitions::FeatureDimension {
-                dimension_type,
-                value: crate::feature::definitions::DimensionValue::Resolved(value),
-                value_body: Vec::new(),
-                direction_byte: 0,
-                auxiliary_value: Some(0.0),
-                auxiliary_body: Vec::new(),
-                external_id,
-                references: None,
-                offset: 0,
-            },
-        )
+        .map(|(external_id, dimension_type, value)| {
+            resolved_dimension(dimension_type, value, external_id)
+        })
         .collect(),
         offset: 0,
     };
@@ -1283,7 +1130,7 @@ fn counterbore_bore_patches_inherit_the_unique_larger_cylinder_frame() {
 
 #[test]
 fn counterbore_step_support_supplies_only_its_unoriented_normal_axis() {
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         9,
         29,
         vec![
@@ -1291,14 +1138,12 @@ fn counterbore_step_support_supplies_only_its_unoriented_normal_axis() {
             crate::feature::entity::dummy_table_entry(13),
             crate::feature::entity::dummy_table_entry(15),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([11, 13, 15]);
     let rows = [
-        surface_row(11, 9, crate::surface::SurfaceKind::Cylinder),
-        surface_row(13, 9, crate::surface::SurfaceKind::Plane),
-        surface_row(15, 9, crate::surface::SurfaceKind::Cylinder),
+        surface_row(11, crate::surface::SurfaceKind::Cylinder, 9, 0),
+        surface_row(13, crate::surface::SurfaceKind::Plane, 9, 0),
+        surface_row(15, crate::surface::SurfaceKind::Cylinder, 9, 0),
     ];
     let frame = crate::surface::PlaneLocalSystem {
         surface_id: 13,
@@ -1340,8 +1185,7 @@ fn counterbore_step_support_supplies_only_its_unoriented_normal_axis() {
 #[test]
 fn simple_drilled_axis_accepts_only_coaxial_dimension_matched_carriers() {
     let frame = |origin, axis, radius| {
-        crate::surface::PositionalCylinderFrame::new(origin, axis, [0.0, 1.0, 0.0], radius, None)
-            .expect("valid positional cylinder frame")
+        positional_cylinder_frame(origin, axis, [0.0, 1.0, 0.0], radius, None)
     };
     let first = frame([2.0, -3.0, 4.0], [1.0, 0.0, 0.0], 0.25);
     let shifted = frame([7.0, -3.0, 4.0], [-1.0, 0.0, 0.0], 0.25);
@@ -1462,15 +1306,7 @@ fn counterbore_corner_envelopes_define_the_directed_stepped_span() {
 
 #[test]
 fn unresolved_round_diagnostic_requires_the_four_entry_layout() {
-    let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 23,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, kind: crate::surface::SurfaceKind| surface_row(id, kind, 23, 0);
     let rows = vec![
         row(10, crate::surface::SurfaceKind::Plane),
         row(11, crate::surface::SurfaceKind::Plane),

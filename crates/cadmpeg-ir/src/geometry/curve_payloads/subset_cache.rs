@@ -5,7 +5,9 @@ use crate::math::portable::Portable;
 use std::f64::consts::PI;
 
 use super::SubsetCurveConstruction;
-use crate::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use crate::geometry::analytic::{
+    CircleCurve, EllipseCurve, HyperbolaCurve, LineCurve, ParabolaCurve,
+};
 use crate::geometry::{PlacedCurve, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
@@ -71,6 +73,8 @@ fn local_geometry(
             }
             phased_ellipse(ellipse, origin, sense)
         }
+        SolvedCurveGeometry::Parabola(parabola) => phased_parabola(parabola, origin, sense),
+        SolvedCurveGeometry::Hyperbola(hyperbola) => phased_hyperbola(hyperbola, origin, sense),
         SolvedCurveGeometry::Nurbs(nurbs) => {
             let mut nurbs = nurbs.clone();
             if sense {
@@ -120,6 +124,109 @@ fn phased_ellipse(ellipse: &EllipseCurve, angle: f64, sense: bool) -> Option<Sol
     )
     .ok()?;
     PlacedCurve::try_new(Box::new(SolvedCurveGeometry::Circle(unit)), transform)
+        .ok()
+        .map(SolvedCurveGeometry::Transformed)
+}
+
+/// A parabola whose parameter 0 lies at `origin` is not in vertex form: it is
+/// `point(origin) + s * tangent(origin) + s^2 * f * x`, the parabola of focal
+/// distance 1 placed by the affine map that shears its axes to those vectors.
+fn phased_parabola(
+    parabola: &ParabolaCurve,
+    origin: f64,
+    sense: bool,
+) -> Option<SolvedCurveGeometry> {
+    if origin == 0.0 {
+        let frame = rotated_frame(parabola.frame(), 0.0, sense)?;
+        return Some(SolvedCurveGeometry::Parabola(ParabolaCurve::new(
+            parabola.vertex(),
+            frame,
+            parabola.focal_distance(),
+        )));
+    }
+    let x = *parabola.frame().reference().as_raw();
+    let y = *parabola.frame().binormal().as_raw();
+    let focal = parabola.focal_distance().get();
+    let turn = if sense { 1.0 } else { -1.0 };
+    let vertex = parabola.vertex().get();
+    let along = focal * origin;
+    let unit = ParabolaCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .ok()?;
+    placed_conic(
+        SolvedCurveGeometry::Parabola(unit),
+        combine(focal, x, 0.0, y),
+        combine(turn * along, x, turn * focal, y),
+        *parabola.frame().axis().as_raw(),
+        vertex.translated(combine(along * origin, x, 2.0 * along, y), 1.0),
+    )
+}
+
+/// A hyperbola whose parameter 0 lies at `origin` is not in vertex form: it is
+/// `center + cosh(s) * point(origin) + sinh(s) * tangent(origin)`, the unit
+/// hyperbola placed by the affine map with those vectors as columns.
+fn phased_hyperbola(
+    hyperbola: &HyperbolaCurve,
+    origin: f64,
+    sense: bool,
+) -> Option<SolvedCurveGeometry> {
+    if origin == 0.0 {
+        let frame = rotated_frame(hyperbola.frame(), 0.0, sense)?;
+        return Some(SolvedCurveGeometry::Hyperbola(HyperbolaCurve::new(
+            hyperbola.center(),
+            frame,
+            hyperbola.major_radius(),
+            hyperbola.minor_radius(),
+        )));
+    }
+    let x = *hyperbola.frame().reference().as_raw();
+    let y = *hyperbola.frame().binormal().as_raw();
+    let (major, minor) = (
+        hyperbola.major_radius().get(),
+        hyperbola.minor_radius().get(),
+    );
+    let (sinh, cosh) = (origin.portable_sinh(), origin.portable_cosh());
+    let turn = if sense { 1.0 } else { -1.0 };
+    let unit = HyperbolaCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        1.0,
+    )
+    .ok()?;
+    placed_conic(
+        SolvedCurveGeometry::Hyperbola(unit),
+        combine(major * cosh, x, minor * sinh, y),
+        combine(turn * major * sinh, x, turn * minor * cosh, y),
+        *hyperbola.frame().axis().as_raw(),
+        hyperbola.center().get(),
+    )
+}
+
+/// `a * x + b * y`.
+fn combine(a: f64, x: Vector3, b: f64, y: Vector3) -> Vector3 {
+    Vector3::new(a * x.x + b * y.x, a * x.y + b * y.y, a * x.z + b * y.z)
+}
+
+/// `unit` placed by the affine map with these columns.
+fn placed_conic(
+    unit: SolvedCurveGeometry,
+    first: Vector3,
+    second: Vector3,
+    axis: Vector3,
+    origin: Point3,
+) -> Option<SolvedCurveGeometry> {
+    let transform = crate::transform::Transform::affine([
+        [first.x, second.x, axis.x, origin.x],
+        [first.y, second.y, axis.y, origin.y],
+        [first.z, second.z, axis.z, origin.z],
+    ])?;
+    PlacedCurve::try_new(Box::new(unit), transform)
         .ok()
         .map(SolvedCurveGeometry::Transformed)
 }

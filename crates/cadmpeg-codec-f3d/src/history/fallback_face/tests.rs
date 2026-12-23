@@ -220,23 +220,23 @@ fn a_group_member_needs_its_own_face_to_touch_its_lanes() {
     assert!(!withdrawals.admits_pairs(&[(&withdrawn, 10), (&other, 60)], &topology, &mut queries));
 }
 
+fn parsed_structure(fields: &[i32]) -> crate::records::topology::face::DesignFaceRecipeStructure {
+    crate::test_support::with_decode_context(|ctx| {
+        crate::design::decode::operands::recipe_structure::face_recipe_structure(ctx, fields)
+            .unwrap()
+            .unwrap()
+    })
+}
+
 #[test]
 fn a_node_without_a_parsed_structure_names_no_lane() {
     use crate::records::topology::face::DesignFaceRecipeNode;
     // Lanes 0 and 1 touch the top 10; lane 2 names the bottom 40.
     let mut operand = operand(&[&[20], &[30], &[40]]);
     assert_eq!(fit_of(&operand, &[10]), LaneFit::Apart(2));
-    let structure = crate::test_support::with_decode_context(|ctx| {
-        crate::design::decode::operands::recipe_structure::face_recipe_structure(
-            ctx,
-            &[
-                0, -1, 1, -1, 2, -1, 3, 0, -1, 1, -1, 1, -1, 0, 0, -1, 3, 0, -1, 1, -1, 1, -1, 0,
-                0, -1,
-            ],
-        )
-        .unwrap()
-        .unwrap()
-    });
+    let structure = parsed_structure(&[
+        0, -1, 1, -1, 2, -1, 3, 0, -1, 1, -1, 1, -1, 0, 0, -1, 3, 0, -1, 1, -1, 1, -1, 0, 0, -1,
+    ]);
     operand.recipe_nodes = vec![
         DesignFaceRecipeNode {
             byte_offset: 0,
@@ -258,17 +258,10 @@ fn a_node_without_a_parsed_structure_names_no_lane() {
 fn a_one_clause_node_names_its_lanes() {
     use crate::records::topology::face::DesignFaceRecipeNode;
     // Lanes 0 and 1 touch the top 10; lane 2 names the bottom 40.
-    let structure = |fields: &[i32]| {
-        crate::test_support::with_decode_context(|ctx| {
-            crate::design::decode::operands::recipe_structure::face_recipe_structure(ctx, fields)
-                .unwrap()
-                .unwrap()
-        })
-    };
-    let two_clause = structure(&[
+    let two_clause = parsed_structure(&[
         0, -1, 1, -1, 2, -1, 3, 0, -1, 1, -1, 1, -1, 0, 0, -1, 3, 0, -1, 1, -1, 1, -1, 0, 0, -1,
     ]);
-    let one_clause = structure(&[2, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1]);
+    let one_clause = parsed_structure(&[2, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1]);
     assert_eq!(one_clause.sides.len(), 1);
     let node = |offset, structure| DesignFaceRecipeNode {
         byte_offset: offset,
@@ -284,19 +277,32 @@ fn a_one_clause_node_names_its_lanes() {
 }
 
 #[test]
+fn the_nodes_of_a_recipe_share_one_numbering_of_its_operands() {
+    use crate::records::topology::face::DesignFaceRecipeNode;
+    let structure = parsed_structure(&[2, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1]);
+    // Every node names all three lanes; lane 2 names the bottom 40.
+    let mut operand = operand(&[&[20], &[30], &[40]]);
+    operand.recipe_nodes = (0..3)
+        .map(|ordinal| DesignFaceRecipeNode {
+            byte_offset: 12 * ordinal,
+            end_byte_offset: 12 * (ordinal + 1),
+            program: Vec::new(),
+            recipe_structure: Some(structure.clone()),
+        })
+        .collect();
+    let numberings = crate::records::topology::face::count_prefix_numberings(|| {
+        assert_eq!(fit_of(&operand, &[10]), LaneFit::Apart(2));
+    });
+    assert_eq!(numberings, 1);
+}
+
+#[test]
 fn a_parsed_node_with_an_ordinal_outside_the_operands_names_no_lane() {
     use crate::records::topology::face::DesignFaceRecipeNode;
     // Lane 0 touches the top 10; lane 1 names the bottom 40.
     let mut operand = operand(&[&[20], &[40]]);
     assert_eq!(fit_of(&operand, &[10]), LaneFit::Apart(1));
-    let structure = crate::test_support::with_decode_context(|ctx| {
-        crate::design::decode::operands::recipe_structure::face_recipe_structure(
-            ctx,
-            &[2, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1],
-        )
-        .unwrap()
-        .unwrap()
-    });
+    let structure = parsed_structure(&[2, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1]);
     assert!(!structure.has_valid_boundary_edge_ordinals(&operand.recipe_references));
     operand.recipe_nodes = vec![DesignFaceRecipeNode {
         byte_offset: 0,

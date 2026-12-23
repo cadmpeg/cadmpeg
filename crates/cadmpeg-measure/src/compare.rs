@@ -19,7 +19,7 @@ mod instances;
 mod placement;
 mod rows;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceDimension, ResourceLimit};
 use cadmpeg_ir::CadIr;
@@ -164,6 +164,13 @@ pub enum Rule {
     NotCompared,
 }
 
+impl Rule {
+    /// Whether the rule compares a numeric quantity.
+    const fn numeric(self) -> bool {
+        matches!(self, Self::Equal | Self::Containment)
+    }
+}
+
 /// One side's value in a row.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -248,11 +255,6 @@ impl Row {
     #[must_use]
     pub const fn cause(&self) -> Option<CompareCause> {
         self.cause
-    }
-
-    /// Whether the row compares a numeric quantity.
-    const fn numeric(&self) -> bool {
-        matches!(self.rule, Rule::Equal | Rule::Containment)
     }
 }
 
@@ -508,16 +510,12 @@ pub fn compare(
     let mut work = PairWork { allowance, used: 0 };
     let members: Vec<&BodyMeasures> = bodies.iter().map(|(_, body)| *body).collect();
     let edges = compatible_pairs(&members, &context, &mut work)?;
-    let compatible_set: HashSet<(usize, usize)> = edges.iter().copied().collect();
-    let compatible = |first: usize, second: usize| {
-        compatible_set.contains(&(first.min(second), first.max(second)))
-    };
     let sides: Vec<bool> = bodies.iter().map(|(side, _)| *side).collect();
     let measurable: Vec<bool> = bodies
         .iter()
         .map(|(_, body)| rows::measurable(body))
         .collect();
-    let found = classes(&sides, &measurable, &edges, &compatible);
+    let found = classes(&sides, &measurable, &edges);
     let id = |index: usize| bodies[index].1.body().to_owned();
 
     let pair = |first: usize, second: usize, pairing: Pairing| {
@@ -526,7 +524,7 @@ pub fn compare(
             a: id(first),
             b: id(second),
             pairing,
-            quantities: body_rows(body_a, body_b, &context).rows,
+            quantities: body_rows(body_a, body_b, &context),
             informational: Informational {
                 surface_kinds_a: body_a.surface_kinds().clone(),
                 surface_kinds_b: body_b.surface_kinds().clone(),
@@ -632,7 +630,7 @@ pub fn compare(
         if row.agrees == Some(false) {
             disagrees = true;
         }
-        if row.agrees.is_some() && (row.numeric() || row.rule == Rule::Signature) {
+        if row.agrees.is_some() && (row.rule.numeric() || row.rule == Rule::Signature) {
             compared = true;
         }
     }

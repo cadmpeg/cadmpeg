@@ -205,16 +205,11 @@ fn without_classification(bytes: &mut Vec<u8>, count: u32) {
     bytes[at..at + 4].copy_from_slice(&count.to_le_bytes());
 }
 
-#[test]
-fn a_five_property_reference_stores_no_classification() {
-    let mut bytes = api_reference_extension(&[(
-        "11111111-2222-4333-8444-555555555555",
-        "Target",
-        "target.f3d",
-    )]);
-    without_classification(&mut bytes, 5);
+/// Assert that `bytes` parse to one reference, whose target document has its
+/// identity and version and charges no loss.
+fn assert_target_identity_without_loss(bytes: &[u8]) {
     crate::test_support::with_decode_context(|ctx| {
-        let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+        let table = parse(ctx, View::over_retained(bytes)).unwrap();
         assert_eq!(table.references.len(), 1);
         let identity = &table.documents["target.f3d"];
         assert_eq!(
@@ -227,6 +222,17 @@ fn a_five_property_reference_stores_no_classification() {
         );
         assert!(table.identity_losses.is_empty());
     });
+}
+
+#[test]
+fn a_five_property_reference_stores_no_classification() {
+    let mut bytes = api_reference_extension(&[(
+        "11111111-2222-4333-8444-555555555555",
+        "Target",
+        "target.f3d",
+    )]);
+    without_classification(&mut bytes, 5);
+    assert_target_identity_without_loss(&bytes);
 }
 
 #[test]
@@ -256,20 +262,7 @@ fn an_indirect_link_reference_stores_no_linked_asset() {
             )],
             classified,
         );
-        crate::test_support::with_decode_context(|ctx| {
-            let table = parse(ctx, View::over_retained(&bytes)).unwrap();
-            assert_eq!(table.references.len(), 1);
-            let identity = &table.documents["target.f3d"];
-            assert_eq!(
-                identity.document_id.as_ref().unwrap().as_str(),
-                "urn:adsk.wipprod:dm.lineage:Target"
-            );
-            assert_eq!(
-                identity.version.as_ref().unwrap().as_str(),
-                "urn:adsk.wipprod:fs.file:vf.Target?version=7"
-            );
-            assert!(table.identity_losses.is_empty());
-        });
+        assert_target_identity_without_loss(&bytes);
     }
 }
 
@@ -446,4 +439,24 @@ fn cross_form_properties_keep_reference_and_charge_loss() {
             assert!(table.identity_losses[0].message.contains(key));
         });
     }
+}
+
+#[test]
+fn manifest_reference_loss_states_the_file_name_of_a_stored_path() {
+    let mut bytes = api_reference_extension(&[(
+        "11111111-2222-4333-8444-555555555555",
+        "Target",
+        "D:/invented-account/Cache/target.f3d",
+    )]);
+    replace_property(&mut bytes, "LineageId", "urn:adsk.wipprod:dm.lineage:Other");
+    crate::test_support::with_decode_context(|ctx| {
+        let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+        assert_eq!(table.identity_losses.len(), 1);
+        let message = &table.identity_losses[0].message;
+        assert!(
+            message.starts_with("reference 0 (target.f3d): LineageId"),
+            "{message}"
+        );
+        assert!(!message.contains("invented-account"), "{message}");
+    });
 }

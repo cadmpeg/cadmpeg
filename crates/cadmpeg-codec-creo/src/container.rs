@@ -102,8 +102,6 @@ const VISIBGEOM: &str = "VisibGeom";
 /// systems, so this selector, rather than another unit-name string, is
 /// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
-/// Relative agreement of transverse bounds in ordered sweep caps.
-const EPS_SWEEP_CAP_BOUNDS: f64 = 1.0e-9;
 
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,6 +469,8 @@ pub(crate) struct SurfaceScan {
     /// Owners named by the rows of complete counted frames in the selected
     /// material model geometry namespace.
     pub(crate) row_owners: Vec<crate::surface::owners::SurfaceRowOwner>,
+    /// Visible surface rows reachable from the `qlt_array` quilt roots.
+    pub(crate) quilt_geometry_ids: BTreeSet<u32>,
     /// Typed fixed-prefix surface rows from the DEPDB cross-section geometry
     /// namespace. These are kept separate from model-face surface rows.
     pub(crate) cross_section_rows: Vec<SurfaceRow>,
@@ -592,11 +592,57 @@ pub(crate) struct CurveScan {
     /// Curve rows from the separate invisible and construction geometry
     /// namespace. These rows do not participate in model topology.
     pub(crate) nonvisible_topology_rows: Vec<CurveTopologyRow>,
+    /// Non-visible curve rows joined as same-face successor targets of the
+    /// visible topology graph.
+    pub(crate) scoped_nonvisible_topology_rows: Vec<CurveTopologyRow>,
     /// Complete one-sided curve rows from the DEPDB cross-section namespace.
     pub(crate) cross_section_rows: Vec<DepdbCurveRow>,
 }
 
 impl CurveScan {
+    /// Model topology rows, including the scoped non-visible successor rows.
+    pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
+        self.topology_rows
+            .iter()
+            .chain(&self.scoped_nonvisible_topology_rows)
+    }
+
+    /// Whether `curve_id` names only a scoped non-visible topology row.
+    pub(crate) fn is_nonvisible_curve(&self, curve_id: u32) -> bool {
+        self.scoped_nonvisible_topology_rows
+            .iter()
+            .any(|row| row.id == curve_id)
+            && !self.topology_rows.iter().any(|row| row.id == curve_id)
+    }
+
+    /// The curve identity namespace and section name of `curve_id`.
+    pub(crate) fn curve_namespace(
+        &self,
+        curve_id: u32,
+    ) -> (&'static cadmpeg_ir::ids::IdentityNamespace, &'static str) {
+        const VISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::VISIBGEOM_CURVE;
+        const NONVISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::NOVISGEOM_CURVE;
+        if self.is_nonvisible_curve(curve_id) {
+            (NONVISIBLE, "NovisGeom")
+        } else {
+            (VISIBLE, "VisibGeom")
+        }
+    }
+
+    /// The edge identity namespace of `curve_id`.
+    pub(crate) fn edge_namespace(
+        &self,
+        curve_id: u32,
+    ) -> &'static cadmpeg_ir::ids::IdentityNamespace {
+        const VISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::VISIBGEOM_EDGE;
+        const NONVISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::NOVISGEOM_EDGE;
+        if self.is_nonvisible_curve(curve_id) {
+            NONVISIBLE
+        } else {
+            VISIBLE
+        }
+    }
+
     pub(crate) fn legacy_two_chart_paths(&self) -> impl Iterator<Item = &TwoChartPcurveSamples> {
         self.two_chart_pcurves
             .iter()
@@ -1949,14 +1995,29 @@ fn curve_expressions(
     )
 }
 
+/// The framed curve rows of each section with the section's file offset.
+fn curve_sections<'a>(
+    sections: &'a [ScannedSection<'_>],
+    face_ids: &BTreeSet<u32>,
+) -> Vec<(usize, curve::CurveSection<'a>)> {
+    sections
+        .iter()
+        .map(|section| {
+            (
+                section.section.offset(),
+                curve::CurveSection::new(section.region, section.scalars(), Some(face_ids)),
+            )
+        })
+        .collect()
+}
+
 fn curve_parameters(
     ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
 ) -> Result<Vec<CurveParameterRecord>, CodecError> {
-    collect_section_records_result(
-        sections.iter(),
-        |bytes| curve::parameter_records_with_face_ids(ctx, bytes, Some(face_ids)),
+    collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| curve::parameter_records_from_section(ctx, section),
         |record, base| {
             record.offset += base;
             record.body_offset += base;
@@ -1973,7 +2034,8 @@ fn two_chart_pcurves(
     face_ids: &BTreeSet<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<TwoChartPcurveSamples>, CodecError> {
-    two_chart_pcurves_with_modes(ctx, sections, face_ids, losses).map(|scan| scan.samples)
+    two_chart_pcurves_with_modes(ctx, &curve_sections(sections, face_ids), losses)
+        .map(|scan| scan.samples)
 }
 
 struct TwoChartPcurveScan {
@@ -1985,22 +2047,16 @@ struct TwoChartPcurveScan {
 
 fn two_chart_pcurves_with_modes(
     ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartPcurveScan, CodecError> {
     let mut angular_ids = BTreeSet::new();
     let mut legacy_compatible_ids = BTreeSet::new();
-    let mut records = collect_section_records_result(
-        sections.iter(),
-        |bytes| {
+    let mut records = collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| {
             let (records, angular, legacy_compatible) =
-                curve::two_chart_pcurve_samples_with_modes_and_legacy(
-                    ctx,
-                    bytes,
-                    Some(face_ids),
-                    losses,
-                )?;
+                curve::two_chart_pcurve_samples_from_section(ctx, section, losses)?;
             angular_ids.extend(angular);
             legacy_compatible_ids.extend(legacy_compatible);
             Ok(records)
@@ -2055,12 +2111,11 @@ fn curve_prototype_topology(
 }
 
 fn curve_topology_rows(
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
 ) -> Result<Vec<CurveTopologyRow>, CodecError> {
-    collect_section_records_result(
-        sections.iter(),
-        |bytes| Ok(curve::topology_rows_with_face_ids(bytes, Some(face_ids))),
+    collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| Ok(curve::topology_rows_from_section(section)),
         |row, base| row.offset += base,
         |row| row.offset,
     )
@@ -2995,6 +3050,12 @@ pub(crate) fn scan_bytes<'a>(
         |record| record.offset,
     )?;
     surface_rows.as_mut_slice().sort_by_key(|left| left.offset);
+    let quilt_roots: Vec<u32> = model_geometry_sections
+        .iter()
+        .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
+        .collect();
+    let quilt_geometry_ids =
+        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(
@@ -3126,13 +3187,13 @@ pub(crate) fn scan_bytes<'a>(
                     ),
             ),
     );
-    let nonvisible_curve_parameters =
-        curve_parameters(ctx, &nonvisible_geometry_sections, &topology_face_ids)?;
-    let curve_parameters = curve_parameters(ctx, &model_geometry_sections, &topology_face_ids)?;
-    let nonvisible_curve_topology_rows =
-        curve_topology_rows(&nonvisible_geometry_sections, &topology_face_ids)?;
-    let mut curve_topology_rows =
-        curve_topology_rows(&model_geometry_sections, &topology_face_ids)?;
+    let nonvisible_curve_sections =
+        curve_sections(&nonvisible_geometry_sections, &topology_face_ids);
+    let model_curve_sections = curve_sections(&model_geometry_sections, &topology_face_ids);
+    let nonvisible_curve_parameters = curve_parameters(ctx, &nonvisible_curve_sections)?;
+    let curve_parameters = curve_parameters(ctx, &model_curve_sections)?;
+    let nonvisible_curve_topology_rows = curve_topology_rows(&nonvisible_curve_sections)?;
+    let mut curve_topology_rows = curve_topology_rows(&model_curve_sections)?;
     let curve_prototype_topology = curve_prototype_topology(&model_geometry_sections)?;
     let prototype_topology_rows = curve::prototype_topology_rows(
         &curve_prototypes,
@@ -3150,12 +3211,8 @@ pub(crate) fn scan_bytes<'a>(
         &curve_topology_rows,
         &mut local_work_cap_losses,
     );
-    let two_chart_scan = two_chart_pcurves_with_modes(
-        ctx,
-        &model_geometry_sections,
-        &topology_face_ids,
-        &mut local_work_cap_losses,
-    )?;
+    let two_chart_scan =
+        two_chart_pcurves_with_modes(ctx, &model_curve_sections, &mut local_work_cap_losses)?;
     if matches!(layout, Layout::LegacyAscii(_)) {
         append_legacy_curve_witnesses(
             &mut curve_topology_rows,
@@ -3172,9 +3229,21 @@ pub(crate) fn scan_bytes<'a>(
         prototype_pcurves(&model_geometry_sections, &mut local_work_cap_losses)?;
     let bound_prototype_pcurves =
         curve::bind_prototype_pcurves(&prototype_pcurves, &curve_prototype_topology);
-    let (half_edges, loops) = topology::build(&curve_topology_rows)?;
+    let scoped_nonvisible_topology_rows = topology::scoped_nonvisible_successors(
+        &curve_topology_rows,
+        &nonvisible_curve_topology_rows,
+        &curve_parameters,
+        &nonvisible_curve_parameters,
+    );
+    let joined_topology_rows: Vec<_> = curve_topology_rows
+        .iter()
+        .chain(&scoped_nonvisible_topology_rows)
+        .cloned()
+        .collect();
+    let (half_edges, loops) = topology::build(&joined_topology_rows)?;
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
-    let face_components = topology::face_components(&curve_topology_rows)?;
+    let mut face_components = topology::face_components(&curve_topology_rows)?;
+    topology::extend_component_curves(&mut face_components, &joined_topology_rows);
     let datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
     let feature_operation_states = feature_operation_states(sections)?;
     let model_dimensions = model_dimensions(sections)?;
@@ -3220,112 +3289,15 @@ pub(crate) fn scan_bytes<'a>(
     let surface_merge_replay_affected_ids =
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
-    let cap_ids = feature_entity_tables
-        .iter()
-        .filter(|table| {
-            table.ordered_extrusion_caps().is_some()
-                && (table.entries[2..]
-                    .iter()
-                    .filter(|side| side.source_entity_id().is_none())
-                    .all(|side| {
-                        surface::unique_surface_row(&surface_rows, side.entity_id).is_some_and(
-                            |row| {
-                                row.feature_id == table.feature_id
-                                    && (row.kind == surface::SurfaceKind::Cylinder
-                                        || (table.table_class_id == 29
-                                            && matches!(
-                                                row.kind,
-                                                surface::SurfaceKind::Extrusion(_)
-                                            )))
-                            },
-                        )
-                    })
-                    || (table.table_class_id == 29
-                        && table.entries[2..].iter().any(|side| {
-                            side.source_entity_id().is_some()
-                                && surface::unique_surface_row(&surface_rows, side.entity_id)
-                                    .is_some_and(|row| {
-                                        row.feature_id == table.feature_id
-                                            && row.kind == surface::SurfaceKind::Plane
-                                    })
-                        })))
-        })
-        .flat_map(|table| {
-            table.entries[..2]
-                .iter()
-                .map(move |entry| (table.feature_id, entry.entity_id))
-        })
-        .collect::<BTreeSet<_>>();
-    let mut nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
+    let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
         &nonvisible_rows_per_section,
         &mut local_work_cap_losses,
         &[],
         true,
-        |row| cap_ids.contains(&(row.feature_id, row.id)),
+        |_| true,
     )?;
-    // Linked sides are needed only when the two admitted cap boxes differ.
-    // Avoid probing unrelated side envelopes and reporting their parse losses.
-    let mut cap_envelopes = BTreeMap::new();
-    for record in plane_envelopes.iter().chain(&nonvisible_plane_envelopes) {
-        cap_envelopes
-            .entry(record.surface_id)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(record));
-    }
-    let side_ids = feature_entity_tables
-        .iter()
-        .filter_map(|table| {
-            let (start, end) = table.ordered_extrusion_caps()?;
-            let a = cap_envelopes.get(&start.entity_id)?.as_ref()?;
-            let b = cap_envelopes.get(&end.entity_id)?.as_ref()?;
-            let surface::PlaneEnvelope::Standard {
-                corners_3d: first, ..
-            } = &a.envelope
-            else {
-                return None;
-            };
-            let surface::PlaneEnvelope::Standard {
-                corners_3d: second, ..
-            } = &b.envelope
-            else {
-                return None;
-            };
-            let mut axes = (0..3).filter(|&i| a.corner_coordinate_equal[i] == Some(true));
-            let axis = axes.next()?;
-            if axes.next().is_some() || b.corner_coordinate_equal[axis] != Some(true) {
-                return None;
-            }
-            let differs = (0..3).filter(|&i| i != axis).any(|i| {
-                (0..2).any(|corner| match (first[corner][i], second[corner][i]) {
-                    (Some(left), Some(right)) => {
-                        (left - right).abs()
-                            > EPS_SWEEP_CAP_BOUNDS * left.abs().max(right.abs()).max(1.0)
-                    }
-                    _ => false,
-                })
-            });
-            differs.then_some(table)
-        })
-        .flat_map(|table| {
-            table.entries[2..]
-                .iter()
-                .filter(|entry| entry.source_entity_id().is_some())
-                .map(move |entry| (table.feature_id, entry.entity_id))
-        })
-        .collect::<BTreeSet<_>>();
-    if !side_ids.is_empty() {
-        nonvisible_plane_envelopes.extend(plane_envelopes_for_section_rows(
-            ctx,
-            nonvisible_geometry_sections.iter(),
-            &nonvisible_rows_per_section,
-            &mut local_work_cap_losses,
-            &[],
-            true,
-            |row| side_ids.contains(&(row.feature_id, row.id)),
-        )?);
-    }
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
     let feature_definitions =
         feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
@@ -3452,6 +3424,7 @@ pub(crate) fn scan_bytes<'a>(
             rows: surface_rows,
             nonvisible_rows: nonvisible_surface_rows,
             row_owners: surface_row_owners,
+            quilt_geometry_ids,
             cross_section_rows: cross_section_surface_rows,
             parameters: surface_parameters,
             nonvisible_parameters: nonvisible_surface_parameters,
@@ -3503,6 +3476,7 @@ pub(crate) fn scan_bytes<'a>(
             bound_prototype_pcurves,
             topology_rows: curve_topology_rows,
             nonvisible_topology_rows: nonvisible_curve_topology_rows,
+            scoped_nonvisible_topology_rows,
             cross_section_rows: cross_section_curve_rows,
         },
         topology: TopologyScan {
@@ -3598,15 +3572,30 @@ fn cross_sections<'a, 'data>(
 
 fn collect_section_records_result<'a, 'data: 'a, T>(
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
-    mut decode: impl FnMut(&[u8]) -> Result<Vec<T>, CodecError>,
+    decode: impl FnMut(&'a [u8]) -> Result<Vec<T>, CodecError>,
+    relocate: impl Fn(&mut T, usize),
+    offset: impl Fn(&T) -> usize,
+) -> Result<Vec<T>, CodecError> {
+    collect_relocated_records(
+        sections.map(|section| (section.section.offset(), section.region)),
+        decode,
+        relocate,
+        offset,
+    )
+}
+
+/// Decode each section and move its records from section to file offsets.
+fn collect_relocated_records<S, T>(
+    sections: impl Iterator<Item = (usize, S)>,
+    mut decode: impl FnMut(S) -> Result<Vec<T>, CodecError>,
     relocate: impl Fn(&mut T, usize),
     offset: impl Fn(&T) -> usize,
 ) -> Result<Vec<T>, CodecError> {
     let mut records = Vec::new();
-    for section in sections {
-        let decoded = decode(section.region)?;
+    for (base, section) in sections {
+        let decoded = decode(section)?;
         records.extend(decoded.into_iter().map(|mut record| {
-            relocate(&mut record, section.section.offset());
+            relocate(&mut record, base);
             record
         }));
     }
@@ -3841,7 +3830,7 @@ mod feature_row_definition_tests {
     use crate::feature;
     use crate::feature::operations::{FeatureOperation, FeatureRecipe, FeatureReferenceName};
     use crate::feature::rows::FeatureRow;
-    use crate::surface::SurfaceRow;
+    use crate::test_support::surface_row;
 
     fn feature_row_definitions(rows: &[FeatureRow]) -> Vec<super::FeatureDefinition> {
         super::feature_row_definitions(rows).expect("feature row definitions admitted")
@@ -3856,15 +3845,7 @@ mod feature_row_definition_tests {
 
     #[test]
     fn surface_and_curve_generators_are_structural_feature_identities() {
-        let surface = SurfaceRow {
-            id: 12,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 40,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        };
+        let surface = surface_row(12, crate::surface::SurfaceKind::Plane, 40, 0);
         let curve = CurveTopologyRow {
             id: 45,
             type_byte: 8,

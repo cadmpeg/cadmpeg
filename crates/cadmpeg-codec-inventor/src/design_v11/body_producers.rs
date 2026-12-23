@@ -24,6 +24,10 @@ fn boolean(operation: &FeatureOperation) -> Option<&Boolean> {
         FeatureOperation::Loft(v) => v.output.boolean.as_ref(),
         FeatureOperation::HelicalSweep(v) => v.output.boolean.as_ref(),
         FeatureOperation::Thicken(v) => v.boolean.as_ref(),
+        FeatureOperation::Offset(v) => match &v.result {
+            cadmpeg_ir::design::ops::dressup::OffsetResult::Copy(output) => output.boolean.as_ref(),
+            cadmpeg_ir::design::ops::dressup::OffsetResult::Move {} => None,
+        },
         _ => None,
     }
 }
@@ -72,10 +76,9 @@ impl<'a> Timeline<'a> {
             .features
             .iter()
             .filter(|feature| {
-                matches!(
-                    boolean(&feature.definition.operation),
-                    Some(Boolean::NewBody)
-                )
+                let operation = &feature.definition.operation;
+                matches!(operation, FeatureOperation::Knit(_))
+                    || matches!(boolean(operation), Some(Boolean::NewBody))
             })
             .map(|feature| {
                 let active = matches!(feature.suppressed, None | Some(Dimension::Literal(false)))
@@ -207,12 +210,23 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
             }
             FeatureOperation::Split(v) => {
                 if let cadmpeg_ir::design::ops::body::SplitMode::ByTools {
-                    targets: Some(targets),
-                    ..
+                    targets, tools, ..
                 } = &mut v.mode
                 {
-                    resolve(targets)?;
+                    if let Some(targets) = targets {
+                        resolve(targets)?;
+                    }
+                    if let cadmpeg_ir::design::ops::body::SplitTool::Geometry { tools, .. } = tools
+                    {
+                        resolve(tools)?;
+                    }
                 }
+            }
+            // An open Knit takes at least two picks, so a sole operand stays unread.
+            FeatureOperation::Knit(v) if matches!(v.elements.picks, Picks::Named(_)) => {
+                resolve_selection(&mut v.elements, |w| {
+                    claims.get(&(id.clone(), w.to_owned())).cloned()
+                })?;
             }
             FeatureOperation::TransformBodies(v) => resolve(&mut v.bodies)?,
             FeatureOperation::Shell(v) => {

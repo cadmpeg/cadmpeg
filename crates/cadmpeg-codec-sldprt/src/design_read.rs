@@ -54,4 +54,6 @@ pub(crate) struct DesignRead {
     /// The suppression flag fields that the archive walk of each lane read,
     /// by lane id.
     pub(crate) flag_fields: HashMap<String, crate::resolved_features::suppression::WalkedFields>,
+    /// The start class tags and the end specs that the archive walk of each lane read.
+    pub(crate) walked_starts: crate::resolved_features::extrusion_start::WalkedStartTags,
 }

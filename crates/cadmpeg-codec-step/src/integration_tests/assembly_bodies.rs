@@ -2,23 +2,21 @@
 //! Root ownership of bodies without component assignments.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
-use cadmpeg_test_support::polyhedron::{box_faces, polyhedron};
+use cadmpeg_test_support::assembly::translation;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, Value};
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::two_cubes::append_second_cube;
+use crate::StepSchema;
 
 fn product(name: &str, bodies: Vec<BodyId>) -> ProductDefinition {
     let mut product = ProductDefinition::new(
@@ -38,7 +36,7 @@ fn occurrence(name: &str, x: f64) -> Occurrence {
     let mut occurrence = Occurrence::new(
         occurrence_id(name),
         product(name, Vec::new()).id,
-        Some(translation(x)),
+        Some(translation(x, 0.0, 0.0)),
     );
     occurrence.name = Some(name.into());
     occurrence
@@ -50,45 +48,9 @@ fn occurrence_id(name: &str) -> cadmpeg_ir::ids::OccurrenceId {
         .expect("occurrence identity")
 }
 
-fn translation(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("rigid translation")
-}
-
 fn assembly(claim_first: bool) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("cube");
-    let second = polyhedron(
-        &[
-            [20.0, 0.0, 0.0],
-            [23.0, 0.0, 0.0],
-            [23.0, 3.0, 0.0],
-            [20.0, 3.0, 0.0],
-            [20.0, 0.0, 3.0],
-            [23.0, 0.0, 3.0],
-            [23.0, 3.0, 3.0],
-            [20.0, 3.0, 3.0],
-        ],
-        &box_faces([0, 1, 2, 3, 4, 5, 6, 7])
-            .iter()
-            .map(<[usize; 4]>::as_slice)
-            .collect::<Vec<_>>(),
-    )
-    .expect("second cube");
-    ir.geometry.bodies.extend(second.geometry.bodies);
-    ir.geometry.regions.extend(second.geometry.regions);
-    ir.geometry.shells.extend(second.geometry.shells);
-    ir.geometry.faces.extend(second.geometry.faces);
-    ir.geometry.loops.extend(second.geometry.loops);
-    ir.geometry.coedges.extend(second.geometry.coedges);
-    ir.geometry.edges.extend(second.geometry.edges);
-    ir.geometry.vertices.extend(second.geometry.vertices);
-    ir.geometry.points.extend(second.geometry.points);
-    ir.geometry.curves.extend(second.geometry.curves);
-    ir.geometry.surfaces.extend(second.geometry.surfaces);
+    append_second_cube(&mut ir);
     let mut root = product("root", Vec::new());
     root.storage = Storage::File {
         document: ExternalDocument::default(),
@@ -211,16 +173,14 @@ fn reachable_solids(exchange: &Exchange, representation: u64) -> BTreeSet<u64> {
 fn assert_assembly(claim_first: bool, body_placement: bool) {
     let mut ir = assembly(claim_first);
     if body_placement {
-        ir.geometry.bodies[1].transform = Some(translation(40.0));
+        ir.geometry.bodies[1].transform = Some(translation(40.0, 0.0, 0.0));
     }
     for schema in [
         StepSchema::Ap203Edition1,
         StepSchema::Ap214,
         StepSchema::Ap242Edition3,
     ] {
-        let mut bytes = Vec::new();
-        let report = write_step(&ir, &mut bytes, schema, &StepWriteOptions::default())
-            .expect("write assembly");
+        let (bytes, report) = written_step(&ir, schema);
         let note = report
             .losses
             .iter()
@@ -231,7 +191,7 @@ fn assert_assembly(claim_first: bool, body_placement: bool) {
             if claim_first { 1 } else { 2 }
         ));
         let (exchange, _) =
-            crate::test_support::with_service_context(&bytes, crate::parse::parse_inner)
+            crate::test_support::with_service_context(bytes.as_bytes(), crate::parse::parse_inner)
                 .expect("parse emitted assembly");
         let solids = entities(&exchange, "MANIFOLD_SOLID_BREP")
             .into_iter()
@@ -272,9 +232,7 @@ fn assert_assembly(claim_first: bool, body_placement: bool) {
                 .sum::<usize>();
             assert_eq!(references, 1, "each body shape item is represented once");
         }
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("read assembly");
+        let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.bodies.len(), 2);
         assert!(decoded
             .ir()
@@ -302,7 +260,7 @@ fn assert_assembly(claim_first: bool, body_placement: bool) {
                 .iter()
                 .find(|occurrence| occurrence.name.as_deref() == Some(name))
                 .expect("decoded child occurrence");
-            assert_eq!(occurrence.transform, Some(translation(x)));
+            assert_eq!(occurrence.transform, Some(translation(x, 0.0, 0.0)));
         }
         clear_occurrences(&mut expected);
         clear_occurrences(&mut actual);
@@ -336,17 +294,8 @@ fn unclaimed_bodies_without_occurrences_keep_a_product_representation() {
                 .product_definitions
                 .retain(|product| product.label.as_deref() == Some("root"));
         }
-        let mut bytes = Vec::new();
-        write_step(
-            &ir,
-            &mut bytes,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("write bodies without a root occurrence");
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("read bodies without a root occurrence");
+        let bytes = written_step(&ir, StepSchema::Ap242Edition3).0;
+        let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.bodies.len(), 2);
         let products = &decoded.ir().model.product_definitions;
         assert_eq!(products.len(), if sole_product { 1 } else { 4 });
@@ -430,7 +379,7 @@ fn solids_keep_advanced_representations_across_product_and_body_placements() {
                         ir.model.occurrences.clear();
                     }
                     if placed {
-                        ir.geometry.bodies[1].transform = Some(translation(40.0));
+                        ir.geometry.bodies[1].transform = Some(translation(40.0, 0.0, 0.0));
                     }
                     if standalone {
                         let mut point = ir.geometry.points[0].clone();
@@ -439,17 +388,14 @@ fn solids_keep_advanced_representations_across_product_and_body_placements() {
                                 .unwrap();
                         ir.geometry.points.push(point);
                     }
-                    let mut bytes = Vec::new();
-                    write_step(&ir, &mut bytes, schema, &StepWriteOptions::default()).unwrap();
+                    let bytes = written_step(&ir, schema).0;
                     let (exchange, _) = crate::test_support::with_service_context(
-                        &bytes,
+                        bytes.as_bytes(),
                         crate::parse::parse_inner,
                     )
                     .unwrap();
                     assert_solid_representation_membership(&exchange, 2);
-                    let decoded = StepCodec::default()
-                        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                        .unwrap();
+                    let decoded = decode_source(bytes);
                     assert_eq!(decoded.ir().geometry.bodies.len(), 2);
                     let mut actual = decoded.into_parts().0;
                     ir.model.product_definitions.clear();
@@ -484,17 +430,16 @@ fn mixed_solid_and_sheet_geometry_uses_linked_representations() {
                 ir.model.product_definitions.clear();
                 ir.model.occurrences.clear();
             }
-            let mut bytes = Vec::new();
-            write_step(&ir, &mut bytes, schema, &StepWriteOptions::default()).unwrap();
-            let (exchange, _) =
-                crate::test_support::with_service_context(&bytes, crate::parse::parse_inner)
-                    .unwrap();
+            let bytes = written_step(&ir, schema).0;
+            let (exchange, _) = crate::test_support::with_service_context(
+                bytes.as_bytes(),
+                crate::parse::parse_inner,
+            )
+            .unwrap();
             assert_solid_representation_membership(&exchange, 1);
             assert_eq!(entities(&exchange, "SHELL_BASED_SURFACE_MODEL").len(), 1);
             assert!(!entities(&exchange, "SHAPE_REPRESENTATION_RELATIONSHIP").is_empty());
-            let decoded = StepCodec::default()
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .unwrap();
+            let decoded = decode_source(bytes);
             assert_eq!(decoded.ir().geometry.bodies.len(), 2);
             assert_eq!(
                 decoded
@@ -529,10 +474,10 @@ fn omitted_solid_geometry_does_not_create_an_empty_advanced_representation() {
     ] {
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         ir.geometry.regions.clear();
-        let mut bytes = Vec::new();
-        write_step(&ir, &mut bytes, schema, &StepWriteOptions::default()).unwrap();
+        let bytes = written_step(&ir, schema).0;
         let (exchange, _) =
-            crate::test_support::with_service_context(&bytes, crate::parse::parse_inner).unwrap();
+            crate::test_support::with_service_context(bytes.as_bytes(), crate::parse::parse_inner)
+                .unwrap();
         assert_solid_representation_membership(&exchange, 0);
         assert!(entities(&exchange, "ADVANCED_BREP_SHAPE_REPRESENTATION").is_empty());
         assert_eq!(entities(&exchange, "SHAPE_REPRESENTATION").len(), 1);

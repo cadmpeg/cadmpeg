@@ -570,6 +570,26 @@ impl<'ir> CurveChart<'ir> {
             }
             CurveShape::Degenerate { .. } | CurveShape::Unsupported(_) => Ok(None),
             CurveShape::Evaluated => {
+                if let Some(nurbs) = self.nurbs {
+                    eval.charge(1)?;
+                    if let Some(second) = super::column::nurbs_curve_second_derivative_cached(
+                        eval,
+                        nurbs,
+                        t,
+                        self.placement,
+                        self.span_power.as_ref(),
+                    )? {
+                        return Ok(Some(second));
+                    }
+                    let local = eval.work.evaluate(eval.ctx, |admission| {
+                        cadmpeg_ir::eval::curve_second_derivative(
+                            admission,
+                            &self.curve.geometry,
+                            t,
+                        )
+                    })?;
+                    return Ok(Some(self.body.vector(local.get())));
+                }
                 if matches!(
                     self.curve.geometry,
                     CurveGeometry::Procedural { cache: None, .. }

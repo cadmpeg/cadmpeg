@@ -9,6 +9,7 @@ use crate::surface::decode_positional_cone_frame;
 use crate::surface::inline_close;
 use crate::surface::inline_surface_body;
 use crate::surface::InlineSurfaceCarrier;
+use crate::surface::PositionalCylinderFrame;
 use crate::surface::SurfaceBodyBoundary;
 use crate::surface::SurfaceKind;
 use crate::surface::SurfaceParameterRecord;
@@ -73,6 +74,24 @@ fn push_inline_test_signed_first_directrix(bytes: &mut Vec<u8>, value: f64) {
     }
 }
 
+/// The frame of the cylinder carrier that an inline cylinder body resolves, if any.
+fn inline_cylinder_frame(body: &[u8]) -> Option<PositionalCylinderFrame> {
+    crate::decode::with_service_context(|ctx| {
+        inline_surface_body(
+            ctx,
+            SurfaceKind::Cylinder,
+            body,
+            &scalar::ScalarCache::default(),
+        )
+    })
+    .expect("decode the inline surface body")
+    .and_then(|body| body.carrier)
+    .and_then(|carrier| match carrier {
+        InlineSurfaceCarrier::Cylinder { frame, .. } => Some(frame),
+        _ => None,
+    })
+}
+
 #[test]
 fn referenced_inline_cylinder_envelope_uses_outer_axial_bounds() {
     let mut body = vec![0x32, 0, 0, 0, 0, 0, 0, 0];
@@ -117,19 +136,8 @@ fn referenced_inline_compact_x_cylinder_accepts_oblique_trim_containment() {
     }
     body.extend_from_slice(&[0xe4, 0xe3]);
 
-    let InlineSurfaceCarrier::Cylinder { frame, .. } = crate::decode::with_service_context(|ctx| {
-        inline_surface_body(
-            ctx,
-            SurfaceKind::Cylinder,
-            &body,
-            &scalar::ScalarCache::default(),
-        )
-    })
-    .expect("decode the inline surface body")
-    .and_then(|body| body.carrier)
-    .expect("compact X frame resolves from contained oblique-trim evidence") else {
-        panic!("referenced inline body resolves a cylinder");
-    };
+    let frame = inline_cylinder_frame(&body)
+        .expect("compact X frame resolves from contained oblique-trim evidence");
     assert_eq!(frame.frame().origin(), [-4.0, 3.0, -4.0]);
     assert_eq!(frame.frame().axis(), [1.0, 0.0, 0.0]);
     assert_eq!(frame.frame().ref_direction(), [0.0, 0.0, -1.0]);
@@ -378,24 +386,8 @@ fn selector_envelope_places_a_compact_y_cylinder() {
         body.extend_from_slice(&[0x2f, 0x00, 0x00, 0xe3]);
         body
     };
-    let decode = |body: &[u8]| {
-        crate::decode::with_service_context(|ctx| {
-            inline_surface_body(
-                ctx,
-                SurfaceKind::Cylinder,
-                body,
-                &scalar::ScalarCache::default(),
-            )
-        })
-        .expect("decode the inline surface body")
-        .and_then(|body| body.carrier)
-        .and_then(|carrier| match carrier {
-            InlineSurfaceCarrier::Cylinder { frame, .. } => Some(frame),
-            _ => None,
-        })
-    };
-    let frame = decode(&build(&[])).expect("complete selector envelope");
-    assert_eq!(decode(&build(&[5])), Some(frame));
+    let frame = inline_cylinder_frame(&build(&[])).expect("complete selector envelope");
+    assert_eq!(inline_cylinder_frame(&build(&[5])), Some(frame));
     for placeholder_slots in [&[1][..], &[3, 5][..]] {
         assert!(decode_inline_selector_cylinder_envelope(
             SurfaceKind::Cylinder,
@@ -429,19 +421,7 @@ fn selector_envelope_decodes_bare_zero_and_oblique_outline() {
     }
     body.extend_from_slice(&[0x2f, 0x00, 0x00, 0xe3]);
 
-    let InlineSurfaceCarrier::Cylinder { frame, .. } = crate::decode::with_service_context(|ctx| {
-        inline_surface_body(
-            ctx,
-            SurfaceKind::Cylinder,
-            &body,
-            &scalar::ScalarCache::default(),
-        )
-    })
-    .expect("decode the inline surface body")
-    .and_then(|body| body.carrier)
-    .expect("bare-zero selector envelope") else {
-        panic!("selector envelope resolves a cylinder");
-    };
+    let frame = inline_cylinder_frame(&body).expect("bare-zero selector envelope");
     assert_eq!(frame.frame().origin(), [-3.0, -3.0, 0.0]);
     assert_eq!(frame.frame().axis(), [0.0, 0.0, 1.0]);
     assert_eq!(frame.frame().ref_direction(), [1.0, 0.0, 0.0]);
@@ -466,19 +446,7 @@ fn selector_placeholder_resolves_from_one_radial_extreme() {
     }
     body.extend_from_slice(&[0x2f, 0x00, 0x00, 0xe3]);
 
-    let InlineSurfaceCarrier::Cylinder { frame, .. } = crate::decode::with_service_context(|ctx| {
-        inline_surface_body(
-            ctx,
-            SurfaceKind::Cylinder,
-            &body,
-            &scalar::ScalarCache::default(),
-        )
-    })
-    .expect("decode the inline surface body")
-    .and_then(|body| body.carrier)
-    .expect("radius-witnessed selector placeholder") else {
-        panic!("selector placeholder resolves a cylinder");
-    };
+    let frame = inline_cylinder_frame(&body).expect("radius-witnessed selector placeholder");
     assert_eq!(frame.frame().origin(), [-4.0, -4.0, 0.0]);
     assert_eq!(frame.frame().axis(), [0.0, 0.0, 1.0]);
     assert_eq!(frame.radius.get(), 2.0);
@@ -527,19 +495,8 @@ fn four_bound_inline_envelope_accepts_oblique_axial_containment() {
     payload.extend_from_slice(&[0x0f, 0xe3]);
 
     let body = &payload[6..];
-    let InlineSurfaceCarrier::Cylinder { frame, .. } = crate::decode::with_service_context(|ctx| {
-        inline_surface_body(
-            ctx,
-            SurfaceKind::Cylinder,
-            body,
-            &scalar::ScalarCache::default(),
-        )
-    })
-    .expect("decode the inline surface body")
-    .and_then(|body| body.carrier)
-    .expect("contained four-bound envelope resolves one carrier") else {
-        panic!("cylinder grammar resolves a cylinder carrier");
-    };
+    let frame =
+        inline_cylinder_frame(body).expect("contained four-bound envelope resolves one carrier");
     assert_eq!(frame.frame().origin(), [-4.0, 2.0, 5.0]);
     assert_eq!(frame.frame().axis(), [1.0, 0.0, 0.0]);
     assert_eq!(frame.frame().ref_direction(), [0.0, 0.0, -1.0]);
@@ -567,19 +524,8 @@ fn four_bound_inline_envelope_accepts_an_endpoint_anchored_oblique_trim() {
     payload.extend_from_slice(&[0x0f, 0xe3]);
 
     let body = &payload[6..];
-    let InlineSurfaceCarrier::Cylinder { frame, .. } = crate::decode::with_service_context(|ctx| {
-        inline_surface_body(
-            ctx,
-            SurfaceKind::Cylinder,
-            body,
-            &scalar::ScalarCache::default(),
-        )
-    })
-    .expect("decode the inline surface body")
-    .and_then(|body| body.carrier)
-    .expect("four-bound envelope and compact frame resolve one carrier") else {
-        panic!("cylinder grammar resolves a cylinder carrier");
-    };
+    let frame = inline_cylinder_frame(body)
+        .expect("four-bound envelope and compact frame resolve one carrier");
     assert_eq!(frame.frame().origin(), [-4.0, 2.0, 5.0]);
     assert_eq!(frame.frame().axis(), [1.0, 0.0, 0.0]);
     assert_eq!(frame.frame().ref_direction(), [0.0, 0.0, -1.0]);
@@ -618,19 +564,8 @@ fn four_bound_inline_envelope_decodes_directrix_dict_outline() {
     }
     body.extend_from_slice(&[0x0f, 0xe3]);
 
-    let InlineSurfaceCarrier::Cylinder { frame, .. } = crate::decode::with_service_context(|ctx| {
-        inline_surface_body(
-            ctx,
-            SurfaceKind::Cylinder,
-            &body,
-            &scalar::ScalarCache::default(),
-        )
-    })
-    .expect("decode the inline surface body")
-    .and_then(|body| body.carrier)
-    .expect("directrix-DICT outline and compact frame resolve one carrier") else {
-        panic!("inline body resolves a cylinder carrier");
-    };
+    let frame = inline_cylinder_frame(&body)
+        .expect("directrix-DICT outline and compact frame resolve one carrier");
     assert_eq!(frame.frame().origin(), [-4.75, -4.0, -5.0]);
     assert_eq!(frame.frame().axis(), [0.0, 0.0, 1.0]);
     assert_eq!(frame.frame().ref_direction(), [1.0, 0.0, 0.0]);
@@ -656,19 +591,8 @@ fn inline_envelope_rejects_lane_aliases_by_geometry() {
     payload.extend_from_slice(&[0xe4, 0xe3]);
 
     let body = &payload[6..];
-    let InlineSurfaceCarrier::Cylinder { frame, .. } = crate::decode::with_service_context(|ctx| {
-        inline_surface_body(
-            ctx,
-            SurfaceKind::Cylinder,
-            body,
-            &scalar::ScalarCache::default(),
-        )
-    })
-    .expect("decode the inline surface body")
-    .and_then(|body| body.carrier)
-    .expect("outline containment rejects the alternate scalar lane") else {
-        panic!("inline body resolves a cylinder carrier");
-    };
+    let frame =
+        inline_cylinder_frame(body).expect("outline containment rejects the alternate scalar lane");
     let expected_z = f64::from_be_bytes([0xc0, 0x01, 0, 0, 0, 0, 0, 0]).abs();
     assert_eq!(frame.frame().origin()[..2], [-4.0, 2.0]);
     assert!((frame.frame().origin()[2] - expected_z).abs() <= f64::EPSILON);
@@ -725,6 +649,19 @@ fn decodes_local_system_suffix_frames_without_an_axial_envelope() {
         |ctx| cylinder.has_inline_non_plane_local_system_suffix(ctx)
     )
     .expect("check that the surface has an inline non-plane local system suffix"));
+
+    let compact_rotation = [
+        0x18, 0x0f, 0x18, 0xe5, 0x10, 0xe4, 0x18, 0xe4, 0x18, 0x2f, 0x10, 0x00, 0x2f, 0x14, 0x00,
+    ];
+    let cone =
+        parameter_records(&local_system_suffix_row(0x25, &compact_rotation, &[0x0f])).remove(0);
+    let cone_frame = cone
+        .positional_cone_frame()
+        .expect("compact rotation local-system suffix cone");
+    assert_eq!(cone_frame.frame().origin(), [0.0, 4.0, 5.0]);
+    assert_eq!(cone_frame.frame().axis(), [0.0, -1.0, 0.0]);
+    assert_eq!(cone_frame.frame().ref_direction(), [0.0, 0.0, -1.0]);
+    assert_eq!(cone_frame.half_angle.get().get(), 1.0);
 }
 
 #[test]

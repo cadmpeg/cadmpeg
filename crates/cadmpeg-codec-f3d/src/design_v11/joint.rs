@@ -34,16 +34,15 @@ use cadmpeg_ir::design::selection::{
     PickTarget, Picked, Picks, Selection, StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{JointId, Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::assembly::operand_keys::OperandKeys;
-use crate::design::assembly::RigidAsBuilt;
+use crate::design::assembly::{
+    conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
+};
 use crate::loss::F3dLossCode;
 use crate::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
@@ -366,10 +365,13 @@ pub(super) fn project(
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
+    let mut rigid_joints = Vec::new();
     let mut rigid_pairs = Vec::new();
     let mut rigid_groups = Vec::new();
     let mut native_ranges = Vec::new();
     let mut unread_ranges = Vec::new();
+    let mut assumed_ranges = Vec::new();
+    let mut driven = Vec::new();
     for feature in features.iter_mut() {
         if !matches!(
             feature.definition.operation,
@@ -460,13 +462,23 @@ pub(super) fn project(
         if ball && lanes.iter().flatten().any(DesignJointLimitLanes::is_set) {
             native_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
-        if lanes.iter().any(Option::is_none) {
+        if source
+            .motion
+            .is_some_and(|motion| leaves_a_range_unread(motion, &operation))
+        {
             unread_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
+        if source.motion.is_some_and(has_two_maxima) {
+            assumed_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
+        if source.motion.is_some_and(is_driven) {
+            driven.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if rigid && source.ambiguous {
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         match source.rigid {
+            Some(RigidAsBuilt::JointAssumed) => rigid_joints.push(feature.id.to_string()),
             Some(RigidAsBuilt::PairAssumed) => rigid_pairs.push(feature.id.to_string()),
             Some(RigidAsBuilt::GroupAgainstCode) => rigid_groups.push(feature.id.to_string()),
             Some(RigidAsBuilt::Joint | RigidAsBuilt::Group) | None => {}
@@ -485,6 +497,13 @@ pub(super) fn project(
             "{} Fusion joint feature(s) have a connector without a frame value: {}",
             unframed.len(),
             unframed.join(", ")
+        )));
+    }
+    if !rigid_joints.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidJointAssumed.note(format!(
+            "{} Fusion feature(s) of two members are stated as rigid as-built joints: the kind code 0 of their version-3 joint record is read as in a version-4 record: {}",
+            rigid_joints.len(),
+            rigid_joints.join(", ")
         )));
     }
     if !rigid_pairs.is_empty() {
@@ -513,6 +532,20 @@ pub(super) fn project(
             "{} Fusion joint feature(s) have a freedom whose range is not stated, because its lane in the joint record is absent or holds a refused flag or value: {}",
             unread_ranges.len(),
             unread_ranges.join(", ")
+        )));
+    }
+    if !assumed_ranges.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
+            "{} Fusion joint feature(s) state the range of a rotation from the joint record, where a motion record stores another maximum: {}",
+            assumed_ranges.len(),
+            assumed_ranges.join(", ")
+        )));
+    }
+    if !driven.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointDriveNative.note(format!(
+            "{} Fusion joint feature(s) have a freedom that an expression drives to a value; the value of the joint's own motion record is a native option, and the expression stays in that record: {}",
+            driven.len(),
+            driven.join(", ")
         )));
     }
     if !assumed.is_empty() {
@@ -774,6 +807,9 @@ impl<'a> Site<'_, 'a> {
                     &mut native_options,
                     &mut source_settings,
                 );
+                if let Some(motion) = source.motion {
+                    insert_driven_values(motion, &mut native_options);
+                }
                 (
                     JointKind::Motion {
                         motion: freedom.motion(),
@@ -926,7 +962,11 @@ impl<'a> Site<'_, 'a> {
             after,
             solution: None,
             mode: None,
-            resolved: if resolved { frame_value(&frame) } else { None },
+            resolved: if resolved {
+                FrameValue::from_transform(&frame)
+            } else {
+                None
+            },
             resolved_in: BTreeMap::new(),
         }))
     }
@@ -1184,6 +1224,123 @@ fn offset(form: &JointForm) -> JointOffset {
     }
 }
 
+/// Whether a freedom of `motion` has no lane that gives its range, and
+/// `operation` states no range on its axis from another source.
+fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperation) -> bool {
+    let limits = match operation {
+        FeatureOperation::Joint(design) => match &design.kind {
+            JointKind::Motion { limits, .. } => limits.as_slice(),
+            _ => &[],
+        },
+        _ => &[],
+    };
+    let stated = |code| {
+        limits
+            .iter()
+            .any(|entry| match (FreeAxis::of(code), entry) {
+                (
+                    Some(FreeAxis::Rotation(free)),
+                    AxisLimits::Rotation {
+                        axis,
+                        limits: Some(_),
+                        ..
+                    },
+                )
+                | (
+                    Some(FreeAxis::Translation(free)),
+                    AxisLimits::Translation {
+                        axis,
+                        limits: Some(_),
+                        ..
+                    },
+                ) => free == *axis,
+                _ => false,
+            })
+    };
+    // The limits after the first self-reference are those of a sole freedom.
+    let sole = motion.freedoms.len() == 1 && motion.limits.is_some();
+    motion
+        .freedoms
+        .iter()
+        .enumerate()
+        .filter(|(ordinal, _)| match motion.lanes.get(*ordinal) {
+            Some(lane) => lane.is_none(),
+            None => !sole,
+        })
+        .any(|(_, code)| !stated(code.value))
+}
+
+/// The limit lane of the one freedom of `motion`.
+fn sole_lane(motion: &DesignJointMotion) -> Option<&DesignJointLimitLanes> {
+    match motion.lanes.as_slice() {
+        [] => motion.limits.as_ref(),
+        [lane] => lane.as_ref(),
+        _ => None,
+    }
+}
+
+/// Whether a freedom of `motion` is a rotation whose range is stated from the
+/// joint record, and the motion record of one of its occurrences stores another
+/// maximum. The range of a sole rotation stays native where the first motion
+/// record stores it.
+fn has_two_maxima(motion: &DesignJointMotion) -> bool {
+    if conflicting_rotation_limits(motion) {
+        return false;
+    }
+    let lanes = if motion.freedoms.len() == 1 {
+        vec![sole_lane(motion)]
+    } else {
+        motion.lanes.iter().map(Option::as_ref).collect()
+    };
+    std::iter::once(&motion.entry_words)
+        .chain(
+            motion
+                .instances
+                .iter()
+                .map(|instance| &instance.entry_words),
+        )
+        .any(|entry_words| {
+            motion
+                .freedoms
+                .iter()
+                .zip(entry_words)
+                .zip(&lanes)
+                .any(|((code, entry), lanes)| {
+                    conflicting_rotation_lane(code.value, Some(entry), *lanes)
+                })
+        })
+}
+
+/// Whether an expression drives a freedom of `motion`, in one of its
+/// occurrences.
+fn is_driven(motion: &DesignJointMotion) -> bool {
+    motion
+        .entry_words
+        .iter()
+        .chain(
+            motion
+                .instances
+                .iter()
+                .flat_map(|instance| &instance.entry_words),
+        )
+        .any(|entry| entry.driven_value().is_some())
+}
+
+/// State the value of each driven freedom of `motion` as a native option.
+fn insert_driven_values(motion: &DesignJointMotion, native_options: &mut NativeOptions) {
+    for (code, entry) in motion.freedoms.iter().zip(&motion.entry_words) {
+        let (Some(value), Some(axis)) = (entry.driven_value(), FreeAxis::of(code.value)) else {
+            continue;
+        };
+        let scale = match axis {
+            FreeAxis::Translation(_) => MM_PER_CM,
+            FreeAxis::Rotation(_) | FreeAxis::Ball => 1.0,
+        };
+        let name = format!("freedom_{}_driven_value", code.value);
+        insert_quantity(native_options, &name, axis, value * scale);
+    }
+}
+
 /// The limits and rest of each freedom of a joint, from its motion's lanes
 /// and its scope's stored limits. A value no free axis holds goes to
 /// `native_options`; a rest stored with its flag cleared goes to
@@ -1221,16 +1378,11 @@ fn limits(
                 Freedom::Translation(axis) => Some(FreeAxis::Translation(*axis)),
                 _ => None,
             };
-            let lanes = match motion.lanes.as_slice() {
-                [] => motion.limits.as_ref(),
-                [lane] => lane.as_ref(),
-                _ => None,
-            };
-            if let Some(lanes) = lanes {
+            if let Some(lanes) = sole_lane(motion) {
                 entries.extend(lane_limits(
                     axis,
                     lanes,
-                    crate::design::assembly::conflicting_rotation_limits(motion),
+                    conflicting_rotation_limits(motion),
                     "",
                     native_options,
                     source_settings,
@@ -1435,18 +1587,6 @@ fn unturned(frame: Transform) -> Option<Transform> {
         row[2] = -turned_y;
     }
     Transform::affine(rows)
-}
-
-/// The frame value of a rigid transform.
-fn frame_value(frame: &Transform) -> Option<FrameValue> {
-    let [r0, r1, r2] = frame.affine_rows();
-    let column = |c: usize| UnitVector3::normalized(Vector3::new(r0[c], r1[c], r2[c]));
-    Some(FrameValue {
-        origin: FinitePoint3::new(Point3::new(r0[3], r1[3], r2[3]))?,
-        x_axis: column(0)?,
-        y_axis: column(1)?,
-        z_axis: column(2)?,
-    })
 }
 
 /// The affine rows of a frame, row by row, as text.

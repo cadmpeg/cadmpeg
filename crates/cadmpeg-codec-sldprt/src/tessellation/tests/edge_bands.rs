@@ -2,8 +2,7 @@
 //! Banded trim polygons answer what a scan of every edge answers.
 
 use crate::tessellation::{
-    is_simple_polygon, polygon_boundary_within, polygon_contains, polygon_strictly_contains,
-    PolygonBox, TrimPolygon,
+    polygon_boundary_within, polygon_contains, polygon_strictly_contains, PolygonBox, TrimPolygon,
 };
 use cadmpeg_ir::math::Point2;
 
@@ -325,7 +324,7 @@ fn remembered_simplicity_is_the_tested_simplicity() {
     for tolerance in [1.0e-9, 1.0e-9, 0.2, 1.0e-9, 0.0, 0.2, 0.2] {
         assert_eq!(
             polygon.is_simple(tolerance),
-            is_simple_polygon(&points, tolerance),
+            TrimPolygon::new(points.clone()).is_simple(tolerance),
             "{tolerance}"
         );
     }

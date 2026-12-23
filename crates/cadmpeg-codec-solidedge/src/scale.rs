@@ -80,7 +80,7 @@ pub(crate) fn project(
             .map(|point| {
                 Locus::Point(Box::new(Construction {
                     resolved: Some(point),
-                    ..crate::construction::empty()
+                    ..Construction::default()
                 }))
             });
         if center.is_none() {
@@ -132,7 +132,7 @@ pub(crate) fn project(
                         factors,
                         frame: Some(Box::new(Construction {
                             resolved: frame(),
-                            ..crate::construction::empty()
+                            ..Construction::default()
                         })),
                     }),
                 }],

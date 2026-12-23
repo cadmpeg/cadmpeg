@@ -75,8 +75,8 @@ fn reals(
     let count = cursor.view().counted(u64::from(count), 8).ok_or_else(|| {
         CodecError::malformed("Inventor member curve scalar count exceeds remaining payload")
     })?;
-    let mut values = ctx.alloc_filled(
-        count.get(),
+    let mut values = ctx.alloc_filled_bounded(
+        count,
         FiniteReal::ZERO,
         "read Inventor member curve scalars",
     )?;

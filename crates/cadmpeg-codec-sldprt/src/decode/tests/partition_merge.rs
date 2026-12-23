@@ -5,28 +5,61 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::container::sldprt_with_partition_and_deltas;
-use crate::test_support::parasolid::bridge;
-use crate::test_support::parasolid::entity51;
-use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
-use crate::test_support::parasolid::framed_topology_fin;
-use crate::test_support::parasolid::framed_topology_loop;
-use crate::test_support::parasolid::framed_topology_vertex;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
+use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::tripled_coedge;
-use crate::test_support::parasolid::tripled_world_point;
 use crate::test_support::parasolid::untyped_triangle;
-use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::parasolid::bridge;
+use cadmpeg_parasolid::test_support::parasolid::framed_topology_fin;
+use cadmpeg_parasolid::test_support::parasolid::framed_topology_loop;
+use cadmpeg_parasolid::test_support::parasolid::framed_topology_vertex;
+use cadmpeg_parasolid::test_support::parasolid::tripled_coedge;
+use cadmpeg_parasolid::test_support::parasolid::tripled_world_point;
+
+/// Decodes the triangle partition with `deltas` as its history.
+fn decode_history(deltas: &[u8]) -> DecodeResult {
+    SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_partition_and_deltas(&triangle_body(), deltas)),
+            &DecodeOptions::default(),
+        )
+        .unwrap()
+}
+
+#[track_caller]
+fn assert_no_loss(result: &DecodeResult, code: &str) {
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == code));
+}
+
+/// A container whose configurations 0 and 1 hold the partitions `first` and `second`.
+fn two_partitions(first: &[u8], second: &[u8]) -> Vec<u8> {
+    let mut source = outer_header();
+    source.extend(make_block(
+        0x20,
+        "Contents/Config-0-Partition",
+        &parasolid_with_body("first partition", "SCH_SW_33103_11000", first),
+    ));
+    source.extend(make_block(
+        0x21,
+        "Contents/Config-1-Partition",
+        &parasolid_with_body("second partition", "SCH_SW_33103_11000", second),
+    ));
+    source
+}
 
 #[test]
 fn unused_history_point_conflict_has_no_geometry_loss() {
@@ -35,18 +68,9 @@ fn unused_history_point_conflict_has_no_geometry_loss() {
         tripled_world_point(211, [3.0, 0.0, 0.0]),
     ]
     .concat();
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_partition_and_deltas(&triangle_body(), &deltas)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_history(&deltas);
     assert_eq!(result.ir().geometry.points.len(), 3);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "geometry.point-record-ambiguous"));
+    assert_no_loss(&result, "geometry.point-record-ambiguous");
 }
 
 #[test]
@@ -57,19 +81,10 @@ fn unused_history_fin_conflict_has_no_topology_loss() {
         framed_topology_fin(33, refs, true, true, false),
     ]
     .concat();
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_partition_and_deltas(&triangle_body(), &deltas)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_history(&deltas);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.loops.len(), 1);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "topology.fin-record-ambiguous"));
+    assert_no_loss(&result, "topology.fin-record-ambiguous");
 }
 
 #[test]
@@ -80,55 +95,24 @@ fn unused_history_loop_conflict_has_no_topology_loss() {
     ]
     .concat();
     deltas.extend(tripled_coedge(33, 21, 33, 50, 43));
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_partition_and_deltas(&triangle_body(), &deltas)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_history(&deltas);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.loops.len(), 1);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "topology.loop-record-ambiguous"));
+    assert_no_loss(&result, "topology.loop-record-ambiguous");
 }
 
 #[test]
 fn merged_face_color_annotations_retain_site_owners() {
     let mut first_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut first_nodes);
-    first_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
-    ));
-    first_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut first_nodes, 700, 0, 900, [0.25, 0.5, 0.75]);
     let first = first_nodes.stream_body();
     let mut second_nodes = triangle_sheet(&[owned_triangle(0, 701, 10.0)]);
     face_color_definition(&mut second_nodes);
-    second_nodes.record(&entity51(
-        1,
-        701,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 901],
-    ));
-    second_nodes.record(&entity53_color(901, [0.75, 0.5, 0.25]));
+    record_face_color(&mut second_nodes, 701, 0, 901, [0.75, 0.5, 0.25]);
     let second = second_nodes.stream_body();
 
-    let mut source = outer_header();
-    source.extend(make_block(
-        0x20,
-        "Contents/Config-0-Partition",
-        &parasolid_with_body("first partition", "SCH_SW_33103_11000", &first),
-    ));
-    source.extend(make_block(
-        0x21,
-        "Contents/Config-1-Partition",
-        &parasolid_with_body("second partition", "SCH_SW_33103_11000", &second),
-    ));
+    let source = two_partitions(&first, &second);
 
     let result = EditableDecodeResult::from(
         SldprtCodec
@@ -152,36 +136,14 @@ fn merged_face_color_annotations_retain_site_owners() {
 fn merged_face_colors_keep_same_site_local_attributes_distinct() {
     let mut first_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut first_nodes);
-    first_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
-    ));
-    first_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut first_nodes, 700, 0, 900, [0.25, 0.5, 0.75]);
     let first = first_nodes.stream_body();
     let mut second_nodes = triangle_sheet(&[owned_triangle(0, 701, 10.0)]);
     face_color_definition(&mut second_nodes);
-    second_nodes.record(&entity51(
-        1,
-        701,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
-    ));
-    second_nodes.record(&entity53_color(900, [0.75, 0.5, 0.25]));
+    record_face_color(&mut second_nodes, 701, 0, 900, [0.75, 0.5, 0.25]);
     let second = second_nodes.stream_body();
 
-    let mut source = outer_header();
-    source.extend(make_block(
-        0x20,
-        "Contents/Config-0-Partition",
-        &parasolid_with_body("first partition", "SCH_SW_33103_11000", &first),
-    ));
-    source.extend(make_block(
-        0x21,
-        "Contents/Config-1-Partition",
-        &parasolid_with_body("second partition", "SCH_SW_33103_11000", &second),
-    ));
+    let source = two_partitions(&first, &second);
 
     let result = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -203,50 +165,16 @@ fn merged_face_colors_keep_same_site_local_attributes_distinct() {
 fn merged_unbound_face_colors_keep_site_local_attributes_distinct() {
     let mut first_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut first_nodes);
-    first_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
-    ));
-    first_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
-    first_nodes.record(&entity51(
-        1,
-        701,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 901],
-    ));
-    first_nodes.record(&entity53_color(901, [0.1, 0.2, 0.3]));
+    record_face_color(&mut first_nodes, 700, 0, 900, [0.25, 0.5, 0.75]);
+    record_face_color(&mut first_nodes, 701, 0, 901, [0.1, 0.2, 0.3]);
     let first = first_nodes.stream_body();
     let mut second_nodes = triangle_sheet(&[owned_triangle(0, 700, 10.0)]);
     face_color_definition(&mut second_nodes);
-    second_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
-    ));
-    second_nodes.record(&entity53_color(900, [0.75, 0.5, 0.25]));
-    second_nodes.record(&entity51(
-        1,
-        701,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 901],
-    ));
-    second_nodes.record(&entity53_color(901, [0.9, 0.8, 0.7]));
+    record_face_color(&mut second_nodes, 700, 0, 900, [0.75, 0.5, 0.25]);
+    record_face_color(&mut second_nodes, 701, 0, 901, [0.9, 0.8, 0.7]);
     let second = second_nodes.stream_body();
 
-    let mut source = outer_header();
-    source.extend(make_block(
-        0x20,
-        "Contents/Config-0-Partition",
-        &parasolid_with_body("first partition", "SCH_SW_33103_11000", &first),
-    ));
-    source.extend(make_block(
-        0x21,
-        "Contents/Config-1-Partition",
-        &parasolid_with_body("second partition", "SCH_SW_33103_11000", &second),
-    ));
+    let source = two_partitions(&first, &second);
 
     let result = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -389,19 +317,10 @@ fn partition_vertex_precedence_ignores_ff_only_history_conflict() {
         .into_iter()
         .flat_map(|ff| framed_topology_vertex(51, 149, [0, 0, 0, 0, 61], None, 900, true, ff))
         .collect::<Vec<_>>();
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_partition_and_deltas(&triangle_body(), &history)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_history(&history);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 3);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "topology.vertex-record-unresolved"));
+    assert_no_loss(&result, "topology.vertex-record-unresolved");
 }
 
 #[test]
@@ -444,18 +363,9 @@ fn unused_history_vertex_conflict_has_no_topology_loss() {
         .into_iter()
         .flat_map(|ff| framed_topology_vertex(211, 149, [0, 0, 0, 0, 61], None, 900, true, ff))
         .collect::<Vec<_>>();
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_partition_and_deltas(&triangle_body(), &history)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_history(&history);
     assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "topology.vertex-record-unresolved"));
+    assert_no_loss(&result, "topology.vertex-record-unresolved");
 }
 
 #[test]
@@ -464,22 +374,10 @@ fn decode_deduplicates_partition_and_deltas_face_bindings() {
 
     let mut partition = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut partition);
-    partition.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
-    ));
-    partition.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut partition, 700, 0, 900, [0.25, 0.5, 0.75]);
     let mut deltas = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
     face_color_definition(&mut deltas);
-    deltas.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
-    ));
-    deltas.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut deltas, 700, 0, 900, [0.25, 0.5, 0.75]);
 
     let result = SldprtCodec
         .decode(

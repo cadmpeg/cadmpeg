@@ -26,6 +26,7 @@ impl Patcher<'_> {
             self.ctx,
             &self.native.feature_histories,
             &self.native.feature_input_lanes,
+            &self.source.walked_starts,
         )?
         .remove(&record.id)
         .unwrap_or_default();

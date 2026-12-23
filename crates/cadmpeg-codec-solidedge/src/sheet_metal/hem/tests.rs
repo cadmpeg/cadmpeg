@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{Hem, HemForm, SheetMetalKind};
@@ -11,18 +9,12 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{kind_document, EdgeSpec, Operand, Slot};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(operand: &Operand<'_>, slots: &[(usize, Slot)]) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(kind_document("JMHemAssocFunction", operand, slots, &[])),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(kind_document("JMHemAssocFunction", operand, slots, &[]))
 }
 
 fn codes(result: &DecodeResult) -> Vec<String> {
@@ -129,6 +121,42 @@ fn an_unreadable_edge_is_unread_and_the_hem_is_still_stated() {
             .count(),
         5
     );
+}
+
+#[test]
+fn a_hem_keeps_its_readable_edge_beside_an_unread_record() {
+    let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
+    let mut body = vec![0_u8; 16];
+    body.extend_from_slice(&tail);
+    body.push(3);
+    for value in [0.05, 0.06, 0.022, -1.0, 0.0, 0.0, 0.0, 0.05_f64] {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    body.extend_from_slice(&tail);
+    body.push(17);
+    body.extend([0; 96]);
+    let result = decode(&Operand::Proxy(&body, 68), &[(96, Slot::Double(208.0))]);
+    let (hem, _) = hem(&result);
+    let Picks::Named(picks) = &hem.edges.picks else {
+        panic!("expected the readable edge");
+    };
+    let picks = picks.as_slice();
+    assert_eq!(picks.len(), 2);
+    assert!(picks[0].witness.is_some());
+    assert!(picks[1].witness.is_none() && picks[1].native.is_some());
+    let reasons = |text: &str| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code.local_code() == "sheet-metal.hem-field-unread"
+                    && loss.message.contains(text)
+            })
+            .count()
+    };
+    assert_eq!(reasons("a record of the edge object does not read"), 1);
+    assert_eq!(reasons("does not store a straight edge"), 0);
 }
 
 #[test]

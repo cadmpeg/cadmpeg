@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Exact surface extend, offset, boundary, stitch and ruled-surface operation scopes.
+//! Exact surface extend, offset, boundary and stitch operation scopes.
 
 use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::take_reference;
 use crate::design::decode::operands::construction_groups::parse_construction_operand_group;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -24,9 +23,6 @@ use crate::layout::surface_extend_short_prologue as short_extend;
 use crate::layout::surface_untrim_prologue as untrim;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::surface_ops::DesignRuledSurfaceCorner;
-use crate::records::feature::surface_ops::DesignRuledSurfaceMethod;
-use crate::records::feature::surface_ops::DesignRuledSurfaceOperation;
 use crate::records::feature::surface_ops::DesignSurfaceExtendOperation;
 use crate::records::feature::surface_ops::DesignSurfaceOffsetOperation;
 use crate::records::feature::surface_ops::DesignSurfaceOffsetSupport;
@@ -176,7 +172,7 @@ pub(super) fn exact_surface_untrim_operation(
     );
     operation.padded = frame.padded;
     operation.loop_group_record_indices =
-        ctx.alloc_filled(count.get(), 0u32, "F3D untrim loop references")?;
+        ctx.alloc_filled_bounded(count, 0u32, "F3D untrim loop references")?;
     for (target, chunk) in operation
         .loop_group_record_indices
         .iter_mut()
@@ -819,130 +815,4 @@ pub(super) fn exact_surface_stitch_operation(
         tolerance_record_index,
         settings_record_index,
     })
-}
-
-pub(super) fn exact_ruled_surface_operation(
-    bytes: &[u8],
-    start: usize,
-    paired_at: usize,
-    reference_count_at: usize,
-    reference_members: &[u32],
-) -> Result<Option<DesignRuledSurfaceOperation>, CodecError> {
-    let parsed = (|| {
-        if bytes.get(start.checked_add(11)?..start.checked_add(20)?)? != [0; 9] {
-            return None;
-        }
-        let method_offset = start.checked_add(20)?;
-        let method = match View::u32_le_at(bytes, method_offset)? {
-            0 => DesignRuledSurfaceMethod::Tangent,
-            1 => DesignRuledSurfaceMethod::Normal,
-            2 => DesignRuledSurfaceMethod::Direction,
-            _ => return None,
-        };
-        if bytes.get(start.checked_add(24)?..start.checked_add(27)?)? != [0; 3] {
-            return None;
-        }
-        let alternate_face_offset = start.checked_add(27)?;
-        let alternate_face = match bytes.get(alternate_face_offset)? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
-        let fixed_reference = |at: usize| {
-            let mut cursor = at;
-            let reference = take_reference(bytes, &mut cursor)?;
-            (cursor == at.checked_add(11)?).then(|| u32::try_from(reference.local()?.0).ok())?
-        };
-        let angle_owner_record_index = fixed_reference(start.checked_add(28)?)?;
-        let distance_owner_record_index = fixed_reference(start.checked_add(39)?)?;
-        let corner_offset = start.checked_add(50)?;
-        let corner = match View::u32_le_at(bytes, corner_offset)? {
-            0 => DesignRuledSurfaceCorner::Rounded,
-            1 => DesignRuledSurfaceCorner::Mitered,
-            _ => return None,
-        };
-        let take_reference_list = |mut cursor: usize| {
-            let count = usize::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
-            if count > 100_000 {
-                return None;
-            }
-            cursor = cursor.checked_add(4)?;
-
-            let mut records = Vec::new();
-            for _ in 0..count {
-                records.push(match fixed_reference(cursor) {
-                    Some(record) => record,
-                    None => return None,
-                });
-                cursor = cursor.checked_add(11)?;
-            }
-            Some(Ok((records, cursor)))
-        };
-        let (mut edge_group_record_indices, mut cursor) =
-            match take_reference_list(start.checked_add(54)?)? {
-                Ok(value) => value,
-                Err(error) => return Some(Err(error)),
-            };
-        if View::u32_le_at(bytes, cursor)? != 0 {
-            return None;
-        }
-        cursor = cursor.checked_add(4)?;
-        let (auxiliary_record_indices, next) = match take_reference_list(cursor)? {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        };
-        cursor = next;
-        if View::u32_le_at(bytes, cursor)? != 0 {
-            return None;
-        }
-        cursor = cursor.checked_add(4)?;
-        let (trailing_edge_groups, next) = match take_reference_list(cursor)? {
-            Ok(value) => value,
-            Err(error) => return Some(Err(error)),
-        };
-        cursor = next;
-
-        edge_group_record_indices.extend(trailing_edge_groups);
-        let (direction_entity_id, direction_end) = match fixed_relaxed_guid_text(bytes, cursor) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        let direction_absent =
-            direction_entity_id.as_str() == "00000000-0000-0000-0000-000000000000";
-        if direction_end.checked_add(3)? != reference_count_at
-            || bytes.get(direction_end..reference_count_at)? != [0; 3]
-            || paired_at <= reference_count_at
-        {
-            return None;
-        }
-        let direction_entity_id = if direction_absent {
-            None
-        } else {
-            Some(direction_entity_id)
-        };
-        if reference_members.first() != Some(&distance_owner_record_index)
-            || reference_members.get(1) != Some(&angle_owner_record_index)
-            || edge_group_record_indices.is_empty()
-            || edge_group_record_indices
-                .iter()
-                .any(|record_index| !reference_members.contains(record_index))
-        {
-            return None;
-        }
-        Some(Ok(DesignRuledSurfaceOperation {
-            method,
-            method_offset: u64_from_index(method_offset),
-            corner,
-            corner_offset: u64_from_index(corner_offset),
-            alternate_face,
-            alternate_face_offset: u64_from_index(alternate_face_offset),
-            angle_owner_record_index,
-            distance_owner_record_index,
-            edge_group_record_indices,
-            auxiliary_record_indices,
-            direction_entity_id,
-        }))
-    })();
-    parsed.transpose()
 }

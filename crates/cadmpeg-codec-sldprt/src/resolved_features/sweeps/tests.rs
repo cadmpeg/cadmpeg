@@ -1,40 +1,26 @@
 use super::*;
-use crate::design_read::sketches::{SketchPlacement, SketchProfiles};
 use crate::records::{
     FeatureInputClass, FeatureInputName, FeatureSource, ObjectId, SketchInputEntity,
     SketchInputKind,
 };
 use crate::resolved_features::terminations::enrich_history_sweep_profiles;
+use crate::test_support::design::front_sketch;
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::history;
+use crate::test_support::put_class_declaration;
+use crate::test_support::records::feature_node;
+use crate::test_support::records::input_class;
+use crate::test_support::sketch_records::sketch_record_head;
+use crate::test_support::sweeps::sweep_operand;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
-use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::BTreeMap;
 
 pub(super) fn lane(payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
-        id: "lane#1".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane#1")
     }
-}
-
-pub(super) fn class(bytes: &mut Vec<u8>, name: &str) -> usize {
-    let offset = bytes.len();
-    bytes.extend_from_slice(&[0xff, 0xff, 1, 0]);
-    bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(name.as_bytes());
-    offset
 }
 
 pub(super) fn operand(
@@ -42,59 +28,11 @@ pub(super) fn operand(
     circular: bool,
     repeated: bool,
 ) -> (usize, usize, usize) {
-    let contact = class(bytes, "moWireContact_c");
-    for value in [0.0f64, 0.0, 1.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    for value in [0u32, 1, u32::MAX] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    for value in [0.0f64, 0.0, -1.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    if repeated {
-        bytes.extend_from_slice(&[0x23, 0x81, 0x25, 0x81]);
-    } else {
-        class(bytes, "moGeneralCurveRef_w");
-        class(bytes, "moCompProfile_c");
-    }
-    let prefix = bytes.len();
-    bytes.extend_from_slice(&[0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.resize(prefix + 81 + 52 + 33, 0);
-    bytes[prefix + 45..prefix + 61].fill(0xff);
-    let source = prefix + 81;
-    bytes[source..source + 4].copy_from_slice(&11u32.to_le_bytes());
-    bytes[source + 4..source + 8].copy_from_slice(&7u32.to_le_bytes());
-    for at in [32, 36, 40] {
-        bytes[source + at..source + at + 4].copy_from_slice(&(-12345i32).to_le_bytes());
-    }
-    bytes[source + 48..source + 52].copy_from_slice(&16000u32.to_le_bytes());
-    let tail = source + 52;
-    bytes[tail + 12..tail + 16].fill(0xff);
-    bytes[tail + 24..tail + 32].copy_from_slice(&1.0f64.to_le_bytes());
-    bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&[0; 6]);
-    let options = bytes.len();
-    bytes.resize(options + 105, 0);
-    if circular {
-        bytes[options + 86..options + 90].copy_from_slice(&[1, 0, 0, 0]);
-        bytes[options + 90..options + 98].copy_from_slice(&0.008f64.to_le_bytes());
-    }
-    (contact, source, options)
-}
-
-pub(super) fn head(bytes: &mut Vec<u8>) {
-    bytes.extend_from_slice(&[0xff, 0xff, 0x1f, 0, 3]);
-    bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&(-1.0f32).to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 4, 0, 2, 0, 1, 0, 0, 0]);
-    bytes.extend_from_slice(&(-1.0f32).to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 4, 0]);
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
+    sweep_operand(
+        bytes,
+        (!repeated).then_some("moCompProfile_c"),
+        circular.then_some(0.008),
+    )
 }
 
 pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
@@ -114,7 +52,7 @@ pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     for point in points {
-        head(&mut bytes);
+        sketch_record_head(&mut bytes);
         bytes.extend_from_slice(&(if spatial { 0x0eu16 } else { 0x1e }).to_le_bytes());
         for value in &point[..if spatial { 3 } else { 2 }] {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -132,7 +70,7 @@ pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
     let mut offsets = Vec::new();
     for &(start, end, center) in definitions {
         offsets.push(bytes.len());
-        head(&mut bytes);
+        sketch_record_head(&mut bytes);
         bytes.extend_from_slice(&start.to_le_bytes());
         bytes.extend_from_slice(&end.to_le_bytes());
         bytes.extend_from_slice(&1u32.to_le_bytes());
@@ -204,21 +142,10 @@ pub(super) fn unframe(lane: &mut FeatureInputLane) {
 
 fn native(id: &str, source: u32, class: &str) -> crate::records::Feature {
     crate::records::Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(source),
         ordinal: source,
-        name: id.into(),
-        kind: "Feature".into(),
         input_class: Some(class.into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     }
 }
 
@@ -233,15 +160,12 @@ struct Input {
 }
 
 fn node(id: &str, role: Role) -> Node {
-    Node {
-        id: FeatureId::mint(format!("test:model:feature#{id}")).unwrap(),
-        name: None,
-        suppressed: false,
-        native_ref: id.into(),
+    feature_node(
+        FeatureId::mint(format!("test:model:feature#{id}")).unwrap(),
+        None,
+        id,
         role,
-        references: Vec::new(),
-        repeats: None,
-    }
+    )
 }
 
 fn input(spatial: bool, circular: bool) -> Input {
@@ -268,25 +192,18 @@ fn input(spatial: bool, circular: bool) -> Input {
             value: id.into(),
         });
     }
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            native(
-                "source",
-                11,
-                if spatial {
-                    "mo3DProfileFeature_c"
-                } else {
-                    "moProfileFeature_c"
-                },
-            ),
-            native("sweep", 31, "moSweep_c"),
-        ],
-    };
+    let history = history(vec![
+        native(
+            "source",
+            11,
+            if spatial {
+                "mo3DProfileFeature_c"
+            } else {
+                "moProfileFeature_c"
+            },
+        ),
+        native("sweep", 31, "moSweep_c"),
+    ]);
     let mut sketches = Vec::new();
     let source_role = if spatial {
         Role::SpatialSketch(Some(
@@ -294,19 +211,7 @@ fn input(spatial: bool, circular: bool) -> Input {
         ))
     } else {
         let id = SketchId::mint("test:model:sketch#source").unwrap();
-        sketches.push(Sketch {
-            id: id.clone(),
-            name: None,
-            configuration: None,
-            placement: SketchPlacement::try_resolved(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        });
+        sketches.push(front_sketch(id.clone()));
         Role::Sketch(Some(id))
     };
     let nodes = vec![
@@ -729,29 +634,21 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
         prefix
     }
     let sweep = native("sweep", 31, "moSweep_c");
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![sweep.clone()],
-    };
+    let history = history(vec![sweep.clone()]);
     let lane_with = |section_short: bool, path_short: Option<bool>| {
         let mut bytes = Vec::new();
         source(&mut bytes, !section_short && path_short != Some(true));
-        let curve = class(&mut bytes, "moGeneralCurveRef_w");
-        class(&mut bytes, "moCompProfile_c");
+        let curve = put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+        put_class_declaration(&mut bytes, 1, "moCompProfile_c");
         source(&mut bytes, section_short);
-        let mut classes = vec![FeatureInputClass {
-            id: "section".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: u64::try_from(curve).unwrap(),
-            name: "moGeneralCurveRef_w".into(),
-        }];
+        let mut classes = vec![input_class(
+            "section",
+            "lane",
+            u64::try_from(curve).unwrap(),
+            "moGeneralCurveRef_w",
+        )];
         if let Some(short) = path_short {
-            let contact = class(&mut bytes, "moWireContact_c");
+            let contact = put_class_declaration(&mut bytes, 1, "moWireContact_c");
             for value in [0.0f64, 0.0, 1.0] {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
@@ -762,15 +659,17 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
             for value in [0.0f64, 0.0, -1.0] {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
-            class(&mut bytes, "moGeneralCurveRef_w");
-            class(&mut bytes, "moCompProfile_c");
+            put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+            put_class_declaration(&mut bytes, 1, "moCompProfile_c");
             source(&mut bytes, short);
             classes.push(FeatureInputClass {
-                id: "contact".into(),
-                parent: "lane".into(),
                 ordinal: 1,
-                offset: u64::try_from(contact).unwrap(),
-                name: "moWireContact_c".into(),
+                ..input_class(
+                    "contact",
+                    "lane",
+                    u64::try_from(contact).unwrap(),
+                    "moWireContact_c",
+                )
             });
         }
         let mut lane = lane(bytes);
@@ -786,11 +685,12 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
         lane
     };
     let charged = |lane: FeatureInputLane| {
-        short_source(
+        source_forms(
             &history.features[0],
             std::slice::from_ref(&history),
             &[lane],
         )
+        .short
     };
     assert!(!charged(lane_with(false, None)));
     assert!(charged(lane_with(true, None)));
@@ -834,27 +734,19 @@ fn section_child(bytes: &mut Vec<u8>, classless: bool) -> usize {
 #[test]
 fn a_classless_section_child_states_no_short_source_form() {
     let sweep = native("sweep", 31, "moSweep_c");
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![sweep.clone()],
-    };
+    let history = history(vec![sweep.clone()]);
     let lane_of = |declared: bool| {
         let mut bytes = Vec::new();
         let mut classes = Vec::new();
         if declared {
-            let curve = class(&mut bytes, "moGeneralCurveRef_w");
-            class(&mut bytes, "moCompProfile_c");
-            classes.push(FeatureInputClass {
-                id: "section".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: u64::try_from(curve).unwrap(),
-                name: "moGeneralCurveRef_w".into(),
-            });
+            let curve = put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+            put_class_declaration(&mut bytes, 1, "moCompProfile_c");
+            classes.push(input_class(
+                "section",
+                "lane",
+                u64::try_from(curve).unwrap(),
+                "moGeneralCurveRef_w",
+            ));
         }
         let prefix = section_child(&mut bytes, true);
         let mut lane = lane(bytes);
@@ -897,11 +789,14 @@ fn a_classless_section_child_states_no_short_source_form() {
             profile.ends_with(&format!(":{prefix}")),
             "{profile} names no prefix {prefix}"
         );
-        assert!(!short_source(
-            &history.features[0],
-            std::slice::from_ref(&history),
-            &[lane],
-        ));
+        assert_eq!(
+            source_forms(
+                &history.features[0],
+                std::slice::from_ref(&history),
+                &[lane],
+            ),
+            SourceForms::default()
+        );
     }
 }
 
@@ -910,18 +805,17 @@ fn a_classless_section_child_states_no_short_source_form() {
 #[test]
 fn a_classless_child_does_not_withdraw_a_declared_section() {
     let mut bytes = vec![0; 8];
-    let curve = class(&mut bytes, "moGeneralCurveRef_w");
-    class(&mut bytes, "moCompProfile_c");
+    let curve = put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+    put_class_declaration(&mut bytes, 1, "moCompProfile_c");
     let declared = section_child(&mut bytes, false);
     let later = section_child(&mut bytes, true);
     let mut lane = lane(bytes);
-    lane.classes.push(FeatureInputClass {
-        id: "section".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: u64::try_from(curve).unwrap(),
-        name: "moGeneralCurveRef_w".into(),
-    });
+    lane.classes.push(input_class(
+        "section",
+        "lane",
+        u64::try_from(curve).unwrap(),
+        "moGeneralCurveRef_w",
+    ));
     lane.names.push(FeatureInputName {
         id: "sweep".into(),
         parent: lane.id.clone(),
@@ -933,4 +827,72 @@ fn a_classless_child_does_not_withdraw_a_declared_section() {
     let end = lane.native_payload.len();
     assert_ne!(declared, later);
     assert_eq!(used_section_prefix(&lane, 0, end), Some(declared));
+}
+
+/// `docs/formats/sldprt.md` §2: a cross-section child of the extended form names
+/// its sketch in the source record after a u32 header word. That placement is
+/// the section of its object, and the sweep charges the placement.
+#[test]
+fn a_section_after_a_header_word_charges_its_placement() {
+    let sweep = native("sweep", 31, "moSweep_c");
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: std::collections::BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![sweep],
+    };
+    let forms = |header: bool| {
+        let mut bytes = Vec::new();
+        let curve = put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+        put_class_declaration(&mut bytes, 1, "moCompProfile_c");
+        let prefix = bytes.len();
+        bytes.extend_from_slice(&[0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.resize(prefix + 45, 0);
+        bytes.extend_from_slice(&[0xff; 16]);
+        bytes.resize(prefix + 81, 0);
+        if header {
+            bytes.extend_from_slice(&17000u32.to_le_bytes());
+        }
+        let source = bytes.len();
+        bytes.resize(source + 52, 0);
+        bytes[source..source + 4].copy_from_slice(&19u32.to_le_bytes());
+        bytes[source + 4..source + 8].copy_from_slice(&7u32.to_le_bytes());
+        for at in [32, 36, 40] {
+            bytes[source + at..source + at + 4].copy_from_slice(&(-12345i32).to_le_bytes());
+        }
+        bytes[source + 48..source + 52].copy_from_slice(&17000u32.to_le_bytes());
+        let end = bytes.len();
+        let mut lane = lane(bytes);
+        lane.classes = vec![FeatureInputClass {
+            id: "section".into(),
+            parent: lane.id.clone(),
+            ordinal: 0,
+            offset: u64::try_from(curve).unwrap(),
+            name: "moGeneralCurveRef_w".into(),
+        }];
+        lane.names.push(FeatureInputName {
+            id: "sweep".into(),
+            parent: lane.id.clone(),
+            ordinal: 0,
+            offset: 0,
+            object_id: ObjectId::from_value(31),
+            value: "sweep".into(),
+        });
+        assert_eq!(used_section_prefix(&lane, 0, end), Some(prefix));
+        source_forms(
+            &history.features[0],
+            std::slice::from_ref(&history),
+            &[lane],
+        )
+    };
+    assert_eq!(
+        forms(true),
+        SourceForms {
+            short: false,
+            section_header: true
+        }
+    );
+    assert_eq!(forms(false), SourceForms::default());
 }

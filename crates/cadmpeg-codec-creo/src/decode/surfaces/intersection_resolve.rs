@@ -82,13 +82,22 @@ pub(in super::super) fn curve_contains_points(
     geometry: &CurveGeometry,
     points: [[f64; 3]; 2],
 ) -> bool {
-    curve_contains_points_with_tolerance(geometry, points, EPS_ON_CURVE)
+    curve_contains_points_impl(geometry, points, EPS_ON_CURVE, false)
 }
 
-pub(in super::super) fn curve_contains_points_with_tolerance(
+pub(in super::super) fn curve_contains_stored_sample(
     geometry: &CurveGeometry,
     points: [[f64; 3]; 2],
     tolerance: f64,
+) -> bool {
+    curve_contains_points_impl(geometry, points, tolerance, true)
+}
+
+fn curve_contains_points_impl(
+    geometry: &CurveGeometry,
+    points: [[f64; 3]; 2],
+    tolerance: f64,
+    position_relative: bool,
 ) -> bool {
     match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
@@ -103,8 +112,13 @@ pub(in super::super) fn curve_contains_points_with_tolerance(
                 );
                 // The origin can move along the same infinite carrier. Its
                 // distance from the witness cannot enlarge the positional gate.
+                let scale = if position_relative {
+                    point.into_iter().map(f64::abs).fold(1.0, f64::max)
+                } else {
+                    1.0
+                };
                 let distance = residual[0].hypot(residual[1]).hypot(residual[2]);
-                distance.is_finite() && distance <= tolerance
+                distance.is_finite() && distance <= tolerance * scale
             })
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
@@ -120,7 +134,10 @@ pub(in super::super) fn curve_contains_points_with_tolerance(
             };
             points.into_iter().all(|point| {
                 let relative: [f64; 3] = std::array::from_fn(|index| point[index] - center[index]);
-                let scale = radii.into_iter().fold(1.0, f64::max);
+                let mut scale = radii.into_iter().fold(1.0, f64::max);
+                if position_relative {
+                    scale = scale.max(point.into_iter().map(f64::abs).fold(1.0, f64::max));
+                }
                 let x = dot(relative, x_axis) / radii[0];
                 let y = dot(relative, y_axis) / radii[1];
                 dot(relative, normal).abs() <= tolerance * scale

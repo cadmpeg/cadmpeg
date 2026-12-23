@@ -4,8 +4,7 @@
 pub(crate) mod admitted;
 
 use crate::families::standard::fbb::{
-    boundary_cycles, classify_fbb_edge_layouts, cover_cycle, largest_fbb_run,
-    parse_fbb_edge_tables, parse_trim_chain, parse_vertex_table,
+    boundary_cycles, classify_fbb_edge_layouts, cover_cycle, parse_trim_chain, EdgeSpine,
 };
 use crate::families::standard::trim_packet::TrimPacket;
 use crate::solve::matching::unique_coordinate_bijection;
@@ -254,20 +253,24 @@ impl StandardTopologyDraft {
         };
         let mut domains = ctx.alloc_filled(
             self.logical_vertex_count,
-            HashSet::new(),
+            None::<HashSet<usize>>,
             "catia standard vertex point domains",
         )?;
-        for domain in &mut domains {
-            domain.extend(0..self.vertex_points.len());
-        }
         for (edge, pair) in edge_vertices.into_iter().zip(edge_point_pairs) {
             if pair[0] >= self.vertex_points.len() || pair[1] >= self.vertex_points.len() {
                 return Ok(None);
             }
-            let [start, end] = edge;
-            domains[start].retain(|point| pair.contains(point));
-            domains[end].retain(|point| pair.contains(point));
+            for vertex in edge {
+                match &mut domains[vertex] {
+                    Some(domain) => domain.retain(|point| pair.contains(point)),
+                    domain => *domain = Some(HashSet::from(*pair)),
+                }
+            }
         }
+        let domains = domains
+            .into_iter()
+            .map(|domain| domain.unwrap_or_else(|| (0..self.vertex_points.len()).collect()))
+            .collect::<Vec<_>>();
         if domains.iter().any(HashSet::is_empty) {
             return Ok(None);
         }
@@ -1193,27 +1196,21 @@ pub(crate) fn parse_fbb(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = largest_fbb_run(bytes) else {
+    let Some(mut spine) = EdgeSpine::fbb_only(bytes) else {
         return Ok(None);
     };
-    let face_start = face_run.face_start();
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((mut edge_rows, _, vertex_header, handle_width)) =
-        parse_fbb_edge_tables(bytes, after_faces)
-    else {
+    let Some(trims) = parse_trim_chain(
+        bytes,
+        spine.face_run.face_start(),
+        spine.face_run.face_count(),
+        spine.handle_width,
+    ) else {
         return Ok(None);
     };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    let Some(trims) = parse_trim_chain(bytes, face_start, face_count, handle_width) else {
-        return Ok(None);
-    };
-    if classify_fbb_edge_layouts(&mut edge_rows, &trims).is_none() {
+    if classify_fbb_edge_layouts(&mut spine.edge_rows, &trims).is_none() {
         return Ok(None);
     }
-    reconstruct(ctx, edge_rows, vertex_points, &trims)
+    reconstruct(ctx, spine.edge_rows, spine.vertex_points, &trims)
 }
 
 /// Parse an FBB-only spine and apply its global native endpoint identities.

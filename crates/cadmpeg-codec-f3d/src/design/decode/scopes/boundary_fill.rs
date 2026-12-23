@@ -89,7 +89,7 @@ impl<'a> ReferenceList<'a> {
 
     fn retain(self, ctx: &DecodeContext<'_>) -> Result<Vec<LocalReference>, CodecError> {
         let mut references = self.references;
-        let mut out = ctx.alloc_filled(self.count.get(), None, "BoundaryFill references")?;
+        let mut out = ctx.alloc_filled_bounded(self.count, None, "BoundaryFill references")?;
         for entry in &mut out {
             *entry = read_reference(&mut references).ok_or_else(|| {
                 CodecError::Malformed("invalid validated BoundaryFill reference".into())

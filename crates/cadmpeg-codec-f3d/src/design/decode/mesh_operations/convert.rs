@@ -2,7 +2,7 @@ use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
 use crate::layout::mesh_convert_input_prefix as input;
 use crate::layout::mesh_convert_output_prefix as output;
 use crate::layout::mesh_operation_scope_prefix as prefix;
-use cadmpeg_core::decode::{bounded_len, DecodeContext};
+use cadmpeg_core::decode::{bounded_count, bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -92,7 +92,7 @@ impl MeshOperationRecords<'_> {
         }
         let (guid, at) = crate::bytes::lp_utf16_bounded(record, output::GUID_LENGTH, 36..=36)
             .ok_or(MeshOperationFraming("conversion output body GUID"))?;
-        if !crate::bytes::is_guid_hyphenated(&guid) {
+        if !cadmpeg_core::text::is_guid_hyphenated(&guid) {
             return Err(MeshOperationFraming("conversion output body GUID"));
         }
         let mut cursor = Cursor {
@@ -142,7 +142,7 @@ fn output_envelope(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
         return None;
     }
     let (text, _) = crate::bytes::lp_utf16_bounded(bytes, guid, 36..=36)?;
-    if !crate::bytes::is_guid_hyphenated(&text) {
+    if !cadmpeg_core::text::is_guid_hyphenated(&text) {
         return None;
     }
     Some((count, start))
@@ -192,10 +192,10 @@ fn read_scope(
             Err(error) => return Ok(Err(error)),
         };
         parsed.input_count = Some(declared);
-        let Some(count) = bounded_len(u64::from(declared), 1, bytes.len() - cursor.at) else {
+        let Some(count) = bounded_count(u64::from(declared), 1, bytes.len() - cursor.at) else {
             return Ok(Err(MeshOperationFraming("conversion input count")));
         };
-        parsed.input_wrappers = ctx.alloc_filled(count, 0, "F3D mesh conversion inputs")?;
+        parsed.input_wrappers = ctx.alloc_filled_bounded(count, 0, "F3D mesh conversion inputs")?;
         for input in &mut parsed.input_wrappers {
             match cursor.optional_reference("conversion input wrapper reference") {
                 Ok(reference) => *input = reference.unwrap_or(0),

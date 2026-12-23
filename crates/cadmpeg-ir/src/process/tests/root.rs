@@ -7,36 +7,25 @@ use cadmpeg_core::decode::{ArenaClass, ContentScope};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
 
 use super::root_fixtures as root;
-use super::{read_desktop, refuses, round_trip, to_value};
 use crate::design::evaluation::StateBase;
 use crate::document::{ArenaHome, ArenaName, CadIr, Process, ScopeViolation};
 use crate::process::groups::ProcessParameter;
 use crate::process::state::{ProcessBase, ProcessContent, ProcessState};
 use crate::process::toolpath::Toolpath;
-
-fn check<T: Serialize + DeserializeOwned>(failures: &mut Vec<String>, name: &str, samples: Vec<T>) {
-    assert!(!samples.is_empty(), "{name} has no sample");
-    for sample in samples {
-        if let Err(error) = round_trip(&sample) {
-            failures.push(format!("{name}: {error}"));
-        }
-    }
-}
+use crate::test_support::round_trip::{read_desktop, refuses, to_value, Report};
 
 #[test]
 fn every_process_root_type_round_trips() {
-    let mut failures = Vec::new();
-    let f = &mut failures;
-    check(f, "ProcessParameter", root::process_parameters());
-    check(f, "Toolpath", root::toolpaths());
-    check(f, "ProcessBase", root::process_bases());
-    check(f, "ProcessContent", root::process_contents());
-    check(f, "ProcessState", root::process_states());
-    check(f, "Process", root::processes());
-    assert!(failures.is_empty(), "{failures:#?}");
+    let mut report = Report::default();
+    report.check_bytes("ProcessParameter", root::process_parameters());
+    report.check_bytes("Toolpath", root::toolpaths());
+    report.check_bytes("ProcessBase", root::process_bases());
+    report.check_bytes("ProcessContent", root::process_contents());
+    report.check_bytes("ProcessState", root::process_states());
+    report.check_bytes("Process", root::processes());
+    report.finish();
 }
 
 /// Every arena of the populated root holds a record, so each arena's round

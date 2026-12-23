@@ -55,6 +55,7 @@ pub use spool::Spool;
 pub use transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace, Rollback};
 pub use unique::unique_index;
 pub use view::{
-    bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index, BoundedCount, View,
+    bounded_count, bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index,
+    BoundedCount, View,
 };
 pub use whole_input::WholeInput;

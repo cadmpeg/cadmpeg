@@ -86,3 +86,28 @@ fn an_in_context_cylinder_ends_after_its_u16_three() {
     let bytes = cylinder([4, 0]);
     with_reader(&bytes, |r| assert_eq!(in_context_cylinder_at(r, 0), None));
 }
+
+/// A context component's version, twelve zero bytes, i32 `-1`, ten zero bytes and a name.
+fn versioned_name(version: u32, zeros: usize) -> Vec<u8> {
+    let mut bytes = version.to_le_bytes().to_vec();
+    bytes.extend([0; 12]);
+    bytes.extend([0xff; 4]);
+    bytes.extend(vec![0; zeros]);
+    bytes.extend([0xff, 0xfe, 0xff, 1, b'P', 0]);
+    bytes
+}
+
+#[test]
+fn a_name_follows_the_version_after_a_context_component() {
+    let name = |bytes: Vec<u8>| {
+        let mut found = None;
+        with_reader(&bytes, |reader| {
+            found = super::super::versioned_name_at(reader, 0);
+        });
+        found
+    };
+    assert_eq!(name(versioned_name(6000, 10)), Some(30));
+    // No version, and a name that does not follow at once.
+    assert_eq!(name(versioned_name(1, 10)), None);
+    assert_eq!(name(versioned_name(6000, 12)), None);
+}

@@ -305,6 +305,7 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
         "JDim Object" => "CLSID_JDim",
         "Hole Data Holder" => "CLSID_JMHolePropData",
         "TopologyProxyObject" => "CLSID_JMTopologyProxy",
+        "Construction object" => "CLSID_JMConstruction",
         _ => return None,
     })
 }

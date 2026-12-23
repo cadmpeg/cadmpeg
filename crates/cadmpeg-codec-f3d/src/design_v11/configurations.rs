@@ -9,7 +9,8 @@
 //! parameter's value, and the suppression of each feature its cells toggle.
 //! Its `Part Number` and `Description` property cells are the part number and
 //! the description of the scope's definition (§5.11, Identity carriers); an
-//! empty part-number cell is the configuration's name. A scope whose active
+//! empty part-number cell is the configuration's name. The scope's definition
+//! states the part number and the description of the active row. A scope whose active
 //! row does not resolve states no configurations, since a scope with
 //! configurations names its active one (part 10). The rows of a document
 //! with no scope of its own state no configuration. A loss names each other
@@ -128,14 +129,15 @@ pub(crate) fn rows(
 /// Each row takes its place in the one table that holds rows. A document in
 /// `hosted`, or one `scopes` does not key, has no scope of its own.
 /// `features` holds the ids of the scopes' features and `parameters`
-/// their parameters. Each class of row or cell the design omits charges one
-/// loss to `losses`.
+/// their parameters. `definitions` holds the definitions of the scopes. Each
+/// class of row or cell the design omits charges one loss to `losses`.
 pub(crate) fn project(
     rows: &[Configuration],
     scopes: &BTreeMap<String, ProductDefinitionId>,
     hosted: &BTreeSet<String>,
     features: &BTreeSet<&str>,
     parameters: &[DesignParameter],
+    definitions: &[ProductDefinition],
     losses: &mut Vec<LossNote>,
 ) -> Configurations {
     let mut out = Configurations {
@@ -158,12 +160,17 @@ pub(crate) fn project(
     }
     let mut inactive = Vec::new();
     let mut omitted = Omitted::default();
+    let definitions = definitions
+        .iter()
+        .map(|definition| (&definition.id, definition))
+        .collect::<BTreeMap<_, _>>();
     for (row, scope) in placed {
         if !out.active.contains_key(scope) {
             inactive.push(row.id.as_str());
             continue;
         }
-        let overrides = projected(row, scope, features, parameters, &mut omitted);
+        let base = definitions.get(scope).copied();
+        let overrides = projected(row, scope, features, parameters, base, &mut omitted);
         out.records.push(DesignConfiguration {
             id: row.id.clone(),
             scope: scope.clone(),
@@ -209,6 +216,12 @@ pub(crate) fn project(
             "configuration propert(ies) the design does not state, so their rows omit them",
             omitted.properties.join("; "),
         ),
+        (
+            F3dLossCode::ConfigurationPartNumberNameAssumed,
+            omitted.named.len(),
+            "configuration row(s) have an empty part-number cell, which is read as the row name",
+            omitted.named.join("; "),
+        ),
     ] {
         if count != 0 {
             losses.push(code.note(format!("{count} {what}: {named}")));
@@ -219,22 +232,26 @@ pub(crate) fn project(
 
 /// The cells and properties of rows that the design omits: cells whose
 /// target it does not state, parameter cells whose cached value it does not
-/// state, and properties it does not state.
+/// state, and properties it does not state. Also the rows whose part number
+/// is assumed to be their name.
 #[derive(Default)]
 struct Omitted {
     unstated: Vec<String>,
     uncached: Vec<String>,
     properties: Vec<String>,
+    named: Vec<String>,
 }
 
 /// The overrides of `row` of `scope`: none for the active row, else those
 /// of its cells and identity properties. Names what the design omits in
-/// `omitted`.
+/// `omitted`, an identity property of the active row where `base`, the
+/// scope's definition, does not state it.
 fn projected(
     row: &Configuration,
     scope: &ProductDefinitionId,
     features: &BTreeSet<&str>,
     parameters: &[DesignParameter],
+    base: Option<&ProductDefinition>,
     omitted: &mut Omitted,
 ) -> Overrides {
     let active = row.active;
@@ -257,11 +274,42 @@ fn projected(
             .any(|prefix| key.as_str().starts_with(prefix))
         {
             omitted.unstated.push(named);
-        } else if active || !identity(&mut overrides, scope, key.as_str(), text) {
-            omitted.properties.push(named);
+        } else {
+            let stated = if active {
+                base.is_some_and(|base| states_identity(base, row, key.as_str(), text))
+            } else {
+                identity(&mut overrides, scope, key.as_str(), text)
+            };
+            if !stated {
+                omitted.properties.push(named);
+            } else if !active && key.as_str() == "property:Part Number" && text.is_empty() {
+                omitted.named.push(row.id.to_string());
+            }
         }
     }
     overrides
+}
+
+/// Whether `base` states the value that the configuration property `key` of
+/// the active row `row` sets to `text`: for an empty part number the row's
+/// name, and for an empty description none. A definition with no part number
+/// does not show that its stored description is empty.
+fn states_identity(base: &ProductDefinition, row: &Configuration, key: &str, text: &str) -> bool {
+    match key {
+        "property:Part Number" => {
+            let value = if text.is_empty() {
+                row.name.as_deref()
+            } else {
+                Some(text)
+            };
+            value.is_some() && base.part_number.as_deref() == value
+        }
+        "property:Description" => match base.description.as_deref() {
+            Some(description) => description == text,
+            None => text.is_empty() && base.part_number.is_some(),
+        },
+        _ => false,
+    }
 }
 
 /// States in `overrides` the identity field of `scope`'s definition that the
@@ -677,6 +725,7 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
             input.scope,
             input.features,
             input.parameters,
+            None,
             &mut Omitted::default(),
         ) == record.overrides
 }
@@ -776,6 +825,7 @@ fn overlay(
         input.scope,
         input.features,
         input.parameters,
+        None,
         &mut Omitted::default(),
     );
     let chain = chain(record, input.records);

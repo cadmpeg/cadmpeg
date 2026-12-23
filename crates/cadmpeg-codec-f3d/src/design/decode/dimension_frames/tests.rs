@@ -1168,6 +1168,7 @@ fn recipe_reference_retains_token_integer_and_joins_equal_pair() {
 
 mod metadata;
 mod null_locus;
+mod null_owner_parameter;
 mod registered_null_locus;
 mod typed_spelling;
 

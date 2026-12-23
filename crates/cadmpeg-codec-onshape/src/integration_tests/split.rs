@@ -3,18 +3,9 @@ use crate::test_support::{fixture, projection, review};
 use cadmpeg_core::json;
 use serde_json::Value;
 
-fn bundle(kind: &str, parameters: &Value) -> Vec<u8> {
-    review::edit(&fixture("plate-fillet"), |path, value| {
-        if path.ends_with("/features.json") {
-            value["features"][2]["featureType"] = json!(kind);
-            value["features"][2]["parameters"] = parameters.clone();
-        }
-    })
-}
-
 fn expression_bundle(kind: &str, parameters: &Value) -> Vec<u8> {
     projection::with_variables(
-        &bundle(kind, parameters),
+        &review::plate_bundle(kind, parameters),
         &[projection::variable(
             "pattern-factor",
             "factor",
@@ -42,7 +33,7 @@ fn query(key: &str, id: &str) -> Value {
 #[test]
 fn delete_face_maps_gap_closure_and_validates() {
     for (mode, heal) in [("HEAL", "extend"), ("LEAVE_OPEN", "open"), ("CAP", "fill")] {
-        let result = review::decode(&bundle(
+        let result = review::decode(&review::plate_bundle(
             "deleteFace",
             &json!([
                 query("entities", "opening"), {"parameterId":"deleteFaceType","value":mode}
@@ -58,7 +49,7 @@ fn delete_face_maps_gap_closure_and_validates() {
 #[test]
 fn split_maps_retained_intersection_tool_and_validates() {
     for kind in ["split", "splitPart"] {
-        let result = review::decode(&bundle(
+        let result = review::decode(&review::plate_bundle(
             kind,
             &json!([
                 query("targets", "target"), query("tool", "cutter"),
@@ -113,7 +104,7 @@ fn circular_pattern_requires_explicit_equal_spacing() {
                 "parameterId":"equalSpace", "value":value
             }));
         }
-        let result = review::decode(&bundle("circularPattern", &parameters));
+        let result = review::decode(&review::plate_bundle("circularPattern", &parameters));
         let operation = review::design_operation(result.ir(), "Corner round");
         assert_eq!(
             operation["kind"],
@@ -156,7 +147,7 @@ fn set(parameters: &mut Value, key: &str, value: &Value) {
 fn unsupported_controls_keep_the_complete_native_form() {
     let mut parameters = pattern();
     set(&mut parameters, "unmappedControl", &json!(true));
-    let result = review::decode(&bundle("circularPattern", &parameters));
+    let result = review::decode(&review::plate_bundle("circularPattern", &parameters));
     assert_eq!(
         review::design_operation(result.ir(), "Corner round")["kind"],
         "pattern"
@@ -184,7 +175,7 @@ fn pattern_refusal_controls() {
         for kind in ["linearPattern", "circularPattern"] {
             let mut parameters = pattern();
             set(&mut parameters, key, &value);
-            let result = review::decode(&bundle(kind, &parameters));
+            let result = review::decode(&review::plate_bundle(kind, &parameters));
             assert_eq!(
                 review::design_operation(result.ir(), "Corner round")["kind"],
                 "unresolved"
@@ -224,7 +215,7 @@ fn part_add_patterns_with_an_empty_merge_scope_keep_their_instances_separate() {
                 .as_array_mut()
                 .unwrap()
                 .push(json!({"parameterId":"booleanScope","queries":scope}));
-            let result = review::decode(&bundle(kind, &parameters));
+            let result = review::decode(&review::plate_bundle(kind, &parameters));
             let operation = review::design_operation(result.ir(), "Corner round");
             assert_eq!(operation["kind"], expected, "{default_scope:?}");
             if expected == "pattern" {
@@ -249,16 +240,19 @@ fn a_circular_pattern_takes_its_axis_from_a_cylindrical_face_only() {
             .unwrap()
             .push(query("axis", "barrel"));
         set(&mut parameters, "equalSpace", &json!(true));
-        let bytes = review::edit(&bundle("circularPattern", &parameters), |path, value| {
-            if path == "partstudios/studio/bodydetails/2.json" {
-                value["bodies"][0]["faces"] = json!([{
-                    "id":"barrel", "loops":[],
-                    "surface":{"type":surface,"radius":0.004,
-                        "origin":{"x":0.01,"y":0.0,"z":0.0},
-                        "axis":{"x":0.0,"y":0.0,"z":1.0}}
-                }]);
-            }
-        });
+        let bytes = review::edit(
+            &review::plate_bundle("circularPattern", &parameters),
+            |path, value| {
+                if path == "partstudios/studio/bodydetails/2.json" {
+                    value["bodies"][0]["faces"] = json!([{
+                        "id":"barrel", "loops":[],
+                        "surface":{"type":surface,"radius":0.004,
+                            "origin":{"x":0.01,"y":0.0,"z":0.0},
+                            "axis":{"x":0.0,"y":0.0,"z":1.0}}
+                    }]);
+                }
+            },
+        );
         let result = review::decode(&bytes);
         let operation = review::design_operation(result.ir(), "Corner round");
         assert_eq!(operation["kind"], expected, "{surface}");
@@ -276,7 +270,7 @@ fn pattern_requires_stored_defaults() {
             .as_array_mut()
             .unwrap()
             .retain(|row| row["parameterId"] != key);
-        let result = review::decode(&bundle("circularPattern", &parameters));
+        let result = review::decode(&review::plate_bundle("circularPattern", &parameters));
         assert!(result
             .report()
             .losses
@@ -293,7 +287,7 @@ fn malformed_parameter_lists_keep_unresolved_code() {
             .as_array_mut()
             .unwrap()
             .push(query("entities", "duplicate"));
-        let result = review::decode(&bundle(kind, &parameters));
+        let result = review::decode(&review::plate_bundle(kind, &parameters));
         let operation = review::design_operation(result.ir(), "Corner round");
         assert_eq!(operation["kind"], "unresolved");
         let losses: Vec<_> = result
@@ -319,7 +313,7 @@ fn split_controls_and_extension() {
     ] {
         let mut parameters = json!([query("targets", "target"), query("tool", "cutter"), {"parameterId":"splitType","value":"PART"}, {"parameterId":"keepTools","value":true}]);
         set(&mut parameters, key, &value);
-        let result = review::decode(&bundle("splitPart", &parameters));
+        let result = review::decode(&review::plate_bundle("splitPart", &parameters));
         let op = review::design_operation(result.ir(), "Corner round");
         assert_eq!(op["kind"], if accepted { "split" } else { "unresolved" });
         if key == "extendToCompletion" {
@@ -332,7 +326,7 @@ fn split_controls_and_extension() {
                 .any(|loss| loss.message.contains(reason)));
         }
     }
-    let result = review::decode(&bundle(
+    let result = review::decode(&review::plate_bundle(
         "deleteFace",
         &json!([query("entities", "opening"), {"parameterId":"deleteFaceType","value":"HEAL"}, {"parameterId":"includeFillet","value":true}]),
     ));
@@ -488,12 +482,15 @@ fn with_face(surface: &Value) -> Vec<u8> {
     let parameters = json!([
         query("entities", "opening"), {"parameterId":"deleteFaceType","value":"HEAL"}
     ]);
-    review::edit(&bundle("deleteFace", &parameters), |path, value| {
-        if path.ends_with("bodydetails/2.json") {
-            value["bodies"][0]["faces"] =
-                json!([{"id":"opening","loops":[],"surface":surface.clone()}]);
-        }
-    })
+    review::edit(
+        &review::plate_bundle("deleteFace", &parameters),
+        |path, value| {
+            if path.ends_with("bodydetails/2.json") {
+                value["bodies"][0]["faces"] =
+                    json!([{"id":"opening","loops":[],"surface":surface.clone()}]);
+            }
+        },
+    )
 }
 
 fn face_pick(bytes: &[u8]) -> Value {
@@ -572,7 +569,7 @@ fn split_part_one_side_charges_the_assumed_front_side() {
                 .unwrap()
                 .push(json!({"parameterId":"keepFront","value":false}));
         }
-        let result = review::decode(&bundle("splitPart", &parameters));
+        let result = review::decode(&review::plate_bundle("splitPart", &parameters));
         let op = review::design_operation(result.ir(), "Corner round");
         assert_eq!(op["kind"], "split");
         assert_eq!(
@@ -587,7 +584,7 @@ fn split_part_one_side_charges_the_assumed_front_side() {
         assert!(assumed);
         review::validate(result);
     }
-    let result = review::decode(&bundle(
+    let result = review::decode(&review::plate_bundle(
         "splitPart",
         &json!([
             query("targets", "target"), query("tool", "cutter"),
@@ -611,7 +608,7 @@ fn split_part_side_and_non_solid_tools() {
         for body_type in ["SHEET", "WIRE"] {
             let mut tool = query("tool", "cutter");
             tool["queries"][0]["bodyType"] = json!(body_type);
-            let result = review::decode(&bundle(
+            let result = review::decode(&review::plate_bundle(
                 "splitPart",
                 &json!([
                     query("targets", "target"), tool,
@@ -640,7 +637,7 @@ fn split_face_projection_and_refusals() {
             {"parameterId":"splitType","value":"FACE"},
             {"parameterId":"projectionType","value":projection}
         ]);
-        let result = review::decode(&bundle("splitPart", &parameters));
+        let result = review::decode(&review::plate_bundle("splitPart", &parameters));
         assert_eq!(
             review::design_operation(result.ir(), "Corner round")["kind"],
             "split"
@@ -649,7 +646,7 @@ fn split_face_projection_and_refusals() {
         for key in ["useTrimmed", "keepToolSurfaces"] {
             let mut active = parameters.clone();
             set(&mut active, key, &json!(true));
-            let result = review::decode(&bundle("splitPart", &active));
+            let result = review::decode(&review::plate_bundle("splitPart", &active));
             assert_eq!(
                 review::design_operation(result.ir(), "Corner round")["kind"],
                 "unresolved"
@@ -661,7 +658,7 @@ fn split_face_projection_and_refusals() {
                 .any(|loss| loss.message.contains(key)));
         }
     }
-    let result = review::decode(&bundle(
+    let result = review::decode(&review::plate_bundle(
         "splitPart",
         &json!([
             query("targets", "target"), query("tool", "cutter"),
@@ -683,7 +680,7 @@ fn split_non_solid_omitted_retention_keeps_all_pieces() {
     ] {
         let mut tool = query("tool", "cutter");
         tool["queries"][0][field] = json!(kind);
-        let result = review::decode(&bundle(
+        let result = review::decode(&review::plate_bundle(
             "splitPart",
             &json!([
                 query("targets", "target"), tool, {"parameterId":"splitType","value":"PART"}
@@ -737,7 +734,7 @@ fn split_tool_consumption_reports_retained_bodies() {
             if let Some(keep) = keep {
                 set(&mut parameters, "keepTools", &json!(keep));
             }
-            let result = review::decode(&bundle("splitPart", &parameters));
+            let result = review::decode(&review::plate_bundle("splitPart", &parameters));
             assert_eq!(
                 review::design_operation(result.ir(), "Corner round")["kind"],
                 "split"
@@ -935,7 +932,7 @@ fn linear_feature_pattern_directions_and_refusals() {
             {"parameterId":"instanceCountTwo","expression":"2"},
             {"parameterId":"oppositeDirectionTwo","value":false}
         ]);
-        let result = review::decode(&bundle("linearPattern", &parameters));
+        let result = review::decode(&review::plate_bundle("linearPattern", &parameters));
         let op = review::design_operation(result.ir(), "Corner round");
         if let Some(reason) = reason {
             assert_eq!(op["kind"], "unresolved");
@@ -1087,7 +1084,7 @@ fn linear_patterns_use_default_plane_normals_for_each_seed_form() {
                 json!({"parameterId":"distanceTwo","expression":"16 mm"}),
                 json!({"parameterId":"instanceCountTwo","expression":"2"}),
             ]);
-            let result = review::decode(&bundle("linearPattern", &parameters));
+            let result = review::decode(&review::plate_bundle("linearPattern", &parameters));
             let op = review::design_operation(result.ir(), "Corner round");
             assert_eq!(op["kind"], "pattern", "{kind} {plane}");
             assert!(!result
@@ -1107,7 +1104,7 @@ fn linear_patterns_use_default_plane_normals_for_each_seed_form() {
 
 fn input_face_split(target: &str, tool: &Value) -> Vec<u8> {
     review::edit(
-        &bundle(
+        &review::plate_bundle(
             "splitPart",
             &json!([
                 query("targets", target), tool,
@@ -1162,5 +1159,161 @@ fn split_part_refuses_operands_absent_at_input() {
             crate::loss::OnshapeLossCode::SplitDeleteFaceNotSupported.matches(loss)
                 && loss.message.contains(parameter)
         }));
+    }
+}
+
+#[test]
+fn split_default_plane_intersects_faces_and_checks_body_targets() {
+    for (kind, target, tool) in [
+        ("FACE", "faceTargets", "faceTools"),
+        ("PART", "targets", "tool"),
+    ] {
+        for plane in ["Top", "Front", "Right", "unknown-plane"] {
+            let parameters = json!([
+                query(target, "target"),
+                {"parameterId":tool,"queries":[{
+                    "btType":"BTMIndividualQuery-138",
+                    "queryString":format!("query=dummyQuery(id+\"{plane}.planeOp\",EntityType.FACE);"),
+                    "deterministicIds":["construction-face"]
+                }]},
+                {"parameterId":"splitType","value":kind}
+            ]);
+            let result = review::decode(&review::plate_bundle("splitPart", &parameters));
+            let op = review::design_operation(result.ir(), "Corner round");
+            let accepted = kind == "FACE" && plane != "unknown-plane";
+            assert_eq!(op["kind"], if accepted { "split" } else { "unresolved" });
+            if accepted {
+                assert_eq!(op["value"]["mode"]["method"]["kind"], "intersect");
+                review::validate(result);
+            }
+        }
+    }
+}
+
+/// A face split by the standard plane `plane` with the stored side choices.
+fn keep_side_split(plane: &str, both: bool, front: bool) -> Vec<u8> {
+    let tool = json!({"parameterId":"tool","queries":[{
+        "btType":"BTMIndividualQuery-138",
+        "queryString":format!("query=dummyQuery(id+\"{plane}.planeOp\",EntityType.FACE);"),
+        "deterministicIds":["construction-face"]
+    }]});
+    review::edit(&input_face_split("body", &tool), |path, value| {
+        if path.ends_with("/features.json") {
+            let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
+            parameters.push(json!({"parameterId":"keepBothSides","value":both}));
+            parameters.push(json!({"parameterId":"keepFront","value":front}));
+        }
+    })
+}
+
+#[test]
+fn split_plane_part_keeps_both_or_one_side() {
+    for (both, front) in [(true, false), (false, false), (false, true)] {
+        let bytes = keep_side_split("Top", both, front);
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], "split");
+        assert_eq!(
+            op["value"]["mode"]["kept"]["kind"],
+            if both { "all" } else { "side" }
+        );
+        review::validate(result);
+    }
+}
+
+#[test]
+fn split_plane_face_intersects_with_stored_projection_controls() {
+    for projection in ["NORMAL_TO_TARGET", "DIRECTION"] {
+        for sketch_direction in [false, true] {
+            let parameters = json!([
+                query("faceTargets", "target"),
+                {"parameterId":"faceTools","queries":[{
+                    "btType":"BTMIndividualQuery-138",
+                    "queryString":"query=dummyQuery(id+\"Top.planeOp\",EntityType.FACE);",
+                    "deterministicIds":["construction-face"]
+                }]},
+                {"parameterId":"splitType","value":"FACE"},
+                {"parameterId":"projectionType","value":projection},
+                {"parameterId":"useSketchPlaneDirection","value":sketch_direction},
+                {"parameterId":"directionQuery","queries":[]}
+            ]);
+            let result = review::decode(&review::plate_bundle("splitPart", &parameters));
+            let op = review::design_operation(result.ir(), "Corner round");
+            assert_eq!(op["kind"], "split");
+            assert_eq!(op["value"]["mode"]["method"]["kind"], "intersect");
+            assert_eq!(op["value"]["mode"]["tools"]["kind"], "plane");
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
+fn split_front_plane_keeps_the_side_of_the_stored_front_normal() {
+    for (plane, opposite) in [("Top", false), ("Front", true), ("Right", false)] {
+        for front in [false, true] {
+            let bytes = keep_side_split(plane, false, front);
+            let result = review::decode(&bytes);
+            let mode = &review::design_operation(result.ir(), "Corner round")["value"]["mode"];
+            assert_eq!(mode["tools"]["kind"], "plane");
+            assert_eq!(
+                mode["kept"]["value"]["side"],
+                json!({"kind":"literal","value":front == opposite})
+            );
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
+fn split_face_tracks_an_earlier_offset_plane_and_refuses_inactive_planes() {
+    for (mode, offset) in [
+        ("earlier", "2 mm"),
+        ("earlier", "9 mm"),
+        ("later", "2 mm"),
+        ("suppressed", "2 mm"),
+    ] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("/features.json") {
+                return;
+            }
+            value["features"][2]["featureType"] = json!("split");
+            value["features"][2]["parameters"] = json!([
+                query("faceTargets", "target"),
+                {"parameterId":"faceTools","queries":[{
+                    "btType":"BTMIndividualQuery-138",
+                    "queryString":"query=dummyQuery(id+\"split-datum.planeOp\",EntityType.FACE);",
+                    "deterministicIds":["construction-face"]
+                }]},
+                {"parameterId":"splitType","value":"FACE"}
+            ]);
+            let plane = json!({
+                "btType":"BTMFeature-134","featureId":"split-datum","name":"Split datum",
+                "featureType":"cPlane","suppressed":mode == "suppressed","parameters":[
+                    {"parameterId":"cplaneType","value":"OFFSET"},
+                    {"parameterId":"entities","queries":[{
+                        "btType":"BTMIndividualCreatedByQuery-137","featureId":"Top"
+                    }]},
+                    {"parameterId":"offset","expression":offset},
+                    {"parameterId":"oppositeDirection","value":false}
+                ]
+            });
+            let features = value["features"].as_array_mut().unwrap();
+            let index = if mode == "later" { features.len() } else { 2 };
+            features.insert(index, plane);
+        });
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(
+            op["kind"],
+            if mode == "earlier" {
+                "split"
+            } else {
+                "unresolved"
+            }
+        );
+        if mode == "earlier" {
+            assert_eq!(op["value"]["mode"]["tools"]["kind"], "plane");
+            review::validate(result);
+        }
     }
 }

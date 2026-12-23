@@ -208,6 +208,7 @@ pub(crate) fn lanes(
             }));
             sheet_allowances.extend(allowances);
             let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            let mut lengths = super::setbacks::measured_lengths(source.payload());
             if let Some(config_name) = configuration_name(section) {
                 if let Some(config) = scan.sections().find_map(|other| {
                     other
@@ -215,6 +216,7 @@ pub(crate) fn lanes(
                         .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
                         .map(|_| other.payload())
                 }) {
+                    lengths.extend(super::setbacks::measured_lengths(config));
                     if config.windows(9).any(|window| window == b"moScale_c") {
                         let readings = (
                             super::names::class_declarations(config, &lane.id),
@@ -237,6 +239,7 @@ pub(crate) fn lanes(
                     }
                 }
             }
+            exact.insert_measured_lengths(&lane.id, lengths);
             super::scale_tail::store_scales(scales, histories);
             for cabinet in tails.cabinets {
                 let mut features = histories
@@ -361,8 +364,11 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
+    let version = crate::carchive::walk_version(
+        crate::container::declared_sw_version(scan),
+        config,
+        crate::container::storage_sw_version(scan),
+    );
     let (map, confirmed, count, compound) =
         if let Some(count) = crate::archive::resolved_count(resolved) {
             match crate::carchive::configuration_map(ctx, config, resolved, version)? {
@@ -564,6 +570,15 @@ fn type_scalars_from_archive(
         std::mem::take(&mut walk.plane_face_refs),
         std::mem::take(&mut walk.known_tags),
     );
+    exact.insert_sweeps(&lane.id, std::mem::take(&mut walk.sweeps));
+    exact.insert_threads(&lane.id, std::mem::take(&mut walk.threads));
+    exact.insert_contexts(&lane.id, std::mem::take(&mut walk.contexts));
+    exact.insert_entities(&lane.id, std::mem::take(&mut walk.entities));
+    exact.insert_thin_walls(&lane.id, std::mem::take(&mut walk.thin_walls));
+    exact.insert_chamfers(&lane.id, std::mem::take(&mut walk.chamfers));
+    exact.insert_edge_refs(&lane.id, std::mem::take(&mut walk.edge_refs));
+    exact.insert_end_specs(&lane.id, std::mem::take(&mut walk.end_specs));
+    exact.insert_starts(&lane.id, std::mem::take(&mut walk.starts));
     exact.insert_long_tags(&lane.id, std::mem::take(&mut walk.long_tags));
     exact.insert_walk_stop(&lane.id, walk.stop());
     if walk.status == crate::carchive::Status::End {

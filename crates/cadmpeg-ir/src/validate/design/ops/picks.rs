@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a selection's picks target, as far as the picks state it.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use super::super::names::derived_kinds;
@@ -172,6 +173,19 @@ pub(in crate::validate::design) fn share_pick<A: MemberOrder, B: MemberOrder>(
     let (Some(first), Some(second)) = (named(first), named(second)) else {
         return false;
     };
+    if first
+        .len()
+        .checked_mul(second.len())
+        .is_none_or(|pairs| pairs > 64)
+    {
+        let (small, large) = if first.len() <= second.len() {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let keys: BTreeSet<_> = small.iter().map(Keyed::key).collect();
+        return large.iter().any(|pick| keys.contains(&pick.key()));
+    }
     first
         .iter()
         .any(|a| second.iter().any(|b| a.key() == b.key()))

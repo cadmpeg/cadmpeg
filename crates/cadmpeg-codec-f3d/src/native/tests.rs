@@ -13,8 +13,8 @@ use cadmpeg_ir::report::Severity;
 use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut, update_f3d_native};
+use crate::test_support::round_trip::{decode_full_smbh, into_source_less, write};
 use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_surface_block,
 };
@@ -36,6 +36,7 @@ use crate::test_support::smbh_revision_fixture::{
 use crate::test_support::tokens_fixture::{
     t_dbl, t_ident, t_long, t_pos, t_ref, t_str, t_subident, t_vec,
 };
+use crate::test_support::zip_fixture::manifest_archive;
 use crate::test_support::zip_fixture::{
     assert_revision_surface_round_trip, f3d_with_deflated_smbh, f3d_with_smbh,
     f3d_with_smbh_and_protein, set_zip_entry_uncompressed_size,
@@ -300,7 +301,7 @@ fn decode_transfers_generated_tolerant_coedge_parameters_and_topology() {
             .iter()
             .map(|parameters| parameters.parameter_range.get())
             .collect::<Vec<_>>(),
-        vec![[0.25, 0.75]; 3]
+        [[0.25, 0.75]; 3].to_vec()
     );
     assert!(f3d_native(decoded.ir())
         .tolerant_coedge_parameters
@@ -413,7 +414,7 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 .iter()
                 .map(|parameters| parameters.extension.clone())
                 .collect::<Vec<_>>(),
-            vec![expected; 3]
+            [(); 3].map(|()| expected.clone())
         );
     }
 }
@@ -458,17 +459,16 @@ fn tolerant_coedge_extension_ignores_payload_identifiers() {
             .iter()
             .map(|parameters| parameters.extension.clone())
             .collect::<Vec<_>>(),
-        vec![
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
+        [(); 3].map(
+            |()| cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
                 target: None,
                 curve_reversed: true,
                 payload_token_count: 1,
                 parameter_range: Some(
                     cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
                 ),
-            };
-            3
-        ]
+            }
+        )
     );
 }
 
@@ -881,20 +881,8 @@ fn generated_cache_first_spring_decodes_and_writes_source_less() {
     assert_eq!(*direction, 4);
     assert_eq!(context.parameter_range().endpoints(), [-1.0, 2.0]);
 
-    let (mut source_less, _, _) = result.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less cache-first spring encode");
+    let source_less = into_source_less(result);
+    let encoded = write(&source_less, "source-less cache-first spring encode");
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(
         round_trip.ir().geometry.procedural_curves[0].definition(),
@@ -943,20 +931,8 @@ fn generated_cache_first_parametric_curve_decodes_and_writes_source_less() {
     );
     assert_eq!(context.parameter_range().endpoints(), [-1.0, 2.0]);
 
-    let (mut source_less, _, _) = result.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less cache-first parametric encode");
+    let source_less = into_source_less(result);
+    let encoded = write(&source_less, "source-less cache-first parametric encode");
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(
         round_trip.ir().geometry.procedural_curves[0].definition(),
@@ -1018,20 +994,11 @@ fn generated_cache_first_surface_offset_decodes_and_writes_source_less() {
     assert_eq!(shift.get(), 0.75);
     assert_eq!(scale.get(), 1.25);
 
-    let (mut source_less, _, _) = result.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less cache-first surface-offset encode");
+    let source_less = into_source_less(result);
+    let encoded = write(
+        &source_less,
+        "source-less cache-first surface-offset encode",
+    );
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let expected = source_less.geometry.procedural_curves[0]
         .definition()
@@ -1374,21 +1341,18 @@ fn revision_loft_type_zero_member_stores_two_pcurve_slots() {
 
 #[test]
 fn malformed_tspline_cage_degrades_to_a_loss_note() {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
-        .unwrap();
-    zip.write_all(&synthetic_geometry_smbh()).unwrap();
-    zip.start_file(
-        "FusionAssetName[Active]/TSplines.BlobParts/Cage1.tsm",
-        stored,
-    )
-    .unwrap();
     // An edge-root index far outside the half-edge range makes the cage
     // internally inconsistent while the entry itself stays well-formed.
-    zip.write_all(b"tsm 1.0\ner 999\n").unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[
+        (
+            "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+            &synthetic_geometry_smbh(),
+        ),
+        (
+            "FusionAssetName[Active]/TSplines.BlobParts/Cage1.tsm",
+            b"tsm 1.0\ner 999\n",
+        ),
+    ]);
 
     let result = crate::test_support::native_fixture::decode_full(&archive);
     assert!(result.ir().geometry.subds.is_empty());
@@ -1403,12 +1367,7 @@ const MALFORMED_PARAMESH: &str =
     "FusionAssetName[Active]/ParaMeshGeometry.BlobParts/broken.paramesh";
 
 fn malformed_paramesh_archive() -> Vec<u8> {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(MALFORMED_PARAMESH, stored).unwrap();
-    zip.write_all(b"not a paramesh container").unwrap();
-    zip.finish().unwrap().into_inner()
+    manifest_archive(&[(MALFORMED_PARAMESH, b"not a paramesh container")])
 }
 
 #[test]
@@ -1454,25 +1413,12 @@ fn malformed_paramesh_reports_its_entry_and_parser_failure() {
 
 #[test]
 fn strict_decode_refuses_a_malformed_paramesh_through_record_unreadable() {
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let failure = F3dCodec
-        .decode(&mut Cursor::new(malformed_paramesh_archive()), &options)
-        .expect_err("a pinned decode refuses the given-up mesh container");
-    let cadmpeg_ir::DecodeFailure::StrictRejected { rejection } = &failure else {
-        panic!("expected a strict rejection, got {failure:?}");
-    };
-    assert_eq!(
-        rejection.loss().code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
-    );
-    assert!(
-        rejection.loss().message.starts_with(&format!(
+    crate::test_support::assert_pinned_refusal(
+        malformed_paramesh_archive(),
+        &format!(
             "part {} {MALFORMED_PARAMESH:?} ",
             crate::container::ENTRY_PART
-        )),
-        "{}",
-        rejection.loss().message
+        ),
     );
 }
 
@@ -1485,12 +1431,7 @@ fn a_pinned_decode_keeps_a_paramesh_container_of_another_version() {
     let mut container = crate::paramesh::MAGIC.to_vec();
     container.extend_from_slice(&3_u32.to_le_bytes());
     container.extend_from_slice(&[0; 48]);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(ENTRY, stored).unwrap();
-    zip.write_all(&container).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = manifest_archive(&[(ENTRY, &container)]);
 
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
@@ -1573,98 +1514,67 @@ fn oversized_nested_protein_entry_is_rejected_before_allocation() {
     assert!(error.to_string().contains("inflated bytes"));
 }
 
-#[test]
-fn nested_protein_decode_charges_through_session_expand_ceilings() {
-    use cadmpeg_core::decode::ResourceDimension;
+const PROTEIN_PROPERTIES: &[u8] = b"AssetData/InstanceProperties.bin";
 
-    let target = b"AssetData/InstanceProperties.bin";
+/// A Protein package whose deflated property entry holds `payload`.
+fn deflated_protein(payload: &[u8]) -> Vec<u8> {
     let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
     nested
-        .start_file(std::str::from_utf8(target).unwrap(), deflated)
+        .start_file(std::str::from_utf8(PROTEIN_PROPERTIES).unwrap(), deflated)
         .unwrap();
-    nested.write_all(b"properties").unwrap();
-    let mut protein = nested.finish().unwrap().into_inner();
-    set_zip_entry_uncompressed_size(&mut protein, target, u32::MAX - 1);
+    nested.write_all(payload).unwrap();
+    nested.finish().unwrap().into_inner()
+}
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut outer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut outer, stored);
-    outer
-        .start_file(
+/// A document of the synthetic solid beside the Protein package `protein`.
+fn archive_with_protein(protein: &[u8]) -> Vec<u8> {
+    manifest_archive(&[
+        (
             "FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh",
-            stored,
-        )
-        .unwrap();
-    outer.write_all(&synthetic_geometry_smbh()).unwrap();
-    outer
-        .start_file(
+            &synthetic_geometry_smbh(),
+        ),
+        (
             "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
-            stored,
-        )
-        .unwrap();
-    outer.write_all(&protein).unwrap();
-    let archive = outer.finish().unwrap().into_inner();
+            protein,
+        ),
+    ])
+}
 
-    let error = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
-        .expect_err("nested Protein inflate must refuse session expand ceilings");
+#[track_caller]
+fn assert_decompression_refusal(error: &cadmpeg_ir::DecodeFailure) {
     assert!(
         matches!(
             error,
             cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::DecompressedBytes
+                if limit.dimension == cadmpeg_core::decode::ResourceDimension::DecompressedBytes
         ),
         "{error:?}"
     );
 }
 
 #[test]
+fn nested_protein_decode_charges_through_session_expand_ceilings() {
+    let mut protein = deflated_protein(b"properties");
+    set_zip_entry_uncompressed_size(&mut protein, PROTEIN_PROPERTIES, u32::MAX - 1);
+    let archive = archive_with_protein(&protein);
+
+    let error = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .expect_err("nested Protein inflate must refuse session expand ceilings");
+    assert_decompression_refusal(&error);
+}
+
+#[test]
 fn nested_protein_decode_honors_operator_per_expand_ceiling() {
-    use cadmpeg_core::decode::ResourceDimension;
-
-    let target = b"AssetData/InstanceProperties.bin";
-    let payload = vec![b'x'; 64 * 1024];
-    let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
-    nested
-        .start_file(std::str::from_utf8(target).unwrap(), deflated)
-        .unwrap();
-    nested.write_all(&payload).unwrap();
-    let protein = nested.finish().unwrap().into_inner();
-
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut outer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut outer, stored);
-    outer
-        .start_file(
-            "FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh",
-            stored,
-        )
-        .unwrap();
-    outer.write_all(&synthetic_geometry_smbh()).unwrap();
-    outer
-        .start_file(
-            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
-            stored,
-        )
-        .unwrap();
-    outer.write_all(&protein).unwrap();
-    let archive = outer.finish().unwrap().into_inner();
+    let archive = archive_with_protein(&deflated_protein(&b"x".repeat(64 * 1024)));
 
     let mut options = DecodeOptions::default();
     options.policy.limits.max_decompressed_bytes_per_expand = 1024;
     let error = F3dCodec
         .decode(&mut Cursor::new(archive), &options)
         .expect_err("operator per-expand ceiling must bind nested Protein inflate");
-    assert!(
-        matches!(
-            error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::DecompressedBytes
-        ),
-        "{error:?}"
-    );
+    assert_decompression_refusal(&error);
 }
 
 #[test]
@@ -1823,11 +1733,10 @@ fn batched_native_rows_preserve_ties_and_the_original_error_ordinal() {
 #[test]
 fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round_trip() {
     use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
-    use crate::test_support::zip_fixture::f3d_with_smbh;
+
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 
-    let bytes = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
+    let decoded = decode_full_smbh(&synthetic_geometry_with_history_smbh());
     let namespace = decoded.ir().native.namespace_any("f3d").unwrap();
     let states = &namespace.arenas()["asm_delta_states"];
     assert!(!states.is_empty());

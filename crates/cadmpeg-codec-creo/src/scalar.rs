@@ -99,6 +99,69 @@ fn repeat_scalar_slots(values: &mut [f64], slot: &mut usize, token: u8) -> Optio
 pub(crate) const COMPACT_PLANE_ORIGIN_REFUSAL: &str =
     "compact plane rotation requires exactly twelve finite slots and no trailing bytes";
 
+/// Expand the leading compact rotation image into the three direction rows,
+/// with the origin left zero for the caller's separate origin production.
+/// Returns the consumed prefix length.
+pub(crate) fn decode_compact_rotation_frame_prefix(
+    body: &[u8],
+) -> Option<(FiniteVector<12>, usize)> {
+    let mut values = [0.0; 9];
+    let mut slot = 0usize;
+    let mut repeated = false;
+    let mut view = View::over_retained(body);
+    while slot < 9 {
+        match view.u8()? {
+            token @ 0xe4..=0xe6 => {
+                repeat_scalar_slots(&mut values, &mut slot, token)?;
+                repeated = true;
+            }
+            0xe7 => {
+                let (count, end) = crate::psb::reference_id(body, view.read_len()).ok()?;
+                let count = usize::try_from(count).ok()?;
+                (count > 0).then_some(())?;
+                let previous = *values.get(slot.checked_sub(1)?)?;
+                let next = slot.checked_add(count)?;
+                (previous == 0.0 && next <= values.len()).then_some(())?;
+                values.get_mut(slot..next)?.fill(previous);
+                slot = next;
+                view.seek(end)?;
+                repeated = true;
+            }
+            token @ (0x18 | 0x0f | 0x10) => {
+                values[slot] = match token {
+                    0x0f => 1.0,
+                    0x10 => -1.0,
+                    _ => 0.0,
+                };
+                slot += 1;
+            }
+            _ => return None,
+        }
+    }
+    repeated.then_some(())?;
+    let [u, v, normal] =
+        [0, 1, 2].map(|column| [values[column], values[column + 3], values[column + 6]]);
+    if ![u, v, normal]
+        .into_iter()
+        .all(|axis| axis.into_iter().map(|value| value * value).sum::<f64>() == 1.0)
+        || crate::vecmath::dot(u, v) != 0.0
+        || crate::vecmath::dot(u, normal) != 0.0
+        || crate::vecmath::dot(v, normal) != 0.0
+    {
+        return None;
+    }
+    if <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
+    ) != normal
+    {
+        return None;
+    }
+    let slots = FiniteVector::new([
+        u[0], u[1], u[2], v[0], v[1], v[2], normal[0], normal[1], normal[2], 0.0, 0.0, 0.0,
+    ])?;
+    Some((slots, view.read_len()))
+}
+
 /// Expand a compact plane rotation and origin into two support directions.
 pub(crate) fn decode_compact_plane_rotation(
     body: &[u8],
@@ -735,6 +798,9 @@ pub(crate) fn decode_named_surface_radius(
     offset: usize,
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
+    if data.get(offset) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+    }
     if data.get(offset) == Some(&0x28) {
         return ieee8(data, offset, 0x3f);
     }
@@ -941,9 +1007,15 @@ pub(crate) fn decode_inline_non_plane_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Result<impl Iterator<Item = InlineNonPlaneLocalSystemPrefix>, CodecError> {
-    let compact =
-        decode_inline_compact_image(body).and_then(|(axes, reference_sign, axis_sign, cursor)| {
+    let compact = decode_inline_compact_image(body)
+        .and_then(|(axes, reference_sign, axis_sign, cursor)| {
             let values = FiniteVector::new(compact_inline_frame(axes, reference_sign, axis_sign))?;
+            Some(InlineNonPlaneLocalSystemPrefix::Compact(
+                InlineLocalSystemFrame { values, cursor },
+            ))
+        })
+        .or_else(|| {
+            let (values, cursor) = decode_compact_rotation_frame_prefix(body)?;
             Some(InlineNonPlaneLocalSystemPrefix::Compact(
                 InlineLocalSystemFrame { values, cursor },
             ))
@@ -1063,36 +1135,33 @@ impl CompactFrameAxes {
 
 fn decode_inline_compact_image(body: &[u8]) -> Option<(CompactFrameAxes, f64, f64, usize)> {
     const X_POSITIVE_Y_IMAGE: &[u8] = &[0x18, 0x0f, 0x18, 0xe5, 0x0f, 0xe4, 0x18, 0xe4];
-    let sign = |byte| match byte {
-        0x0f => Some(1.0),
-        0x10 => Some(-1.0),
-        _ => None,
-    };
     if body.len() >= 7 {
         if body[1] == 0x18 && body[2] == 0xe5 && body[4] == 0x18 && body[5] == 0xe5 {
-            let reference_sign = sign(body[0])?;
-            sign(body[3])?;
-            let axis_sign = sign(body[6])?;
+            let reference_sign = signed_unit_token(body[0])?;
+            signed_unit_token(body[3])?;
+            let axis_sign = signed_unit_token(body[6])?;
             return Some((CompactFrameAxes::ZX, reference_sign, axis_sign, 7));
         }
         if body[0] == 0x18 && body[2] == 0x18 && body[4] == 0x18 && body[5] == 0xe6 {
-            sign(body[1])?;
-            let reference_sign = sign(body[3])?;
-            let axis_sign = sign(body[6])?;
+            signed_unit_token(body[1])?;
+            let reference_sign = signed_unit_token(body[3])?;
+            let axis_sign = signed_unit_token(body[6])?;
             return Some((CompactFrameAxes::ZY, reference_sign, axis_sign, 7));
         }
         if body[1] == 0x18 && body[2] == 0xe6 && body[4] == 0x18 && body[6] == 0x18 {
-            let reference_sign = sign(body[0])?;
-            let axis_sign = sign(body[3])?;
-            sign(body[5])?;
+            let reference_sign = signed_unit_token(body[0])?;
+            let axis_sign = signed_unit_token(body[3])?;
+            signed_unit_token(body[5])?;
             return Some((CompactFrameAxes::YX, reference_sign, axis_sign, 7));
         }
     }
 
     if let [0x18, first, 0x18, 0xe5, axis, reference, 0x18, 0xe4, ..] = body {
-        if let (Some(first), Some(axis_sign), Some(reference_sign)) =
-            (sign(*first), sign(*axis), sign(*reference))
-        {
+        if let (Some(first), Some(axis_sign), Some(reference_sign)) = (
+            signed_unit_token(*first),
+            signed_unit_token(*axis),
+            signed_unit_token(*reference),
+        ) {
             return (axis_sign == first * reference_sign).then_some((
                 CompactFrameAxes::YZ,
                 reference_sign,
@@ -1102,8 +1171,8 @@ fn decode_inline_compact_image(body: &[u8]) -> Option<(CompactFrameAxes, f64, f6
         }
     }
     if let [0x18, 0xe4, axis, 0x18, 0x0f, 0x18, reference, 0x18, 0xe4, ..] = body {
-        let axis_sign = sign(*axis)?;
-        let reference_sign = sign(*reference)?;
+        let axis_sign = signed_unit_token(*axis)?;
+        let reference_sign = signed_unit_token(*reference)?;
         return (axis_sign == -reference_sign).then_some((
             CompactFrameAxes::XZ,
             reference_sign,
@@ -1475,17 +1544,15 @@ fn decode_support_frame_productions(
         incomplete_image = true;
     }
     if let Some((directions, cursor)) = rotation_plane_prefix(body, cache) {
-        let Some((origin, end)) = decode_plane_support_origin(
+        let Some((values, end)) = plane_support_with_origin(
             body,
             cursor,
             cache,
             PlaneOriginLane::Rotation(directions[8]),
+            directions,
         ) else {
             return Ok(None);
         };
-        let mut values = [0.0; 12];
-        values[..9].copy_from_slice(&directions);
-        values[9..].copy_from_slice(&origin);
         if end != body.len() || rotation_plane_axes(&values).is_none() {
             return Ok(None);
         }
@@ -1904,11 +1971,69 @@ struct LocalSystemSlotPrefix {
     saw_zero_slot_prefix: bool,
 }
 
+fn decode_positional_torus_local_system_slots(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<LocalSystemSlotPrefix> {
+    let mut values = [0.0; 12];
+    let mut count = 0usize;
+    let mut cursor = 0usize;
+    let mut previous: Option<f64> = None;
+    let mut saw_zero_slot_prefix = false;
+    while cursor < body.len() && count < values.len() {
+        let token = *body.get(cursor)?;
+        if let token @ 0xe4..=0xe6 = token {
+            let repeat = usize::from(token - 0xe3);
+            let value = previous?;
+            let end = count.checked_add(repeat)?;
+            values.get_mut(count..end)?.fill(value);
+            count = end;
+            cursor += 1;
+            continue;
+        }
+        let (value, next) = if token == 0x18
+            && (cursor + 1 == body.len()
+                || body.get(cursor + 1).is_some_and(|byte| {
+                    matches!(byte, 0x0e | 0x0f | 0x10 | 0x18 | 0x41 | 0xe4..=0xe7)
+                })
+                || decode_tabulated_cylinder_first_coordinate(body, cursor + 1, cache).is_some()
+                || surface_row_tiny_literal(body, cursor + 1).is_some())
+        {
+            saw_zero_slot_prefix = true;
+            (0.0, cursor + 1)
+        } else if token == 0x0e {
+            (0.5, cursor + 1)
+        } else if token == 0x0f {
+            (1.0, cursor + 1)
+        } else if token == 0x10 {
+            (-1.0, cursor + 1)
+        } else if token == 0x41 {
+            ieee8(body, cursor, 0xbf)?
+        } else {
+            decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
+                .or_else(|| surface_row_tiny_literal(body, cursor))?
+        };
+        (value.is_finite() && next > cursor && next <= body.len()).then_some(())?;
+        values[count] = value;
+        previous = Some(value);
+        count += 1;
+        cursor = next;
+    }
+    (count == values.len()).then_some(LocalSystemSlotPrefix {
+        values,
+        cursor,
+        saw_zero_slot_prefix,
+    })
+}
+
 fn decode_local_system_slot_prefix(
     body: &[u8],
     cache: &ScalarCache,
     variant: LocalSystemVariant,
 ) -> Option<LocalSystemSlotPrefix> {
+    if matches!(variant, LocalSystemVariant::PositionalTorus) {
+        return decode_positional_torus_local_system_slots(body, cache);
+    }
     if matches!(variant, LocalSystemVariant::PlaneSupport) {
         if let Some(frame) = decode_plane_support_special_prefix(body, cache) {
             return Some(LocalSystemSlotPrefix {
@@ -2211,22 +2336,100 @@ fn rotation_plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<([f64; 9], 
     Some((directions, cursor))
 }
 
-fn decode_diagonal_z_plane_support(body: &[u8], cache: &ScalarCache) -> Option<([f64; 12], usize)> {
-    let sign = |token: u8| match token {
+fn signed_unit_token(token: u8) -> Option<f64> {
+    match token {
         0x0f => Some(1.0),
         0x10 => Some(-1.0),
         _ => None,
-    };
+    }
+}
+
+/// Read the support origin at `prefix_end` and append it to the direction slots.
+fn plane_support_with_origin(
+    body: &[u8],
+    prefix_end: usize,
+    cache: &ScalarCache,
+    lane: PlaneOriginLane,
+    directions: [f64; 9],
+) -> Option<([f64; 12], usize)> {
+    let (origin, cursor) = decode_plane_support_origin(body, prefix_end, cache, lane)?;
+    let mut values = [0.0; 12];
+    values[..9].copy_from_slice(&directions);
+    values[9..].copy_from_slice(&origin);
+    Some((values, cursor))
+}
+
+/// Decode `N` consecutive support slots and advance `cursor` past them.
+fn plane_support_run<const N: usize>(
+    body: &[u8],
+    cursor: &mut usize,
+    first_slot: usize,
+    cache: &ScalarCache,
+) -> Option<[f64; N]> {
+    let mut values = [0.0; N];
+    for (slot, value) in (first_slot..).zip(&mut values) {
+        (*value, *cursor) = decode_zero_or_plane_support_coordinate(body, *cursor, slot, cache)?;
+    }
+    Some(values)
+}
+
+/// Require a finite unit direction `(first, second)` with finite stored copies,
+/// and return the scale that bounds the agreement of those copies.
+fn unit_support_scale(first: f64, second: f64, stored: &[f64]) -> Option<f64> {
+    [first, second]
+        .iter()
+        .chain(stored)
+        .all(|value| value.is_finite())
+        .then_some(())?;
+    let scale = first.abs().max(second.abs()).max(1.0);
+    ((first.mul_add(first, second * second) - 1.0).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
+        .then_some(scale)
+}
+
+fn reflected_xz_plane_support(
+    body: &[u8],
+    cursor: usize,
+    cache: &ScalarCache,
+    first_x: f64,
+    first_z: f64,
+) -> Option<([f64; 12], usize)> {
+    plane_support_with_origin(
+        body,
+        cursor,
+        cache,
+        PlaneOriginLane::Support,
+        [first_x, 0.0, first_z, 0.0, 0.0, 0.0, first_z, 0.0, -first_x],
+    )
+}
+
+/// An XZ reflection whose third stored rank repeats the magnitude of `first_x`.
+fn ranked_xz_plane_support(
+    body: &[u8],
+    cursor: usize,
+    cache: &ScalarCache,
+    first_x: f64,
+    first_z: f64,
+    stored_first_x_magnitude: f64,
+) -> Option<([f64; 12], usize)> {
+    let scale = unit_support_scale(first_x, first_z, &[stored_first_x_magnitude])?;
+    ((stored_first_x_magnitude.abs() - first_x.abs()).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
+        .then_some(())?;
+    reflected_xz_plane_support(body, cursor, cache, first_x, first_z)
+}
+
+fn decode_diagonal_z_plane_support(body: &[u8], cache: &ScalarCache) -> Option<([f64; 12], usize)> {
     let [a, 0x18, 0xe5, b, 0x18, 0xe5, c] = *body.get(..7)? else {
         return None;
     };
-    let parameter_sign = sign(a)?;
-    let middle_sign = sign(b)?;
-    let normal_sign = sign(c)?;
+    let parameter_sign = signed_unit_token(a)?;
+    let middle_sign = signed_unit_token(b)?;
+    let normal_sign = signed_unit_token(c)?;
     (middle_sign == parameter_sign * normal_sign).then_some(())?;
-    let (origin, cursor) =
-        decode_plane_support_origin(body, 7, cache, PlaneOriginLane::Compact(normal_sign))?;
-    Some((
+    plane_support_with_origin(
+        body,
+        7,
+        cache,
+        PlaneOriginLane::Compact(normal_sign),
         [
             parameter_sign,
             0.0,
@@ -2237,12 +2440,8 @@ fn decode_diagonal_z_plane_support(body: &[u8], cache: &ScalarCache) -> Option<(
             0.0,
             0.0,
             normal_sign,
-            origin[0],
-            origin[1],
-            origin[2],
         ],
-        cursor,
-    ))
+    )
 }
 
 fn decode_inline_plane_support_image(
@@ -2257,26 +2456,13 @@ fn decode_inline_plane_support_image(
         (0x10, 0x0f) => 1.0,
         _ => return None,
     };
-    let prefix_end = 9;
-    let (origin, cursor) =
-        decode_plane_support_origin(body, prefix_end, cache, PlaneOriginLane::Compact(0.0))?;
-    Some((
-        [
-            0.0,
-            0.0,
-            parameter_sign,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            1.0,
-            0.0,
-            origin[0],
-            origin[1],
-            origin[2],
-        ],
-        cursor,
-    ))
+    plane_support_with_origin(
+        body,
+        9,
+        cache,
+        PlaneOriginLane::Compact(0.0),
+        [0.0, 0.0, parameter_sign, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    )
 }
 
 fn decode_reflected_xy_cylinder_local_system(
@@ -2293,14 +2479,7 @@ fn decode_reflected_xy_cylinder_local_system(
     (body.get(cursor..cursor + 3) == Some(&[0x18, 0xe5, 0x0f])).then_some(())?;
     let mut cursor = cursor + 3;
 
-    [first_x, first_y, stored_first_y, stored_first_x]
-        .into_iter()
-        .all(f64::is_finite)
-        .then_some(())?;
-    let scale = first_x.abs().max(first_y.abs()).max(1.0);
-    ((first_x.mul_add(first_x, first_y * first_y) - 1.0).abs()
-        <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
-        .then_some(())?;
+    let scale = unit_support_scale(first_x, first_y, &[stored_first_y, stored_first_x])?;
     ((stored_first_y - first_y).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale).then_some(())?;
     ((stored_first_x - first_x).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale).then_some(())?;
 
@@ -2340,22 +2519,16 @@ fn decode_compact_y_plane_support(body: &[u8], cache: &ScalarCache) -> Option<([
     let [a, 0x18, 0xe6, b, 0x18, c, 0x18] = *body.get(..7)? else {
         return None;
     };
-    let sign = |token| match token {
-        0x0f => Some(1.0),
-        0x10 => Some(-1.0),
-        _ => None,
-    };
-    let parameter = sign(a)?;
-    let normal = sign(b)?;
-    (normal == -parameter * sign(c)?).then_some(())?;
-    let (origin, cursor) =
-        decode_plane_support_origin(body, 7, cache, PlaneOriginLane::Compact(0.0))?;
-    Some((
-        [
-            parameter, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, normal, 0.0, origin[0], origin[1], origin[2],
-        ],
-        cursor,
-    ))
+    let parameter = signed_unit_token(a)?;
+    let normal = signed_unit_token(b)?;
+    (normal == -parameter * signed_unit_token(c)?).then_some(())?;
+    plane_support_with_origin(
+        body,
+        7,
+        cache,
+        PlaneOriginLane::Compact(0.0),
+        [parameter, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, normal, 0.0],
+    )
 }
 
 fn decode_compact_x_plane_support(body: &[u8], cache: &ScalarCache) -> Option<([f64; 12], usize)> {
@@ -2369,14 +2542,13 @@ fn decode_compact_x_plane_support(body: &[u8], cache: &ScalarCache) -> Option<([
         (0x0f, 0x10, 0x10) => (-1.0, -1.0),
         _ => return None,
     };
-    let (origin, cursor) =
-        decode_plane_support_origin(body, 8, cache, PlaneOriginLane::Compact(0.0))?;
-    Some((
-        [
-            0.0, first_y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, second_z, origin[0], origin[1], origin[2],
-        ],
-        cursor,
-    ))
+    plane_support_with_origin(
+        body,
+        8,
+        cache,
+        PlaneOriginLane::Compact(0.0),
+        [0.0, first_y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, second_z],
+    )
 }
 
 fn decode_compact_axis_plane_support(
@@ -2385,14 +2557,13 @@ fn decode_compact_axis_plane_support(
 ) -> Option<([f64; 12], usize)> {
     let prefix = [0x18, 0x0f, 0x18, 0xe5, 0x0f, 0xe4, 0x18, 0xe4];
     body.starts_with(&prefix).then_some(())?;
-    let (origin, cursor) =
-        decode_plane_support_origin(body, prefix.len(), cache, PlaneOriginLane::Support)?;
-    Some((
-        [
-            1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, origin[0], origin[1], origin[2],
-        ],
-        cursor,
-    ))
+    plane_support_with_origin(
+        body,
+        prefix.len(),
+        cache,
+        PlaneOriginLane::Support,
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0],
+    )
 }
 
 fn decode_prefixed_orthogonal_plane_support(
@@ -2400,47 +2571,20 @@ fn decode_prefixed_orthogonal_plane_support(
     cache: &ScalarCache,
 ) -> Option<([f64; 12], usize)> {
     let mut cursor = 0;
-    for slot in 0..3 {
-        let (value, next) = decode_zero_or_plane_support_coordinate(body, cursor, slot, cache)?;
-        (value == 0.0).then_some(())?;
-        cursor = next;
-    }
-    let (first_x, next) = decode_zero_or_plane_support_coordinate(body, cursor, 3, cache)?;
-    cursor = next;
-    let (first_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 4, cache)?;
-    (first_y == 0.0).then_some(())?;
-    cursor = next;
-    let (first_z, next) = decode_zero_or_plane_support_coordinate(body, cursor, 5, cache)?;
-    cursor = next;
-    (body.get(cursor) == Some(&0xe4)).then_some(())?;
+    (plane_support_run(body, &mut cursor, 0, cache)? == [0.0; 3]).then_some(())?;
+    let [first_x, first_y, first_z] = plane_support_run(body, &mut cursor, 3, cache)?;
+    (first_y == 0.0 && body.get(cursor) == Some(&0xe4)).then_some(())?;
     cursor += 1;
-    let (second_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 7, cache)?;
+    let [second_y, stored_first_x_magnitude] = plane_support_run(body, &mut cursor, 7, cache)?;
     (second_y == 0.0).then_some(())?;
-    cursor = next;
-    let (stored_first_x_magnitude, next) =
-        decode_zero_or_plane_support_coordinate(body, cursor, 8, cache)?;
-    cursor = next;
-
-    [first_x, first_z, stored_first_x_magnitude]
-        .into_iter()
-        .all(f64::is_finite)
-        .then_some(())?;
-    let scale = first_x.abs().max(first_z.abs()).max(1.0);
-    ((first_x.mul_add(first_x, first_z * first_z) - 1.0).abs()
-        <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
-        .then_some(())?;
-    ((stored_first_x_magnitude.abs() - first_x.abs()).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
-        .then_some(())?;
-
-    let (origin, cursor) =
-        decode_plane_support_origin(body, cursor, cache, PlaneOriginLane::Support)?;
-    Some((
-        [
-            first_x, 0.0, first_z, 0.0, 0.0, 0.0, first_z, 0.0, -first_x, origin[0], origin[1],
-            origin[2],
-        ],
+    ranked_xz_plane_support(
+        body,
         cursor,
-    ))
+        cache,
+        first_x,
+        first_z,
+        stored_first_x_magnitude,
+    )
 }
 
 fn decode_trailing_rank_orthogonal_plane_support(
@@ -2448,47 +2592,20 @@ fn decode_trailing_rank_orthogonal_plane_support(
     cache: &ScalarCache,
 ) -> Option<([f64; 12], usize)> {
     let mut cursor = 0;
-    let (first_x, next) = decode_zero_or_plane_support_coordinate(body, cursor, 0, cache)?;
-    cursor = next;
-    let (first_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 1, cache)?;
-    (first_y == 0.0).then_some(())?;
-    cursor = next;
-    let (first_z, next) = decode_zero_or_plane_support_coordinate(body, cursor, 2, cache)?;
-    cursor = next;
-    (body.get(cursor) == Some(&0xe4)).then_some(())?;
+    let [first_x, first_y, first_z] = plane_support_run(body, &mut cursor, 0, cache)?;
+    (first_y == 0.0 && body.get(cursor) == Some(&0xe4)).then_some(())?;
     cursor += 1;
-    let (second_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 4, cache)?;
+    let [second_y, stored_first_x_magnitude] = plane_support_run(body, &mut cursor, 4, cache)?;
     (second_y == 0.0).then_some(())?;
-    cursor = next;
-    let (stored_first_x_magnitude, next) =
-        decode_zero_or_plane_support_coordinate(body, cursor, 5, cache)?;
-    cursor = next;
-    for slot in 6..9 {
-        let (value, next) = decode_zero_or_plane_support_coordinate(body, cursor, slot, cache)?;
-        (value == 0.0).then_some(())?;
-        cursor = next;
-    }
-
-    [first_x, first_z, stored_first_x_magnitude]
-        .into_iter()
-        .all(f64::is_finite)
-        .then_some(())?;
-    let scale = first_x.abs().max(first_z.abs()).max(1.0);
-    ((first_x.mul_add(first_x, first_z * first_z) - 1.0).abs()
-        <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
-        .then_some(())?;
-    ((stored_first_x_magnitude.abs() - first_x.abs()).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
-        .then_some(())?;
-
-    let (origin, cursor) =
-        decode_plane_support_origin(body, cursor, cache, PlaneOriginLane::Support)?;
-    Some((
-        [
-            first_x, 0.0, first_z, 0.0, 0.0, 0.0, first_z, 0.0, -first_x, origin[0], origin[1],
-            origin[2],
-        ],
+    (plane_support_run(body, &mut cursor, 6, cache)? == [0.0; 3]).then_some(())?;
+    ranked_xz_plane_support(
+        body,
         cursor,
-    ))
+        cache,
+        first_x,
+        first_z,
+        stored_first_x_magnitude,
+    )
 }
 
 fn decode_reflected_component_plane_support(
@@ -2496,46 +2613,16 @@ fn decode_reflected_component_plane_support(
     cache: &ScalarCache,
 ) -> Option<([f64; 12], usize)> {
     let mut cursor = 0;
-    let (first_x, next) = decode_zero_or_plane_support_coordinate(body, cursor, 0, cache)?;
-    cursor = next;
-    let (first_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 1, cache)?;
+    let [first_x, first_y, first_z] = plane_support_run(body, &mut cursor, 0, cache)?;
     (first_y == 0.0).then_some(())?;
-    cursor = next;
-    let (first_z, next) = decode_zero_or_plane_support_coordinate(body, cursor, 2, cache)?;
-    cursor = next;
-    for slot in 3..6 {
-        let (value, next) = decode_zero_or_plane_support_coordinate(body, cursor, slot, cache)?;
-        (value == 0.0).then_some(())?;
-        cursor = next;
-    }
-    let (second_x, next) = decode_zero_or_plane_support_coordinate(body, cursor, 6, cache)?;
-    cursor = next;
-    let (second_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 7, cache)?;
+    (plane_support_run(body, &mut cursor, 3, cache)? == [0.0; 3]).then_some(())?;
+    let [second_x, second_y, stored_first_x] = plane_support_run(body, &mut cursor, 6, cache)?;
     (second_y == 0.0).then_some(())?;
-    cursor = next;
-    let (stored_first_x, next) = decode_zero_or_plane_support_coordinate(body, cursor, 8, cache)?;
-    cursor = next;
 
-    [first_x, first_z, second_x, stored_first_x]
-        .into_iter()
-        .all(f64::is_finite)
-        .then_some(())?;
-    let scale = first_x.abs().max(first_z.abs()).max(1.0);
-    ((first_x.mul_add(first_x, first_z * first_z) - 1.0).abs()
-        <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
-        .then_some(())?;
+    let scale = unit_support_scale(first_x, first_z, &[second_x, stored_first_x])?;
     ((second_x - first_z).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale).then_some(())?;
     ((stored_first_x - first_x).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale).then_some(())?;
-
-    let (origin, cursor) =
-        decode_plane_support_origin(body, cursor, cache, PlaneOriginLane::Support)?;
-    Some((
-        [
-            first_x, 0.0, first_z, 0.0, 0.0, 0.0, first_z, 0.0, -first_x, origin[0], origin[1],
-            origin[2],
-        ],
-        cursor,
-    ))
+    reflected_xz_plane_support(body, cursor, cache, first_x, first_z)
 }
 
 fn decode_trailing_rank_reflected_plane_support(
@@ -2543,48 +2630,25 @@ fn decode_trailing_rank_reflected_plane_support(
     cache: &ScalarCache,
 ) -> Option<([f64; 12], usize)> {
     let mut cursor = 0;
-    let (first_x, next) = decode_zero_or_plane_support_coordinate(body, cursor, 0, cache)?;
-    (first_x == 0.0).then_some(())?;
-    cursor = next;
-    let (first_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 1, cache)?;
-    cursor = next;
-    let (first_z, next) = decode_zero_or_plane_support_coordinate(body, cursor, 2, cache)?;
-    cursor = next;
-    let (stored_second_x, next) = decode_zero_or_plane_support_coordinate(body, cursor, 3, cache)?;
-    (stored_second_x == 0.0).then_some(())?;
-    cursor = next;
-    let (stored_second_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 4, cache)?;
-    cursor = next;
-    let (stored_first_y, next) = decode_zero_or_plane_support_coordinate(body, cursor, 5, cache)?;
-    cursor = next;
-    for slot in 6..8 {
-        let (value, next) = decode_zero_or_plane_support_coordinate(body, cursor, slot, cache)?;
-        (value == 0.0).then_some(())?;
-        cursor = next;
-    }
+    let [first_x, first_y, first_z] = plane_support_run(body, &mut cursor, 0, cache)?;
+    let [stored_second_x, stored_second_y, stored_first_y] =
+        plane_support_run(body, &mut cursor, 3, cache)?;
+    (first_x == 0.0 && stored_second_x == 0.0).then_some(())?;
+    (plane_support_run(body, &mut cursor, 6, cache)? == [0.0; 2]).then_some(())?;
     (body.get(cursor) == Some(&0xe4)).then_some(())?;
     cursor += 1;
 
-    [first_y, first_z, stored_second_y, stored_first_y]
-        .into_iter()
-        .all(f64::is_finite)
-        .then_some(())?;
-    let scale = first_y.abs().max(first_z.abs()).max(1.0);
-    ((first_y.mul_add(first_y, first_z * first_z) - 1.0).abs()
-        <= EPS_SUPPORT_FRAME_AGREEMENT * scale)
-        .then_some(())?;
+    unit_support_scale(first_y, first_z, &[stored_second_y, stored_first_y])?;
     (stored_second_y == first_z).then_some(())?;
     (stored_first_y == first_y).then_some(())?;
 
-    let (origin, cursor) =
-        decode_plane_support_origin(body, cursor, cache, PlaneOriginLane::Support)?;
-    Some((
-        [
-            0.0, first_y, first_z, 0.0, 0.0, 0.0, 0.0, first_z, -first_y, origin[0], origin[1],
-            origin[2],
-        ],
+    plane_support_with_origin(
+        body,
         cursor,
-    ))
+        cache,
+        PlaneOriginLane::Support,
+        [0.0, first_y, first_z, 0.0, 0.0, 0.0, 0.0, first_z, -first_y],
+    )
 }
 
 fn decode_zero_or_plane_support_coordinate(
@@ -2930,6 +2994,27 @@ fn plane_constant_replacement(body: &[u8], cursor: usize) -> Option<(f64, usize)
     Some((value, cursor + 2 + width))
 }
 
+/// Fill `values` from `slot` until it reaches `filled`. `run` reads the value
+/// at a cursor, given the preceding slot value, and returns that value, its
+/// repeat count and the next cursor.
+pub(crate) fn fill_scalar_runs(
+    values: &mut [f64],
+    slot: &mut usize,
+    cursor: &mut usize,
+    filled: usize,
+    mut run: impl FnMut(usize, Option<f64>) -> Option<(f64, usize, usize)>,
+) -> Option<()> {
+    while *slot < filled {
+        let previous = slot.checked_sub(1).map(|index| values[index]);
+        let (value, count, end) = run(*cursor, previous)?;
+        let next = slot.checked_add(count)?;
+        values.get_mut(*slot..next)?.fill(value);
+        *slot = next;
+        *cursor = end;
+    }
+    Some(())
+}
+
 pub(crate) fn decode_stateful_scalar_run(
     body: &[u8],
     cursor: usize,
@@ -2940,7 +3025,9 @@ pub(crate) fn decode_stateful_scalar_run(
     let token = *body.get(cursor)?;
     if matches!(
         kind,
-        StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+        StatefulScalarKind::Pcurve
+            | StatefulScalarKind::LegacyTwoChart
+            | StatefulScalarKind::CylinderRotation
     ) && token == 0xed
     {
         let (value, end) = decode_section_full_width_scalar(body, cursor)?;
@@ -2991,6 +3078,15 @@ pub(crate) fn decode_stateful_scalar_run(
             return Some((value, 1, end));
         }
     }
+    if matches!(
+        kind,
+        StatefulScalarKind::Pcurve
+            | StatefulScalarKind::LegacyTwoChart
+            | StatefulScalarKind::RevolutionEndpoint
+    ) && token == 0x04
+    {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), 1, cursor + 1));
+    }
     if matches!(kind, StatefulScalarKind::RevolutionEndpoint)
         && matches!(token, 0x19 | 0x32 | 0x1b | 0x34)
     {
@@ -3000,6 +3096,13 @@ pub(crate) fn decode_stateful_scalar_run(
         if let Some((value, end)) = plane_tiny_literal(body, cursor) {
             return value.is_finite().then_some((value, 1, end));
         }
+    }
+    if matches!(
+        kind,
+        StatefulScalarKind::Plane | StatefulScalarKind::CylinderRotation
+    ) && token == 0x0d
+    {
+        return Some((0.25, 1, cursor + 1));
     }
     let run = match token {
         0xe4..=0xe6 => (previous?, usize::from(token - 0xe3), cursor + 1),
@@ -3015,6 +3118,21 @@ pub(crate) fn decode_stateful_scalar_run(
             (previous?, usize::try_from(count).ok()?, end)
         }
         0x18 => (0.0, 1, cursor + 1),
+        0xea if matches!(
+            kind,
+            StatefulScalarKind::Pcurve
+                | StatefulScalarKind::LegacyTwoChart
+                | StatefulScalarKind::RevolutionEndpoint
+        ) =>
+        {
+            let bytes = body.get(cursor + 1..cursor + 4)?;
+            (
+                // endian-exception: reconstructed-scalar
+                f64::from_be_bytes([bytes[0], bytes[1], bytes[2], 0, 0, 0, 0, 0]),
+                1,
+                cursor + 4,
+            )
+        }
         0x12 if matches!(
             kind,
             StatefulScalarKind::Pcurve

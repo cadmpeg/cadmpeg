@@ -14,6 +14,7 @@ use cadmpeg_ir::CadIr;
 use crate::feature::operation::Operation;
 use crate::loss::InventorLossCode;
 
+mod bend_controls;
 mod body;
 mod recorded;
 pub(super) mod selections;
@@ -106,6 +107,17 @@ pub(super) fn project(
             fuzzy_tolerance: None,
         };
         if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
+            let named = |reference: crate::pmdc::PmDcReference| {
+                let ordinal = reference.record_ordinal()?;
+                let parameter = parameters
+                    .get(&(record.identity.segment_token.as_str(), ordinal))?
+                    .as_ref()?;
+                values
+                    .get(parameter.id().as_str())?
+                    .as_ref()
+                    .copied()
+                    .cloned()
+            };
             let binding = |slot: usize| {
                 if slot == 6
                     && matches!(recorded, Operation::OffsetFaces { .. })
@@ -151,15 +163,7 @@ pub(super) fn project(
                 } else {
                     *record.properties.references().get(slot)?
                 };
-                let ordinal = reference.record_ordinal()?;
-                let parameter = parameters
-                    .get(&(record.identity.segment_token.as_str(), ordinal))?
-                    .as_ref()?;
-                values
-                    .get(parameter.id().as_str())?
-                    .as_ref()
-                    .copied()
-                    .cloned()
+                named(reference)
             };
             if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
                 if matches!(
@@ -237,6 +241,25 @@ pub(super) fn project(
                 }
             }
             bind_operands(&mut definition.operation, recorded, &binding);
+            if matches!(
+                recorded,
+                Operation::Bend(_) | Operation::BendWithUnreadLine { .. }
+            ) {
+                bend_controls::bind(
+                    &mut definition.operation,
+                    record,
+                    |reference| {
+                        properties
+                            .get(&(
+                                record.identity.segment_token.as_str(),
+                                reference.record_ordinal()?,
+                            ))
+                            .copied()
+                            .flatten()
+                    },
+                    named,
+                );
+            }
             if let (Operation::Shell { overrides, .. }, FeatureOperation::Shell(shell)) =
                 (recorded, &mut definition.operation)
             {
@@ -314,6 +337,12 @@ pub(super) fn project(
                 );
             }
         }
+        if let (Operation::Fillet { sets }, FeatureOperation::Fillet(fillet)) =
+            (recorded, &mut definition.operation)
+        {
+            bind_stations(fillet, sets, |native| values.get(native).copied().flatten());
+            losses.extend(station_losses(&node.id, sets));
+        }
         target.definition = definition;
         if partial {
             target.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -326,6 +355,46 @@ pub(super) fn project(
         }
     }
     Ok(())
+}
+
+/// Names the radius parameter of each station of a variable radius.
+fn bind_stations<'a>(
+    fillet: &mut cadmpeg_ir::design::ops::dressup::Fillet,
+    sets: &[crate::feature::operation::operands::FilletSet],
+    parameter: impl Fn(&str) -> Option<&'a cadmpeg_ir::design::ids::ParameterId>,
+) {
+    use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
+    for (source, target) in sets.iter().zip(&mut fillet.sets) {
+        if let FilletSet::Edges { section, .. } = target {
+            if let Some(FilletSize::Variable(stations)) = &mut section.size {
+                for (station, (_, _, native)) in stations.points.iter_mut().zip(&source.stations) {
+                    if let Some(id) = parameter(native) {
+                        station.value = Some(Dimension::Parameter(id.clone()));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The assumptions of a variable radius that the record does not settle.
+fn station_losses(
+    feature: &cadmpeg_ir::design::ids::FeatureId,
+    sets: &[crate::feature::operation::operands::FilletSet],
+) -> Vec<LossNote> {
+    let variable = || sets.iter().filter(|set| !set.stations.is_empty());
+    let mut losses = Vec::new();
+    if variable().next().is_some() {
+        losses.push(InventorLossCode::FeatureVariableFilletControlsAssumed.note(format!(
+            "Feature {feature} is a variable-radius edge fillet with the constant edge-fillet Boolean reading; interpolation is unspecified and the set control is read as false continuity."
+        )));
+    }
+    if variable().any(|set| !set.stations_on_edge_ends()) {
+        losses.push(InventorLossCode::FeatureVariableFilletStationAssumed.note(format!(
+            "Feature {feature} states a variable-radius station that is not compared with an end of its joined input edge; the work point of the station record is read as a point on that edge."
+        )));
+    }
+    losses
 }
 
 /// Leaves the resolved value of each plane whose axes the design check
@@ -505,11 +574,15 @@ fn bind_operands(
         (
             Operation::Bend(_) | Operation::BendWithUnreadLine { .. },
             FeatureOperation::SheetMetal(sheet),
-        ) => {
-            if let SheetMetalKind::Bend { radius, .. } = &mut sheet.kind {
-                set(radius, binding(1));
+        ) => match &mut sheet.kind {
+            SheetMetalKind::Bend { radius, .. } => set(radius, binding(1)),
+            SheetMetalKind::AttachedBend { inside_radius, .. } => {
+                if let Some(id) = binding(1) {
+                    *inside_radius = Dimension::Parameter(id);
+                }
             }
-        }
+            _ => {}
+        },
         _ => {}
     }
 }

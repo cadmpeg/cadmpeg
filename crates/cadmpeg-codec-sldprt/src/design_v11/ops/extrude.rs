@@ -13,19 +13,21 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
-use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::design::selection::{Picked, SetSelection};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
+use super::super::read::selections::Stored;
 use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
+use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
 use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
@@ -33,7 +35,7 @@ use crate::history::literals::{parse_vector3, valid_direction};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
-    EndSpec, FaceCondition, SecondDirection, Termination,
+    EndSpec, FaceCondition, SecondDirection, SecondEnd, Termination, WalkedFace,
 };
 
 /// What the extrudes of a part state with a loss.
@@ -45,6 +47,8 @@ pub(super) struct Losses {
     assumed: Vec<(FeatureId, ParameterId)>,
     draft_sense: Vec<FeatureId>,
     offset_sense: Vec<FeatureId>,
+    /// The extrudes whose blind second direction has no dimension.
+    second_depth: Vec<FeatureId>,
     /// The extrudes whose depth dimension stores a first-direction travel on
     /// the side opposite to the one their reversal flag states.
     travel_flag_differs: Vec<FeatureId>,
@@ -91,6 +95,16 @@ impl Losses {
             &self.offset_sense,
             "face offset as a native option because its sense is not established",
         );
+        if !self.second_depth.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignExtrudeSecondDepthAssumed.note(format!(
+                "{} extrudes store a blind second direction and no dimension of it, and are read \
+                 as starting on their start plane: {}",
+                self.second_depth.len(),
+                listed(self.second_depth.iter().map(|id| id.as_str().to_owned()))
+            )),
+            );
+        }
         if !self.travel_flag_differs.is_empty() {
             notes.push(
                 SldprtLossCode::DesignExtrudeReversalTravelDiffers.note(format!(
@@ -222,11 +236,17 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                     Termination::Face {
                         condition: FaceCondition::ToFace,
                         ..
+                    } | Termination::Plane {
+                        condition: FaceCondition::ToFace,
+                        ..
                     }
                 )
                 | (
                     "OffsetFromFace",
                     Termination::Face {
+                        condition: FaceCondition::OffsetFromFace,
+                        ..
+                    } | Termination::Plane {
                         condition: FaceCondition::OffsetFromFace,
                         ..
                     }
@@ -412,10 +432,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some(StartCondition::Offset) => {
             spec.and_then(|spec| reader.start_offset(spec, sketch.as_ref(), direction.as_ref()))
         }
-        Some(StartCondition::Unresolved) => {
-            reader.unread("where an extrude starts");
-            None
-        }
+        Some(StartCondition::Unresolved) => spec.and_then(|spec| reader.start(spec)),
         Some(StartCondition::ProfilePlane) => Some(ExtrudeOrigin::ProfilePlane),
         None => {
             if spec.is_some() {
@@ -436,10 +453,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     } else {
         reader.output(sheet, op.as_ref(), false)
     };
-    if walled {
-        if !reader.thin() {
-            reader.unread("the body form of an extrude");
-        }
+    if walled && !reader.thin() {
+        reader.unread("the body form of an extrude");
         output.body = None;
     }
     FeatureOperation::Extrude(Box::new(Extrude {
@@ -462,6 +477,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
 /// the profile normal, or its negative, where the travel lies on that line.
 const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
 
+/// The clause of an extrude whose start is unread.
+const STARTS_AT: &str = "where an extrude starts";
+/// The clause of an extrude that ends at a face that is unread.
+const ENDS_AT: &str = "the face an extrude ends at";
+
 /// The names of the dimension of the first depth, and of the second.
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
@@ -477,7 +497,7 @@ impl Reader<'_> {
         direction: Option<&ExtrudeDirection>,
     ) -> Option<ExtrudeOrigin> {
         let Some(offset) = spec.start_offset.as_ref() else {
-            self.unread("where an extrude starts");
+            self.unread(STARTS_AT);
             return None;
         };
         let travel = spec.travel.or_else(|| {
@@ -495,7 +515,7 @@ impl Reader<'_> {
             return None;
         };
         let Some(distance) = self.named_size(&offset.dimension, &LENGTH, Length::new) else {
-            self.unread("where an extrude starts");
+            self.unread(STARTS_AT);
             return None;
         };
         let distance = match distance {
@@ -505,6 +525,36 @@ impl Reader<'_> {
             Dimension::Negated(parameter) => Dimension::Parameter(parameter),
         };
         Some(ExtrudeOrigin::Offset(distance))
+    }
+
+    /// The origin of an extrude whose start names a face, a plane or a
+    /// vertex.
+    fn start(&mut self, spec: &EndSpec) -> Option<ExtrudeOrigin> {
+        if let Some(face) = &spec.start_face {
+            return Some(ExtrudeOrigin::Faces {
+                faces: self.face(None, Some(face), None, STARTS_AT),
+                offset: None,
+            });
+        }
+        let start = spec.start_entity.as_ref();
+        let picked = start.and_then(|start| self.vertex_entity(&start.entity, start.point));
+        let Some(picks) = named(std::iter::once(picked)) else {
+            self.unread(STARTS_AT);
+            return None;
+        };
+        let reference = self.selection(picks);
+        let datum = start.is_some_and(|start| matches!(start.entity, WalkedEntity::Datum(_)));
+        Some(if datum {
+            ExtrudeOrigin::Plane(coincident(reference))
+        } else {
+            let mut vertex = coincident(reference);
+            let point = start.and_then(|start| match start.entity {
+                WalkedEntity::SketchPoint { held, .. } => start.point.or(held),
+                _ => start.point,
+            });
+            vertex.resolved = point.and_then(model_point);
+            ExtrudeOrigin::Point(vertex)
+        })
     }
 
     /// The unit travel of the first direction of an extrude of the profile
@@ -813,42 +863,45 @@ impl Reader<'_> {
                     end: Box::new(self.limit(end.map(Limit::Amount))),
                 };
             }
-            Some(Termination::Blind { depth_m }) => self
-                .depth(0)
-                .or_else(|| self.sole_depth())
-                .or_else(|| self.lane_depth(0, *depth_m))
-                .map(Limit::Amount),
-            Some(Termination::ThroughAll) => Some(Limit::ThroughAll),
-            Some(Termination::ThroughNext) => Some(Limit::Next),
-            Some(Termination::ToVertex { reference, point }) => self.vertex(reference, *point),
-            Some(Termination::Face {
-                condition,
-                reference,
-                selection,
-                ..
-            }) => {
-                if *condition == FaceCondition::OffsetFromFace {
-                    match self.depth(0).or_else(|| self.sole_depth()) {
-                        Some(offset) => {
-                            native_options.insert(
-                                cadmpeg_ir::codec_name!("sldprt:face_offset"),
-                                NativeOption::Length(offset),
-                            );
-                            self.out.extrudes.offset_sense.push(self.feature.id.clone());
-                            self.unread("the sense of an extrude's offset from its face");
-                        }
-                        None => self.unread("the offset of an extrude from its face"),
-                    }
-                }
-                Some(Limit::ToGeometry {
-                    target: self.face(selection.as_deref(), reference.as_str()),
-                    offset: None,
-                    extend: None,
-                    far: None,
-                })
-            }
+            Some(termination) => self.end(termination, 0, true, native_options),
             None => self.unstated_depth(),
         };
+        let walked = self.context.read.objects.end_specs.get(&self.record.id);
+        if let Some(second) = walked.and_then(|spec| spec.second.as_ref()) {
+            let start = match second {
+                SecondEnd::Read(second) => {
+                    // The first direction takes the one dimension where it has a size.
+                    let sized = matches!(
+                        termination,
+                        Some(
+                            Termination::Blind { .. }
+                                | Termination::Face {
+                                    condition: FaceCondition::OffsetFromFace,
+                                    ..
+                                }
+                                | Termination::Plane {
+                                    condition: FaceCondition::OffsetFromFace,
+                                    ..
+                                }
+                        )
+                    );
+                    let start = self.end(second, 1, !sized, native_options);
+                    let blind = matches!(second, Termination::Blind { depth_m: None });
+                    if start.is_none() && blind {
+                        self.out.extrudes.second_depth.push(self.feature.id.clone());
+                        self.inferred("definition.operation.value.span");
+                        Some(Limit::AtOrigin)
+                    } else {
+                        start
+                    }
+                }
+                SecondEnd::Unread => None,
+            };
+            return Span::Between {
+                start: Box::new(self.limit(start)),
+                end: Box::new(self.limit(end)),
+            };
+        }
         let second = termination
             .is_none()
             .then(|| self.record.properties.get("EndCondition2").cloned())
@@ -863,6 +916,97 @@ impl Reader<'_> {
             start: Box::new(self.limit(start)),
             end: Box::new(self.limit(end)),
         }
+    }
+
+    /// The limit of the direction `side` that `termination` ends. `sole` states
+    /// whether the one dimension of the record can be that of this direction.
+    fn end(
+        &mut self,
+        termination: &Termination,
+        side: usize,
+        sole: bool,
+        native_options: &mut NativeOptions,
+    ) -> Option<Limit<Length>> {
+        let condition = match termination {
+            Termination::Blind { depth_m } => {
+                return self
+                    .depth(side)
+                    .or_else(|| sole.then(|| self.sole_depth()).flatten())
+                    .or_else(|| self.lane_depth(side, *depth_m))
+                    .map(Limit::Amount);
+            }
+            Termination::ThroughAll => return Some(Limit::ThroughAll),
+            Termination::ThroughNext => return Some(Limit::Next),
+            Termination::ToVertex {
+                reference,
+                point,
+                entity,
+                foreign,
+            } => {
+                let foreign = foreign
+                    .as_ref()
+                    .and_then(|vertex| self.foreign_vertex(vertex));
+                let named = entity
+                    .as_ref()
+                    .and_then(|entity| self.vertex_entity(entity, *point));
+                // The join to the sketch point confirms the position that the reference holds.
+                let held = match entity {
+                    Some(WalkedEntity::SketchPoint { held, .. }) if named.is_some() => *held,
+                    _ => None,
+                };
+                return self.vertex(reference, foreign.or(named), point.or(held));
+            }
+            Termination::Symmetric
+            | Termination::ThroughAllBoth
+            | Termination::BlindTwoDirections { .. } => return None,
+            Termination::Plane { condition, .. } | Termination::Face { condition, .. } => condition,
+        };
+        if *condition == FaceCondition::OffsetFromFace {
+            let offset = self
+                .depth(side)
+                .or_else(|| sole.then(|| self.sole_depth()).flatten());
+            match offset {
+                Some(offset) => {
+                    let name = if side == 0 {
+                        cadmpeg_ir::codec_name!("sldprt:face_offset")
+                    } else {
+                        cadmpeg_ir::codec_name!("sldprt:second_face_offset")
+                    };
+                    native_options.insert(name, NativeOption::Length(offset));
+                    self.out.extrudes.offset_sense.push(self.feature.id.clone());
+                    self.unread("the sense of an extrude's offset from its face");
+                }
+                None => self.unread("the offset of an extrude from its face"),
+            }
+        }
+        let target = match termination {
+            Termination::Face {
+                reference,
+                selection,
+                walked,
+                ..
+            } => self.face(
+                selection.as_deref(),
+                walked.as_ref(),
+                reference.as_str(),
+                ENDS_AT,
+            ),
+            Termination::Plane { feature, .. } => {
+                let plane = self.entity(&WalkedEntity::Datum(*feature));
+                let reference = match named(std::iter::once(plane)) {
+                    Some(picks) => self.selection(picks),
+                    None => self.unread_picks(ENDS_AT),
+                };
+                return Some(Limit::ToPlane(coincident(reference)));
+            }
+            _ => return None,
+        };
+        Some(Limit::ToGeometry {
+            target,
+            offset: None,
+            extend: None,
+            far: None,
+        })
     }
 
     /// The end condition explicitly stated by the history record.
@@ -897,7 +1041,7 @@ impl Reader<'_> {
                 .properties
                 .get("Vertex")
                 .cloned()
-                .and_then(|reference| self.vertex(&reference, None)),
+                .and_then(|reference| self.vertex(&reference, None, None)),
             "ToFace" | "OffsetFromFace" => {
                 if condition == "OffsetFromFace" {
                     if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
@@ -998,29 +1142,71 @@ impl Reader<'_> {
         self.bind(DEPTHS[side][1], &LENGTH, Some(Length::from(depth)))
     }
 
-    /// The vertex whose reference in the lanes is `reference`, at `point_m`
-    /// in metres where the reference stores its position.
-    fn vertex(&mut self, reference: &str, point_m: Option<[f64; 3]>) -> Option<Limit<Length>> {
-        let picks = named(std::iter::once(text(reference, None)))?;
+    /// The vertex `picked`, else the one whose reference in the lanes is
+    /// `reference`, at `point_m` in metres where the reference stores its
+    /// position.
+    fn vertex(
+        &mut self,
+        reference: &str,
+        picked: Option<Picked>,
+        point_m: Option<[f64; 3]>,
+    ) -> Option<Limit<Length>> {
+        let picked = picked.or_else(|| text(reference, None));
+        let picks = named(std::iter::once(picked))?;
         let mut vertex = coincident(self.selection(picks));
-        vertex.resolved = point_m.and_then(|[x, y, z]| {
-            FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
-        });
+        vertex.resolved = point_m.and_then(model_point);
         Some(Limit::ToPoint(vertex))
     }
 
-    /// The face that the surface selection `selection` holds, whose reference
-    /// in the lanes is `reference`.
-    fn face(&mut self, selection: Option<&str>, reference: Option<&str>) -> SetSelection {
+    /// The face that the surface selection `selection` holds, else the face `walked`,
+    /// whose reference in the lanes is `reference`; `clause` states the operand
+    /// where neither is read.
+    fn face(
+        &mut self,
+        selection: Option<&str>,
+        walked: Option<&WalkedFace>,
+        reference: Option<&str>,
+        clause: &'static str,
+    ) -> SetSelection {
+        if let Some(WalkedFace {
+            list,
+            foreign: Some(foreign),
+        }) = walked
+        {
+            if let Some(picks) = named(std::iter::once(self.foreign(list, foreign))) {
+                return self.selection(picks);
+            }
+        }
         let read = self.context.read;
-        let stored = selection.and_then(|selection| read.face(selection));
+        let own = walked.filter(|walked| walked.foreign.is_none());
+        let selected = selection.and_then(|selection| read.face(selection));
+        if selected.as_ref().is_none_or(|face| face.hops.len() != 1) {
+            if let Some(picked) = own.and_then(|face| self.named_face(&face.list)) {
+                if let Some(picks) = named(std::iter::once(Some(picked))) {
+                    return self.selection(picks);
+                }
+            }
+        }
+        let stored = selected.or_else(|| {
+            Some(Stored {
+                hops: std::slice::from_ref(&own?.list),
+                path: String::new(),
+                owner: None,
+                producers: &[],
+            })
+        });
         let faces = stored.and_then(|face| self.faces(std::iter::once(&face)));
         faces.unwrap_or_else(|| {
-            let mut unread = self.unread_picks("the face an extrude ends at");
+            let mut unread = self.unread_picks(clause);
             unread.native = reference.and_then(|text| vec![text.to_owned()].try_into().ok());
             unread
         })
     }
+}
+
+/// The point at `point_m`, in metres, in the model's millimetres.
+fn model_point([x, y, z]: [f64; 3]) -> Option<FinitePoint3> {
+    FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
 }
 
 /// The curve of `entity`, where the solid can test it.

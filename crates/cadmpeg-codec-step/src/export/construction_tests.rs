@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Supported constructions remain writable without a solved surface cache.
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::model_surface_point_by_id;
@@ -26,7 +25,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 use cadmpeg_ir::CadIr;
-use std::io::Cursor;
+
+use crate::test_support::exchange::decode_source;
 
 #[test]
 fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
@@ -84,9 +84,7 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
             .losses
             .iter()
             .any(|loss| loss.code == crate::loss::StepLossCode::UnknownSurfaceFaceOmitted.kind()));
-        let decoded = crate::StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.faces.len(), 6);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
         let checked = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
@@ -350,12 +348,7 @@ fn assert_written_sweep_matches(ir: &CadIr, surface: &SurfaceId, parameters: &[f
             report.losses
         );
     }
-    let decoded = crate::StepCodec::default()
-        .decode(
-            &mut Cursor::new(text.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_source(text);
     let decoded = decoded.ir().clone();
     let written = decoded
         .geometry

@@ -4,6 +4,7 @@
 //! by the body placement.
 
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::solve::fast_gauss_newton_step;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FiniteVector3;
 
@@ -68,11 +69,7 @@ impl ProceduralChart<'_> {
                 v,
             )
         })?;
-        Ok(Partials {
-            point: self.placement.point(local.point.get()),
-            du: self.placement.vector(local.du.get()),
-            dv: self.placement.vector(local.dv.get()),
-        })
+        Ok(self.placement.partials(local.point, local.du, local.dv))
     }
 
     /// `uv` with each periodic parameter taken into its seed interval and
@@ -200,7 +197,7 @@ pub(super) fn refine(
             break;
         };
         let Some((step_u, step_v)) =
-            cadmpeg_ir::math::solve::least_squares_step(du, dv, point.vector_from(partials.point))
+            fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
         else {
             break;
         };

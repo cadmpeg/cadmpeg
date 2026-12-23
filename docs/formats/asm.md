@@ -368,19 +368,19 @@ Color and feature-tag attributes can coexist on one chain. Forward chain order g
 A body persistent-link group has five fields:
 
 ```text
-04 i64 = 3
+04 i64 id_length
 07 string persistent_design_id
 04 i64 design_reference
 04 i64 = 0
 04 i64 = 0
 ```
 
-The persistent design ID string contains ASCII decimal digits. A body-owned generic-tag attribute can interleave groups whose entity-class discriminator is not `3`; those groups remain part of the retained attribute but do not identify the solved body. Discriminator-`3` groups are ordered from older assignments to the current final body assignment.
+The persistent design ID string contains ASCII decimal digits. `id_length` is the number of characters of that string. Each group identifies the solved body. For a group whose first value is not that length, this is an assumed reading (`f3d-open-items.md` DR-4387). The groups are ordered from older assignments to the current final body assignment.
 
 A face- or edge-owned group is variable-width:
 
 ```text
-04 i64 selector
+04 i64 token_length
 07 string token
 04 i64 = 0
 04 i64 reference_count
@@ -388,7 +388,7 @@ reference_count * (04 i64 design_reference)
 04 i64 = 0
 ```
 
-`reference_count` supplies the only boundary for the signed reference vector. The token retains its UTF-8 spelling, including the `"-1"` form. Face and edge groups are distinct from the fixed-width body persistent-ID history and do not use the body group's five-field interpretation.
+`reference_count` supplies the only boundary for the signed reference vector. `token_length` is the number of characters of the token, `2` for `"-1"`. The token retains its UTF-8 spelling, including the `"-1"` form. Face and edge groups are distinct from the fixed-width body persistent-ID history and do not use the body group's five-field interpretation.
 
 `sketch_attrib_def` is source-link metadata owned by a coedge, an edge, or a vertex. Its attribute header is the integers `1`, `1`, and a payload-form selector. Every form writes the five members `(sketch_curve_id, ref_b, sense, enum_a, enum_b)` in that order and nothing else varies between the forms. Form `3` writes them in one tagged UTF-8 field as a six-integer ASCII tuple carrying a `0` between `sense` and `enum_a`; form `2` writes six integers with a trailing `0`; form `0` writes the five integers alone. `sketch_curve_id`, `enum_a`, and `enum_b` are signed. `ref_b` spans the full unsigned 64-bit range, so a reader that takes it signed refuses the links above `i64::MAX`; it is `0` in most links. `sense` takes three values: `0` and `1` select one of the sketch curve's two senses, and the all-ones 32-bit pattern leaves the sense unconstrained, spelled `4294967295` in the tagged field and `-1` in the integer forms. It links its owning B-rep entity to a sketch curve and does not define analytic geometry. The ordered pair `(sketch_curve_id, ref_b)` is a source-curve key scoped to the originating component and B-rep lineage. For an ordinary stored sketch curve it equals the Design curve identity `(crv_primary_id, crv_secondary_id)`. For a generated sketch-text outline, the first member is the generated outline tag and the qualifier is the indexed Design record number of the owning `SketchText`. Zero is the absent secondary qualifier. The unsigned all-ones value is a retained sentinel qualifier and is not a Design record reference. A source-restoring writer preserves every qualifier exactly. A writer for a new ordinary curve uses its assigned secondary identity; a writer for a new text outline uses its owning text record number. Without a source identity, omit the attribute.
 
@@ -594,7 +594,7 @@ Pcurve UV coordinates use the owning surface's exact parameterization. A procedu
 
 A pcurve in a procedural support slot uses the construction chart. A solved NURBS cache has its own spline parameterization. For an `ellipse` directrix of `cyl_spl_sur`, U is the ellipse angle and V multiplies the stored extrusion direction. The rational quadratic surface cache represents the ellipse with rational arcs; the arc-end knots carry angles, and the parameters between knots follow the rational basis. The cache is the final surface block directly owned by the construction scope; nested surface blocks belong to their directrix, support, source, guide, or child scopes. When the cache closure enum is `periodic` (`2`) in one direction, coordinates outside that direction's knot domain are reduced modulo the positive knot-domain span before cache evaluation. A nonperiodic support relation does not require evaluation outside its knot domain.
 
-One pcurve carrier may span a longer parameter domain than an edge using it. The decoder evaluates the edge's native stored `t_start` and `t_end` under both parameter signs rather than requiring the pcurve's full knot endpoints to equal the edge vertices. Only intervals whose endpoints lie in the pcurve knot domain are eligible; the full knot domain is the fallback when neither sign lies in that domain. The selected signed interval belongs to the coedge's pcurve use. It remains in the pcurve's native parameterization when the neutral 3D edge parameter is length-normalized. Edge sense selects the first eligible sign tested; pcurve-wrapper and coedge orientations are independent.
+One pcurve carrier may span a longer parameter domain than an edge using it. The decoder evaluates the edge's native stored `t_start` and `t_end` under both parameter signs rather than requiring the pcurve's full knot endpoints to equal the edge vertices. Only intervals whose endpoints lie in the pcurve knot domain are eligible; the full knot domain is the fallback when neither sign lies in that domain. A tolerant coedge states the interval `[s0,s1]` of its own use. The parameter of its inline pcurve is `s` when `wrapper_reversed` is false and `−s` when it is true. A one-span, non-rational, non-periodic pcurve of degree 1 is a line that continues past its two knots. Its stated interval is an exception to the knot-domain eligibility of the intervals above: it can lie partly or wholly outside the knot domain. The stated interval applies when the line at its two ends meets the edge vertices through the face surface in one order and the interval selected from the knot domain meets them in neither. The vertex each end meets gives the direction of the interval. Coedges that share the carrier use one line. A surface with a procedural construction does not have this exception. A carrier shared with a use that takes its whole knot domain, with no selected interval, keeps that domain, and a stated interval outside that domain does not apply to it. The selected signed interval belongs to the coedge's pcurve use. It remains in the pcurve's native parameterization when the neutral 3D edge parameter is length-normalized. Edge sense selects the first eligible sign tested; pcurve-wrapper and coedge orientations are independent.
 
 Coedge sense is the edge-use orientation for a pcurve inherited from its surface: `effective_pcurve = flip_pcurve(surface_pcurve, coedge.sense)`. The stored 2D B-spline poles and knots retain their native order. `wrapper_reversed` is separate from coedge sense.
 

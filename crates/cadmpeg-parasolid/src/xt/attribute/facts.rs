@@ -18,7 +18,8 @@ use cadmpeg_core::CodecError;
 
 use crate::records::node_type::{ATTRIBUTE, ATTRIB_DEF};
 use crate::records::PrimaryRecords;
-use crate::xmt::NonNullXmt;
+use crate::xmt::{NonNullXmt, XmtTarget};
+use crate::xt::grouping::group_pairs;
 
 use super::attribute_nodes::Declaration;
 use super::readers;
@@ -176,6 +177,56 @@ pub enum AttributeUnresolved {
     },
 }
 
+impl AttributeUnresolved {
+    /// The loss message that states this relation and what it leaves out.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::DefinitionRefused { offset } => format!(
+                "type-80 attribute declaration at stream byte {offset} resolves no class; its \
+                 attributes are not transferred"
+            ),
+            Self::InstanceRefused { offset, .. } => format!(
+                "type-81 attribute record at stream byte {offset} resolves no instance; its \
+                 attribute row is not transferred"
+            ),
+            Self::ClassUnresolved {
+                instance_offset,
+                definition_xmt,
+            } => format!(
+                "type-81 attribute record at stream byte {instance_offset} names definition XMT \
+                 {definition_xmt}, which no unique type-80 declaration states; the attribute row \
+                 is not transferred"
+            ),
+            Self::ValueUnresolved {
+                instance_offset,
+                field_ordinal,
+                reference,
+            } => format!(
+                "type-81 attribute record at stream byte {instance_offset} field {field_ordinal} \
+                 names value reference {reference}, which no unique declared-family value record \
+                 states; the field is not transferred"
+            ),
+            Self::FieldNamesUnresolved {
+                definition_offset,
+                field_names_xmt,
+            } => format!(
+                "type-80 attribute declaration at stream byte {definition_offset} field-name list \
+                 {field_names_xmt} does not resolve; its declared field names are not transferred"
+            ),
+            Self::ListUnresolved { offset, list_xmt } => format!(
+                "topology attribute list {list_xmt} at stream byte {offset} reaches a type-81 \
+                 record that did not decode or has no resolved class; the list's attributes are \
+                 not all transferred"
+            ),
+            Self::OwnerFlagExtentUnresolved { offset } => format!(
+                "type-80 attribute declaration at stream byte {offset} states no owner-flag extent \
+                 that its instances support; the declaration keeps the extended layout"
+            ),
+        }
+    }
+}
+
 /// Build the owned attribute facts of one stream.
 ///
 /// # Errors
@@ -199,28 +250,66 @@ pub fn attribute_facts_with_primary(
         Some(_) => AttributeFactsPath::Terminated,
         None => AttributeFactsPath::Scanned,
     };
-    let instances = readers::entity_51_records_in(bytes, primary);
+    let (instances, refused_scans) = match primary {
+        Some(_) => (readers::entity_51_records_in(bytes, primary), Vec::new()),
+        None => {
+            let scan = readers::scanned_entity_51(bytes);
+            (scan.records, scan.refused)
+        }
+    };
+    let field_names = readers::field_names_records_in(bytes, primary);
     let mut unresolved = Vec::new();
     let (definitions, values) = match primary {
         Some(primary) => {
             let declarations = super::attribute_nodes::declarations(bytes, primary);
             refused_definitions(primary, &declarations, &mut unresolved);
-            let lists = field_name_lists(&declarations);
+            let references = readers::referenced_xmts(
+                &instances,
+                &field_names,
+                &field_name_lists(declarations.iter().map(|item| item.field_names_xmt)),
+            );
             let value_records =
-                readers::referenced_value_records_with_lists(bytes, Some(primary), &lists)?;
+                readers::value_records_of_references(bytes, Some(primary), &references)?;
             (declarations, ValueIndex::new(&value_records))
         }
         None => {
-            let initial = readers::referenced_value_records(bytes)?;
-            let initial_values = ValueIndex::new(&initial);
-            let declarations =
-                scanned_definitions(bytes, &instances, &initial_values, &mut unresolved);
-            let lists = field_name_lists(&declarations);
-            let value_records = readers::referenced_value_records_with_lists(bytes, None, &lists)?;
-            (declarations, ValueIndex::new(&value_records))
+            let identifiers = readers::attribute_identifiers(bytes);
+            let prefixes = readers::definition_prefixes(bytes);
+            let initial_lists = field_name_lists(
+                readers::scanned_attribute_definitions(bytes, &prefixes, &identifiers)
+                    .iter()
+                    .map(|item| item.field_names_xmt),
+            );
+            let initial_references =
+                readers::referenced_xmts(&instances, &field_names, &initial_lists);
+            let initial_values = ValueIndex::new(&readers::value_records_of_references(
+                bytes,
+                None,
+                &initial_references,
+            )?);
+            let declarations = scanned_definitions(
+                bytes,
+                &prefixes,
+                &identifiers,
+                &instances,
+                &initial_values,
+                &mut unresolved,
+            );
+            let lists = field_name_lists(declarations.iter().map(|item| item.field_names_xmt));
+            let references = readers::referenced_xmts(&instances, &field_names, &lists);
+            let values = if references == initial_references {
+                initial_values
+            } else {
+                ValueIndex::new(&readers::value_records_of_references(
+                    bytes,
+                    None,
+                    &references,
+                )?)
+            };
+            (declarations, values)
         }
     };
-    let field_names = unique_field_names(readers::field_names_records_in(bytes, primary));
+    let field_names = unique_field_names(field_names);
     let classes = class_facts(&definitions, &field_names, &values, &mut unresolved);
 
     let (instances, duplicated) =
@@ -234,7 +323,7 @@ pub fn attribute_facts_with_primary(
     match &primary {
         Some(primary) => refused_instances(bytes, primary, &instances, &mut unresolved),
         None => {
-            for offset in readers::scanned_refused_entity_51_offsets(bytes) {
+            for offset in refused_scans {
                 unresolved.push(AttributeUnresolved::InstanceRefused {
                     offset,
                     xmt: readers::entity_51_xmt_at(bytes, offset),
@@ -253,12 +342,8 @@ pub fn attribute_facts_with_primary(
 }
 
 /// The type-99 field-name list identities the declarations reference.
-fn field_name_lists(definitions: &[Declaration<'_>]) -> BTreeSet<u32> {
-    definitions
-        .iter()
-        .filter_map(|declaration| declaration.field_names_xmt)
-        .map(u32::from)
-        .collect()
+fn field_name_lists(targets: impl Iterator<Item = Option<XmtTarget>>) -> BTreeSet<u32> {
+    targets.flatten().map(u32::from).collect()
 }
 
 /// Every framed declaration in a terminated node sequence that yields no class.
@@ -304,17 +389,21 @@ fn refused_instances(
 /// Every scanned type-80 declaration with a resolved identifier, keeping the
 /// owner-flag extent that the referencing instances support.
 fn scanned_definitions<'a>(
-    bytes: &'a [u8],
+    bytes: &[u8],
+    prefixes: &[readers::DefinitionPrefix],
+    identifiers: &BTreeMap<u32, Option<readers::AttributeIdentifier<'a>>>,
     instances: &[Entity51Record],
     values: &ValueIndex,
     unresolved: &mut Vec<AttributeUnresolved>,
 ) -> Vec<Declaration<'a>> {
-    let identifiers = readers::attribute_identifiers(bytes);
+    let instances = group_pairs(
+        instances
+            .iter()
+            .map(|instance| (instance.definition_xmt, instance)),
+    );
     let mut definitions = Vec::new();
-    for offset in 0..bytes.len() {
-        let Some(prefix) = readers::definition_prefix_at(bytes, offset) else {
-            continue;
-        };
+    for prefix in prefixes {
+        let offset = prefix.offset;
         let Some(identifier) = identifiers
             .get(&u32::from(prefix.identifier_xmt))
             .and_then(Option::as_ref)
@@ -348,9 +437,11 @@ fn scanned_definitions<'a>(
         let extent = match (candidates.next(), candidates.next()) {
             (Some(only), None) => only,
             (Some(extended), Some(compact)) => {
-                let xmt = u32::from(prefix.xmt);
-                let extended_valid = extent_agrees(instances, values, xmt, &extended.1);
-                let compact_valid = extent_agrees(instances, values, xmt, &compact.1);
+                let instances = instances
+                    .get(&u32::from(prefix.xmt))
+                    .map_or(&[][..], Vec::as_slice);
+                let extended_valid = extent_agrees(instances, values, &extended.1);
+                let compact_valid = extent_agrees(instances, values, &compact.1);
                 if !extended_valid && !compact_valid {
                     unresolved.push(AttributeUnresolved::OwnerFlagExtentUnresolved { offset });
                 }
@@ -391,18 +482,15 @@ fn scanned_definitions<'a>(
     definitions
 }
 
-/// Whether the value families referenced by the instances admit the candidate
-/// field codes. A resolved record of another family contradicts the extent.
+/// Whether the value families referenced by the instances of one definition
+/// admit the candidate field codes. A resolved record of another family
+/// contradicts the extent.
 fn extent_agrees(
-    instances: &[Entity51Record],
+    instances: &[&Entity51Record],
     values: &ValueIndex,
-    definition_xmt: u32,
     field_codes: &[AttributeField],
 ) -> bool {
-    for instance in instances
-        .iter()
-        .filter(|instance| instance.definition_xmt == definition_xmt)
-    {
+    for instance in instances {
         for (field_ordinal, reference) in (0_u32..).zip(instance.trailing_references.values()) {
             let Some(field) = usize::try_from(field_ordinal)
                 .ok()

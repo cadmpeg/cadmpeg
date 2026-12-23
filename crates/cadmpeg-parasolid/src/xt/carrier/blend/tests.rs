@@ -204,7 +204,7 @@ fn numerical_seventh_common_weights_preserve_closest_point() {
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-                Some(vec![weight; 2]),
+                Some([weight; 2].to_vec()),
                 false,
             )
             .unwrap();

@@ -313,7 +313,7 @@ fn positive_weight_control_hull_bounds_offset_queries() {
                         vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
                         vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
                     ],
-                    Some(vec![1.0; 4])
+                    Some([1.0; 4].to_vec())
                         .map(|values| values.chunks(2_usize).map(<[_]>::to_vec).collect()),
                 ),
                 false,
@@ -946,25 +946,27 @@ fn a_derived_lane_on_an_offset_cylinder_continues_across_the_seam() {
     );
 }
 
-#[test]
-fn a_derived_lane_on_a_periodic_b_surface_continues_across_its_knot_domain_end() {
-    // Degree-1 U knots `0 0 1 2 3 4 4` over five poles: the active knot
-    // domain is [0, 4], so the U period is 4.
+/// The degree-one prism over a square ring of five poles, periodic in U on
+/// `u_knots`, from `z = 0` to `z = 1`.
+fn periodic_prism(u_knots: Vec<f64>) -> NurbsSurface {
     let poles = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
         .into_iter()
         .map(|(x, y)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
         .collect::<Vec<_>>();
-    let nurbs = NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-            1,
-            vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
-            true,
-        ),
+    NurbsSurface::from_lanes(
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, u_knots, true),
         cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(poles, None),
         false,
     )
-    .expect("a periodic B-surface");
+    .expect("a periodic B-surface")
+}
+
+#[test]
+fn a_derived_lane_on_a_periodic_b_surface_continues_across_its_knot_domain_end() {
+    // Degree-1 U knots `0 0 1 2 3 4 4` over five poles: the active knot
+    // domain is [0, 4], so the U period is 4.
+    let nurbs = periodic_prism(vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0]);
     let surface = SurfaceId::mint("test:model:surface#periodic-nurbs").expect("identity");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
@@ -1050,21 +1052,7 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
 
 #[test]
 fn a_cached_procedural_periodic_nurbs_reports_its_parameter_periods() {
-    let poles = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
-        .into_iter()
-        .map(|(x, y)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
-        .collect::<Vec<_>>();
-    let nurbs = NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-            1,
-            vec![0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 4.5],
-            true,
-        ),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(poles, None),
-        false,
-    )
-    .expect("periodic surface");
+    let nurbs = periodic_prism(vec![0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 4.5]);
     let surface = SurfaceId::mint("xt:s0:blend-surf#0").expect("id");
     let construction =
         cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:blend#0").expect("procedural id");

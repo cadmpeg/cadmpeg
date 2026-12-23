@@ -166,21 +166,8 @@ impl NativeAssembly {
                 NativePrototype::External { document, object } => externals
                     .entry((document.clone(), object.clone()))
                     .or_insert_with(|| {
-                        let mut key = IdentityKey::encode_segment(&document);
-                        if let Some(object) = &object {
-                            key = key.dash(IdentityKey::encode_segment(object));
-                        }
-                        let id = ProductDefinitionId::compose(&external_namespace(), key);
-                        let mut external = ExternalDocument::path(document.clone());
-                        if let Some(object) = &object {
-                            external = external.with_object(object.clone());
-                        }
-                        let mut definition =
-                            ProductDefinition::new(id.clone(), Storage::External(external));
-                        definition.source_name = document_stem(&document);
-                        if document.trim().is_empty() {
-                            definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                        }
+                        let definition = external_definition(&document, object.as_deref());
+                        let id = definition.id.clone();
                         definitions.push(definition);
                         id
                     })
@@ -485,6 +472,25 @@ fn solved_definition_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
 
 fn solved_occurrence_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
     cadmpeg_ir::identity_namespace!("sldprt", "assembly", "solved-occurrence")
+}
+
+/// The definition of the external `document`, or of the configuration `object` of it.
+pub(crate) fn external_definition(document: &str, object: Option<&str>) -> ProductDefinition {
+    let mut key = IdentityKey::encode_segment(document);
+    if let Some(object) = object {
+        key = key.dash(IdentityKey::encode_segment(object));
+    }
+    let id = ProductDefinitionId::compose(&external_namespace(), key);
+    let mut external = ExternalDocument::path(document);
+    if let Some(object) = object {
+        external = external.with_object(object);
+    }
+    let mut definition = ProductDefinition::new(id, Storage::External(external));
+    definition.source_name = document_stem(document);
+    if document.trim().is_empty() {
+        definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    }
+    definition
 }
 
 fn external_namespace() -> cadmpeg_ir::ids::IdentityNamespace {

@@ -6,9 +6,10 @@ use super::EPS_FRAME_COMPONENT;
 use crate::surface::prototype_count;
 use crate::surface::split_cylinder_outline_bounds;
 use crate::surface::tabulated_cylinder_curve_replays;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::visible_surface;
 
 use crate::surface::unique_surface_parameter;
-use crate::surface::PositionalCylinderFrame;
 use crate::surface::PositionalTorusFrame;
 use crate::surface::SurfaceBodyBoundary;
 use crate::surface::SurfaceNamedValue;
@@ -189,11 +190,8 @@ fn split_cylinder_outline_requires_the_exact_terminal_layout() {
     assert!(split_cylinder_outline_bounds(&wrong_separator, &slots).is_none());
 }
 
-#[test]
-fn tabulated_cylinder_replay_requires_the_immediately_preceding_row() {
-    let mut payload = b"srf_array\0\xf8\x02".to_vec();
-    payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 8]);
-    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0]);
+/// Appends the tabulated-cylinder replay row 9 and its four separated lanes.
+fn push_tabulated_cylinder_replay(payload: &mut Vec<u8>) {
     payload.extend_from_slice(&[
         9, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7, 32, 0xfb, 0xe2,
         0xf7, 36,
@@ -208,6 +206,14 @@ fn tabulated_cylinder_replay_requires_the_immediately_preceding_row() {
         payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
         payload.extend_from_slice(separator);
     }
+}
+
+#[test]
+fn tabulated_cylinder_replay_requires_the_immediately_preceding_row() {
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 8]);
+    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0]);
+    push_tabulated_cylinder_replay(&mut payload);
 
     assert!(tabulated_cylinder_curve_replays(&payload).is_empty());
 }
@@ -225,20 +231,7 @@ fn tabulated_cylinder_replay_retains_its_complete_body() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 8]);
     let replay_offset = payload.len();
-    payload.extend_from_slice(&[
-        9, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7, 32, 0xfb, 0xe2,
-        0xf7, 36,
-    ]);
-    for separator in [
-        [0x18, 0xf1, 0xf7, 32, 0xe2].as_slice(),
-        [0x18, 0xe2].as_slice(),
-        [0x18, 0xe2].as_slice(),
-        [0x18, 0xf2, 0xf7, 37, 0xf6, 0xe3].as_slice(),
-    ] {
-        payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-        payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-        payload.extend_from_slice(separator);
-    }
+    push_tabulated_cylinder_replay(&mut payload);
 
     let replays = tabulated_cylinder_curve_replays(&payload);
     let [replay] = replays.as_slice() else {
@@ -439,19 +432,19 @@ fn decodes_complete_positional_torus_frame() {
         .frame()
         .origin()
         .into_iter()
-        .zip([1.0, -16.74, 0.0])
+        .zip([0.0, -16.74, 0.0])
         .all(|(actual, expected)| (actual - expected).abs() < 1.0e-12));
     assert!(frame
         .frame()
         .axis()
         .into_iter()
-        .zip([0.0, 0.0, 1.0])
+        .zip([0.0, -1.0, 0.0])
         .all(|(actual, expected)| (actual - expected).abs() < 1.0e-12));
     assert!(frame
         .frame()
         .ref_direction()
         .into_iter()
-        .zip([-0.999_899_554_583_406_1, -0.014_173_240_416_574_131, 0.0])
+        .zip([-0.999_899_554_583_406_1, 0.0, 0.014_173_240_416_574_131])
         .all(|(actual, expected)| (actual - expected).abs() < 1.0e-12));
     assert!((frame.major_radius.get() - 4.45).abs() < 1.0e-12);
     assert!((frame.minor_radius.get() - 0.5).abs() < 1.0e-12);
@@ -502,7 +495,7 @@ fn positional_cylinder_and_torus_origins_read_2d_positive_and_46_negative() {
     assert_eq!(cylinder.frame().origin(), [12.5, -3.0, 0.0]);
 
     let mut torus_payload = vec![7, 0x26, 4, 0x01, 0, 0, 0x18, 0xe3];
-    torus_payload.extend_from_slice(&[0xe4, 0x18, 0x18, 0x18, 0xe4, 0x18, 0x18, 0xe4, 0x18]);
+    torus_payload.extend_from_slice(&[0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f]);
     torus_payload.extend_from_slice(&origin);
     torus_payload.extend_from_slice(&[0x2e, 0x08, 0x00, 0x0e, 0xe3]);
     let torus = parameter_records(&torus_payload)
@@ -519,7 +512,7 @@ fn positional_torus_and_sphere_rows_accept_varying_envelopes_and_quarter_radii()
     use std::io::Cursor;
 
     let local_sys = [
-        0xe4, 0x18, 0x18, 0x18, 0xe4, 0x18, 0x18, 0xe4, 0x18, 0x2f, 0x00, 0x00, 0x48, 0x08, 0x00,
+        0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x2f, 0x00, 0x00, 0x48, 0x08, 0x00,
         0x18,
     ];
     let one_and_a_half = [0x83, 0, 0, 0, 0, 0, 0];
@@ -565,13 +558,7 @@ fn positional_torus_and_sphere_rows_accept_varying_envelopes_and_quarter_radii()
             &DecodeOptions::default(),
         )
         .expect("decode positional sphere");
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("transferred sphere surface");
+    let surface = visible_surface(&decoded.ir().geometry.surfaces, 7);
     let Some(SolvedSurfaceGeometry::Sphere(sphere)) = surface.geometry.solved() else {
         panic!("zero major radius row must decode as a sphere");
     };
@@ -649,15 +636,18 @@ fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
         }
 
         let mut torus_local = Vec::new();
-        if is_unit_minus {
+        let slot_index = if is_unit_minus {
             torus_local.extend_from_slice(token);
-            torus_local.extend_from_slice(&[0x18, 0x18]);
+            torus_local.extend_from_slice(&[
+                0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18,
+            ]);
+            0
         } else {
-            torus_local.push(0xe4);
+            torus_local.extend_from_slice(&[0x0f, 0x18, 0x18]);
             torus_local.extend_from_slice(token);
-            torus_local.push(0x18);
-        }
-        torus_local.extend_from_slice(&[0x18, 0xe4, 0x18, 0x18, 0xe4, 0x18, 0x18, 0x18, 0x18]);
+            torus_local.extend_from_slice(&[0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18]);
+            3
+        };
         let (torus_slots, consumed) =
             crate::scalar::decode_positional_torus_local_system_prefix(&torus_local, &cache)
                 .expect("torus local_sys decodes near-zero token");
@@ -672,9 +662,6 @@ fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
             .positional_torus_frame()
             .expect("torus row decodes near-zero token");
         assert_orthonormal(torus_frame.frame());
-        if !is_unit_minus {
-            assert_eq!(torus_frame.frame().ref_direction()[1].to_bits(), bits);
-        }
     }
 
     let neg_sin_tail = [0x8d, 0x06, 0xdc, 0x20, 0x8a, 0x4d, 0xdb];
@@ -692,12 +679,14 @@ fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
     let cos_bytes = cos_x.to_be_bytes();
     assert_eq!(cos_bytes[0], 0x3f);
 
-    let mut torus_41_local = vec![0x28];
-    torus_41_local.extend_from_slice(&cos_bytes[1..]);
-    torus_41_local.push(0x41);
-    torus_41_local.extend_from_slice(&neg_sin_tail);
-    torus_41_local.extend_from_slice(&[0x18, 0x18, 0xe4, 0x18]);
+    let mut torus_41_local = Vec::new();
     torus_41_local.push(0x28);
+    torus_41_local.extend_from_slice(&cos_bytes[1..]);
+    torus_41_local.push(0x28);
+    torus_41_local.extend_from_slice(&neg_sin_tail);
+    torus_41_local.push(0x18);
+    torus_41_local.extend_from_slice(&[0x18, 0x18, 0x10]);
+    torus_41_local.push(0x41);
     torus_41_local.extend_from_slice(&neg_sin_tail);
     torus_41_local.push(0x28);
     torus_41_local.extend_from_slice(&cos_bytes[1..]);
@@ -707,7 +696,7 @@ fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
         crate::scalar::decode_positional_torus_local_system_prefix(&torus_41_local, &cache)
             .expect("torus local_sys decodes 0x41");
     assert_eq!(consumed, torus_41_local.len());
-    assert_eq!(slots_41.get()[1].to_bits(), neg_sin.to_bits());
+    assert_eq!(slots_41.get()[6].to_bits(), neg_sin.to_bits());
 
     let mut torus_41_payload = vec![7, 0x26, 4, 0x01, 0, 0, 0x18, 0xe3];
     torus_41_payload.extend_from_slice(&torus_41_local);
@@ -717,7 +706,29 @@ fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
         .positional_torus_frame()
         .expect("torus row with 0x41 decodes");
     assert_orthonormal(torus_41_frame.frame());
-    assert!((torus_41_frame.frame().ref_direction()[1] - neg_sin).abs() < 1.0e-12);
+    assert!((torus_41_frame.frame().ref_direction()[2] - neg_sin).abs() < 1.0e-12);
+}
+
+#[test]
+fn decodes_positional_torus_frame_from_compact_rotation_suffix() {
+    let mut local = vec![
+        0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x2f, 0x00, 0x00, 0x2e, 0x08, 0x00,
+        0x19,
+    ];
+    local.extend_from_slice(&[0u8; 7]);
+    let mut payload = vec![7, 0x26, 4, 0x01, 0, 0, 0x18, 0xe3];
+    payload.extend_from_slice(&local);
+    payload.extend_from_slice(&[0x0f, 0x0d, 0xe3]);
+    let frame = parameter_records(&payload)
+        .remove(0)
+        .positional_torus_frame()
+        .expect("rotation-matrix positional torus frame");
+    assert_eq!(frame.frame().origin()[..2], [2.0, 3.0]);
+    assert!(frame.frame().origin()[2].abs() < 1.0e-12);
+    assert_eq!(frame.frame().axis(), [0.0, 0.0, 1.0]);
+    assert_eq!(frame.frame().ref_direction(), [1.0, 0.0, 0.0]);
+    assert_eq!(frame.major_radius.get(), 1.0);
+    assert_eq!(frame.minor_radius.get(), 0.25);
 }
 
 #[test]
@@ -806,14 +817,13 @@ fn decodes_repeated_diameter_type24_round_envelopes() {
         .expect("replay-trailed repeated-diameter carrier");
     assert_eq!(
         replay_frame,
-        PositionalCylinderFrame::new(
+        positional_cylinder_frame(
             [9.0, 23.0, 5.0],
             [1.0 / 2.0_f64.sqrt(), 0.0, 1.0 / 2.0_f64.sqrt()],
             [0.0, 1.0, 0.0],
             15.0,
             Some(2.0_f64.sqrt())
         )
-        .expect("valid positional cylinder frame")
     );
     let selector_corner_interval = [
         0x12, 0x2d, 0x40, 0x7a, 0x35, 0xc4, 0x3e, 0x21, 0x5b, 0x11, 0x2d, 0x44, 0xff, 0xd2, 0xa6,

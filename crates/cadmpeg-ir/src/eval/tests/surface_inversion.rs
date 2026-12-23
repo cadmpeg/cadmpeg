@@ -345,20 +345,24 @@ fn budgeted_nurbs_surface_inverse_stops_before_unbounded_patch_work() {
     assert!(budget.consumed() > 0);
 }
 
-#[test]
-fn budgeted_nurbs_surface_inverse_accepts_a_fit_qualified_seed_first() {
-    const FIT_TOLERANCE: f64 = 1.0e-12;
-
-    let surface = bilinear_surface();
-    let point = Point3::new(0.3, 0.7, 0.0);
+/// Asserts that a search seeded at `seed` under `cap` work runs out of its
+/// local slice without a value, and that the session continues.
+#[track_caller]
+fn assert_seeded_search_exhausts(
+    surface: &NurbsSurface,
+    point: Point3,
+    seed: Point2,
+    fit_tolerance: f64,
+    cap: usize,
+) {
     let exhausted_ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let exhausted_budget = WorkBudget::new(12);
+    let exhausted_budget = WorkBudget::new(cap);
     let exhausted = nurbs_surface_parameter_within_tolerance_with_budget(
         &exhausted_ctx,
-        &surface,
+        surface,
         point,
-        Some(Point2::new(0.3, 0.7)),
-        FIT_TOLERANCE,
+        Some(seed),
+        fit_tolerance,
         &exhausted_budget,
     );
     // The original cap cannot admit all pole traversals. The local slice
@@ -368,12 +372,21 @@ fn budgeted_nurbs_surface_inverse_accepts_a_fit_qualified_seed_first() {
     assert_eq!(
         crate::eval::admission::EvaluationAdmission::Decode(&exhausted_ctx)
             .within_work_slice(&exhausted_budget, |admission| {
-                crate::eval::decode::nurbs_surface_point(admission, &surface, 0.3, 0.7)
+                crate::eval::decode::nurbs_surface_point(admission, surface, 0.3, 0.7)
             }),
         Err(crate::eval::EvaluationFailure::WorkExhausted)
     );
     assert_eq!(exhausted_ctx.resource_refusal(), None);
     assert!(exhausted_ctx.finish_session().is_ok());
+}
+
+#[test]
+fn budgeted_nurbs_surface_inverse_accepts_a_fit_qualified_seed_first() {
+    const FIT_TOLERANCE: f64 = 1.0e-12;
+
+    let surface = bilinear_surface();
+    let point = Point3::new(0.3, 0.7, 0.0);
+    assert_seeded_search_exhausts(&surface, point, Point2::new(0.3, 0.7), FIT_TOLERANCE, 12);
     let budget = WorkBudget::new(20);
     let parameters = nurbs_surface_parameter_within_tolerance_with_budget(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -398,29 +411,7 @@ fn budgeted_nurbs_surface_inverse_refines_an_approximate_seed_before_global_sear
 
     let surface = bilinear_surface();
     let point = Point3::new(0.3, 0.7, 0.0);
-    let exhausted_ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let exhausted_budget = WorkBudget::new(64);
-    let exhausted = nurbs_surface_parameter_within_tolerance_with_budget(
-        &exhausted_ctx,
-        &surface,
-        point,
-        Some(Point2::new(0.29, 0.69)),
-        FIT_TOLERANCE,
-        &exhausted_budget,
-    );
-    // The original cap cannot admit all pole traversals. The local slice
-    // runs out, the solve has no value, and the session continues.
-    assert_eq!(exhausted, Ok(None));
-    assert!(exhausted_budget.exhausted());
-    assert_eq!(
-        crate::eval::admission::EvaluationAdmission::Decode(&exhausted_ctx)
-            .within_work_slice(&exhausted_budget, |admission| {
-                crate::eval::decode::nurbs_surface_point(admission, &surface, 0.3, 0.7)
-            }),
-        Err(crate::eval::EvaluationFailure::WorkExhausted)
-    );
-    assert_eq!(exhausted_ctx.resource_refusal(), None);
-    assert!(exhausted_ctx.finish_session().is_ok());
+    assert_seeded_search_exhausts(&surface, point, Point2::new(0.29, 0.69), FIT_TOLERANCE, 64);
     let budget = WorkBudget::new(32768);
     let parameters = nurbs_surface_parameter_within_tolerance_with_budget(
         &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -894,5 +885,61 @@ fn periodic_nurbs_inversion_wraps_seed_across_the_seam() {
         solved.get().v > std::f64::consts::PI,
         "expected wrapped v near TAU - 0.1, got {}",
         solved.get().v
+    );
+}
+
+#[test]
+fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
+    // The plane z = x + y / 2, and a point 0.01 off it along its normal.
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = NurbsSurface::from_lanes(
+        axis(),
+        axis(),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.5)],
+                vec![Point3::new(1.0, 0.0, 1.0), Point3::new(1.0, 1.0, 1.5)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("tilted bilinear patch");
+    let point = Point3::new(
+        0.3 - 0.01 * 2.0 / 3.0,
+        0.7 - 0.01 / 3.0,
+        0.65 + 0.01 * 2.0 / 3.0,
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let work = || WorkBudget::new(100_000);
+    assert!(crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx,
+        &surface,
+        point,
+        None,
+        &work(),
+    )
+    .expect("search the nearest parameters")
+    .is_none());
+    let clears = |point, radius| {
+        crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
+            &surface,
+            point,
+            radius,
+            &work(),
+        )
+    };
+    assert_eq!(clears(point, 0.005), Some(true));
+    assert_eq!(clears(point, 0.02), Some(false));
+    assert_eq!(clears(Point3::new(0.3, 0.7, 0.65), 0.005), Some(false));
+    assert_eq!(clears(Point3::new(5.0, 5.0, 5.0), 1.0), Some(true));
+    assert_eq!(
+        crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
+            &surface,
+            point,
+            0.005,
+            &WorkBudget::new(3),
+        ),
+        None
     );
 }

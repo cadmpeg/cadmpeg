@@ -5,6 +5,7 @@ use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
+use super::shared_frames::identity_guid_pair;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
@@ -512,35 +513,12 @@ fn exact_legacy_class_383_identity_guids(
     )>,
     CodecError,
 > {
-    (|| {
-        let first_at = start.checked_add(class_383_identity::OCCURRENCE_GUID)?;
-        let second_at = start.checked_add(class_383_identity::IDENTITY_GUID)?;
-        let (occurrence_guid, after_occurrence) = match fixed_relaxed_guid_text(bytes, first_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        let (identity_guid, after_identity) = match fixed_relaxed_guid_text(bytes, second_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        if after_occurrence != second_at
-            || after_identity
-                != start
-                    .checked_add(class_383_identity::IDENTITY_GUID)?
-                    .checked_add(76)?
-        {
-            return None;
-        }
-        Some(Ok((
-            occurrence_guid,
-            identity_guid,
-            u64::try_from(first_at.checked_add(4)?).ok()?,
-            u64::try_from(second_at.checked_add(4)?).ok()?,
-        )))
-    })()
-    .transpose()
+    identity_guid_pair(
+        bytes,
+        start,
+        class_383_identity::OCCURRENCE_GUID,
+        class_383_identity::IDENTITY_GUID,
+    )
 }
 
 struct LegacyClass412Path {

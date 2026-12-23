@@ -2,9 +2,7 @@
 //! Writes deep topology, NURBS, and format-variant container seeds for
 //! SolidWorks, CATIA, Creo, and NX. Existing F3D seeds remain unchanged.
 
-use std::fs;
-
-use cadmpeg_fuzz::seed_paths::seed_dir;
+use cadmpeg_fuzz::seed_paths::write_container_seeds;
 use cadmpeg_fuzz::seeds;
 
 type SeedError = Box<dyn std::error::Error>;
@@ -32,78 +30,74 @@ fn generate_f3d_seeds() {
 // ============================================================================
 
 fn generate_sldprt_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/sldprt_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", vec![]),
-        ("just_header", seeds::sldprt::outer_header()),
-        ("synthetic_sldprt", seeds::sldprt::synthetic_sldprt()?),
-        (
-            "triangle_body",
-            seeds::sldprt::sldprt_with_body(&seeds::sldprt::triangle_body())?,
-        ),
-        (
-            "triangle_overlapping_point",
-            seeds::sldprt::sldprt_with_body(&sldprt::triangle_body_with_overlapping_point())?,
-        ),
-        (
-            "closed_cylinder",
-            seeds::sldprt::sldprt_with_body(&seeds::sldprt::closed_cylinder_body())?,
-        ),
-        (
-            "with_material",
-            sldprt::sldprt_with_body_and_material(
-                &seeds::sldprt::triangle_body(),
-                "Steel",
-                [32, 64, 128],
-            )?,
-        ),
-        (
-            "with_display_list",
-            sldprt::sldprt_with_body_and_display_list(&seeds::sldprt::triangle_body())?,
-        ),
-        (
-            "partition_and_deltas",
-            sldprt::sldprt_with_partition_and_deltas(&seeds::sldprt::triangle_body())?,
-        ),
-        (
-            "sheet_body",
-            seeds::sldprt::sldprt_with_body(&sldprt::sheet_body())?,
-        ),
-        (
-            "two_owned_triangles",
-            seeds::sldprt::sldprt_with_body(&sldprt::two_owned_triangles())?,
-        ),
-        (
-            "with_nurbs_curve",
-            seeds::sldprt::sldprt_with_body(&sldprt::triangle_with_nurbs_curve()?)?,
-        ),
-        (
-            "with_nurbs_surface",
-            seeds::sldprt::sldprt_with_body(&sldprt::triangle_with_nurbs_surface()?)?,
-        ),
-        (
-            "face_on_untyped_surface",
-            seeds::sldprt::sldprt_with_body(&sldprt::face_on_untyped_surface())?,
-        ),
-        (
-            "with_line_curve",
-            seeds::sldprt::sldprt_with_body(&sldprt::triangle_with_line_curve())?,
-        ),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  sldprt/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("sldprt", || {
+        Ok(vec![
+            ("empty", vec![]),
+            ("just_header", seeds::sldprt::outer_header()),
+            ("synthetic_sldprt", seeds::sldprt::synthetic_sldprt()?),
+            (
+                "triangle_body",
+                seeds::sldprt::sldprt_with_body(&seeds::sldprt::triangle_body())?,
+            ),
+            (
+                "triangle_overlapping_point",
+                seeds::sldprt::sldprt_with_body(&sldprt::triangle_body_with_overlapping_point())?,
+            ),
+            (
+                "closed_cylinder",
+                seeds::sldprt::sldprt_with_body(&seeds::sldprt::closed_cylinder_body())?,
+            ),
+            (
+                "with_material",
+                sldprt::sldprt_with_body_and_material(
+                    &seeds::sldprt::triangle_body(),
+                    "Steel",
+                    [32, 64, 128],
+                )?,
+            ),
+            (
+                "with_display_list",
+                sldprt::sldprt_with_body_and_display_list(&seeds::sldprt::triangle_body())?,
+            ),
+            (
+                "partition_and_deltas",
+                sldprt::sldprt_with_partition_and_deltas(&seeds::sldprt::triangle_body())?,
+            ),
+            (
+                "sheet_body",
+                seeds::sldprt::sldprt_with_body(&sldprt::sheet_body())?,
+            ),
+            (
+                "two_owned_triangles",
+                seeds::sldprt::sldprt_with_body(&sldprt::two_owned_triangles())?,
+            ),
+            (
+                "with_nurbs_curve",
+                seeds::sldprt::sldprt_with_body(&sldprt::triangle_with_nurbs_curve()?)?,
+            ),
+            (
+                "with_nurbs_surface",
+                seeds::sldprt::sldprt_with_body(&sldprt::triangle_with_nurbs_surface()?)?,
+            ),
+            (
+                "face_on_untyped_surface",
+                seeds::sldprt::sldprt_with_body(&sldprt::face_on_untyped_surface())?,
+            ),
+            (
+                "with_line_curve",
+                seeds::sldprt::sldprt_with_body(&sldprt::triangle_with_line_curve())?,
+            ),
+        ])
+    })
 }
 
 mod sldprt {
     use cadmpeg_fuzz::seeds::sldprt::{
-        be16, be32, bef64, bridge, coedge, edge_use, loop_head, make_block, outer_header,
-        parasolid_with_body, plane_carrier, sldprt_with_body, triangle_body, vertex_use,
+        edge_use, make_block, outer_header, parasolid_with_body, sldprt_with_body, triangle_body,
+        vertex_use,
+    };
+    use cadmpeg_parasolid::test_support::parasolid::{
+        be16, be32, bef64, bridge, bridge_owned, coedge, line_carrier, loop_head, plane_carrier,
         world_point,
     };
 
@@ -181,26 +175,6 @@ mod sldprt {
         Ok(f)
     }
 
-    fn line_carrier(attr: u16, point: [f64; 3], dir: [f64; 3]) -> Vec<u8> {
-        let mut b = vec![0x00, 0x1e];
-        be16(&mut b, attr);
-        be32(&mut b, 0);
-        for _ in 0..5 {
-            be16(&mut b, 0);
-        }
-        b.push(0x2b);
-        for v in point.into_iter().chain(dir) {
-            bef64(&mut b, v);
-        }
-        b
-    }
-
-    fn bridge_owned(attr: u16, loop_attr: u16, surface_attr: u16, owner: u16) -> Vec<u8> {
-        let mut b = bridge(attr, loop_attr, surface_attr);
-        b[8..10].copy_from_slice(&owner.to_be_bytes());
-        b
-    }
-
     fn entity51(flags: u32, attr: u16, disc: u16, slots: &[u16]) -> Vec<u8> {
         let mut b = vec![0x00, 0x51];
         be32(&mut b, flags);
@@ -209,6 +183,42 @@ mod sldprt {
         be16(&mut b, disc);
         for slot in slots {
             be16(&mut b, *slot);
+        }
+        b
+    }
+
+    /// The loop, coedges, edge uses, and vertex uses of one triangle whose
+    /// record attributes start at `base`.
+    fn triangle_ring(base: u16) -> Vec<u8> {
+        let mut b = loop_head(base + 20, base + 30, base + 10);
+        for (offset, next) in [(0, 1), (1, 2), (2, 0)] {
+            b.extend(coedge(
+                base + 30 + offset,
+                base + 20,
+                base + 30 + next,
+                base + 50 + offset,
+                0,
+                base + 40 + offset,
+                false,
+            ));
+        }
+        for offset in 0..3 {
+            b.extend(edge_use(base + 40 + offset, 0));
+        }
+        for offset in 0..3 {
+            b.extend(vertex_use(base + 50 + offset, base + 60 + offset));
+        }
+        b
+    }
+
+    /// A unit right triangle at `x` on the XY plane, owned by `owner`.
+    fn owned_triangle(plane: u16, base: u16, owner: u16, x: f64) -> Vec<u8> {
+        let mut b = plane_carrier(plane, [x, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        b.extend(bridge_owned(base + 10, base + 20, plane, owner));
+        b.extend(triangle_ring(base));
+        let corners = [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]];
+        for (attr, position) in (base + 60..).zip(corners) {
+            b.extend(world_point(attr, position));
         }
         b
     }
@@ -224,16 +234,7 @@ mod sldprt {
         let mut face_bridge = bridge(10, 20, 100);
         face_bridge.splice(31..31, world_point(60, [0.0, 0.0, 0.0]));
         b.extend(face_bridge);
-        b.extend(loop_head(20, 30, 10));
-        b.extend(coedge(30, 20, 31, 50, 0, 40, false));
-        b.extend(coedge(31, 20, 32, 51, 0, 41, false));
-        b.extend(coedge(32, 20, 30, 52, 0, 42, false));
-        b.extend(edge_use(40, 0));
-        b.extend(edge_use(41, 0));
-        b.extend(edge_use(42, 0));
-        b.extend(vertex_use(50, 60));
-        b.extend(vertex_use(51, 61));
-        b.extend(vertex_use(52, 62));
+        b.extend(triangle_ring(0));
         b.extend(world_point(61, [1.0, 0.0, 0.0]));
         b.extend(world_point(62, [0.0, 1.0, 0.0]));
         b
@@ -246,52 +247,8 @@ mod sldprt {
         body.extend(entity51(1, 510, 0x001b, &[700, 0, 0, 0, 0, 0]));
         body.extend(entity51(1, 511, 0x001d, &[701, 0, 0, 0, 0, 0]));
 
-        let mut tri1 = Vec::new();
-        tri1.extend(plane_carrier(
-            100,
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
-        ));
-        tri1.extend(bridge_owned(10, 20, 100, 700));
-        tri1.extend(loop_head(20, 30, 10));
-        tri1.extend(coedge(30, 20, 31, 50, 0, 40, false));
-        tri1.extend(coedge(31, 20, 32, 51, 0, 41, false));
-        tri1.extend(coedge(32, 20, 30, 52, 0, 42, false));
-        tri1.extend(edge_use(40, 0));
-        tri1.extend(edge_use(41, 0));
-        tri1.extend(edge_use(42, 0));
-        tri1.extend(vertex_use(50, 60));
-        tri1.extend(vertex_use(51, 61));
-        tri1.extend(vertex_use(52, 62));
-        tri1.extend(world_point(60, [0.0, 0.0, 0.0]));
-        tri1.extend(world_point(61, [1.0, 0.0, 0.0]));
-        tri1.extend(world_point(62, [0.0, 1.0, 0.0]));
-        body.extend(tri1);
-
-        let mut tri2 = Vec::new();
-        tri2.extend(plane_carrier(
-            200,
-            [10.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
-        ));
-        tri2.extend(bridge_owned(210, 220, 200, 701));
-        tri2.extend(loop_head(220, 230, 210));
-        tri2.extend(coedge(230, 220, 231, 250, 0, 240, false));
-        tri2.extend(coedge(231, 220, 232, 251, 0, 241, false));
-        tri2.extend(coedge(232, 220, 230, 252, 0, 242, false));
-        tri2.extend(edge_use(240, 0));
-        tri2.extend(edge_use(241, 0));
-        tri2.extend(edge_use(242, 0));
-        tri2.extend(vertex_use(250, 260));
-        tri2.extend(vertex_use(251, 261));
-        tri2.extend(vertex_use(252, 262));
-        tri2.extend(world_point(260, [10.0, 0.0, 0.0]));
-        tri2.extend(world_point(261, [11.0, 0.0, 0.0]));
-        tri2.extend(world_point(262, [10.0, 1.0, 0.0]));
-        body.extend(tri2);
-
+        body.extend(owned_triangle(100, 0, 700, 0.0));
+        body.extend(owned_triangle(200, 200, 701, 10.0));
         body
     }
 
@@ -300,52 +257,8 @@ mod sldprt {
         body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
         body.extend(entity51(2, 501, 0x0017, &[701, 0, 0, 0, 0, 0]));
 
-        let mut tri1 = Vec::new();
-        tri1.extend(plane_carrier(
-            100,
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
-        ));
-        tri1.extend(bridge_owned(10, 20, 100, 700));
-        tri1.extend(loop_head(20, 30, 10));
-        tri1.extend(coedge(30, 20, 31, 50, 0, 40, false));
-        tri1.extend(coedge(31, 20, 32, 51, 0, 41, false));
-        tri1.extend(coedge(32, 20, 30, 52, 0, 42, false));
-        tri1.extend(edge_use(40, 0));
-        tri1.extend(edge_use(41, 0));
-        tri1.extend(edge_use(42, 0));
-        tri1.extend(vertex_use(50, 60));
-        tri1.extend(vertex_use(51, 61));
-        tri1.extend(vertex_use(52, 62));
-        tri1.extend(world_point(60, [0.0, 0.0, 0.0]));
-        tri1.extend(world_point(61, [1.0, 0.0, 0.0]));
-        tri1.extend(world_point(62, [0.0, 1.0, 0.0]));
-        body.extend(tri1);
-
-        let mut tri2 = Vec::new();
-        tri2.extend(plane_carrier(
-            300,
-            [10.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
-        ));
-        tri2.extend(bridge_owned(310, 320, 300, 701));
-        tri2.extend(loop_head(320, 330, 310));
-        tri2.extend(coedge(330, 320, 331, 350, 0, 340, false));
-        tri2.extend(coedge(331, 320, 332, 351, 0, 341, false));
-        tri2.extend(coedge(332, 320, 330, 352, 0, 342, false));
-        tri2.extend(edge_use(340, 0));
-        tri2.extend(edge_use(341, 0));
-        tri2.extend(edge_use(342, 0));
-        tri2.extend(vertex_use(350, 360));
-        tri2.extend(vertex_use(351, 361));
-        tri2.extend(vertex_use(352, 362));
-        tri2.extend(world_point(360, [10.0, 0.0, 0.0]));
-        tri2.extend(world_point(361, [11.0, 0.0, 0.0]));
-        tri2.extend(world_point(362, [10.0, 1.0, 0.0]));
-        body.extend(tri2);
-
+        body.extend(owned_triangle(100, 0, 700, 0.0));
+        body.extend(owned_triangle(300, 300, 701, 10.0));
         body
     }
 
@@ -475,16 +388,7 @@ mod sldprt {
     pub(super) fn face_on_untyped_surface() -> Vec<u8> {
         let mut body = Vec::new();
         body.extend(bridge(10, 20, 999));
-        body.extend(loop_head(20, 30, 10));
-        body.extend(coedge(30, 20, 31, 50, 0, 40, false));
-        body.extend(coedge(31, 20, 32, 51, 0, 41, false));
-        body.extend(coedge(32, 20, 30, 52, 0, 42, false));
-        body.extend(edge_use(40, 0));
-        body.extend(edge_use(41, 0));
-        body.extend(edge_use(42, 0));
-        body.extend(vertex_use(50, 60));
-        body.extend(vertex_use(51, 61));
-        body.extend(vertex_use(52, 62));
+        body.extend(triangle_ring(0));
         body.extend(world_point(60, [0.0, 0.0, 0.0]));
         body.extend(world_point(61, [1.0, 0.0, 0.0]));
         body.extend(world_point(62, [0.0, 1.0, 0.0]));
@@ -548,27 +452,20 @@ mod sldprt {
 // ============================================================================
 
 fn generate_catia_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/catia_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", vec![]),
-        ("just_magic", seeds::catia::outer_magic()),
-        ("zero_entity", seeds::catia::zero_entity_catpart()),
-        (
-            "zero_entity_cylinder",
-            catia::zero_entity_cylinder_catpart(),
-        ),
-        ("zero_entity_nurbs", catia::zero_entity_nurbs_catpart()?),
-        ("standard_nested", seeds::catia::standard_catpart()?),
-        ("e5_circle", catia::e5_catpart()?),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  catia/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("catia", || {
+        Ok(vec![
+            ("empty", vec![]),
+            ("just_magic", seeds::catia::outer_magic()),
+            ("zero_entity", seeds::catia::zero_entity_catpart()),
+            (
+                "zero_entity_cylinder",
+                catia::zero_entity_cylinder_catpart(),
+            ),
+            ("zero_entity_nurbs", catia::zero_entity_nurbs_catpart()?),
+            ("standard_nested", seeds::catia::standard_catpart()?),
+            ("e5_circle", catia::e5_catpart()?),
+        ])
+    })
 }
 
 mod catia {
@@ -582,7 +479,7 @@ mod catia {
         f.extend_from_slice(&be32(0));
         f.extend_from_slice(&be32(0));
         f.extend_from_slice(&[0xa9, 0x03, 0x28, 0x8a]);
-        let mut payload = vec![0u8; 146];
+        let mut payload = [0u8; 146].to_vec();
         let write = |payload: &mut [u8], at: usize, value: f64| {
             payload[at..at + 8].copy_from_slice(&le_f64(value));
         };
@@ -601,7 +498,7 @@ mod catia {
     }
 
     pub(super) fn zero_entity_nurbs_catpart() -> std::io::Result<Vec<u8>> {
-        let mut f = vec![0u8; 16];
+        let mut f = [0u8; 16].to_vec();
         f[..8].copy_from_slice(OUTER_MAGIC);
         let record = f.len();
         f.extend_from_slice(&[0xa9, 0x03, 0x34, 0xc8]);
@@ -635,7 +532,7 @@ mod catia {
     }
 
     fn e5_circle_stream() -> Vec<u8> {
-        let mut record = vec![0u8; 113];
+        let mut record = [0u8; 113].to_vec();
         record[..3].copy_from_slice(&[0xe5, 0x0d, 0x03]);
         record[3] = 0xc9;
         record[5..7].copy_from_slice(&100u16.to_le_bytes());
@@ -691,25 +588,18 @@ mod catia {
 // ============================================================================
 
 fn generate_creo_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/creo_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", vec![]),
-        ("just_magic", seeds::creo::just_magic()),
-        ("minimal_prt", seeds::creo::minimal_prt()),
-        ("with_visibgeom", seeds::creo::with_visibgeom()),
-        ("nd_layout", creo::nd_layout()),
-        ("depdb_layout", creo::depdb_layout()),
-        ("with_surface_rows", creo::with_surface_rows()),
-        ("with_curve_prototypes", creo::with_curve_prototypes()),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  creo/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("creo", || {
+        Ok(vec![
+            ("empty", vec![]),
+            ("just_magic", seeds::creo::just_magic()),
+            ("minimal_prt", seeds::creo::minimal_prt()),
+            ("with_visibgeom", seeds::creo::with_visibgeom()),
+            ("nd_layout", creo::nd_layout()),
+            ("depdb_layout", creo::depdb_layout()),
+            ("with_surface_rows", creo::with_surface_rows()),
+            ("with_curve_prototypes", creo::with_curve_prototypes()),
+        ])
+    })
 }
 
 mod creo {
@@ -743,23 +633,16 @@ mod creo {
 // ============================================================================
 
 fn generate_nx_seeds() -> Result<(), SeedError> {
-    let dir = seed_dir("seeds/nx_container");
-    fs::create_dir_all(&dir)?;
-
-    let seeds: Vec<(&str, Vec<u8>)> = vec![
-        ("empty", vec![]),
-        ("just_magic", seeds::nx::just_magic()),
-        ("single_part", seeds::nx::single_part_prt()?),
-        ("assembly", seeds::nx::assembly_prt()?),
-        ("topology_part", nx::topology_part_prt()?),
-        ("bspline_part", nx::bspline_part_prt()?),
-    ];
-
-    for (name, data) in seeds {
-        fs::write(dir.join(name), &data)?;
-        println!("  nx/{} ({} bytes)", name, data.len());
-    }
-    Ok(())
+    write_container_seeds("nx", || {
+        Ok(vec![
+            ("empty", vec![]),
+            ("just_magic", seeds::nx::just_magic()),
+            ("single_part", seeds::nx::single_part_prt()?),
+            ("assembly", seeds::nx::assembly_prt()?),
+            ("topology_part", nx::topology_part_prt()?),
+            ("bspline_part", nx::bspline_part_prt()?),
+        ])
+    })
 }
 
 mod nx {

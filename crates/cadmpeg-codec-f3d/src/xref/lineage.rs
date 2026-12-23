@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::products::ExternalDocument;
 
-use super::XrefTable;
+use super::{message_name, XrefTable};
 use crate::loss::F3dLossCode;
 use crate::records::xref::RequiredXrefText;
 
@@ -96,15 +96,23 @@ pub(super) fn resolve(table: &mut XrefTable, index: &LineageMembers) {
             }
         }
     }
+    let known = table
+        .paths()
+        .chain(resolved.values().map(RequiredXrefText::as_str))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let name_of = |path: &str| message_name(path, known.iter().map(String::as_str)).into_owned();
     for (path, count) in &ambiguous {
+        let name = name_of(path.as_str());
         table.identity_losses.push(F3dLossCode::XrefLineageAmbiguous.note(format!(
-            "reference {path}: {count} archive members state its lineage and version URN; the reference keeps its path"
+            "reference {name}: {count} archive members state its lineage and version URN; the reference keeps its path"
         )));
     }
     for (path, member) in &resolved {
         let member = member.as_str();
+        let (name, member_name) = (name_of(path.as_str()), name_of(member));
         table.identity_losses.push(F3dLossCode::XrefRedirectionFromLineage.note(format!(
-            "reference {path}: resolved to archive member {member} by lineage and version URN; the document has no RedirectionsStream.dat"
+            "reference {name}: resolved to archive member {member_name} by lineage and version URN; the document has no RedirectionsStream.dat"
         )));
         if let Some(identity) = table.documents.remove(path) {
             table.documents.entry(member.to_owned()).or_insert(identity);

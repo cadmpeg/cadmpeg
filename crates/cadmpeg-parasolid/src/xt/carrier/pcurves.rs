@@ -10,8 +10,8 @@ use super::blend::{
     blend_surface_parameters_for_fit_with_grid_and_budget,
     blend_surface_point_inner_with_index_and_budget, closest_spine_parameter_with_index_and_budget,
     decoded_surface_point_inner_with_budget, decoded_surface_point_with_geometry_and_budget,
-    spine_contact_pcurve_with_index, BlendContactSeedCache, BlendParameterGrid,
-    BoundaryInverseTarget, CircularBlendDefinition,
+    direct_or_model_surface_point, spine_contact_pcurve_with_index, BlendContactSeedCache,
+    BlendParameterGrid, BoundaryInverseTarget, CircularBlendDefinition,
 };
 use super::geometry_work::projections::Projections;
 #[cfg(any(test, feature = "test-support"))]
@@ -39,13 +39,11 @@ use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
-use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::nurbs_curve_speed_bound;
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::eval::nurbs_surface_parameter_within_nonnegative_tolerance_with_budget;
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::surface_second_partials;
-use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::{
     intersection_curves::TolerantIntersectionParameterization,
     nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis},
@@ -250,7 +248,7 @@ impl IntersectionIncidenceIndex {
         }
         self.index_new_pcurves(ir, starts.pcurves);
 
-        let mut affected_seen = vec![false; self.curves.len()];
+        let mut affected_seen: Vec<_> = self.curves.iter().map(|_| false).collect();
         let mut affected_curves = Vec::new();
         let owners = ir.geometry.procedural_curve_owners();
         for (index, procedural) in ir
@@ -581,8 +579,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     let vertex_points = vertex_point_positions(ir);
     let replacements = {
         struct TolerantTask<'a> {
-            procedural_id: &'a ProceduralCurveId,
-            edge_id: &'a EdgeId,
+            procedural_index: usize,
+            edge_index: usize,
             edge_reversed: bool,
             owner: &'a CurveId,
             supports: [&'a SurfaceId; 2],
@@ -599,7 +597,13 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let owners = ir.geometry.procedural_curve_owners();
         let mut tasks = Vec::new();
-        for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
+        for (procedural_index, procedural) in ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .skip(procedural_start)
+        {
             let Some(owner) = owners.get(procedural.id.as_str()) else {
                 continue;
             };
@@ -708,8 +712,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 continue;
             };
             tasks.push(TolerantTask {
-                procedural_id: &procedural.id,
-                edge_id: &edge.id,
+                procedural_index,
+                edge_index: *edge_index,
                 edge_reversed,
                 owner,
                 supports: [&supports[0], &supports[1]],
@@ -821,8 +825,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 };
 
                 replacements.push((
-                    task.procedural_id.clone(),
-                    task.edge_id.clone(),
+                    task.procedural_index,
+                    task.edge_index,
                     task.edge_reversed,
                     parameterization,
                 ));
@@ -831,13 +835,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         replacements
     };
 
-    for (procedural_id, edge_id, edge_reversed, parameterization) in replacements {
-        let Some(procedural) = ir
-            .geometry
-            .procedural_curves
-            .iter_mut()
-            .find(|procedural| procedural.id == procedural_id)
-        else {
+    for (procedural_index, edge_index, edge_reversed, parameterization) in replacements {
+        let Some(procedural) = ir.geometry.procedural_curves.get_mut(procedural_index) else {
             continue;
         };
         let range = procedural.edit_definition(|definition| {
@@ -858,7 +857,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         let Some(range) = range else {
             continue;
         };
-        if let Some(edge) = ir.geometry.edges.iter_mut().find(|edge| edge.id == edge_id) {
+        if let Some(edge) = ir.geometry.edges.get_mut(edge_index) {
             if edge_reversed {
                 if let Some(ends) = edge.ends.as_mut() {
                     std::mem::swap(&mut ends.start, &mut ends.end);
@@ -4413,36 +4412,9 @@ fn decoded_solved_surface_point_with_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
-        return Ok(None);
-    }
-    let evaluated =
-        match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                cadmpeg_ir::eval::decode::surface_point_solved(admission, geometry, u, v)
-            }) {
-            Err(EvaluationFailure::NoValue) => {
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                    .within_work_slice(geometry_budget, |admission| {
-                        model_surface_point_by_id(admission, index, surface, u, v)
-                    })
-            }
-            direct => direct,
-        };
-    match evaluated {
-        Ok(point) => Ok(Some(point.get())),
-        Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
-        Err(EvaluationFailure::WorkExhausted) => Ok(None),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
-        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
-            index,
-            surface,
-            u,
-            v,
-            depth + 1,
-            geometry_budget,
-        ),
-    }
+    direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
+        cadmpeg_ir::eval::decode::surface_point_solved(admission, geometry, u, v)
+    })
 }
 
 struct TransferredPcurveFit<'inputs, 'a> {
@@ -5515,7 +5487,10 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
                 tolerance,
             ));
         }
-        let mut results = (vec![true; candidates.len()], BTreeMap::new());
+        let mut results = (
+            candidates.iter().map(|_| true).collect::<Vec<_>>(),
+            BTreeMap::new(),
+        );
         boundary_attempts(
             (&probes, cadmpeg_core::parallelism()),
             (geometry_budget, &WorkBudget::new(0)),
@@ -6073,7 +6048,8 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                 Option<CompactInputKey>,
                 FastBuildHasher,
             > = HashMap::with_hasher(FastBuildHasher::default());
-            let mut results: Vec<Option<PcurveEndpointCheck>> = vec![None; candidates.len()];
+            let mut results: Vec<Option<PcurveEndpointCheck>> =
+                candidates.iter().map(|_| None).collect();
             let mut misses: Vec<EndpointCheckMiss<'_>> = Vec::new();
             for (slot, &(candidate, carrier)) in candidates.iter().enumerate() {
                 let prefix = *support_prefixes

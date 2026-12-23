@@ -6,7 +6,7 @@ mod seamless_bands;
 use super::{
     elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project,
     projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
-    ParamMap,
+    ParamMap, VertexGrid,
 };
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
@@ -258,22 +258,19 @@ fn an_edge_with_no_curve_whose_pcurve_stays_at_its_vertex_is_degenerate() {
 
 #[test]
 fn an_edge_with_no_curve_whose_pcurve_leaves_its_vertex_is_refused() {
-    let refused = nurbs_only(&apex_patch(Some([[1.0, 0.5], [0.0, 0.5]])));
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_no_curve(&apex_patch(Some([[1.0, 0.5], [0.0, 0.5]])));
 }
 
 #[test]
 fn an_edge_with_no_curve_and_no_pcurve_is_refused() {
-    let refused = nurbs_only(&apex_patch(None));
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_no_curve(&apex_patch(None));
 }
 
 #[test]
 fn an_edge_with_no_curve_between_two_vertices_is_refused() {
     let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
     brep.edges[2].vertices = [1, 2];
-    let refused = nurbs_only(&brep);
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_no_curve(&brep);
 }
 
 #[test]
@@ -287,16 +284,14 @@ fn an_edge_with_no_curve_whose_pcurve_leaves_its_side_between_samples_is_refused
         knots: vec![0.0, 0.0, 0.01, 0.02, 1.0, 1.0],
         form: Form::Open,
     };
-    let refused = nurbs_only(&brep);
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_no_curve(&brep);
 }
 
 #[test]
 fn an_edge_with_no_curve_on_a_side_that_does_not_collapse_is_refused() {
     let mut brep = apex_patch(Some([[0.5, 0.0], [0.5, 0.0]]));
     brep.vertices[2] = [0.5, 0.0, 0.0];
-    let refused = nurbs_only(&brep);
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_no_curve(&brep);
 }
 
 #[test]
@@ -304,16 +299,14 @@ fn an_edge_with_no_curve_and_no_oriented_edge_is_refused() {
     let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
     brep.oriented_edges[2].edge = 0;
     brep.loops[0].oriented_edges = vec![0, 1, 3];
-    let refused = nurbs_only(&brep);
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_no_curve(&brep);
 }
 
 #[test]
 fn an_edge_with_no_curve_whose_oriented_edge_is_in_no_loop_is_refused() {
     let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
     brep.loops[0].oriented_edges = vec![0, 1, 3];
-    let refused = nurbs_only(&brep);
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_no_curve(&brep);
 }
 
 #[test]
@@ -332,8 +325,7 @@ fn an_edge_with_no_curve_and_one_use_that_leaves_its_vertex_is_refused() {
         pcurve: Some((Catalog::Nurbs, brep.nurbs_pcurves.len() - 1)),
     });
     brep.loops[0].oriented_edges.push(4);
-    let refused = nurbs_only(&brep);
-    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+    assert_no_curve(&brep);
 }
 
 #[test]
@@ -348,7 +340,7 @@ fn an_edge_with_no_curve_in_a_brep_with_no_trim_curves_is_refused() {
 }
 
 /// A line pcurve between two record-parameter points.
-fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
+pub(super) fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
     NurbsCurveRecord {
         order: 2,
         points: vec![from, to],
@@ -358,33 +350,154 @@ fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
     }
 }
 
-/// A cone about +Z through the origin, of radius 1 at `v = 0` and half
-/// angle 45 degrees: its apex is at `v = -1`, the point `(0, 0, -1)`.
-fn unit_cone() -> AnalyticSurface {
+/// A surface of `kind` about +Z through the origin.
+pub(super) fn about_z(kind: SurfaceKind, params: Vec<f64>) -> AnalyticSurface {
     AnalyticSurface {
-        kind: SurfaceKind::Cone,
+        kind,
         frame: Frame {
             position: [0.0; 3],
             axis: [0.0, 0.0, 1.0],
             ref_direction: [1.0, 0.0, 0.0],
         },
-        params: vec![1.0, std::f64::consts::FRAC_PI_4],
+        params,
         profile: None,
     }
 }
 
+/// A cone about +Z through the origin, of radius 1 at `v = 0` and half
+/// angle 45 degrees: its apex is at `v = -1`, the point `(0, 0, -1)`.
+pub(super) fn unit_cone() -> AnalyticSurface {
+    about_z(SurfaceKind::Cone, vec![1.0, std::f64::consts::FRAC_PI_4])
+}
+
+/// A cylinder of radius 1 about +Z.
+pub(super) fn unit_cylinder() -> AnalyticSurface {
+    about_z(SurfaceKind::Cylinder, vec![1.0])
+}
+
 /// A sphere of radius 2 about the origin with its poles on Z.
-fn sphere_of_two() -> AnalyticSurface {
-    AnalyticSurface {
-        kind: SurfaceKind::Sphere,
-        frame: Frame {
-            position: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            ref_direction: [1.0, 0.0, 0.0],
-        },
-        params: vec![2.0],
-        profile: None,
+pub(super) fn sphere_of_two() -> AnalyticSurface {
+    about_z(SurfaceKind::Sphere, vec![2.0])
+}
+
+/// The full circle of `radius` about +Z at `height`.
+pub(super) fn ring(radius: f64, height: f64) -> NurbsCurveRecord<3> {
+    elliptic_arc(
+        [0.0, 0.0, height],
+        [radius, 0.0, 0.0],
+        [0.0, radius, 0.0],
+        0.0,
+        std::f64::consts::TAU,
+    )
+    .0
+}
+
+/// An edge along NURBS curve `curve`.
+pub(super) fn edge(vertices: [usize; 2], curve: usize, range: [f64; 2]) -> EdgeRecord {
+    EdgeRecord {
+        vertices,
+        curve: Some((Catalog::Nurbs, curve)),
+        range,
+        same_sense: true,
+        tolerance: None,
     }
+}
+
+/// A use of `edge` with NURBS pcurve `pcurve`.
+pub(super) fn edge_use(edge: usize, orientation: bool, pcurve: usize) -> OrientedEdgeRecord {
+    OrientedEdgeRecord {
+        edge,
+        orientation,
+        pcurve: Some((Catalog::Nurbs, pcurve)),
+    }
+}
+
+/// A loop of the oriented edges `uses`.
+pub(super) fn loop_of(uses: Vec<usize>) -> LoopRecord {
+    LoopRecord {
+        oriented_edges: uses,
+        vertex: None,
+        poles: Vec::new(),
+    }
+}
+
+/// An open shell of one forward face on the analytic `surface`, bounded by
+/// `loops`.
+pub(super) fn open_face(surface: AnalyticSurface, loops: Vec<LoopRecord>) -> Brep {
+    Brep {
+        faces: vec![FaceRecord {
+            loops: (0..loops.len()).collect(),
+            surface: (Catalog::Analytic, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        loops,
+        analytic_surfaces: vec![surface],
+        tolerance: 1e-7,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    }
+}
+
+/// One edge of a loop: its curve, its range, the record pcurve in the
+/// direction of the oriented edge, and the orientation.
+pub(super) struct Piece {
+    pub(super) curve: NurbsCurveRecord<3>,
+    pub(super) range: [f64; 2],
+    pub(super) pcurve: NurbsCurveRecord<2>,
+    pub(super) orientation: bool,
+}
+
+/// One face on analytic surface 0 with the given loops of pieces, as a B-rep
+/// that is also its own converted form.
+pub(super) fn pieces_face(same_sense: bool, loops: Vec<Vec<Piece>>) -> Brep {
+    let mut brep = Brep {
+        faces: vec![FaceRecord {
+            loops: (0..loops.len()).collect(),
+            surface: (Catalog::Analytic, 0),
+            same_sense,
+            id: 0,
+        }],
+        ..Brep::default()
+    };
+    for pieces in loops {
+        let mut uses = Vec::new();
+        for piece in pieces {
+            let index = brep.edges.len();
+            brep.edges.push(edge([0, 0], index, piece.range));
+            brep.nurbs_curves.push(piece.curve);
+            brep.nurbs_pcurves.push(piece.pcurve);
+            brep.oriented_edges
+                .push(edge_use(index, piece.orientation, index));
+            uses.push(index);
+        }
+        brep.loops.push(loop_of(uses));
+    }
+    brep
+}
+
+/// Every pcurve control point lies within `domain` on `axis`, to `fit`.
+#[track_caller]
+pub(super) fn assert_pcurves_within(brep: &Brep, axis: usize, domain: [f64; 2], fit: f64) {
+    for pcurve in &brep.nurbs_pcurves {
+        for point in &pcurve.points {
+            assert!(
+                point[axis] >= domain[0] - fit && point[axis] <= domain[1] + fit,
+                "{point:?} {domain:?}"
+            );
+        }
+    }
+}
+
+#[track_caller]
+fn assert_no_curve(brep: &Brep) {
+    let refused = nurbs_only(brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
 }
 
 #[test]
@@ -648,4 +761,36 @@ fn project_recovers_from_singular_boundary_partial() {
     let got = surface_point(&surface, uv).expect("surface point");
     let err = super::sub(got, target);
     assert!(super::dot(err, err).sqrt() < 1e-9, "got {got:?}, uv={uv:?}");
+}
+
+/// The grid names the vertex that a scan of the arena in order names first,
+/// also across cell borders, at a distance of the whole tolerance, and for
+/// coordinates that no cell holds.
+#[test]
+fn a_vertex_grid_finds_the_first_vertex_of_a_scan() {
+    for tolerance in [0.5, 1e-6, 0.0] {
+        let steps = [-2.0, -1.0, -0.5, -0.0, 0.0, 0.5, 1.0, 2.0, 3.0];
+        let mut points = Vec::new();
+        for x in steps {
+            for y in steps {
+                points.push([x * tolerance, y * tolerance, -x * tolerance]);
+            }
+        }
+        points.push([1e300, 0.0, 0.0]);
+        points.push([f64::INFINITY, 0.0, 0.0]);
+        points.extend(points.clone());
+        let mut grid = VertexGrid::new(tolerance);
+        let mut vertices: Vec<[f64; 3]> = Vec::new();
+        for point in points {
+            let scanned = vertices.iter().position(|known| {
+                (0..3)
+                    .map(|axis| (known[axis] - point[axis]).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+                    <= tolerance
+            });
+            assert_eq!(grid.first_near(&vertices, point), scanned, "{point:?}");
+            vertices.push(point);
+        }
+    }
 }

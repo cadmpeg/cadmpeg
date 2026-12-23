@@ -1,11 +1,15 @@
 //! The end specification: the depth display object and the second direction's block after a
 //! through end, and the tails of an up-to-surface end.
 
-use super::endspec;
-use crate::carchive::reader::{Reader, Stop};
+use super::{end_target, endspec, held_point, keep_start};
+use crate::carchive::reader::{
+    ForeignEntity, Reader, Stop, Trace, WalkedEndTarget, WalkedFaceHop, WalkedFaceReference,
+    WalkedStart, V,
+};
 use crate::carchive::rules::feature::is76;
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{declaration, face_support_9000};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,20 +23,18 @@ fn read_endspec(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
 /// [`read_endspec`], then the object after the body, read inside an extrusion; also returns where
 /// the reader stands after that object.
 fn read_endspec_and_object(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("moDisplayDistanceDim_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
-    let result = endspec(&mut reader).map(|_| ());
-    let at = reader.p;
-    reader.depth = 1;
-    let after = if reader.ptr(None).is_ok() {
-        reader.p
-    } else {
-        at
-    };
-    (result, at, after)
+    read_with_classes(bytes, known, 2, Some(version), |reader| {
+        let result = endspec(reader).map(|_| ());
+        let at = reader.p;
+        reader.depth = 1;
+        let after = if reader.ptr(None).is_ok() {
+            reader.p
+        } else {
+            at
+        };
+        (result, at, after)
+    })
 }
 
 /// The sixteen bytes, the end type and its value.
@@ -128,11 +130,7 @@ fn a_through_end_leaves_its_depth_display_and_the_blocks_after_it_to_the_extrusi
 
 /// Whether a 76-byte extrusion block stands at `at` of `bytes`.
 fn is76_at(bytes: &[u8], at: usize) -> bool {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(9000));
-    is76(&reader, at)
+    read_with(bytes, Some(9000), |reader| is76(reader, at))
 }
 
 /// An up-to-surface end with `faces` face references (back-references with their support).
@@ -218,11 +216,9 @@ fn a_later_up_to_surface_end_does_not_take_the_short_tail() {
 #[test]
 fn a_surface_target_ends_at_the_display_objects_or_the_from_end_specification() {
     let read = |bytes: &[u8]| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(13000));
-        super::surface_target_end(&reader)
+        read_with(bytes, Some(13000), |reader| {
+            super::surface_target_end(reader)
+        })
     };
     let words = [&[0_u8; 20][..], &[1, 0, 0, 0], &[0; 30]].concat();
     let display = declaration("moDisplayDistanceDim_c");
@@ -234,4 +230,127 @@ fn a_surface_target_ends_at_the_display_objects_or_the_from_end_specification() 
     let mut marked = direct;
     marked[30] = 0xff;
     assert_eq!(read(&marked), None);
+}
+
+/// The target of an up-to-surface end that holds one face reference, after the object of a
+/// direction, where `component` is the component of the target's entity.
+fn face_target(component: &str, faces: usize) -> Option<WalkedEndTarget> {
+    read_with_classes(&[], HashMap::new(), 2, None, |reader| {
+        read_face(reader, component, faces);
+        let value = V::List(vec![V::from("up-to-surface"), V::from(1_u16)]);
+        end_target(reader, [0; 3], &value)
+    })
+}
+
+/// Gives `reader` the objects of [`face_target`], as read.
+fn read_face(reader: &mut Reader<'_>, component: &str, faces: usize) {
+    reader.p = 1000;
+    for (at, class) in [
+        (4, "moContextChainComponent_c"),
+        (10, "moSingleFaceRef_w"),
+        (12, "moCompFace_c"),
+        (14, component),
+    ] {
+        reader.trace.push(Trace {
+            class: class.into(),
+            body: at + 2,
+            at,
+        });
+    }
+    for index in 0..faces {
+        let start = 20 + 100 * index;
+        reader.face_refs.push(WalkedFaceReference {
+            start,
+            end: start + 80,
+            marker: start + 22,
+            hops: vec![WalkedFaceHop {
+                class: "moEndFace3IntSurfIdRep_c".into(),
+                fid: 5,
+                ts: 7,
+                own: vec![0; 12],
+                wraps: None,
+            }],
+        });
+    }
+}
+
+/// A start of type 1 keeps the one face it names; another type, and a start with more than one
+/// face, keep none.
+#[test]
+fn a_start_of_type_1_keeps_its_one_face() {
+    for (kind, faces, kept) in [
+        (1_u32, 1, true),
+        (1, 2, false),
+        (2, 1, false),
+        (0, 1, false),
+    ] {
+        let bytes = kind.to_le_bytes();
+        read_with_classes(&bytes, HashMap::new(), 2, None, |reader| {
+            read_face(reader, "moUnitComponent_c", faces);
+            keep_start(reader, 0, [0; 3]).expect("a type word");
+            let target = WalkedEndTarget::Face {
+                marker: 42,
+                list: Some(vec![81, 5, 7, 0, 0, 0, 0]),
+                foreign: None,
+            };
+            let start = WalkedStart {
+                kind_at: 0,
+                end: 1000,
+                target,
+            };
+            assert_eq!(
+                reader.starts,
+                kept.then_some(start).into_iter().collect::<Vec<_>>(),
+                "type {kind}, {faces} faces"
+            );
+        });
+    }
+}
+
+#[test]
+fn an_up_to_surface_end_targets_its_one_face_of_this_or_another_part() {
+    let list = Some(vec![81, 5, 7, 0, 0, 0, 0]);
+    for (component, foreign) in [
+        ("moUnitComponent_c", None),
+        ("moContextChainComponent_c", Some(ForeignEntity::default())),
+    ] {
+        assert_eq!(
+            face_target(component, 1),
+            Some(WalkedEndTarget::Face {
+                marker: 42,
+                list: list.clone(),
+                foreign,
+            })
+        );
+    }
+    assert_eq!(face_target("moUnitComponent_c", 0), None);
+    assert_eq!(face_target("moUnitComponent_c", 2), None);
+}
+
+/// The three f64 after the handle block of a point reference's sketch entity are its point. A
+/// block whose tail holds another word gives none.
+#[test]
+fn a_point_reference_holds_its_point_after_the_handle_block() {
+    let block = |closing: [u8; 4]| {
+        let mut bytes = vec![7; 5];
+        bytes.extend((-12_345_i32).to_le_bytes().repeat(3));
+        bytes.extend([0; 4]);
+        bytes.extend(10_000_u32.to_le_bytes());
+        bytes.extend([0; 12]);
+        bytes.extend(closing);
+        for value in [0.0_f64, 0.0095, -0.0005] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes
+    };
+    for (closing, point) in [
+        ([0xff; 4], Some([0.0, 0.0095, -0.0005])),
+        ([0, 0, 0, 1], None),
+    ] {
+        let bytes = block(closing);
+        read_with_classes(&bytes, HashMap::new(), 2, None, |reader| {
+            assert_eq!(held_point(reader, 0..bytes.len()), point);
+            assert_eq!(held_point(reader, 0..bytes.len() - 1), None);
+        });
+    }
 }

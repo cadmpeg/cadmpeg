@@ -7,7 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::products::ExternalDocument;
 
-use super::{PropertyJson, ReferenceFieldsJson, StringProperty, XrefTable};
+use super::{message_name, PropertyJson, ReferenceFieldsJson, StringProperty, XrefTable};
 use crate::bytes::utf16::Utf16View;
 use crate::container::ContainerScan;
 use crate::layout::manifest_reference_extension_prefix as prefix;
@@ -105,7 +105,7 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
     for (ordinal, slot) in references.iter_mut().enumerate() {
         let role = text(&mut view)?;
         require(
-            crate::bytes::is_guid_hyphenated(&role),
+            cadmpeg_core::text::is_guid_hyphenated(&role),
             "invalid reference role",
         )?;
         let from = text(&mut view)?;
@@ -165,16 +165,18 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         };
         let lineage = field("LineageUrn")?;
         let lineage_id = field("LineageId")?;
+        // The reference ordinal in each message tells equal file names apart.
+        let name = message_name(&path, std::iter::empty()).into_owned();
         if lineage_id != lineage {
             identity_losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
-                "reference {ordinal} ({path}): LineageId {lineage_id:?} disagrees with LineageUrn {lineage:?}; LineageUrn supplies the document identity"
+                "reference {ordinal} ({name}): LineageId {lineage_id:?} disagrees with LineageUrn {lineage:?}; LineageUrn supplies the document identity"
             )));
         }
         let version = field("URL")?;
         if form == FORM_DIRECT {
             let asset = field("linkedAssetGUID")?;
             require(
-                crate::bytes::is_guid_hyphenated(asset),
+                cadmpeg_core::text::is_guid_hyphenated(asset),
                 "invalid linked asset GUID",
             )?;
         } else {
@@ -203,7 +205,7 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         ] {
             if value.is_none() {
                 identity_losses.push(F3dLossCode::XrefIdentityBlank.note(format!(
-                    "reference {ordinal} ({path}): blank {field} is absent"
+                    "reference {ordinal} ({name}): blank {field} is absent"
                 )));
             }
         }

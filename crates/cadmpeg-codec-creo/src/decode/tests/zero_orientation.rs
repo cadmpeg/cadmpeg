@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: zero orientation.
 
+use super::service_schema_operation;
 use crate::decode::operation::{Effect, Extrude, Operation, RevolutionAxis, Revolve};
 use crate::decode::sweep::pcurves::RevolutionBoundary;
+use crate::test_support::{cylinder_geometry, model_surface, surface_row};
 use cadmpeg_ir::scalar::PositiveAngle;
 
 use crate::decode::analytic::carriers::ordered_face_loops;
@@ -14,7 +16,6 @@ use crate::decode::build::report::has_transferred_geometry;
 use crate::decode::feature_history::axes::{
     full_turn_revolution_carrier_axis, resolved_revolution_axis, revolution_axis_for_transfer,
 };
-use crate::decode::feature_history::draft::schema_operation;
 use crate::decode::feature_history::named::{named_operation, named_or_referenced_operation};
 use crate::decode::sketch::geometry::section_arc_geometry;
 use crate::decode::sketch::intersect::intersect_incident_section_carriers;
@@ -30,8 +31,8 @@ use crate::decode::surfaces::intersection_resolve::{
 
 use crate::decode::section::SectionGeometry;
 use crate::decode::sweep::nurbs::{
-    bspline_basis, bspline_basis_derivative, interpolation_spline_surface, placed_section_nurbs,
-    saved_spline_nurbs, saved_spline_sketch_geometry,
+    interpolation_spline_surface, placed_section_nurbs, saved_spline_nurbs,
+    saved_spline_sketch_geometry,
 };
 use crate::decode::sweep::pcurves::{
     revolution_face_sense, revolution_profile_boundary_pcurve, revolved_brep_surface,
@@ -430,25 +431,21 @@ fn revolution_axis_uses_the_unique_complete_section_centerline() {
             ],
         )),
         segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
-                kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                directions: [None; 3],
-                center_id: None,
-                arc_orientation: None,
-                vertical_horizontal: Some(0),
-                radius_ref: None,
-                radius2_ref: None,
-                external_id: 1,
-                body: Vec::new(),
-                offset: 2,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
             offset: 2,
+            ..crate::test_support::segment_table(vec![
+                crate::feature::definitions::FeatureSegment {
+                    kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                    directions: [None; 3],
+                    center_id: None,
+                    arc_orientation: None,
+                    vertical_horizontal: Some(0),
+                    radius_ref: None,
+                    radius2_ref: None,
+                    external_id: 1,
+                    body: Vec::new(),
+                    offset: 2,
+                },
+            ])
         }),
         trim_entities: None,
         trim_vertices: None,
@@ -481,15 +478,12 @@ fn revolution_axis_uses_the_unique_complete_section_centerline() {
 #[test]
 fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 31,
-        kind: crate::surface::SurfaceKind::Cylinder,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 31,
-    });
+    scan.surfaces.rows.push(surface_row(
+        31,
+        crate::surface::SurfaceKind::Cylinder,
+        7,
+        31,
+    ));
     let mut ir = CadIr::empty();
     let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::new(
         cadmpeg_ir::scalar::PositiveReal::new(25.4),
@@ -498,19 +492,10 @@ fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
         source_carriers.admit_surface(
             ctx,
             &mut ir,
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#31").expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                        Point3::new(2.0, 3.0, 0.0),
-                        Vector3::new(0.0, 1.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        1.0,
-                    )
-                    .expect("source cylinder"),
-                )),
-                source_object: None,
-            },
+            model_surface(
+                31,
+                cylinder_geometry([2.0, 3.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 1.0),
+            ),
         )
     })
     .expect("millimeter admission");
@@ -534,31 +519,19 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
         (32, crate::surface::SurfaceKind::Cone),
         (33, crate::surface::SurfaceKind::TorusOrSphere),
     ] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        scan.surfaces.rows.push(surface_row(
             id,
             kind,
-            feature_id: 7,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
+            7,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
     }
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#31".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(2.0, 3.0, 0.0),
-                    Vector3::new(0.0, -1.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    1.0,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        },
+        model_surface(
+            31,
+            cylinder_geometry([2.0, 3.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], 1.0),
+        ),
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
@@ -775,11 +748,8 @@ fn named_revolve_transfers_profile_axis() {
                 .collect(),
             offset: 0,
         }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
+        segments: Some(crate::test_support::segment_table(vec![
+            crate::feature::definitions::FeatureSegment {
                 kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
                 directions: [None; 3],
                 center_id: None,
@@ -790,23 +760,14 @@ fn named_revolve_transfers_profile_axis() {
                 external_id: 1,
                 body: Vec::new(),
                 offset: 0,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 0,
-        }),
+            },
+        ])),
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
         section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 90,
+            ..crate::test_support::blank_section()
         }),
         dimensions: None,
         relations: None,
@@ -915,18 +876,7 @@ fn schema_numbered_extrude_with_evaluated_body_is_new_body() {
     });
 
     let Operation::Extrude(Extrude { effect, solid, .. }) =
-        crate::decode::with_service_context(|ctx| {
-            schema_operation(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                822,
-                None,
-                "Extrude 822",
-            )
-        })
-        .expect("valid test fixture")
+        service_schema_operation(&scan, &ir, 822, None, "Extrude 822")
     else {
         panic!("schema numbered extrude definition");
     };
@@ -1059,55 +1009,19 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     })
     .expect("test spline allocation")
     .expect("clamped interpolation spline");
+    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
     for (parameter, expected) in [(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)] {
-        let point = nurbs.control_points().iter().enumerate().fold(
-            [0.0; 3],
-            |mut point, (index, control)| {
-                let basis = crate::decode::with_service_context(|ctx| {
-                    bspline_basis(
-                        ctx,
-                        index,
-                        usize::try_from(nurbs.degree()).expect("fixture index fits usize"),
-                        parameter,
-                        nurbs.knots(),
-                        nurbs.control_points().len(),
-                    )
-                })
-                .expect("evaluate the B-spline basis")
-                .expect("valid basis");
-                point[0] += basis * control.x;
-                point[1] += basis * control.y;
-                point[2] += basis * control.z;
-                point
-            },
-        );
-        assert!((point[0] - expected).abs() < 1.0e-12);
-        assert!(point[1].abs() < 1.0e-12 && point[2].abs() < 1.0e-12);
+        let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(admission, &nurbs, parameter)
+            .expect("point on the curve")
+            .get();
+        assert!(point.distance(Point3::new(expected, 0.0, 0.0)) < 1.0e-12);
     }
+    let geometry = Solved(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(nurbs));
     for parameter in [0.0, 2.0] {
-        let derivative = nurbs.control_points().iter().enumerate().fold(
-            [0.0; 3],
-            |mut derivative, (index, control)| {
-                let basis = crate::decode::with_service_context(|ctx| {
-                    bspline_basis_derivative(
-                        ctx,
-                        index,
-                        usize::try_from(nurbs.degree()).expect("fixture index fits usize"),
-                        parameter,
-                        nurbs.knots(),
-                        nurbs.control_points().len(),
-                    )
-                })
-                .expect("evaluate the B-spline basis derivative")
-                .expect("valid basis");
-                derivative[0] += basis * control.x;
-                derivative[1] += basis * control.y;
-                derivative[2] += basis * control.z;
-                derivative
-            },
-        );
-        assert!((derivative[0] - 1.0).abs() < 1.0e-12);
-        assert!(derivative[1].abs() < 1.0e-12 && derivative[2].abs() < 1.0e-12);
+        let derivative = cadmpeg_ir::eval::decode::curve_tangent(admission, &geometry, parameter)
+            .expect("curve derivative")
+            .get();
+        assert!((derivative - Vector3::new(1.0, 0.0, 0.0)).norm() < 1.0e-12);
     }
     assert!(matches!(
         crate::decode::with_service_context(
@@ -1151,16 +1065,13 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
         trim_entities: None,
         trim_vertices: None,
         order_table: Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 30,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 42,
                 internal_id: 7,
                 bitmask: 0,
                 offset: 30,
-            }],
-            offset: 30,
+            }])
         }),
         section_3d: None,
         dimensions: None,
@@ -1275,7 +1186,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
 }
 
 #[test]
-fn saved_spline_above_the_interpolation_matrix_cap_is_refused_with_its_bound() {
+fn a_long_saved_spline_interpolates_its_points() {
     const POINTS: u32 = 1100;
     let spline = crate::feature::definitions::FeatureSavedSpline {
         entity_id: Some(7),
@@ -1292,52 +1203,62 @@ fn saved_spline_above_the_interpolation_matrix_cap_is_refused_with_its_bound() {
         }),
         offset: 10,
     };
-    let mut refusal = crate::lane_refusal::LaneRefusals::new();
-    let nurbs =
-        crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &spline, &mut refusal))
-            .expect("the interpolation cap is not a decode failure");
-    assert!(nurbs.is_none());
-    assert_eq!(
-        refusal.take_records(),
-        [
-            "creo saved-spline entity 7 at offset 10 NURBS record: interpolation needs \
-             1214404 dense matrix entries, above MAX_INTERPOLATION_MATRIX_ENTRIES (1048576)"
-        ]
-    );
+    let nurbs = crate::decode::with_service_context(|ctx| {
+        saved_spline_nurbs(ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new())
+    })
+    .expect("test spline allocation")
+    .expect("clamped interpolation spline");
+    for parameter in [0.0, 0.5, 549.0, 1098.75, 1099.0] {
+        let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &nurbs,
+            parameter,
+        )
+        .expect("point on the curve")
+        .get();
+        assert!(point.distance(Point3::new(parameter, 0.0, 0.0)) < 1.0e-9);
+    }
 }
 
 #[test]
-fn interpolation_grid_above_the_matrix_cap_is_refused_with_its_bound() {
-    const SIDE: u32 = 100;
+fn a_large_interpolation_grid_interpolates_its_points() {
+    const SIDE: u8 = 100;
     let parameters: Vec<f64> = (0..SIDE).map(f64::from).collect();
     let points = (0..SIDE)
         .flat_map(|u| (0..SIDE).map(move |v| [f64::from(u), f64::from(v), 0.0]))
         .collect();
-    let boundary = || (0..2 * SIDE).map(|_| [0.0; 3]).collect();
+    let boundary = |derivative| [derivative].repeat(2 * usize::from(SIDE));
     let grid = crate::interpolation_grid::InterpolationGrid::try_new(
         points,
         parameters.clone(),
         parameters,
-        boundary(),
-        boundary(),
+        boundary([1.0, 0.0, 0.0]),
+        boundary([0.0, 1.0, 0.0]),
         [[0.0; 3]; 4],
     )
     .expect("grid work admission")
     .expect("complete interpolation grid");
-    let mut refusal = crate::lane_refusal::LaneRefusals::new();
     let nurbs = crate::decode::with_service_context(|ctx| {
-        interpolation_spline_surface(ctx, &grid, &"interpolation grid fixture", &mut refusal)
+        interpolation_spline_surface(
+            ctx,
+            &grid,
+            &"interpolation grid fixture",
+            &mut crate::lane_refusal::LaneRefusals::new(),
+        )
     })
-    .expect("the interpolation cap is not a decode failure");
-    assert!(nurbs.is_none());
-    assert_eq!(
-        refusal.take_records(),
-        [
-            "creo interpolation-spline surface record for interpolation grid fixture: \
-             interpolation needs 2122416 dense matrix entries, above \
-             MAX_INTERPOLATION_MATRIX_ENTRIES (1048576)"
-        ]
-    );
+    .expect("test spline allocation")
+    .expect("bicubic tensor-product surface");
+    for (u, v) in [(0.0, 0.0), (37.5, 62.25), (99.0, 50.0), (99.0, 99.0)] {
+        let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &nurbs,
+            u,
+            v,
+        )
+        .expect("point on the surface")
+        .get();
+        assert!(point.distance(Point3::new(u, v, 0.0)) < 1.0e-9);
+    }
 }
 
 #[test]

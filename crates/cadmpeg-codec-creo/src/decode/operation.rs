@@ -203,6 +203,9 @@ pub(super) struct Hole {
     /// The face the hole enters.
     pub(super) entry: Option<Faces>,
     pub(super) placements: Vec<HolePlacement>,
+    /// The direction is the stored sign of the bore's axis. No record ties
+    /// that sign to the drilling sense.
+    pub(super) direction_from_axis: bool,
     pub(super) form: HoleForm,
     pub(super) diameter: Option<PositiveLength>,
     pub(super) depth: Option<NonZeroLength>,
@@ -364,6 +367,9 @@ pub(super) enum Operation {
     Thicken(Thicken),
     Shell {
         removed: Faces,
+        /// Whether `removed` is the face that the shell's entity table
+        /// references, not the affected-geometry roster (DE-45).
+        removed_from_reference: bool,
         thickness: Option<PositiveLength>,
         side: Option<cadmpeg_ir::design::options::WallSide>,
     },

@@ -13,7 +13,7 @@ use super::depth::DecodeDepth;
 use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::policy::DecodePolicy;
 use super::space::{ByteRange, SpaceId};
-use super::view::{u64_from_index, View};
+use super::view::{u64_from_index, BoundedCount, View};
 
 /// Which decompression allowance a refusal exceeded.
 #[derive(Clone, Copy)]
@@ -296,7 +296,8 @@ impl<'a> DecodeContext<'a> {
     ///
     /// Use this instead of `vec![value; parsed_count]` for a count read from
     /// the input; validate the count against the bytes it describes first
-    /// (`View::counted`, `bounded_len`).
+    /// (`View::counted`, `bounded_len`). A count still held as a
+    /// [`BoundedCount`] goes through [`DecodeContext::alloc_filled_bounded`].
     pub fn alloc_filled<T: Clone>(
         &self,
         count: usize,
@@ -310,6 +311,20 @@ impl<'a> DecodeContext<'a> {
         })?;
         values.resize(count, value);
         Ok(values)
+    }
+
+    /// Allocates one copy of `value` per element of a count proven against the
+    /// input, with the fallible allocation of [`DecodeContext::alloc_filled`].
+    ///
+    /// The count bounds the elements the input can hold, not the bytes the
+    /// elements occupy in memory.
+    pub fn alloc_filled_bounded<T: Clone>(
+        &self,
+        count: BoundedCount,
+        value: T,
+        operation: &'static str,
+    ) -> Result<Vec<T>, CodecError> {
+        self.alloc_filled(count.get(), value, operation)
     }
 
     /// Charges admitted entities.
@@ -472,6 +487,20 @@ impl<'a> DecodeContext<'a> {
         let bytes = self.arena.alloc(buffer.into_boxed_slice());
         let space = self.allocate_space()?;
         Ok(View::over_space(bytes, space))
+    }
+
+    /// An owned copy of `bytes`, charged as retained.
+    ///
+    /// # Errors
+    ///
+    /// Returns the retained-byte refusal.
+    pub fn retained_copy(
+        &self,
+        bytes: &[u8],
+        operation: &'static str,
+    ) -> Result<Vec<u8>, CodecError> {
+        self.retain_bytes(u64_from_index(bytes.len()), operation)?;
+        Ok(bytes.to_vec())
     }
 
     /// Concatenates owned chunks into one retained buffer without an arena copy.
@@ -672,7 +701,11 @@ impl<'a> ExpandWriter<'_, 'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ByteRange, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use super::super::view::bounded_count;
+    use super::{
+        ByteRange, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceDimension,
+        ResourceFailure,
+    };
 
     use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
@@ -726,6 +759,44 @@ mod tests {
             ),
             Err(crate::CodecError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied
         ));
+    }
+
+    #[test]
+    fn a_bounded_allocation_holds_exactly_the_proven_count() {
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&[0; 12], &arena, &DecodePolicy::default())
+                .expect("test input fits the policy");
+        for (declared, expected) in [(0, vec![]), (3, vec![7_u32, 7, 7])] {
+            let count = root.counted(declared, 4).expect("the count fits the input");
+            let values = ctx
+                .alloc_filled_bounded(count, 7_u32, "bounded test values")
+                .expect("a small allocation succeeds");
+            assert_eq!(values, expected);
+            assert_eq!(values.capacity(), expected.len());
+        }
+        ctx.finish_session().expect("no allocation was refused");
+    }
+
+    #[test]
+    fn a_refused_bounded_allocation_fuses_the_session() {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(b"x", &arena, &DecodePolicy::default())
+            .expect("test input fits the policy");
+        // A vector holds at most `isize::MAX` bytes, so every allocator refuses this count.
+        let count = bounded_count(u64::MAX, 1, usize::MAX).expect("the count fits the extent");
+        let error = ctx
+            .alloc_filled_bounded(count, 0_u8, "bounded test values")
+            .expect_err("the allocation exceeds the address space");
+        let crate::CodecError::ResourceLimit(limit) = error else {
+            panic!("expected a resource refusal, got {error:?}");
+        };
+        assert_eq!(limit.dimension, ResourceDimension::RetainedBytes);
+        assert_eq!(limit.reason, ResourceFailure::AllocationFailed);
+        assert_eq!(limit.additional, u64::MAX);
+        assert_eq!(limit.operation, "bounded test values");
+        assert!(ctx.charge_entities(1, "later work").is_err());
+        assert!(ctx.finish_session().is_err());
     }
 
     #[test]

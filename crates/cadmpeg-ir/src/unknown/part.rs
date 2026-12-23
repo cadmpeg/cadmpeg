@@ -1087,10 +1087,15 @@ pub fn link_committed(
     else {
         return Ok(false);
     };
-    let Some(stub) = arena.iter_mut().find(|stub| stub.id() == id) else {
+    // The arena is in identity order only once the document is finalized.
+    let found = match arena.binary_search_by(|stub| stub.id().cmp(id)) {
+        Ok(at) => Some(at),
+        Err(_) => arena.iter().position(|stub| stub.id() == id),
+    };
+    let Some(at) = found else {
         return Ok(false);
     };
-    *stub = NativeRecord::from(&NativeUnknownRecord {
+    arena[at] = NativeRecord::from(&NativeUnknownRecord {
         id: UnknownId::mint(id.to_owned()).map_err(CodecError::malformed)?,
         links: vec![record],
     });

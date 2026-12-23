@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CATIA-native ownership and design records retained outside the neutral model.
 
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -8,7 +9,6 @@ use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 use crate::checked::extents_overlap;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -218,6 +218,7 @@ use crate::catalog;
 use crate::container;
 use crate::entity_table;
 use crate::families::b2::records::B2ParameterPointPayload;
+use crate::families::zero_entity::records::ZeroEntityRecord;
 use crate::legacy_entity;
 use crate::object_graph::{
     self, AliasGroupMembership, AliasLead, HeadToken, ListItem, ObjectPayload, PayloadField,
@@ -5649,9 +5650,7 @@ fn relation_parameter_symbol(parameter: &str) -> bool {
     parameter
         .strip_prefix('#')
         .and_then(|parameter| parameter.strip_suffix('_'))
-        .is_some_and(|digits| {
-            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-        })
+        .is_some_and(is_decimal_digits)
 }
 
 fn parameter_value(
@@ -9007,9 +9006,12 @@ fn zero_entity_support_runs(
     output
 }
 
-fn zero_entity_edge_strides(bytes: &[u8], range: Range<usize>) -> Vec<CatiaZeroEntityEdgeStride> {
+fn zero_entity_edge_strides(
+    bytes: &[u8],
+    framed: &[ZeroEntityRecord],
+) -> Vec<CatiaZeroEntityEdgeStride> {
     let records =
-        crate::families::zero_entity::records::zero_entity_edge_strides_in_range(bytes, range);
+        crate::families::zero_entity::records::zero_entity_edge_strides_from_records(bytes, framed);
     let mut output = Vec::new();
 
     for (index, record) in records.into_iter().enumerate() {
@@ -9025,12 +9027,12 @@ fn zero_entity_edge_strides(bytes: &[u8], range: Range<usize>) -> Vec<CatiaZeroE
 
 fn zero_entity_oriented_use_pairs(
     bytes: &[u8],
-    range: Range<usize>,
+    framed: &[ZeroEntityRecord],
 ) -> Vec<CatiaZeroEntityOrientedUsePair> {
     use crate::families::zero_entity::records::ZeroEntityUseSlot;
 
-    let pairs = crate::families::zero_entity::records::zero_entity_oriented_use_pairs_in_range(
-        bytes, range,
+    let pairs = crate::families::zero_entity::records::zero_entity_oriented_use_pairs_from_records(
+        bytes, framed,
     );
     let mut output = Vec::new();
 
@@ -9057,10 +9059,11 @@ fn zero_entity_oriented_use_pairs(
 
 fn zero_entity_ownership_roots(
     bytes: &[u8],
-    range: Range<usize>,
+    framed: &[ZeroEntityRecord],
 ) -> Result<Vec<CatiaZeroEntityOwnershipRoot>, CodecError> {
-    let roots =
-        crate::families::zero_entity::records::zero_entity_ownership_roots_in_range(bytes, range);
+    let roots = crate::families::zero_entity::records::zero_entity_ownership_roots_from_records(
+        bytes, framed,
+    );
     let mut output = Vec::new();
 
     for (index, root) in roots.into_iter().enumerate() {
@@ -9082,11 +9085,13 @@ fn zero_entity_ownership_roots(
 
 fn zero_entity_vertex_incidences(
     bytes: &[u8],
-    range: Range<usize>,
+    framed: &[ZeroEntityRecord],
     records: &[CatiaZeroEntityRecord],
 ) -> Vec<CatiaZeroEntityVertexIncidence> {
     let incidences =
-        crate::families::zero_entity::records::zero_entity_vertex_incidences_in_range(bytes, range);
+        crate::families::zero_entity::records::zero_entity_vertex_incidences_from_records(
+            bytes, framed,
+        );
     let mut output = Vec::new();
 
     for (index, record) in incidences.into_iter().enumerate() {
@@ -9104,9 +9109,9 @@ fn zero_entity_vertex_incidences(
     output
 }
 
-fn zero_entity_records(bytes: &[u8], range: Range<usize>) -> Vec<CatiaZeroEntityRecord> {
+fn zero_entity_records(framed: &[ZeroEntityRecord]) -> Vec<CatiaZeroEntityRecord> {
     let records =
-        crate::families::zero_entity::records::zero_entity_record_inventory_in_range(bytes, range);
+        crate::families::zero_entity::records::zero_entity_record_inventory_from_records(framed);
     let mut output = Vec::new();
 
     for record in records {
@@ -9125,7 +9130,10 @@ impl CatiaNative {
     /// Decode CATIA-native records using container-bounded consolidated
     /// record sources.
     #[cfg(test)]
-    pub(crate) fn decode_with_record_ranges(bytes: &[u8], ranges: &[Range<usize>]) -> Self {
+    pub(crate) fn decode_with_record_ranges(
+        bytes: &[u8],
+        ranges: &[std::ops::Range<usize>],
+    ) -> Self {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
             bytes,
@@ -9559,23 +9567,28 @@ impl CatiaNative {
                 0..bytes.len()
             }
         });
-        let zero_entity_records = zero_entity_records(bytes, zero_entity_range.clone());
-        let zero_entity_edge_strides = zero_entity_edge_strides(bytes, zero_entity_range.clone());
+        let framed_zero_entity_records =
+            crate::families::zero_entity::records::zero_entity_records_in_range(
+                bytes,
+                zero_entity_range,
+            );
+        let zero_entity_records = zero_entity_records(&framed_zero_entity_records);
+        let zero_entity_edge_strides = zero_entity_edge_strides(bytes, &framed_zero_entity_records);
         let zero_entity_oriented_use_pairs =
-            zero_entity_oriented_use_pairs(bytes, zero_entity_range.clone());
+            zero_entity_oriented_use_pairs(bytes, &framed_zero_entity_records);
         let zero_entity_ownership_roots =
-            zero_entity_ownership_roots(bytes, zero_entity_range.clone())?;
+            zero_entity_ownership_roots(bytes, &framed_zero_entity_records)?;
         let parsed_zero_entity_support_runs =
-            crate::families::zero_entity::records::zero_entity_support_runs_in_range(
+            crate::families::zero_entity::records::zero_entity_support_runs_from_records(
                 ctx,
                 bytes,
-                zero_entity_range.clone(),
+                &framed_zero_entity_records,
                 refusal,
             )?;
         let zero_entity_allocation_edges = zero_entity_allocation::derive(
             crate::families::zero_entity::allocation::parse(
                 bytes,
-                zero_entity_range.clone(),
+                &framed_zero_entity_records,
                 &parsed_zero_entity_support_runs,
             )?,
             &zero_entity_records,
@@ -9583,7 +9596,7 @@ impl CatiaNative {
         let zero_entity_support_runs =
             zero_entity_support_runs(parsed_zero_entity_support_runs, &zero_entity_records);
         let zero_entity_vertex_incidences =
-            zero_entity_vertex_incidences(bytes, zero_entity_range, &zero_entity_records);
+            zero_entity_vertex_incidences(bytes, &framed_zero_entity_records, &zero_entity_records);
         let consolidated_edge_nodes =
             consolidated_edge_nodes(bytes, consolidated_records, &consolidated_circles)?;
         let consolidated_edge_runs = consolidated_edge_runs(

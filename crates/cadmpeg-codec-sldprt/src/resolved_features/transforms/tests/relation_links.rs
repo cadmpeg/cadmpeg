@@ -17,6 +17,8 @@ use crate::resolved_features::typed_relations::marker_owns_constraint;
 use crate::resolved_features::typed_relations::relation_owner_markers;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
+use crate::test_support::design::point_entity;
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveAngle;
@@ -171,22 +173,16 @@ fn axis_relation_accepts_two_forward_points_through_identity_collisions() {
         (first.id(), &first),
         (second.id(), &second),
     ]);
-    let first_entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#first-entity").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 0.0),
-        })
-        .unwrap(),
+    let first_entity = point_entity(
+        "synthetic:test:id#first-entity",
+        &sketch,
+        Point2::new(0.0, 0.0),
     )
     .with_native_ref(Some(first.id().to_string()));
-    let second_entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#second-entity").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(1.0, 0.0),
-        })
-        .unwrap(),
+    let second_entity = point_entity(
+        "synthetic:test:id#second-entity",
+        &sketch,
+        Point2::new(1.0, 0.0),
     )
     .with_native_ref(Some(second.id().to_string()));
     let entities = vec![first_entity.clone(), second_entity.clone()];
@@ -364,13 +360,7 @@ fn self_identifying_forward_link_is_not_a_relation_locus() {
     ]);
 
     assert_eq!(
-        relation_operand_loci(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &relation,
-            &markers,
-            &loci
-        )
-        .unwrap(),
+        relation_operand_loci(&relation, &markers, &loci),
         Some(vec![
             SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first-point").unwrap()),
             SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second-point").unwrap()),
@@ -627,11 +617,6 @@ fn driving_point_distances_resolve_omitted_solver_points() {
             archive_object_id: None,
         };
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
-            names: Vec::new(),
             scalars: vec![
                 scalar(
                     "center-1",
@@ -649,14 +634,8 @@ fn driving_point_distances_resolve_omitted_solver_points() {
                     vec![operand(12, None), operand(13, None)],
                 ),
             ],
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
             sketch_entities: vec![origin, negative, first_center, second_center],
+            ..bare_lane("lane")
         };
 
         assert_eq!(
@@ -692,11 +671,6 @@ fn ambiguous_driving_point_distance_does_not_assign_solver_points() {
         entity_ref: None,
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
         scalars: vec![FeatureInputScalar {
             id: "distance".into(),
             parent: "lane".into(),
@@ -711,14 +685,8 @@ fn ambiguous_driving_point_distance_does_not_assign_solver_points() {
             archive_class: None,
             archive_object_id: None,
         }],
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![first, second, third],
+        ..bare_lane("lane")
     };
 
     assert!(inferred_point_coordinates_by_index(
@@ -764,13 +732,7 @@ fn terminal_profile_curve_resolves_point_identity_endpoints() {
 fn a_layered_marker_link_graph_resolves_each_marker_once() {
     const LAYERS: usize = 24;
     const WIDTH: usize = 3;
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let id = |layer: usize, column: usize| format!("marker-{layer}-{column}");
     let mut markers = Vec::new();
     for layer in 0..LAYERS {

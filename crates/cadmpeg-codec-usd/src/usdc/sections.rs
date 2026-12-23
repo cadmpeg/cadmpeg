@@ -156,9 +156,8 @@ fn tokens<'a>(
     // Each token is at least its terminating zero byte.
     let declared = chars
         .counted(declared, 1)
-        .map(cadmpeg_core::decode::BoundedCount::get)
         .ok_or_else(|| malformed("the token count exceeds the token bytes"))?;
-    let mut out = ctx.alloc_filled(declared, String::new(), "usdc_tokens")?;
+    let mut out = ctx.alloc_filled_bounded(declared, String::new(), "usdc_tokens")?;
     let mut rest = chars.window();
     for slot in &mut out {
         let end = rest

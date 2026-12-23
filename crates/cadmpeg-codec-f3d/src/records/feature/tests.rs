@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{assert_wire_preserved, assert_wire_refused};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 use cadmpeg_core::serde_erase::json as json_wire;
 
@@ -105,11 +106,7 @@ fn absent_flattened_scope_payloads_preserve_the_wire() {
     ] {
         let scope = DesignParameterScope::empty("scope", kind, 1);
         let wire = json_wire::to_string(&scope).expect("serialize scope");
-        let decoded: DesignParameterScope = serde_json::from_str(&wire).expect("empty payload");
-        assert_eq!(
-            json_wire::to_string(&decoded).expect("serialize scope"),
-            wire
-        );
+        assert_wire_preserved::<DesignParameterScope>(&wire);
     }
 }
 
@@ -121,20 +118,18 @@ fn revolve_opposite_angle_preserves_wire_and_rejects_partial_source_location() {
         ",\"opposite_angle_record_index\":4,\"opposite_angle_offset\":80}",
     ] {
         let wire = format!("{base}{tail}");
-        let value: crate::records::feature::path_features::DesignRevolveConstruction =
-            serde_json::from_str(&wire).expect("revolve construction");
-        assert_eq!(json_wire::to_string(&value).expect("revolve wire"), wire);
+        assert_wire_preserved::<crate::records::feature::path_features::DesignRevolveConstruction>(
+            &wire,
+        );
     }
     for tail in [
         ",\"opposite_angle_record_index\":4}",
         ",\"opposite_angle_offset\":80}",
     ] {
-        let error = serde_json::from_str::<
-            crate::records::feature::path_features::DesignRevolveConstruction,
-        >(&format!("{base}{tail}"))
-        .expect_err("partial opposite angle location");
-        assert!(error.to_string().contains("opposite_angle_record_index"));
-        assert!(error.to_string().contains("opposite_angle_offset"));
+        assert_wire_refused::<crate::records::feature::path_features::DesignRevolveConstruction>(
+            &format!("{base}{tail}"),
+            &["opposite_angle_record_index", "opposite_angle_offset"],
+        );
     }
 }
 
@@ -146,20 +141,16 @@ fn extrude_prefixes_preserve_wire_and_reject_partial_locations() {
         ",\"operation_prefix_marker\":1,\"operation_prefix_marker_offset\":37",
     ] {
         let wire = format!("{reference}{fields}}}");
-        let value: crate::records::feature::extrude::DesignExtrudePrologueReference =
-            serde_json::from_str(&wire).expect("prologue reference");
-        assert_eq!(
-            json_wire::to_string(&value).expect("prologue reference wire"),
-            wire
+        assert_wire_preserved::<crate::records::feature::extrude::DesignExtrudePrologueReference>(
+            &wire,
         );
     }
     for marker in [0, 2, u8::MAX] {
         let wire = format!("{reference},\"operation_prefix_marker\":{marker},\"operation_prefix_marker_offset\":37}}");
-        let error = serde_json::from_str::<
-            crate::records::feature::extrude::DesignExtrudePrologueReference,
-        >(&wire)
-        .expect_err("invalid prefix marker");
-        assert!(error.to_string().contains("operation_prefix_marker"));
+        assert_wire_refused::<crate::records::feature::extrude::DesignExtrudePrologueReference>(
+            &wire,
+            &["operation_prefix_marker"],
+        );
     }
     for field in ["operation_prefix_marker", "operation_prefix_marker_offset"] {
         let error = serde_json::from_str::<
@@ -189,12 +180,7 @@ fn extrude_prefixes_preserve_wire_and_reject_partial_locations() {
                 None => String::new(),
             };
             let wire = format!("{{\"layout\":\"{layout}\"{fields}{suffix}");
-            let value: crate::records::feature::extrude::DesignExtrudePrologue =
-                serde_json::from_str(&wire).expect("extrude prologue");
-            assert_eq!(
-                json_wire::to_string(&value).expect("extrude prologue wire"),
-                wire
-            );
+            assert_wire_preserved::<crate::records::feature::extrude::DesignExtrudePrologue>(&wire);
         }
         for invalid in [2, u8::MAX] {
             let wire = format!(
@@ -222,8 +208,7 @@ fn mirror_references_preserve_wire_and_reject_partial_locations() {
     let prefix = r#"{"count":2,"count_record_index":11,"count_offset":0,"stitch_tolerance":0.001,"stitch_tolerance_record_index":12,"stitch_tolerance_offset":0,"seed_group_record_index":20,"plane_group_record_index":30"#;
     for fields in ["", ",\"seed_feature_scope_record_index\":40,\"seed_feature_reference_offset\":100", ",\"plane_scope_record_index\":50,\"plane_reference_offset\":200", ",\"seed_feature_scope_record_index\":40,\"seed_feature_reference_offset\":100,\"plane_scope_record_index\":50,\"plane_reference_offset\":200"] {
         let wire = format!("{prefix}{fields}}}");
-        let value: crate::records::feature::mirror::DesignMirrorConstruction = serde_json::from_str(&wire).expect("mirror construction");
-        assert_eq!(json_wire::to_string(&value).expect("mirror wire"), wire);
+        assert_wire_preserved::<crate::records::feature::mirror::DesignMirrorConstruction>(&wire);
     }
     for field in [
         "seed_feature_scope_record_index",
@@ -276,12 +261,10 @@ fn hole_construction_preserves_tangent_and_input_reference_wire() {
         let wire = format!(
             "{prefix},\"input_record_indices\":{indices},\"input_record_offsets\":{offsets}}}"
         );
-        let error =
-            serde_json::from_str::<crate::records::feature::hole::DesignHoleConstruction>(&wire)
-                .expect_err("unequal input arrays")
-                .to_string();
-        assert!(error.contains("input_record_indices"));
-        assert!(error.contains("input_record_offsets"));
+        assert_wire_refused::<crate::records::feature::hole::DesignHoleConstruction>(
+            &wire,
+            &["input_record_indices", "input_record_offsets"],
+        );
     }
 }
 
@@ -296,9 +279,7 @@ fn coil_values_preserve_optional_locations_and_reject_orphan_offsets() {
     ] {
         let unlocated = format!("{{\"{field}\":{value}}}");
         if unlocated_is_legal {
-            let parsed: crate::records::feature::coil::DesignCoilScope =
-                serde_json::from_str(&unlocated).expect("dialect-fixed Coil field");
-            assert_eq!(json_wire::to_string(&parsed).expect("Coil wire"), unlocated);
+            assert_wire_preserved::<crate::records::feature::coil::DesignCoilScope>(&unlocated);
         } else {
             let error =
                 serde_json::from_str::<crate::records::feature::coil::DesignCoilScope>(&unlocated)
@@ -312,9 +293,7 @@ fn coil_values_preserve_optional_locations_and_reject_orphan_offsets() {
             format!("{{\"{field}\":{value},\"{field}_offset\":0}}"),
             format!("{{\"{field}\":{value},\"{field}_offset\":30}}"),
         ] {
-            let parsed: crate::records::feature::coil::DesignCoilScope =
-                serde_json::from_str(&wire).expect("valid Coil field");
-            assert_eq!(json_wire::to_string(&parsed).expect("Coil wire"), wire);
+            assert_wire_preserved::<crate::records::feature::coil::DesignCoilScope>(&wire);
         }
         let wire = format!("{{\"{field}_offset\":30}}");
         let error = serde_json::from_str::<crate::records::feature::coil::DesignCoilScope>(&wire)
@@ -481,20 +460,21 @@ fn snapshot_body_rows_preserve_wire_and_reject_unequal_arrays() {
                 let wire = format!(
                     r#"{{"body_entity_suffixes":{values_wire},"body_entity_suffix_offsets":{offsets_wire},"body_entity_fields":{fields_wire},"related_guids":["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","cccccccc-cccc-4ccc-8ccc-cccccccccccc"],"related_guid_offsets":[66,142,275],"linkage_record":301,"linkage_record_offset":234,"auxiliary_record":401,"auxiliary_record_offset":253}}"#
                 );
-                let parsed = serde_json::from_str::<
-                    crate::records::feature::base_feature::DesignBaseFeatureConstruction,
-                >(&wire);
                 if values == offsets && values == fields {
-                    assert_eq!(
-                        json_wire::to_string(&parsed.expect("complete snapshot rows"))
-                            .expect("snapshot wire"),
-                        wire
-                    );
+                    assert_wire_preserved::<
+                        crate::records::feature::base_feature::DesignBaseFeatureConstruction,
+                    >(&wire);
                 } else {
-                    let error = parsed.expect_err("unequal snapshot arrays").to_string();
-                    assert!(error.contains("body_entity_suffixes"));
-                    assert!(error.contains("body_entity_suffix_offsets"));
-                    assert!(error.contains("body_entity_fields"));
+                    assert_wire_refused::<
+                        crate::records::feature::base_feature::DesignBaseFeatureConstruction,
+                    >(
+                        &wire,
+                        &[
+                            "body_entity_suffixes",
+                            "body_entity_suffix_offsets",
+                            "body_entity_fields",
+                        ],
+                    );
                 }
             }
         }
@@ -562,12 +542,9 @@ fn base_feature_result_rows_preserve_complete_and_unrepeated_runs() {
             let wire = format!(
                 r#"{{"body_entity_suffixes":{suffixes},"body_entity_suffix_offsets":{suffix_offsets},"body_entity_fields":{fields},"body_reference_records":{references},"body_reference_record_offsets":{reference_offsets},"body_reference_fields":{fields},"repeated_reference_fields":{repeated},"metadata_record":401,"metadata_record_offset":110,"metadata_field":"0000","result_records":{results},"result_record_offsets":{result_offsets},"result_fields":{fields}}}"#
             );
-            let construction: crate::records::feature::base_feature::DesignBaseFeatureConstruction =
-                serde_json::from_str(&wire).expect("aligned result rows");
-            assert_eq!(
-                json_wire::to_string(&construction).expect("result wire"),
-                wire
-            );
+            assert_wire_preserved::<
+                crate::records::feature::base_feature::DesignBaseFeatureConstruction,
+            >(&wire);
             let value: serde_json::Value = serde_json::from_str(&wire).expect("result JSON");
             for field in [
                 "body_entity_suffixes",
@@ -600,10 +577,9 @@ fn base_feature_result_rows_preserve_complete_and_unrepeated_runs() {
                 );
             }
             let mut invalid = value;
-            invalid["repeated_reference_fields"] = cadmpeg_core::json!(vec![
-                    cadmpeg_ir::native::bytes::NativeBytes::from([0; 6]);
-                    count + 1
-                ]);
+            invalid["repeated_reference_fields"] = cadmpeg_core::json!((0..=count)
+                .map(|_| cadmpeg_ir::native::bytes::NativeBytes::from([0; 6]))
+                .collect::<Vec<_>>());
             let error = json_wire::from_value::<
                 crate::records::feature::base_feature::DesignBaseFeatureConstruction,
             >(invalid)
@@ -723,9 +699,8 @@ fn rectangular_pattern_rows_preserve_wire_and_reject_parallel_mismatch() {
             json_wire::from_value(value.clone()).unwrap();
         let expected = json_wire::to_string(&wire).unwrap();
         let native: crate::records::feature::patterns::DesignRectangularPatternInstances =
-            serde_json::from_str(&expected).unwrap();
+            assert_wire_preserved(&expected);
         assert_eq!(native.instance_count(), index_from_u32(count));
-        assert_eq!(json_wire::to_string(&native).unwrap(), expected);
         if count != 0 {
             let mut component = value.clone();
             component["component_occurrences"] = cadmpeg_core::json!({
@@ -735,9 +710,9 @@ fn rectangular_pattern_rows_preserve_wire_and_reject_parallel_mismatch() {
             let wire: crate::records::feature::patterns::DesignRectangularPatternInstancesWire =
                 json_wire::from_value(component.clone()).unwrap();
             let expected = json_wire::to_string(&wire).unwrap();
-            let native: crate::records::feature::patterns::DesignRectangularPatternInstances =
-                serde_json::from_str(&expected).unwrap();
-            assert_eq!(json_wire::to_string(&native).unwrap(), expected);
+            assert_wire_preserved::<
+                crate::records::feature::patterns::DesignRectangularPatternInstances,
+            >(&expected);
             component["component_occurrences"]["generated_occurrence_guids"] =
                 cadmpeg_core::json!([
                     "99999999-9999-4999-8999-999999999999",
@@ -800,8 +775,8 @@ fn edge_flange_rows_preserve_wire_and_reject_parallel_mismatch() {
             width_parameter_source:
                 crate::records::feature::sheet_metal::DesignEdgeFlangeWidthParameterSource::EdgeWidth,
             settings_record_index: 402,
-            bend_radius: 0.25,
-            bend_radius_offset: 500,
+            thickness_copy: 0.25,
+            thickness_copy_offset: 500,
             resolved_bend_radius: None,
             reference_side_code: 4,
             height_datum: crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum::InnerFaces,
@@ -809,19 +784,18 @@ fn edge_flange_rows_preserve_wire_and_reject_parallel_mismatch() {
         };
         let expected = json_wire::to_string(&wire).unwrap();
         let native: crate::records::feature::sheet_metal::DesignEdgeFlangeOperation =
-            serde_json::from_str(&expected).unwrap();
+            assert_wire_preserved(&expected);
         assert_eq!(
             native.selection.shape().edges().count(),
             index_from_u32(count)
         );
-        assert_eq!(json_wire::to_string(&native).unwrap(), expected);
         for radius in [0.0, -1.0, f64::INFINITY, f64::NAN] {
             let mut invalid = wire.clone();
-            invalid.bend_radius = radius;
+            invalid.thickness_copy = radius;
             let error =
                 crate::records::feature::sheet_metal::DesignEdgeFlangeOperation::try_from(invalid)
-                    .expect_err("invalid bend radius");
-            assert!(error.contains("bend_radius"));
+                    .expect_err("invalid thickness");
+            assert!(error.contains("thickness_copy"));
         }
         for mode in [
             crate::records::feature::sheet_metal::DesignEdgeWidthMode::Symmetric,
@@ -928,9 +902,9 @@ fn edge_flange_rows_preserve_wire_and_reject_parallel_mismatch() {
                 reference_record_indices: [720, 721],
             };
         let expected = json_wire::to_string(&to_object).unwrap();
-        let native: crate::records::feature::sheet_metal::DesignEdgeFlangeOperation =
-            serde_json::from_str(&expected).unwrap();
-        assert_eq!(json_wire::to_string(&native).unwrap(), expected);
+        assert_wire_preserved::<crate::records::feature::sheet_metal::DesignEdgeFlangeOperation>(
+            &expected,
+        );
         for field in [
             "edge_wrapper_record_indices",
             "edge_group_record_indices",
@@ -993,8 +967,7 @@ fn scope_reference_runs_preserve_wire_and_reject_partial_locations() {
                 "\"paired_byte_offset\":128",
                 &format!("\"paired_byte_offset\":{}", kind_offset + 96),
             );
-        let scope: DesignParameterScope = serde_json::from_str(&wire).unwrap();
-        assert_eq!(json_wire::to_string(&scope).unwrap(), wire);
+        let scope: DesignParameterScope = assert_wire_preserved(&wire);
         assert_eq!(
             scope.reference_members().values().len(),
             scope.reference_members().len()
@@ -1023,11 +996,10 @@ fn scope_reference_runs_preserve_wire_and_reject_partial_locations() {
                 "\"reference_member_offsets\":[14]",
                 &format!("\"reference_member_offsets\":{offsets}"),
             );
-        let error = serde_json::from_str::<DesignParameterScope>(&wire)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("reference_members"));
-        assert!(error.contains("reference_member_offsets"));
+        assert_wire_refused::<DesignParameterScope>(
+            &wire,
+            &["reference_members", "reference_member_offsets"],
+        );
     }
 }
 
@@ -1103,7 +1075,8 @@ fn fixed_fillet_law_wire_preserves_scalar_order_and_rejects_partial_lanes() {
     }
     for radii in [vec![1.0], vec![1.0, 2.0, 3.0]] {
         let wire = cadmpeg_core::json!({
-            "radius_record_indexes": vec![10; radii.len()], "radius_offsets": vec![100; radii.len()], "radii": radii,
+            "radius_record_indexes": radii.iter().map(|_| 10).collect::<Vec<_>>(),
+            "radius_offsets": radii.iter().map(|_| 100).collect::<Vec<_>>(), "radii": radii,
             "intermediate_parameters": [0.25, 0.5], "intermediate_parameter_record_indexes": [20, 21], "intermediate_parameter_offsets": [200, 208]
         });
         assert!(json_wire::from_value::<
@@ -1244,20 +1217,14 @@ fn mirror_plane_wire_rejects_partial_placement() {
         format!(",\"plane_origin\":{origin},\"plane_normal\":{normal}"),
     ] {
         let wire = format!("{prefix}{fields}}}");
-        let construction: crate::records::feature::mirror::DesignMirrorConstruction =
-            serde_json::from_str(&wire).unwrap();
-        assert_eq!(json_wire::to_string(&construction).unwrap(), wire);
+        assert_wire_preserved::<crate::records::feature::mirror::DesignMirrorConstruction>(&wire);
     }
     for (field, value) in [("plane_origin", origin), ("plane_normal", normal)] {
         let invalid = format!("{prefix},\"{field}\":{value}}}");
-        let error =
-            serde_json::from_str::<crate::records::feature::mirror::DesignMirrorConstruction>(
-                &invalid,
-            )
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("plane_origin"));
-        assert!(error.contains("plane_normal"));
+        assert_wire_refused::<crate::records::feature::mirror::DesignMirrorConstruction>(
+            &invalid,
+            &["plane_origin", "plane_normal"],
+        );
     }
 }
 
@@ -1271,16 +1238,13 @@ fn coil_selection_preserves_wire_and_rejects_dependent_fields_without_identity()
         ",\"secondary_identity\":11,\"curve_secondary_identity\":13",
     ] {
         let wire = format!("{persistent}{fields}}}");
-        let selection: crate::records::feature::coil::DesignCoilSelection =
-            serde_json::from_str(&wire).unwrap();
-        assert_eq!(json_wire::to_string(&selection).unwrap(), wire);
+        assert_wire_preserved::<crate::records::feature::coil::DesignCoilSelection>(&wire);
     }
     let wire = format!("{persistent},\"curve_secondary_identity\":13}}");
-    let error = serde_json::from_str::<crate::records::feature::coil::DesignCoilSelection>(&wire)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("secondary_identity"));
-    assert!(error.contains("curve_secondary_identity"));
+    assert_wire_refused::<crate::records::feature::coil::DesignCoilSelection>(
+        &wire,
+        &["secondary_identity", "curve_secondary_identity"],
+    );
     let face = r#"{"kind":"face_recipe","asset_id":"00000001-1111-4111-8111-111111111111","context_id":"00000002-1111-4111-8111-111111111111","recipe_record_index":3,"recipe_record_byte_offset":40,"recipe_id":"recipe","recipe_kind":"#;
     for kind in ["face", "bounded_face"] {
         for fields in [
@@ -1289,24 +1253,20 @@ fn coil_selection_preserves_wire_and_rejects_dependent_fields_without_identity()
             ",\"design_id\":\"body\",\"design_selector\":{\"value\":2,\"byte_offset\":60}",
         ] {
             let wire = format!("{face}\"{kind}\"{fields}}}");
-            let selection: crate::records::feature::coil::DesignCoilSelection =
-                serde_json::from_str(&wire).unwrap();
-            assert_eq!(json_wire::to_string(&selection).unwrap(), wire);
+            assert_wire_preserved::<crate::records::feature::coil::DesignCoilSelection>(&wire);
         }
     }
     let wire = format!("{face}\"face\",\"design_selector\":{{\"value\":2,\"byte_offset\":60}}}}");
-    let error = serde_json::from_str::<crate::records::feature::coil::DesignCoilSelection>(&wire)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("design_id"));
-    assert!(error.contains("design_selector"));
+    assert_wire_refused::<crate::records::feature::coil::DesignCoilSelection>(
+        &wire,
+        &["design_id", "design_selector"],
+    );
     for kind in ["body", "edge", "vertex"] {
         let wire = format!("{face}\"{kind}\"}}");
-        let error =
-            serde_json::from_str::<crate::records::feature::coil::DesignCoilSelection>(&wire)
-                .unwrap_err()
-                .to_string();
-        assert!(error.contains("recipe_kind"));
+        assert_wire_refused::<crate::records::feature::coil::DesignCoilSelection>(
+            &wire,
+            &["recipe_kind"],
+        );
     }
 }
 
@@ -1317,8 +1277,7 @@ fn legacy_extrude_constants_and_geometry_preserve_wire() {
             r#"{{"layout":"legacy_distance","prefix_value":0,"prefix_value_offset":21,"operation":"join","operation_offset":25,"extent_kind":2,"extent_kind_offset":29,"direction_reversed":false,"direction_reversed_offset":33,"geometry_kind":{geometry_kind},"geometry_kind_offset":34}}"#
         );
         let prologue: crate::records::feature::extrude::DesignExtrudePrologue =
-            serde_json::from_str(&wire).unwrap();
-        assert_eq!(json_wire::to_string(&prologue).unwrap(), wire);
+            assert_wire_preserved(&wire);
         assert_eq!(
             prologue.extent(),
             Some(crate::records::feature::extrude::DesignExtrudeExtent::OneSidedDistance)
@@ -1364,28 +1323,20 @@ fn coil_placement_derives_only_the_encoded_identity_matrix() {
     ] {
         let wire = format!("{prefix}{matrix}{offset}}}");
         let placement: crate::records::feature::coil::DesignCoilPlacement =
-            serde_json::from_str(&wire).expect("coil placement");
-        assert_eq!(
-            json_wire::to_string(&placement).expect("coil placement wire"),
-            wire
-        );
+            assert_wire_preserved(&wire);
         assert_eq!(placement.explicit_transform.is_some(), !offset.is_empty());
     }
-    let error = serde_json::from_str::<crate::records::feature::coil::DesignCoilPlacement>(
+    assert_wire_refused::<crate::records::feature::coil::DesignCoilPlacement>(
         &format!("{prefix}{translated}}}"),
-    )
-    .expect_err("matrix requires its location");
-    assert!(error.to_string().contains("transform"));
-    assert!(error.to_string().contains("transform_offset"));
+        &["transform", "transform_offset"],
+    );
 }
 
 #[test]
 fn move_form_preserves_its_closed_integer_wire_domain() {
     for code in [0, 1, 2, 4, 5, 6] {
         let wire = code.to_string();
-        let form: crate::records::feature::direct_face::DesignMoveForm =
-            serde_json::from_str(&wire).expect("move form");
-        assert_eq!(json_wire::to_string(&form).expect("move form wire"), wire);
+        assert_wire_preserved::<crate::records::feature::direct_face::DesignMoveForm>(&wire);
     }
     for code in [3, 7, u32::MAX] {
         let error = serde_json::from_str::<crate::records::feature::direct_face::DesignMoveForm>(
@@ -1444,11 +1395,8 @@ fn combine_requires_boolean_operation_local_target_and_nonempty_tools() {
             r#"[{"record_index":2},{"record_index":3}]"#,
         ] {
             let wire = format!("{{\"form\":\"standard\",\"operation\":\"{operation}\",\"operation_offset\":20,\"keep_tools\":false,\"keep_tools_offset\":25,\"target\":{{\"record_index\":1}},\"tools\":{tools}}}");
-            let combine: crate::records::feature::combine::DesignCombineOperation =
-                serde_json::from_str(&wire).expect("combine operation");
-            assert_eq!(
-                json_wire::to_string(&combine).expect("combine operation wire"),
-                wire
+            assert_wire_preserved::<crate::records::feature::combine::DesignCombineOperation>(
+                &wire,
             );
         }
     }
@@ -1501,12 +1449,8 @@ fn thread_nominal_size_preserves_spelling_and_derives_numeric_wire_value() {
     ] {
         let json = wire(text, number);
         let thread: crate::records::feature::thread::DesignThreadConstruction =
-            serde_json::from_str(&json).expect("thread nominal size");
+            assert_wire_preserved(&json);
         assert_eq!(thread.nominal_size.text(), text);
-        assert_eq!(
-            json_wire::to_string(&thread).expect("thread nominal-size wire"),
-            json
-        );
     }
     for text in ["", "-", "0", "-0.0", "-1", "NaN", "inf", "1e9999"] {
         let error =
@@ -1525,12 +1469,7 @@ fn thread_nominal_size_preserves_spelling_and_derives_numeric_wire_value() {
     let compact = wire("1.0", "1.0").replace("\"standard\"", "\"compact\"");
     for index in [1, u32::MAX] {
         let json = compact.replace("\"face_group_record_indices\"", &format!("\"trailing_reference_record_index\":{index},\"trailing_reference_offset\":100,\"face_group_record_indices\""));
-        let thread: crate::records::feature::thread::DesignThreadConstruction =
-            serde_json::from_str(&json).expect("compact trailer reference");
-        assert_eq!(
-            json_wire::to_string(&thread).expect("compact trailer wire"),
-            json
-        );
+        assert_wire_preserved::<crate::records::feature::thread::DesignThreadConstruction>(&json);
     }
     let invalid = compact.replace("\"face_group_record_indices\"", "\"trailing_reference_record_index\":0,\"trailing_reference_offset\":100,\"face_group_record_indices\"");
     let error =
@@ -1698,33 +1637,34 @@ fn scope_history_state_offset_is_derived_and_wire_mismatches_are_rejected() {
 }
 
 #[test]
-fn bend_radius_requires_a_positive_finite_value() {
+fn thickness_copy_requires_a_positive_finite_value() {
     for value in [0.0, -0.0, -1.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         assert!(cadmpeg_ir::scalar::PositiveReal::new(value).is_none());
     }
     for radius in [f64::MIN_POSITIVE, 0.25, f64::MAX] {
-        let value = cadmpeg_ir::scalar::PositiveReal::new(radius).expect("positive finite radius");
+        let value =
+            cadmpeg_ir::scalar::PositiveReal::new(radius).expect("positive finite thickness");
         assert_eq!(value.get(), radius);
         let wire = cadmpeg_core::json!({
             "edge_wrapper_record_index": 1, "edge_group_record_index": 2,
             "edge_operand_record_index": 5, "aggregate_group_record_index": 6,
             "aggregate_operand_record_index": 9,
-            "parameter_owners": {"kind": "gap_length", "gap_owner_record_index": 10, "length_owner_record_index": 11},
-            "settings_record_index": 12, "bend_radius": radius, "bend_radius_offset": 100,
+            "parameter_owners": {"gap": 10, "length": 11}, "form": "flat", "frame": "version_seven",
+            "settings_record_index": 12, "thickness_copy": radius, "thickness_copy_offset": 100,
             "bend_position": "adjacent", "flipped": false
         });
         let operation: crate::records::feature::sheet_metal::DesignHemOperation =
-            json_wire::from_value(wire.clone()).expect("valid radius");
-        assert_eq!(operation.bend_radius.get(), radius);
+            json_wire::from_value(wire.clone()).expect("valid thickness");
+        assert_eq!(operation.thickness_copy.get(), radius);
         assert_eq!(json_wire::to_value(operation).expect("serialize hem"), wire);
         for invalid in [0.0, -1.0] {
             let mut bad = wire.clone();
-            bad["bend_radius"] = invalid.into();
+            bad["thickness_copy"] = invalid.into();
             let error = json_wire::from_value::<
                 crate::records::feature::sheet_metal::DesignHemOperation,
             >(bad)
-            .expect_err("invalid bend radius");
-            assert!(error.to_string().contains("bend_radius"));
+            .expect_err("invalid thickness");
+            assert!(error.to_string().contains("thickness_copy"));
         }
     }
 }
@@ -1785,8 +1725,11 @@ fn surface_trim_sidecar_requires_a_nonempty_cell_table() {
     assert_eq!(json_wire::to_value(record).unwrap(), wire);
     for count in [0, 1, 3] {
         let mut invalid_chain = wire.clone();
-        invalid_chain["chain_records"] =
-            serde_json::Value::Array(vec![wire["chain_records"][0].clone(); count]);
+        invalid_chain["chain_records"] = serde_json::Value::Array(
+            (0..count)
+                .map(|_| wire["chain_records"][0].clone())
+                .collect(),
+        );
         assert!(
             json_wire::from_value::<super::surface_ops::DesignSurfaceTrimOperation>(invalid_chain)
                 .is_err()

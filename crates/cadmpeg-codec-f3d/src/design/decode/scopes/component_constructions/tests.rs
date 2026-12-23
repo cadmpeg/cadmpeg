@@ -3,10 +3,15 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::exact_component_insert_construction;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::test_support::lp_utf16;
+use crate::test_support::component_insert_frames::{
+    compact_carrier, typed_reference, typed_relation, COMPANION_TYPE_GUID,
+    COMPONENT_INSERT_TYPE_GUID, NULL_GUID, ROLE, TRANSFORM,
+};
+use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
 
 mod compact_legacy_insert;
 mod partial_placement;
+mod tail_form_insert;
 mod typed_insert;
 
 fn tested_component_insert_construction(
@@ -17,17 +22,155 @@ fn tested_component_insert_construction(
     exact_component_insert_construction(bytes, records, scope).unwrap()
 }
 
+/// The payload that follows the header of a grouped component-insert carrier.
+/// `role_form` is the second byte behind the first role and `join` is the
+/// identity between the two metadata GUIDs and the repeated component GUID.
+fn push_identity_carrier(bytes: &mut Vec<u8>, role: &str, role_form: u8, join: u64) {
+    let component_guid = "11111111-2222-3333-4444-555555555555";
+    let type_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.push(1);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend_from_slice(&17_u64.to_le_bytes());
+    bytes.push(1);
+    bytes.extend_from_slice(&[0; 4]);
+    lp_utf16(bytes, component_guid);
+    bytes.push(0);
+    lp_ascii(bytes, type_guid);
+    lp_utf16(bytes, role);
+    bytes.extend_from_slice(&[0, role_form, 0, 0, 0, 0, 1, 0, 0, 0]);
+    lp_utf16(bytes, "66666666-7777-8888-9999-aaaaaaaaaaaa");
+    lp_utf16(bytes, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff");
+    bytes.extend_from_slice(&[0, 1]);
+    bytes.extend_from_slice(&join.to_le_bytes());
+    bytes.extend_from_slice(&[1, 0, 0, 0, 0]);
+    lp_utf16(bytes, component_guid);
+    bytes.push(0);
+    lp_ascii(bytes, type_guid);
+    lp_utf16(bytes, role);
+    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
+    lp_utf16(bytes, role);
+    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+/// Append the 57-byte relation record of a component insert. Each of its three
+/// marked members ends in one zero byte fewer than the one before it.
+fn push_insert_relation(
+    bytes: &mut Vec<u8>,
+    class_tag: [u8; 3],
+    record_index: u32,
+    members: [u32; 3],
+) {
+    let relation_at = bytes.len();
+    indexed_header(bytes, class_tag, record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    for (reference, zeros) in members.into_iter().zip([8, 7, 6]) {
+        bytes.push(1);
+        bytes.extend_from_slice(&reference.to_le_bytes());
+        bytes.extend(std::iter::repeat_n(0, zeros));
+    }
+    assert_eq!(bytes.len(), relation_at + 57);
+}
+
+/// Append a 261-byte identity-form `Component Insert` scope record that names
+/// `relation_record_index`, close it with its paired header, and return its
+/// decoded scope and its offset.
+fn push_identity_insert_scope(
+    bytes: &mut Vec<u8>,
+    class_tag: &str,
+    record_index: u32,
+    paired_class_tag: &str,
+    relation_record_index: u32,
+) -> (DesignParameterScope, usize) {
+    let three_bytes = |tag: &str| <[u8; 3]>::try_from(tag.as_bytes()).expect("three-byte tag");
+    let scope_at = bytes.len();
+    indexed_header(bytes, three_bytes(class_tag), record_index);
+    bytes.resize(scope_at + 261, 0);
+    bytes[scope_at + 20] = 1;
+    bytes[scope_at + 25..scope_at + 33].copy_from_slice(&17_u64.to_le_bytes());
+    bytes[scope_at + 37] = 1;
+    bytes[scope_at + 38..scope_at + 42].copy_from_slice(&relation_record_index.to_le_bytes());
+    bytes[scope_at + 48..scope_at + 50].copy_from_slice(&[1, 1]);
+    bytes[scope_at + 50..scope_at + 54].copy_from_slice(&36_u32.to_le_bytes());
+    bytes[scope_at + 54..scope_at + 126].copy_from_slice(
+        &"00000000-0000-0000-0000-000000000000"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    indexed_header(bytes, three_bytes(paired_class_tag), record_index);
+
+    let mut scope = DesignParameterScope::empty(
+        &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
+        crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
+        record_index,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = u64_from_index(scope_at);
+            draft.reference_count_offset = draft.byte_offset + 9;
+            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    scope.class_tag =
+        crate::records::references::DesignClassTag::try_from(class_tag.to_owned()).unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 261;
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![relation_record_index],
+                vec![u64_from_index(scope_at + 38)],
+                "reference_members",
+            )
+            .unwrap();
+            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+            draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope.paired_class_tag =
+        crate::records::references::DesignClassTag::try_from(paired_class_tag.to_owned()).unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.paired_byte_offset = u64_from_index(scope_at + 261);
+            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    (scope, scope_at)
+}
+
+/// An identity-form insert of occurrence 17 whose role starts at offset 159
+/// and which stores no matrix.
+#[track_caller]
+fn assert_identity_insert(
+    construction: &crate::records::feature::assembly_features::DesignComponentInsertConstruction,
+    relation_record_index: u32,
+    carrier_record_index: u32,
+    role: &str,
+) {
+    assert_eq!(construction.relation_record_index, relation_record_index);
+    assert_eq!(construction.carrier_record_index, carrier_record_index);
+    assert_eq!(construction.occurrence_identity, Some(17));
+    assert_eq!(construction.neutron_role, role);
+    assert_eq!(construction.neutron_role_offset, 159);
+    assert_eq!(
+        *construction.transform(),
+        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+    );
+    assert_eq!(construction.transform_offset(), None);
+    assert_eq!(construction.carrier_transform_offset(), None);
+}
+
 #[test]
 fn component_insert_scope_joins_its_relation_carrier_role_and_transform() {
     run_component_insert_scope_fixture();
 }
 
 fn run_component_insert_scope_fixture() {
-    let header = |bytes: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32| {
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(class_tag);
-        bytes.extend_from_slice(&record_index.to_le_bytes());
-    };
     let transform: [[f64; 4]; 4] = [
         [1.0, 0.0, 0.0, -2.1],
         [0.0, 1.0, 0.0, 0.0],
@@ -36,7 +179,7 @@ fn run_component_insert_scope_fixture() {
     ];
     let role = "b2231f72-46dc-40fa-b8e8-10cd208d7df8";
     let mut bytes = Vec::new();
-    header(&mut bytes, b"256", 10);
+    indexed_header(&mut bytes, *b"256", 10);
     let role_at = bytes.len();
     bytes.extend_from_slice(&36_u32.to_le_bytes());
     bytes.extend(role.encode_utf16().flat_map(u16::to_le_bytes));
@@ -45,16 +188,8 @@ fn run_component_insert_scope_fixture() {
     for value in transform.into_iter().flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let relation_at = bytes.len();
-    header(&mut bytes, b"325", 20);
-    bytes.extend_from_slice(&[0; 10]);
-    for (ordinal, reference) in [10_u32, 11, 30].into_iter().enumerate() {
-        bytes.push(1);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-        bytes.extend(std::iter::repeat_n(0, [8, 7, 6][ordinal]));
-    }
-    assert_eq!(bytes.len(), relation_at + 57);
-    header(&mut bytes, b"259", 20);
+    push_insert_relation(&mut bytes, *b"325", 20, [10, 11, 30]);
+    indexed_header(&mut bytes, *b"259", 20);
     let scope_at = bytes.len();
     bytes.resize(scope_at + 399, 0);
     bytes[scope_at..scope_at + 4].copy_from_slice(&3_u32.to_le_bytes());
@@ -68,7 +203,7 @@ fn run_component_insert_scope_fixture() {
         let at = scope_at + 50 + ordinal * 8;
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
-    header(&mut bytes, b"259", 30);
+    indexed_header(&mut bytes, *b"259", 30);
     let scope = DesignParameterScope::try_new(
         crate::records::feature::scope::DesignParameterScopeDraft {
             id: "f3d:Design/BulkStream.dat:design-parameter-scope#30".into(),
@@ -171,7 +306,7 @@ fn run_component_insert_scope_fixture() {
             let at = scope_at + transform_at + ordinal * 8;
             legacy[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
-        header(
+        indexed_header(
             &mut legacy,
             paired_class_tag
                 .as_bytes()
@@ -206,7 +341,7 @@ fn run_component_insert_scope_fixture() {
     }
 
     let mut expanded = Vec::new();
-    header(&mut expanded, b"312", 10);
+    indexed_header(&mut expanded, *b"312", 10);
     let expanded_carrier_transform_at = expanded.len();
     for value in transform.into_iter().flatten() {
         expanded.extend_from_slice(&value.to_le_bytes());
@@ -216,7 +351,7 @@ fn run_component_insert_scope_fixture() {
     expanded.extend(role.encode_utf16().flat_map(u16::to_le_bytes));
     expanded.extend_from_slice(&[0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     let expanded_relation_at = expanded.len();
-    header(&mut expanded, b"338", 20);
+    indexed_header(&mut expanded, *b"338", 20);
     expanded.resize(expanded_relation_at + 58, 0);
     expanded[expanded_relation_at + 21] = 1;
     expanded[expanded_relation_at + 22..expanded_relation_at + 26]
@@ -229,7 +364,7 @@ fn run_component_insert_scope_fixture() {
     expanded[expanded_relation_at + 48..expanded_relation_at + 52]
         .copy_from_slice(&30_u32.to_le_bytes());
     let expanded_scope_at = expanded.len();
-    header(&mut expanded, b"335", 30);
+    indexed_header(&mut expanded, *b"335", 30);
     expanded.resize(expanded_scope_at + 404, 0);
     expanded[expanded_scope_at + 20] = 1;
     let occurrence_identity = 0x0102_0304_0506_0708_u64;
@@ -242,7 +377,7 @@ fn run_component_insert_scope_fixture() {
         let at = expanded_scope_at + 54 + ordinal * 8;
         expanded[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
-    header(&mut expanded, b"260", 30);
+    indexed_header(&mut expanded, *b"260", 30);
     let expanded_scope = DesignParameterScope::try_new(
         crate::records::feature::scope::DesignParameterScopeDraft {
             byte_offset: u64_from_index(expanded_scope_at),
@@ -291,7 +426,7 @@ fn run_component_insert_scope_fixture() {
     );
 
     let mut legacy = Vec::new();
-    header(&mut legacy, b"288", 10);
+    indexed_header(&mut legacy, *b"288", 10);
     legacy.resize(30, 0);
     lp_utf16(&mut legacy, "95cc7c78-04aa-4ffc-a36d-a512f02e0dda");
     let legacy_role_at = legacy.len();
@@ -310,15 +445,9 @@ fn run_component_insert_scope_fixture() {
     lp_utf16(&mut legacy, asset_identity);
     legacy.extend_from_slice(&[0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     let legacy_relation_at = legacy.len();
-    header(&mut legacy, b"325", 20);
-    legacy.extend_from_slice(&[0; 10]);
-    for (ordinal, reference) in [10_u32, 11, 30].into_iter().enumerate() {
-        legacy.push(1);
-        legacy.extend_from_slice(&reference.to_le_bytes());
-        legacy.extend(std::iter::repeat_n(0, [8, 7, 6][ordinal]));
-    }
+    push_insert_relation(&mut legacy, *b"325", 20, [10, 11, 30]);
     let legacy_scope_at = legacy.len();
-    header(&mut legacy, b"346", 30);
+    indexed_header(&mut legacy, *b"346", 30);
     legacy.resize(legacy_scope_at + 381, 0);
     legacy[legacy_scope_at + 20] = 1;
     legacy[legacy_scope_at + 37] = 1;
@@ -328,7 +457,7 @@ fn run_component_insert_scope_fixture() {
         let at = legacy_scope_at + 49 + ordinal * 8;
         legacy[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
-    header(&mut legacy, b"261", 30);
+    indexed_header(&mut legacy, *b"261", 30);
     let legacy_scope = DesignParameterScope::try_new(
         crate::records::feature::scope::DesignParameterScopeDraft {
             byte_offset: u64_from_index(legacy_scope_at),
@@ -365,122 +494,14 @@ fn run_component_insert_scope_fixture() {
 
 #[test]
 fn compact_component_insert_identity_form_joins_grouped_carrier() {
-    let header = |bytes: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32| {
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(class_tag);
-        bytes.extend_from_slice(&record_index.to_le_bytes());
-    };
-    let push_ascii = |bytes: &mut Vec<u8>, value: &str| {
-        bytes.extend_from_slice(
-            &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        bytes.extend_from_slice(value.as_bytes());
-    };
-    let component_guid = "11111111-2222-3333-4444-555555555555";
-    let type_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    let metadata_guid_a = "66666666-7777-8888-9999-aaaaaaaaaaaa";
-    let metadata_guid_b = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
     let role = "cccccccc-dddd-eeee-ffff-000000000000";
     let mut bytes = Vec::new();
-    header(&mut bytes, b"382", 10);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&17_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&[0; 4]);
-    lp_utf16(&mut bytes, component_guid);
-    bytes.push(0);
-    push_ascii(&mut bytes, type_guid);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0, 1, 0, 0, 0]);
-    lp_utf16(&mut bytes, metadata_guid_a);
-    lp_utf16(&mut bytes, metadata_guid_b);
-    bytes.extend_from_slice(&[0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
-    lp_utf16(&mut bytes, component_guid);
-    bytes.push(0);
-    push_ascii(&mut bytes, type_guid);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    indexed_header(&mut bytes, *b"382", 10);
+    push_identity_carrier(&mut bytes, role, 1, 3);
     assert_eq!(bytes.len(), 695);
-
-    let relation_at = bytes.len();
-    header(&mut bytes, b"399", 20);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&10_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&99_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 7]);
-    bytes.push(1);
-    bytes.extend_from_slice(&30_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    assert_eq!(bytes.len(), relation_at + 57);
-    header(&mut bytes, b"263", 20);
-
-    let scope_at = bytes.len();
-    header(&mut bytes, b"296", 30);
-    bytes.resize(scope_at + 261, 0);
-    bytes[scope_at + 20] = 1;
-    bytes[scope_at + 25..scope_at + 33].copy_from_slice(&17_u64.to_le_bytes());
-    bytes[scope_at + 37] = 1;
-    bytes[scope_at + 38..scope_at + 42].copy_from_slice(&20_u32.to_le_bytes());
-    bytes[scope_at + 48..scope_at + 50].copy_from_slice(&[1, 1]);
-    bytes[scope_at + 50..scope_at + 54].copy_from_slice(&36_u32.to_le_bytes());
-    bytes[scope_at + 54..scope_at + 126].copy_from_slice(
-        &"00000000-0000-0000-0000-000000000000"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>(),
-    );
-    header(&mut bytes, b"263", 30);
-
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#30",
-        crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
-        30,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.byte_offset = u64_from_index(scope_at);
-            draft.reference_count_offset = draft.byte_offset + 9;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("296".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 261;
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![20],
-                vec![u64_from_index(scope_at + 38)],
-                "reference_members",
-            )
-            .unwrap();
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.paired_byte_offset = u64_from_index(scope_at + 261);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    push_insert_relation(&mut bytes, *b"399", 20, [10, 99, 30]);
+    indexed_header(&mut bytes, *b"263", 20);
+    let (scope, _) = push_identity_insert_scope(&mut bytes, "296", 30, "263", 20);
 
     let construction = tested_component_insert_construction(
         &bytes,
@@ -488,133 +509,19 @@ fn compact_component_insert_identity_form_joins_grouped_carrier() {
         &scope,
     )
     .expect("compact identity component insert construction");
-    assert_eq!(construction.relation_record_index, 20);
-    assert_eq!(construction.carrier_record_index, 10);
-    assert_eq!(construction.occurrence_identity, Some(17));
-    assert_eq!(construction.neutron_role, role);
-    assert_eq!(construction.neutron_role_offset, 159);
-    assert_eq!(
-        *construction.transform(),
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
-    );
-    assert_eq!(construction.transform_offset(), None);
-    assert_eq!(construction.carrier_transform_offset(), None);
+    assert_identity_insert(&construction, 20, 10, role);
 }
 
 #[test]
 fn class_410_component_insert_identity_form_joins_class_380_carrier() {
-    let header = |bytes: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32| {
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(class_tag);
-        bytes.extend_from_slice(&record_index.to_le_bytes());
-    };
-    let push_ascii = |bytes: &mut Vec<u8>, value: &str| {
-        bytes.extend_from_slice(
-            &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        bytes.extend_from_slice(value.as_bytes());
-    };
-    let component_guid = "11111111-2222-3333-4444-555555555555";
-    let type_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    let metadata_guid_a = "66666666-7777-8888-9999-aaaaaaaaaaaa";
-    let metadata_guid_b = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
     let role = "cccccccc-dddd-eeee-ffff-000000000000";
     let mut bytes = Vec::new();
-    header(&mut bytes, b"380", 166);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&17_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&[0; 4]);
-    lp_utf16(&mut bytes, component_guid);
-    bytes.push(0);
-    push_ascii(&mut bytes, type_guid);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0, 1, 0, 0, 0]);
-    lp_utf16(&mut bytes, metadata_guid_a);
-    lp_utf16(&mut bytes, metadata_guid_b);
-    bytes.extend_from_slice(&[0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
-    lp_utf16(&mut bytes, component_guid);
-    bytes.push(0);
-    push_ascii(&mut bytes, type_guid);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    indexed_header(&mut bytes, *b"380", 166);
+    push_identity_carrier(&mut bytes, role, 1, 3);
     assert_eq!(bytes.len(), 695);
-
-    let relation_at = bytes.len();
-    header(&mut bytes, b"310", 167);
-    bytes.extend_from_slice(&[0; 10]);
-    for (ordinal, reference) in [166_u32, 168, 169].into_iter().enumerate() {
-        bytes.push(1);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-        bytes.extend(std::iter::repeat_n(0, [8, 7, 6][ordinal]));
-    }
-    assert_eq!(bytes.len(), relation_at + 57);
-    header(&mut bytes, b"261", 167);
-
-    let scope_at = bytes.len();
-    header(&mut bytes, b"410", 169);
-    bytes.resize(scope_at + 261, 0);
-    bytes[scope_at + 20] = 1;
-    bytes[scope_at + 25..scope_at + 33].copy_from_slice(&17_u64.to_le_bytes());
-    bytes[scope_at + 37] = 1;
-    bytes[scope_at + 38..scope_at + 42].copy_from_slice(&167_u32.to_le_bytes());
-    bytes[scope_at + 48..scope_at + 50].copy_from_slice(&[1, 1]);
-    bytes[scope_at + 50..scope_at + 54].copy_from_slice(&36_u32.to_le_bytes());
-    bytes[scope_at + 54..scope_at + 126].copy_from_slice(
-        &"00000000-0000-0000-0000-000000000000"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>(),
-    );
-    header(&mut bytes, b"261", 169);
-
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#169",
-        crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
-        169,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.byte_offset = u64_from_index(scope_at);
-            draft.reference_count_offset = draft.byte_offset + 9;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("410".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 261;
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![167],
-                vec![u64_from_index(scope_at + 38)],
-                "reference_members",
-            )
-            .unwrap();
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("261".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.paired_byte_offset = u64_from_index(scope_at + 261);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    push_insert_relation(&mut bytes, *b"310", 167, [166, 168, 169]);
+    indexed_header(&mut bytes, *b"261", 167);
+    let (scope, _) = push_identity_insert_scope(&mut bytes, "410", 169, "261", 167);
 
     let construction = tested_component_insert_construction(
         &bytes,
@@ -622,17 +529,7 @@ fn class_410_component_insert_identity_form_joins_class_380_carrier() {
         &scope,
     )
     .expect("class-410 component insert construction");
-    assert_eq!(construction.relation_record_index, 167);
-    assert_eq!(construction.carrier_record_index, 166);
-    assert_eq!(construction.occurrence_identity, Some(17));
-    assert_eq!(construction.neutron_role, role);
-    assert_eq!(construction.neutron_role_offset, 159);
-    assert_eq!(
-        *construction.transform(),
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
-    );
-    assert_eq!(construction.transform_offset(), None);
-    assert_eq!(construction.carrier_transform_offset(), None);
+    assert_identity_insert(&construction, 167, 166, role);
 
     bytes[4..7].copy_from_slice(b"382");
     assert!(tested_component_insert_construction(
@@ -645,119 +542,13 @@ fn class_410_component_insert_identity_form_joins_class_380_carrier() {
 
 #[test]
 fn class_434_component_insert_identity_form_joins_variable_role_class_341_carrier() {
-    let header = |bytes: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32| {
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(class_tag);
-        bytes.extend_from_slice(&record_index.to_le_bytes());
-    };
-    let push_ascii = |bytes: &mut Vec<u8>, value: &str| {
-        bytes.extend_from_slice(
-            &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        bytes.extend_from_slice(value.as_bytes());
-    };
-    let component_guid = "11111111-2222-3333-4444-555555555555";
-    let type_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    let metadata_guid_a = "66666666-7777-8888-9999-aaaaaaaaaaaa";
-    let metadata_guid_b = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
     let role = "cccccccc-dddd-eeee-ffff-000000000000_urn:test";
     let mut bytes = Vec::new();
-    header(&mut bytes, b"341", 166);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&17_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&[0; 4]);
-    lp_utf16(&mut bytes, component_guid);
-    bytes.push(0);
-    push_ascii(&mut bytes, type_guid);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0, 1, 0, 0, 0]);
-    lp_utf16(&mut bytes, metadata_guid_a);
-    lp_utf16(&mut bytes, metadata_guid_b);
-    bytes.extend_from_slice(&[0, 1]);
-    bytes.extend_from_slice(&17_u64.to_le_bytes());
-    bytes.extend_from_slice(&[1, 0, 0, 0, 0]);
-    lp_utf16(&mut bytes, component_guid);
-    bytes.push(0);
-    push_ascii(&mut bytes, type_guid);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-
-    let relation_at = bytes.len();
-    header(&mut bytes, b"348", 167);
-    bytes.extend_from_slice(&[0; 10]);
-    for (ordinal, reference) in [166_u32, 168, 169].into_iter().enumerate() {
-        bytes.push(1);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-        bytes.extend(std::iter::repeat_n(0, [8, 7, 6][ordinal]));
-    }
-    assert_eq!(bytes.len(), relation_at + 57);
-    header(&mut bytes, b"266", 167);
-
-    let scope_at = bytes.len();
-    header(&mut bytes, b"434", 169);
-    bytes.resize(scope_at + 261, 0);
-    bytes[scope_at + 20] = 1;
-    bytes[scope_at + 25..scope_at + 33].copy_from_slice(&17_u64.to_le_bytes());
-    bytes[scope_at + 37] = 1;
-    bytes[scope_at + 38..scope_at + 42].copy_from_slice(&167_u32.to_le_bytes());
-    bytes[scope_at + 48..scope_at + 50].copy_from_slice(&[1, 1]);
-    bytes[scope_at + 50..scope_at + 54].copy_from_slice(&36_u32.to_le_bytes());
-    bytes[scope_at + 54..scope_at + 126].copy_from_slice(
-        &"00000000-0000-0000-0000-000000000000"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>(),
-    );
-    header(&mut bytes, b"266", 169);
-
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#169",
-        crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
-        169,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.byte_offset = u64_from_index(scope_at);
-            draft.reference_count_offset = draft.byte_offset + 9;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("434".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 261;
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![167],
-                vec![u64_from_index(scope_at + 38)],
-                "reference_members",
-            )
-            .unwrap();
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("266".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.paired_byte_offset = u64_from_index(scope_at + 261);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    indexed_header(&mut bytes, *b"341", 166);
+    push_identity_carrier(&mut bytes, role, 1, 17);
+    push_insert_relation(&mut bytes, *b"348", 167, [166, 168, 169]);
+    indexed_header(&mut bytes, *b"266", 167);
+    let (scope, _) = push_identity_insert_scope(&mut bytes, "434", 169, "266", 167);
 
     let construction = tested_component_insert_construction(
         &bytes,
@@ -765,81 +556,22 @@ fn class_434_component_insert_identity_form_joins_variable_role_class_341_carrie
         &scope,
     )
     .expect("class-434 component insert construction");
-    assert_eq!(construction.relation_record_index, 167);
-    assert_eq!(construction.carrier_record_index, 166);
-    assert_eq!(construction.occurrence_identity, Some(17));
-    assert_eq!(construction.neutron_role, role);
-    assert_eq!(construction.neutron_role_offset, 159);
-    assert_eq!(
-        *construction.transform(),
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
-    );
-    assert_eq!(construction.transform_offset(), None);
-    assert_eq!(construction.carrier_transform_offset(), None);
+    assert_identity_insert(&construction, 167, 166, role);
 }
 
 #[test]
 fn class_426_component_insert_joins_legacy_relation_and_class_369_carrier() {
-    let header = |bytes: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32| {
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(class_tag);
-        bytes.extend_from_slice(&record_index.to_le_bytes());
-    };
-    let push_ascii = |bytes: &mut Vec<u8>, value: &str| {
-        bytes.extend_from_slice(
-            &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        bytes.extend_from_slice(value.as_bytes());
-    };
-    let component_guid = "11111111-2222-3333-4444-555555555555";
-    let type_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-    let metadata_guid_a = "66666666-7777-8888-9999-aaaaaaaaaaaa";
-    let metadata_guid_b = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
     let role = "cccccccc-dddd-eeee-ffff-000000000000";
     let mut bytes = Vec::new();
-    header(&mut bytes, b"369", 10);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&17_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&[0; 4]);
-    lp_utf16(&mut bytes, component_guid);
-    bytes.push(0);
-    push_ascii(&mut bytes, type_guid);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 3, 0, 0, 0, 0, 1, 0, 0, 0]);
-    lp_utf16(&mut bytes, metadata_guid_a);
-    lp_utf16(&mut bytes, metadata_guid_b);
-    bytes.extend_from_slice(&[0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
-    lp_utf16(&mut bytes, component_guid);
-    bytes.push(0);
-    push_ascii(&mut bytes, type_guid);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
-    lp_utf16(&mut bytes, role);
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    indexed_header(&mut bytes, *b"369", 10);
+    push_identity_carrier(&mut bytes, role, 3, 3);
     assert_eq!(bytes.len(), 695);
-
-    let relation_at = bytes.len();
-    header(&mut bytes, b"345", 20);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&10_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&21_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 7]);
-    bytes.push(1);
-    bytes.extend_from_slice(&30_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    assert_eq!(bytes.len(), relation_at + 57);
-    header(&mut bytes, b"258", 20);
+    push_insert_relation(&mut bytes, *b"345", 20, [10, 21, 30]);
+    indexed_header(&mut bytes, *b"258", 20);
     bytes.extend_from_slice(&[0; 19]);
 
     let child_at = bytes.len();
-    header(&mut bytes, b"393", 21);
+    indexed_header(&mut bytes, *b"393", 21);
     bytes.extend_from_slice(&[0; 20]);
     bytes.push(1);
     bytes.extend_from_slice(&20_u32.to_le_bytes());
@@ -848,65 +580,7 @@ fn class_426_component_insert_joins_legacy_relation_and_class_369_carrier() {
     bytes.extend_from_slice(&[0; 8]);
     assert_eq!(bytes.len(), child_at + 58);
 
-    let scope_at = bytes.len();
-    header(&mut bytes, b"426", 30);
-    bytes.resize(scope_at + 261, 0);
-    bytes[scope_at + 20] = 1;
-    bytes[scope_at + 25..scope_at + 33].copy_from_slice(&17_u64.to_le_bytes());
-    bytes[scope_at + 37] = 1;
-    bytes[scope_at + 38..scope_at + 42].copy_from_slice(&20_u32.to_le_bytes());
-    bytes[scope_at + 48..scope_at + 50].copy_from_slice(&[1, 1]);
-    bytes[scope_at + 50..scope_at + 54].copy_from_slice(&36_u32.to_le_bytes());
-    bytes[scope_at + 54..scope_at + 126].copy_from_slice(
-        &"00000000-0000-0000-0000-000000000000"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>(),
-    );
-    header(&mut bytes, b"258", 30);
-
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#30",
-        crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
-        30,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.byte_offset = u64_from_index(scope_at);
-            draft.reference_count_offset = draft.byte_offset + 9;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("426".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 261;
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![20],
-                vec![u64_from_index(scope_at + 38)],
-                "reference_members",
-            )
-            .unwrap();
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("258".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.paired_byte_offset = u64_from_index(scope_at + 261);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let (scope, scope_at) = push_identity_insert_scope(&mut bytes, "426", 30, "258", 20);
 
     let construction = tested_component_insert_construction(
         &bytes,
@@ -914,17 +588,7 @@ fn class_426_component_insert_joins_legacy_relation_and_class_369_carrier() {
         &scope,
     )
     .expect("class-426 component insert construction");
-    assert_eq!(construction.relation_record_index, 20);
-    assert_eq!(construction.carrier_record_index, 10);
-    assert_eq!(construction.occurrence_identity, Some(17));
-    assert_eq!(construction.neutron_role, role);
-    assert_eq!(construction.neutron_role_offset, 159);
-    assert_eq!(
-        *construction.transform(),
-        crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
-    );
-    assert_eq!(construction.transform_offset(), None);
-    assert_eq!(construction.carrier_transform_offset(), None);
+    assert_identity_insert(&construction, 20, 10, role);
 
     let external_role = "cccccccc-dddd-eeee-ffff-000000000000_urn:adsk.test:asset";
     let mut external_bytes = bytes[..155].to_vec();
@@ -985,11 +649,6 @@ fn class_426_component_insert_joins_legacy_relation_and_class_369_carrier() {
 
 #[test]
 fn class_283_component_insert_admits_compact_and_transformed_scopes() {
-    let header = |bytes: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32| {
-        bytes.extend_from_slice(&3_u32.to_le_bytes());
-        bytes.extend_from_slice(class_tag);
-        bytes.extend_from_slice(&record_index.to_le_bytes());
-    };
     let role = "b2231f72-46dc-40fa-b8e8-10cd208d7df8_urn:adsk.test:asset";
     let null_guid = "00000000-0000-0000-0000-000000000000";
     let component_guid = "11111111-2222-3333-4444-555555555555";
@@ -997,7 +656,7 @@ fn class_283_component_insert_admits_compact_and_transformed_scopes() {
     let make_fixture = |frame_length: usize, transform: [[f64; 4]; 4]| {
         let mut bytes = Vec::new();
         let carrier_at = bytes.len();
-        header(&mut bytes, b"334", 10);
+        indexed_header(&mut bytes, *b"334", 10);
         bytes.resize(
             carrier_at + crate::layout::component_insert_carrier_334_prefix::NEUTRON_ROLE,
             0,
@@ -1027,19 +686,11 @@ fn class_283_component_insert_admits_compact_and_transformed_scopes() {
             bytes.len()
         );
 
-        let relation_at = bytes.len();
-        header(&mut bytes, b"365", 20);
-        bytes.extend_from_slice(&[0; 10]);
-        for (reference, zero_count) in [(10_u32, 8), (99, 7), (30, 6)] {
-            bytes.push(1);
-            bytes.extend_from_slice(&reference.to_le_bytes());
-            bytes.extend(std::iter::repeat_n(0, zero_count));
-        }
-        assert_eq!(bytes.len(), relation_at + 57);
-        header(&mut bytes, b"262", 20);
+        push_insert_relation(&mut bytes, *b"365", 20, [10, 99, 30]);
+        indexed_header(&mut bytes, *b"262", 20);
 
         let scope_at = bytes.len();
-        header(&mut bytes, b"283", 30);
+        indexed_header(&mut bytes, *b"283", 30);
         bytes.resize(scope_at + frame_length, 0);
         bytes[scope_at + 21..scope_at + 29].copy_from_slice(&17_u64.to_le_bytes());
         bytes[scope_at + 33] = 1;
@@ -1076,7 +727,7 @@ fn class_283_component_insert_admits_compact_and_transformed_scopes() {
         bytes[scope_at + table + 19..scope_at + ordinal]
             .copy_from_slice(&crate::bytes::lp_utf16_bytes("Component Insert").unwrap());
         bytes[scope_at + ordinal..scope_at + ordinal + 4].copy_from_slice(&1_u32.to_le_bytes());
-        header(&mut bytes, b"262", 30);
+        indexed_header(&mut bytes, *b"262", 30);
 
         let mut scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#30",

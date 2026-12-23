@@ -76,7 +76,7 @@ pub(super) fn elements(
     {
         return Ok(None);
     }
-    let mut rows = ctx.alloc_filled(count.get(), None, "Creo annotation element rows")?;
+    let mut rows = ctx.alloc_filled_bounded(count, None, "Creo annotation element rows")?;
     let Some(first_row) = rows.first_mut() else {
         return Ok(None);
     };

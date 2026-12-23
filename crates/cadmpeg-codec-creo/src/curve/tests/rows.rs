@@ -12,6 +12,7 @@ use crate::curve::prototype_pcurve_endpoints;
 use crate::curve::prototype_topology_rows;
 use crate::curve::prototypes;
 use crate::curve::row_terminator;
+use crate::curve::tests::parse_depdb_segment;
 use crate::curve::topology_rows;
 use crate::curve::topology_rows_with_face_ids;
 use crate::curve::topology_suffix_candidates;
@@ -29,6 +30,7 @@ use crate::curve::Fc02ShortPcurveEndpoints;
 use crate::curve::Fc05Circle;
 use crate::curve::Fc05CylinderCapPair;
 use crate::curve::TopologySuffixCandidate;
+use crate::test_support::surface_row;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
@@ -265,42 +267,39 @@ fn two_chart_body_payload(count: u8, first_row: &[u8]) -> Vec<u8> {
     payload
 }
 
+/// The one record of a counted two-chart body between faces 10 and 11.
+#[track_caller]
+fn counted_two_chart_record(count: u8, first_row: &[u8]) -> crate::curve::TwoChartPcurveSamples {
+    let face_ids = BTreeSet::from([10, 11]);
+    let payload = two_chart_body_payload(count, first_row);
+    let mut records = two_chart_pcurve_samples(&payload, Some(&face_ids));
+    assert_eq!(records.len(), 1, "one counted fc {count:02x} body");
+    records.remove(0)
+}
+
 #[test]
 fn counted_two_chart_bodies_read_2d_positive_and_46_negative() {
     let mut first_row = vec![0x2d, 0x08, 0, 0, 0, 0, 0, 0];
     first_row.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
     first_row.extend_from_slice(&[0x46, 0x14, 0, 0, 0, 0, 0, 0]);
     first_row.extend_from_slice(&[0x2d, 0x14, 0, 0, 0, 0, 0, 0]);
-    let face_ids = BTreeSet::from([10, 11]);
 
-    let counted = two_chart_pcurve_samples(&two_chart_body_payload(3, &first_row), Some(&face_ids));
-    let [record] = counted.as_slice() else {
-        panic!("one counted fc 03 body");
-    };
+    let record = counted_two_chart_record(3, &first_row);
     assert_eq!(record.samples[0], [[3.0, -3.0], [-5.0, 5.0]]);
 
     let short_forms = [
         0x2f, 0x08, 0x00, 0x48, 0x08, 0x00, 0x48, 0x14, 0x00, 0x2f, 0x14, 0x00,
     ];
-    let counted =
-        two_chart_pcurve_samples(&two_chart_body_payload(3, &short_forms), Some(&face_ids));
-    let [record] = counted.as_slice() else {
-        panic!("one counted fc 03 body with short forms");
-    };
+    let record = counted_two_chart_record(3, &short_forms);
     assert_eq!(record.samples[0], [[3.0, -3.0], [-5.0, 5.0]]);
 
-    let two_sample =
-        two_chart_pcurve_samples(&two_chart_body_payload(2, &first_row), Some(&face_ids));
-    let [record] = two_sample.as_slice() else {
-        panic!("one counted fc 02 body");
-    };
+    let record = counted_two_chart_record(2, &first_row);
     assert_eq!(record.samples[0], [[3.0, -3.0], [-5.0, 5.0]]);
 }
 
 #[test]
 fn second_coordinates_read_their_axial_forms_at_every_sample_count() {
     let tail = [0x47, 0xae, 0x14, 0x7a, 0xe1, 0x48];
-    let face_ids = BTreeSet::from([10, 11]);
     for (prefix, high) in [(0x4f, 0xc1), (0x50, 0xc2), (0x57, 0xca)] {
         let mut first_row = vec![0x18, prefix];
         first_row.extend_from_slice(&tail);
@@ -309,18 +308,10 @@ fn second_coordinates_read_their_axial_forms_at_every_sample_count() {
             0x3f, high, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5],
         ]);
 
-        let two_sample =
-            two_chart_pcurve_samples(&two_chart_body_payload(2, &first_row), Some(&face_ids));
-        let [record] = two_sample.as_slice() else {
-            panic!("one counted fc 02 body");
-        };
+        let record = counted_two_chart_record(2, &first_row);
         assert_eq!(record.samples[0], [[0.0, expected], [0.0, 0.0]]);
 
-        let three_sample =
-            two_chart_pcurve_samples(&two_chart_body_payload(3, &first_row), Some(&face_ids));
-        let [record] = three_sample.as_slice() else {
-            panic!("one counted fc 03 body");
-        };
+        let record = counted_two_chart_record(3, &first_row);
         assert_eq!(record.samples[0], [[0.0, expected], [0.0, 0.0]]);
     }
 }
@@ -329,12 +320,8 @@ fn second_coordinates_read_their_axial_forms_at_every_sample_count() {
 fn counted_two_chart_first_coordinate_reads_positive_dict_prefixes() {
     let mut first_row = vec![0x4b, 0x20, 0, 0, 0, 0, 0];
     first_row.extend_from_slice(&[0x18, 0x18, 0x18]);
-    let face_ids = BTreeSet::from([10, 11]);
 
-    let counted = two_chart_pcurve_samples(&two_chart_body_payload(3, &first_row), Some(&face_ids));
-    let [record] = counted.as_slice() else {
-        panic!("one counted fc 03 body");
-    };
+    let record = counted_two_chart_record(3, &first_row);
     assert_eq!(
         record.samples[0][0][0],
         f64::from_be_bytes([0x3f, 0xb0, 0x20, 0, 0, 0, 0, 0])
@@ -344,19 +331,15 @@ fn counted_two_chart_first_coordinate_reads_positive_dict_prefixes() {
 #[test]
 fn counted_two_chart_first_chart_reads_low_dict_53() {
     let row = [0x53, 0, 0, 0, 0, 0, 0, 0x18, 0x18, 0x18];
-    let faces = BTreeSet::from([10, 11]);
-    let samples = two_chart_pcurve_samples(&two_chart_body_payload(3, &row), Some(&faces));
-    let [record] = samples.as_slice() else {
-        panic!("one counted two-chart body");
-    };
+    let record = counted_two_chart_record(3, &row);
     assert!((record.samples[0][0][0] - 21.0 / 128.0).abs() < 1.0e-12);
 }
 
 #[test]
 fn two_chart_sample_rows_do_not_claim_fc05_circle_bodies() {
     let mut payload = b"topol_ref_data\0".to_vec();
-    payload.extend_from_slice(&[7, 0, 4, 1, 0xf6, 0xfc, 5]);
-    payload.extend(std::iter::repeat_n(0x18, 20));
+    payload.extend_from_slice(&[7, 0, 4, 1, 0xf6, 0xfc, 5, 0x46]);
+    payload.extend(std::iter::repeat_n(0x18, 19));
     payload.extend_from_slice(&[10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3]);
 
     let face_ids = BTreeSet::from([10, 11]);
@@ -364,16 +347,20 @@ fn two_chart_sample_rows_do_not_claim_fc05_circle_bodies() {
 }
 
 #[test]
+fn counted_two_chart_claims_fc05_bodies_with_a_scalar_start() {
+    let row = [0x18; 20];
+    let record = counted_two_chart_record(5, &row[..4]);
+    assert_eq!(record.samples.len(), 5);
+    assert_eq!(record.samples[0], [[0.0, 0.0], [0.0, 0.0]]);
+}
+
+#[test]
 fn counted_two_chart_reads_a4_and_constant_replacements() {
-    let faces = BTreeSet::from([10, 11]);
     let tail = [0x7c, 0x10, 0xda, 0xb5, 0x27, 0x64];
     let mut row = vec![0xa4];
     row.extend_from_slice(&tail);
     row.extend_from_slice(&[0x18, 0x18, 0x18]);
-    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
-    let [record] = decoded.as_slice() else {
-        panic!("one counted fc 02 body with a4");
-    };
+    let record = counted_two_chart_record(2, &row);
     assert_eq!(
         record.samples[0][0][0].to_bits(),
         f64::from_be_bytes([0xbf, 0xc0, 0x7c, 0x10, 0xda, 0xb5, 0x27, 0x64]).to_bits()
@@ -381,10 +368,7 @@ fn counted_two_chart_reads_a4_and_constant_replacements() {
 
     // `02 <selector> <3 bytes>` replaces the low three bytes of pi.
     let row = [0x02, 0x11, 0xbd, 0xe6, 0x08, 0x18, 0x18, 0x18];
-    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
-    let [record] = decoded.as_slice() else {
-        panic!("one counted fc 02 body with a constant replacement");
-    };
+    let record = counted_two_chart_record(2, &row);
     assert_eq!(
         record.samples[0][0][0].to_bits(),
         f64::from_be_bytes([0x40, 0x09, 0x21, 0xfb, 0x54, 0xbd, 0xe6, 0x08]).to_bits()
@@ -392,10 +376,7 @@ fn counted_two_chart_reads_a4_and_constant_replacements() {
 
     // Head `00` also reads the expanded angular selector and replaces one byte.
     let row = [0x00, 0x15, 0x19, 0x18, 0x18, 0x18];
-    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
-    let [record] = decoded.as_slice() else {
-        panic!("one counted fc 02 body with a head-00 constant replacement");
-    };
+    let record = counted_two_chart_record(2, &row);
     assert_eq!(
         record.samples[0][0][0].to_bits(),
         f64::from_be_bytes([0xc0, 0x09, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x19]).to_bits()
@@ -759,40 +740,38 @@ fn decodes_a_uniquely_delimited_topology_suffix() {
     );
 }
 
-#[test]
-fn row_terminator_with_f2_marker_splits_consecutive_rows() {
+/// Recovers row 7, written as `first`, and the plain row 8 after it.
+#[track_caller]
+fn rows_seven_and_eight(first: &[u8]) -> Vec<CurveTopologyRow> {
     let mut payload = b"topol_ref_data\0".to_vec();
-    payload.extend_from_slice(&[
-        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xf2,
-        0xe3,
-    ]);
+    payload.extend_from_slice(first);
     payload.extend_from_slice(&[
         8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
     ]);
-
     let rows = topology_rows(&payload);
-
     assert_eq!(rows.len(), 2);
     assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    rows
+}
+
+#[test]
+fn row_terminator_with_f2_marker_splits_consecutive_rows() {
+    let rows = rows_seven_and_eight(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xf2,
+        0xe3,
+    ]);
+
     assert_eq!(rows[0].next_edges, [7, 7]);
     assert_eq!(rows[1].next_edges, [8, 8]);
 }
 
 #[test]
 fn terminator_bytes_inside_a_parameter_body_do_not_split_a_row() {
-    let mut payload = b"topol_ref_data\0".to_vec();
-    payload.extend_from_slice(&[
+    let rows = rows_seven_and_eight(&[
         7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5,
         0x05, 0xf6, 0xe3,
     ]);
-    payload.extend_from_slice(&[
-        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
-    ]);
 
-    let rows = topology_rows(&payload);
-
-    assert_eq!(rows.len(), 2);
-    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
     assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
     assert_eq!(rows[0].next_edges, [7, 7]);
     assert_eq!(rows[1].next_edges, [8, 8]);
@@ -800,39 +779,27 @@ fn terminator_bytes_inside_a_parameter_body_do_not_split_a_row() {
 
 #[test]
 fn preamble_before_a_row_survives_an_f2_terminator_in_its_body() {
-    let mut payload = b"topol_ref_data\0".to_vec();
-    payload.extend_from_slice(b"PREAMBLE");
-    payload.extend_from_slice(&[
+    let mut first = b"PREAMBLE".to_vec();
+    first.extend_from_slice(&[
         7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1,
         0xf5, 0x05, 0xf6, 0xe3,
     ]);
-    payload.extend_from_slice(&[
-        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
-    ]);
 
-    let rows = topology_rows(&payload);
+    let rows = rows_seven_and_eight(&first);
 
-    assert_eq!(rows.len(), 2);
-    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
     assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
 }
 
 #[test]
 fn recovery_stops_before_a_following_row_prefix() {
-    let mut payload = b"topol_ref_data\0".to_vec();
-    payload.extend_from_slice(&[
+    let mut first = vec![
         7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
-    ]);
-    payload.extend_from_slice(&[9, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3]);
-    payload.extend_from_slice(&[0xab, 0xcd, 0xef, 0xe1, 0xe3]);
-    payload.extend_from_slice(&[
-        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
-    ]);
+    ];
+    first.extend_from_slice(&[9, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3]);
+    first.extend_from_slice(&[0xab, 0xcd, 0xef, 0xe1, 0xe3]);
 
-    let rows = topology_rows(&payload);
+    let rows = rows_seven_and_eight(&first);
 
-    assert_eq!(rows.len(), 2);
-    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
     assert_eq!(rows[1].faces, [11, 12].map(NonZeroU32::new));
     assert_eq!(rows[1].next_edges, [8, 8]);
 }
@@ -1093,9 +1060,9 @@ fn row_terminator_selects_the_first_short_or_long_marker() {
     );
 }
 
-#[test]
-fn binds_agreeing_fc05_caps_to_one_typed_cylinder() {
-    let circle = |curve_id, ordinate, offset| Fc05Circle {
+/// An eight-point cap circle of radius 2 that increases from the +U direction.
+fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {
+    Fc05Circle {
         curve_id,
         center_row_frame: [3.0, 4.0],
         radius_mm: 2.0,
@@ -1112,35 +1079,46 @@ fn binds_agreeing_fc05_caps_to_one_typed_cylinder() {
         point_count: 8,
         max_residual: 0.0,
         offset,
-    };
-    let topology = |curve_id, plane_id, offset| CurveTopologyRow {
+    }
+}
+
+/// The closed edge between cylinder face 10 and one cap plane.
+fn fc05_cap_topology(curve_id: u32, plane_id: u32, offset: usize) -> CurveTopologyRow {
+    CurveTopologyRow {
         id: curve_id,
         type_byte: 5,
         feature_id: 4,
         directions: [1, 0xf6],
-        faces: [
-            std::num::NonZeroU32::new(10),
-            std::num::NonZeroU32::new(plane_id),
-        ],
+        faces: [NonZeroU32::new(10), NonZeroU32::new(plane_id)],
         next_edges: [curve_id, curve_id],
         offset,
-    };
-    let surface = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
+    }
+}
+
+fn fc05_cap_surface(id: u32, kind: crate::surface::SurfaceKind) -> crate::surface::SurfaceRow {
+    surface_row(
         id,
         kind,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture id fits usize"),
-    };
+        4,
+        usize::try_from(id).expect("fixture id fits usize"),
+    )
+}
+
+#[test]
+fn binds_agreeing_fc05_caps_to_one_typed_cylinder() {
     let pairs = fc05_cylinder_cap_pairs(
-        &[circle(20, -5.0, 100), circle(21, 7.0, 200)],
-        &[topology(20, 11, 100), topology(21, 12, 200)],
         &[
-            surface(10, crate::surface::SurfaceKind::Cylinder),
-            surface(11, crate::surface::SurfaceKind::Plane),
-            surface(12, crate::surface::SurfaceKind::Plane),
+            fc05_cap_circle(20, -5.0, 100),
+            fc05_cap_circle(21, 7.0, 200),
+        ],
+        &[
+            fc05_cap_topology(20, 11, 100),
+            fc05_cap_topology(21, 12, 200),
+        ],
+        &[
+            fc05_cap_surface(10, crate::surface::SurfaceKind::Cylinder),
+            fc05_cap_surface(11, crate::surface::SurfaceKind::Plane),
+            fc05_cap_surface(12, crate::surface::SurfaceKind::Plane),
         ],
     );
 
@@ -1172,65 +1150,35 @@ fn binds_agreeing_fc05_caps_to_one_typed_cylinder() {
 
 #[test]
 fn fc05_cap_pairs_require_unique_topology_and_surface_identities() {
-    let circle = |curve_id, ordinate, offset| Fc05Circle {
-        curve_id,
-        center_row_frame: [3.0, 4.0],
-        radius_mm: 2.0,
-        sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length([
-            1.0, 0.0,
-        ])
-        .expect("unit sample direction")
-        .0,
-        angle_parameter: crate::curve::Fc05AngleParameterRelation::Consistent {
-            sense: crate::curve::ParameterSense::Increasing,
-            reference_direction_row_frame: [1.0, 0.0],
-        },
-        cap_ordinate_row_frame: Some(ordinate),
-        point_count: 8,
-        max_residual: 0.0,
-        offset,
-    };
-    let topology = |curve_id, plane_id, offset| CurveTopologyRow {
-        id: curve_id,
-        type_byte: 5,
-        feature_id: 4,
-        directions: [1, 0xf6],
-        faces: [
-            std::num::NonZeroU32::new(10),
-            std::num::NonZeroU32::new(plane_id),
-        ],
-        next_edges: [curve_id, curve_id],
-        offset,
-    };
-    let surface = |id, kind: crate::surface::SurfaceKind, offset| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset,
-    };
-    let circles = [circle(20, -5.0, 100), circle(21, 7.0, 200)];
-    let topology_rows = [topology(20, 11, 100), topology(21, 12, 200)];
+    let circles = [
+        fc05_cap_circle(20, -5.0, 100),
+        fc05_cap_circle(21, 7.0, 200),
+    ];
+    let topology_rows = [
+        fc05_cap_topology(20, 11, 100),
+        fc05_cap_topology(21, 12, 200),
+    ];
     let surfaces = [
-        surface(10, crate::surface::SurfaceKind::Cylinder, 10),
-        surface(11, crate::surface::SurfaceKind::Plane, 11),
-        surface(12, crate::surface::SurfaceKind::Plane, 12),
+        fc05_cap_surface(10, crate::surface::SurfaceKind::Cylinder),
+        fc05_cap_surface(11, crate::surface::SurfaceKind::Plane),
+        fc05_cap_surface(12, crate::surface::SurfaceKind::Plane),
     ];
 
     let mut duplicate_topology = topology_rows.to_vec();
-    duplicate_topology.push(topology(20, 11, 300));
+    duplicate_topology.push(fc05_cap_topology(20, 11, 300));
     assert!(fc05_cylinder_cap_pairs(&circles, &duplicate_topology, &surfaces).is_empty());
 
     let mut duplicate_surfaces = surfaces.to_vec();
-    duplicate_surfaces.push(surface(10, crate::surface::SurfaceKind::Cylinder, 20));
+    duplicate_surfaces.push(crate::surface::SurfaceRow {
+        offset: 20,
+        ..fc05_cap_surface(10, crate::surface::SurfaceKind::Cylinder)
+    });
     assert!(fc05_cylinder_cap_pairs(&circles, &topology_rows, &duplicate_surfaces).is_empty());
 
     let duplicate_circles = [
-        circle(20, -5.0, 100),
-        circle(20, 7.0, 150),
-        circle(21, 7.0, 200),
+        fc05_cap_circle(20, -5.0, 100),
+        fc05_cap_circle(20, 7.0, 150),
+        fc05_cap_circle(21, 7.0, 200),
     ];
     assert!(fc05_cylinder_cap_pairs(&duplicate_circles, &topology_rows, &surfaces).is_empty());
 }
@@ -1288,58 +1236,22 @@ fn withholds_fc05_caps_without_distinct_ordinates() {
 
 #[test]
 fn numerical_ranges_fc05_cap_agreement_separates_lengths_and_directions() {
-    let circle = |curve_id, ordinate, offset| Fc05Circle {
-        curve_id,
-        center_row_frame: [0.0, 0.0],
-        radius_mm: 2.0,
-        sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length([
-            1.0, 0.0,
-        ])
-        .expect("unit sample direction")
-        .0,
-        angle_parameter: crate::curve::Fc05AngleParameterRelation::Consistent {
-            sense: crate::curve::ParameterSense::Increasing,
-            reference_direction_row_frame: [1.0, 0.0],
-        },
-        cap_ordinate_row_frame: Some(ordinate),
-        point_count: 8,
-        max_residual: 0.0,
-        offset,
-    };
-    let topology = |curve_id, plane_id, offset| CurveTopologyRow {
-        id: curve_id,
-        type_byte: 5,
-        feature_id: 4,
-        directions: [1, 0xf6],
-        faces: [
-            std::num::NonZeroU32::new(10),
-            std::num::NonZeroU32::new(plane_id),
-        ],
-        next_edges: [curve_id, curve_id],
-        offset,
-    };
-    let surface = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture id fits usize"),
-    };
-
-    let topology = [topology(20, 11, 100), topology(21, 12, 200)];
+    let topology = [
+        fc05_cap_topology(20, 11, 100),
+        fc05_cap_topology(21, 12, 200),
+    ];
     let surfaces = [
-        surface(10, crate::surface::SurfaceKind::Cylinder),
-        surface(11, crate::surface::SurfaceKind::Plane),
-        surface(12, crate::surface::SurfaceKind::Plane),
+        fc05_cap_surface(10, crate::surface::SurfaceKind::Cylinder),
+        fc05_cap_surface(11, crate::surface::SurfaceKind::Plane),
+        fc05_cap_surface(12, crate::surface::SurfaceKind::Plane),
     ];
     for radius in [1e-6, 1.0, 1e12] {
         let mut caps = [
-            circle(20, -radius * 10., 100),
-            circle(21, radius * 10., 200),
+            fc05_cap_circle(20, -radius * 10., 100),
+            fc05_cap_circle(21, radius * 10., 200),
         ];
         for cap in &mut caps {
+            cap.center_row_frame = [0.0, 0.0];
             cap.radius_mm = radius;
         }
         assert_eq!(
@@ -1377,11 +1289,9 @@ fn cross_section_suffix_keeps_pointer_roles_out_of_parameters() {
     let tail = [0, 0x85, 0x00, 0, 0x86, 0x00, 0x87, 0x00, 0];
     let mut segment = vec![21, 0, 4, 1, 0xf6, 0xe4];
     segment.extend(tail);
-    let row = crate::decode::with_service_context(|ctx| {
-        super::super::parse_depdb_curve_segment(ctx, &segment, 100)
-    })
-    .expect("cross-section row")
-    .expect("complete stored pointers");
+    let row = parse_depdb_segment(&segment, 100)
+        .expect("cross-section row")
+        .expect("complete stored pointers");
     assert_eq!(row.body, [0xe4]);
     assert!(row.scalar_tokens.is_empty());
     assert!(row.references.is_empty());
@@ -1406,11 +1316,9 @@ fn cross_section_suffix_requires_six_complete_typed_references() {
     ] {
         let mut segment = vec![21, 0, 4, 1, 0xf6, 0xff];
         segment.extend(tail);
-        assert!(crate::decode::with_service_context(|ctx| {
-            super::super::parse_depdb_curve_segment(ctx, &segment, 0)
-        })
-        .expect("typed pointer validation")
-        .is_none());
+        assert!(parse_depdb_segment(&segment, 0)
+            .expect("typed pointer validation")
+            .is_none());
     }
 }
 
@@ -1440,11 +1348,9 @@ fn cross_section_suffix_canonical_reference_widths() {
 #[test]
 fn cross_section_body_retains_terminal_byte_without_numeric_roles() {
     let segment = [21, 0, 4, 1, 0xf6, 0x18, 0, 8, 0, 9, 10, 0];
-    let row = crate::decode::with_service_context(|ctx| {
-        super::super::parse_depdb_curve_segment(ctx, &segment, 0)
-    })
-    .expect("cross-section scalar lane")
-    .expect("complete six-reference tail");
+    let row = parse_depdb_segment(&segment, 0)
+        .expect("cross-section scalar lane")
+        .expect("complete six-reference tail");
     assert_eq!(row.body, [0x18]);
     assert!(row.scalar_tokens.is_empty());
     assert!(row.references.is_empty());
@@ -1495,6 +1401,24 @@ fn declared_bare_curve_rows(named: bool, replay_owner: u8, replay_type: u8) -> V
     payload
 }
 
+/// The declared bare rows with `inserted` ahead of the row that replays them.
+fn declared_bare_rows_with_inserted(inserted: &[u8]) -> Vec<u8> {
+    let payload = declared_bare_curve_rows(false, 3, 8);
+    let replay_at = payload
+        .iter()
+        .rposition(|&byte| byte == 9)
+        .expect("replay id");
+    [&payload[..replay_at], inserted, &payload[replay_at..]].concat()
+}
+
+#[track_caller]
+fn assert_replay_row_withheld(payload: &[u8]) {
+    let faces = BTreeSet::from([44, 300]);
+    assert!(topology_rows_with_face_ids(payload, Some(&faces))
+        .iter()
+        .all(|row| row.id != 9));
+}
+
 #[test]
 fn declared_bare_rows_use_complete_parameter_boundary() {
     for named in [false, true] {
@@ -1541,18 +1465,8 @@ fn declared_bare_rows_require_preceding_same_owner_and_type() {
 
 #[test]
 fn declared_bare_rows_do_not_borrow_another_array_schema() {
-    let payload = declared_bare_curve_rows(false, 3, 8);
-    let declaration_end = payload
-        .iter()
-        .rposition(|&byte| byte == 9)
-        .expect("replay id");
-    let mut isolated = payload[..declaration_end].to_vec();
-    isolated.extend_from_slice(b"crv_array\0topol_ref_data\0\xe3\xe1\xe3");
-    isolated.extend_from_slice(&payload[declaration_end..]);
-    let faces = BTreeSet::from([44, 300]);
-    assert!(topology_rows_with_face_ids(&isolated, Some(&faces))
-        .iter()
-        .all(|row| row.id != 9));
+    let isolated = declared_bare_rows_with_inserted(b"crv_array\0topol_ref_data\0\xe3\xe1\xe3");
+    assert_replay_row_withheld(&isolated);
 }
 
 #[test]
@@ -1561,28 +1475,16 @@ fn declared_bare_rows_keep_parameter_classes_separate() {
     let class_at = payload.len() - 3;
     assert_eq!(payload[class_at], 0x6b);
     payload.splice(class_at..=class_at, [0x82, 0x25]);
-    let faces = BTreeSet::from([44, 300]);
-    assert!(topology_rows_with_face_ids(&payload, Some(&faces))
-        .iter()
-        .all(|row| row.id != 9));
+    assert_replay_row_withheld(&payload);
 }
 
 #[test]
 fn declared_bare_rows_discard_incomplete_redeclarations() {
-    let payload = declared_bare_curve_rows(false, 3, 8);
-    let replay_at = payload
-        .iter()
-        .rposition(|&byte| byte == 9)
-        .expect("replay id");
-    let mut invalidated = payload[..replay_at].to_vec();
-    invalidated.extend_from_slice(&[8, 8, 3, 1, 0xf6, 0xfc, 4]);
-    invalidated.extend_from_slice(&[0x18; 15]);
-    invalidated.extend_from_slice(&[1, 2, 7, 8, 0, 0, 0xe3, 0x6b, 0xe1, 0xe3]);
-    invalidated.extend_from_slice(&payload[replay_at..]);
-    let faces = BTreeSet::from([44, 300]);
-    assert!(topology_rows_with_face_ids(&invalidated, Some(&faces))
-        .iter()
-        .all(|row| row.id != 9));
+    let mut invalidated_row = [8, 8, 3, 1, 0xf6, 0xfc, 4].to_vec();
+    invalidated_row.extend_from_slice(&[0x18; 15]);
+    invalidated_row.extend_from_slice(&[1, 2, 7, 8, 0, 0, 0xe3, 0x6b, 0xe1, 0xe3]);
+    let invalidated = declared_bare_rows_with_inserted(&invalidated_row);
+    assert_replay_row_withheld(&invalidated);
 }
 
 #[test]
@@ -1599,20 +1501,11 @@ fn declared_bare_rows_correct_materialized_low_byte_boundaries() {
 
 #[test]
 fn declared_bare_rows_use_latest_complete_shape() {
-    let payload = declared_bare_curve_rows(false, 3, 8);
-    let replay_at = payload
-        .iter()
-        .rposition(|&byte| byte == 9)
-        .expect("replay id");
-    let mut redeclared = payload[..replay_at].to_vec();
-    redeclared.extend_from_slice(&[8, 8, 3, 1, 0xf6, 0xfc, 2]);
-    redeclared.extend_from_slice(&[0x18; 8]);
-    redeclared.extend_from_slice(&[1, 2, 7, 8, 0, 0, 0xe3, 0x6b, 0xe1, 0xe3]);
-    redeclared.extend_from_slice(&payload[replay_at..]);
-    let faces = BTreeSet::from([44, 300]);
-    assert!(topology_rows_with_face_ids(&redeclared, Some(&faces))
-        .iter()
-        .all(|row| row.id != 9));
+    let mut redeclared_row = [8, 8, 3, 1, 0xf6, 0xfc, 2].to_vec();
+    redeclared_row.extend_from_slice(&[0x18; 8]);
+    redeclared_row.extend_from_slice(&[1, 2, 7, 8, 0, 0, 0xe3, 0x6b, 0xe1, 0xe3]);
+    let redeclared = declared_bare_rows_with_inserted(&redeclared_row);
+    assert_replay_row_withheld(&redeclared);
 }
 
 #[test]

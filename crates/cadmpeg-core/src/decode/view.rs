@@ -134,6 +134,16 @@ pub fn id_from_index(index: usize) -> Option<u32> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundedCount(usize);
 
+/// Proves a declared element count could fit in `remaining` unread bytes.
+///
+/// It applies the rule of [`bounded_len`] and keeps the proof in the type, for
+/// a reader that holds no [`View`]. A reader that holds one calls
+/// [`View::counted`].
+#[must_use]
+pub fn bounded_count(count: u64, element_size: usize, remaining: usize) -> Option<BoundedCount> {
+    bounded_len(count, element_size, remaining).map(BoundedCount)
+}
+
 impl BoundedCount {
     /// Returns the proven element count.
     pub fn get(self) -> usize {
@@ -361,7 +371,7 @@ impl<'a> View<'a> {
 
     /// Proves a declared element count could fit in the unread bytes.
     pub fn counted(self, count: u64, min_element_size: usize) -> Option<BoundedCount> {
-        bounded_len(count, min_element_size, self.remaining()).map(BoundedCount)
+        bounded_count(count, min_element_size, self.remaining())
     }
 
     /// Builds an unexpected-eof error from the view's current state.
@@ -478,6 +488,24 @@ view_readers!(
 );
 
 impl View<'_> {
+    /// The `N` consecutive little-endian doubles at `offset`, or `None` when
+    /// one of them lies outside `bytes`.
+    #[must_use]
+    pub fn f64s_le_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[f64; N]> {
+        let mut values = [0.0; N];
+        for (index, value) in values.iter_mut().enumerate() {
+            *value = Self::f64_le_at(bytes, offset.checked_add(index.checked_mul(8)?)?)?;
+        }
+        Some(values)
+    }
+
+    /// [`Self::f64s_le_at`] where each double is finite.
+    #[must_use]
+    pub fn finite_f64s_le_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[f64; N]> {
+        Self::f64s_le_at(bytes, offset)
+            .filter(|values| values.iter().all(|value| value.is_finite()))
+    }
+
     /// Reads a three-byte little-endian integer from retained bytes.
     pub fn u24_le_at(bytes: &[u8], offset: usize) -> Option<u32> {
         let end = offset.checked_add(3)?;
@@ -496,8 +524,8 @@ impl View<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index, BoundedCount,
-        ParseError, ParseErrorKind, SourceLocation, View,
+        bounded_count, bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index,
+        BoundedCount, ParseError, ParseErrorKind, SourceLocation, View,
     };
     use crate::decode::space::SpaceId;
 
@@ -563,6 +591,15 @@ mod tests {
         assert_eq!(view.counted(10, 4).map(BoundedCount::get), Some(10));
         assert_eq!(view.counted(11, 4), None);
         assert_eq!(bounded_len(u64::MAX, 20, usize::MAX), None);
+    }
+
+    #[test]
+    fn bounded_count_admits_only_counts_that_fit_the_remaining_bytes() {
+        assert_eq!(bounded_count(10, 4, 40).map(BoundedCount::get), Some(10));
+        assert_eq!(bounded_count(0, 4, 0).map(BoundedCount::get), Some(0));
+        assert_eq!(bounded_count(11, 4, 40), None);
+        assert_eq!(bounded_count(1, 0, 40), None);
+        assert_eq!(bounded_count(u64::MAX, 20, usize::MAX), None);
     }
 
     /// The window is the slice the constructor proved, not a range recomputed

@@ -620,6 +620,28 @@ impl<T> SharedVec<T> {
     }
 }
 
+impl<T: Clone> SharedVec<T> {
+    /// Holds the rows alone, with capacity for `total` rows where the
+    /// allocation succeeds.
+    pub(crate) fn reserve_total(&mut self, total: usize) {
+        let held = self.0.data.len();
+        let missing = total.max(held) - held;
+        if let Some(inner) = std::sync::Arc::get_mut(&mut self.0) {
+            drop(inner.data.try_reserve(missing));
+            return;
+        }
+        let mut data = Vec::new();
+        if data.try_reserve_exact(self.0.data.len().max(total)).is_ok() {
+            data.extend_from_slice(&self.0.data);
+            let sorted = self.0.sorted.load(std::sync::atomic::Ordering::Relaxed);
+            self.0 = std::sync::Arc::new(SharedVecInner {
+                data,
+                sorted: std::sync::atomic::AtomicU8::new(sorted),
+            });
+        }
+    }
+}
+
 impl<T: PrimaryKey> SharedVec<T> {
     #[inline]
     pub(crate) fn is_sorted_by_primary_key(&self) -> bool {
@@ -795,6 +817,9 @@ pub(crate) struct AsmHistoricalBodyDesignLink {
     pub(crate) body: i64,
     pub(crate) design_id: String,
     pub(crate) design_reference: i64,
+    /// The group of the link states a length other than that of its Design id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) length_assumed: bool,
 }
 
 /// Stable axis-bearing curve carrier value in one historical B-rep state.
@@ -1001,6 +1026,19 @@ pub(crate) enum HistoricalFaceSurface {
 }
 
 impl HistoricalFaceSurface {
+    /// The surface as a neutral inline carrier.
+    pub(crate) fn inline(&self) -> cadmpeg_ir::geometry::InlineSurface {
+        use cadmpeg_ir::geometry::InlineSurface;
+        match self {
+            Self::Plane(value) => InlineSurface::Plane(*value),
+            Self::Cylinder(value) => InlineSurface::Cylinder(*value),
+            Self::Cone(value) => InlineSurface::Cone(*value),
+            Self::Sphere(value) => InlineSurface::Sphere(*value),
+            Self::Torus(value) => InlineSurface::Torus(*value),
+            Self::Nurbs(value) => InlineSurface::Nurbs(value.0.as_ref().clone()),
+        }
+    }
+
     /// The carrier of `geometry`, absent for a carrier that refers to other
     /// surfaces or holds no closed-form shape.
     pub(crate) fn from_solved(
@@ -1047,6 +1085,46 @@ pub(crate) struct AsmHistoricalFaceSample {
 pub(crate) struct AsmHistoricalRelation {
     pub(crate) owner_ref: i64,
     pub(crate) member_refs: Vec<i64>,
+}
+
+/// The members of the only row of `rows` that `owner` holds.
+pub(crate) fn sole_relation_members(rows: &[AsmHistoricalRelation], owner: i64) -> Option<&[i64]> {
+    let mut rows = rows.iter().filter(|row| row.owner_ref == owner);
+    let row = rows.next()?;
+    rows.next().is_none().then_some(row.member_refs.as_slice())
+}
+
+impl AsmHistoricalTopology {
+    /// The outward normal of a planar face slot.
+    pub(crate) fn outward_normal(&self, slot: i64) -> Option<Vector3> {
+        fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
+            let row = rows.next()?;
+            rows.next().is_none().then_some(row)
+        }
+
+        if !self.faces.contains(&slot) {
+            return None;
+        }
+        let surface = sole(
+            self.face_surfaces
+                .iter()
+                .filter(|binding| binding.entity == slot)
+                .map(|binding| binding.carrier),
+        )?;
+        let normal = sole(
+            self.surface_planes
+                .iter()
+                .filter(|plane| plane.surface == surface)
+                .map(|plane| plane.normal),
+        )?;
+        let forward = sole(
+            self.face_senses
+                .iter()
+                .filter(|sense| sense.face == slot)
+                .map(|sense| sense.forward),
+        )?;
+        Some(if forward { normal } else { normal.scale(-1.0) })
+    }
 }
 
 /// Stable topology links of one historical coedge.
@@ -1607,16 +1685,51 @@ impl From<AsmEntityChange> for AsmEntityChangeSerde {
 
 #[cfg(test)]
 mod tests {
-    use super::AsmDeltaState;
+    use super::{
+        AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense, AsmHistoricalPlane,
+        AsmHistoricalTopology,
+    };
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    fn plane_face(forward: bool) -> AsmHistoricalTopology {
+        AsmHistoricalTopology {
+            faces: vec![7],
+            surfaces: vec![70],
+            face_surfaces: vec![AsmHistoricalCarrierBinding {
+                entity: 7,
+                carrier: 70,
+            }]
+            .into(),
+            surface_planes: vec![AsmHistoricalPlane {
+                surface: 70,
+                origin: Point3::new(0.0, 0.0, 3.0),
+                normal: Vector3::new(0.0, 0.0, 1.0),
+            }]
+            .into(),
+            face_senses: vec![AsmHistoricalFaceSense { face: 7, forward }].into(),
+            ..AsmHistoricalTopology::default()
+        }
+    }
+
+    #[test]
+    fn a_historical_face_points_outward_by_its_sense() {
+        assert_eq!(
+            plane_face(true).outward_normal(7),
+            Some(Vector3::new(0.0, 0.0, 1.0))
+        );
+        assert_eq!(
+            plane_face(false).outward_normal(7),
+            Some(Vector3::new(0.0, 0.0, -1.0))
+        );
+        let mut unsensed = plane_face(true);
+        unsensed.face_senses.clear();
+        assert_eq!(unsensed.outward_normal(7), None);
+    }
 
     #[test]
     fn transient_envelopes_preserve_topology_identity_and_wire() {
-        use super::{
-            AsmHistoricalEnvelope, AsmHistoricalRowDelta, AsmHistoricalRowsDelta,
-            AsmHistoricalTopology,
-        };
-        use cadmpeg_ir::math::Point3;
+        use super::{AsmHistoricalEnvelope, AsmHistoricalRowDelta, AsmHistoricalRowsDelta};
 
         let empty = AsmHistoricalTopology::default();
         let mut cached = empty.clone();
@@ -1676,8 +1789,6 @@ mod tests {
 
     #[test]
     fn history_record_native_retained_limit_refuses_before_raw_bytes_clone() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
         let record = super::AsmHistoryRecord {
             id: "f3d:native:history_record#1".into(),
             parent: "f3d:native:state#1".into(),
@@ -1688,44 +1799,14 @@ mod tests {
                 name: "edge".into(),
                 entity_references: vec![7, -1],
             },
-            raw_bytes: (vec![0xab; 4096]).into(),
+            raw_bytes: ([0xab; 4096].to_vec()).into(),
         };
-        let needed = json::to_vec(&record).unwrap().len();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        super::HISTORY_RECORD_CLONE_COUNT.with(|count| count.set(0));
-        let error = namespace
-            .set_arena(
-                &limited,
-                "asm_history_records",
-                std::slice::from_ref(&record),
-            )
-            .unwrap_err();
-        super::HISTORY_RECORD_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        assert!(matches!(
-            cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"
-        ));
-
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(
-                &service,
-                "asm_history_records",
-                std::slice::from_ref(&record),
-            )
-            .unwrap();
-        let stored = &namespace.arenas()["asm_history_records"][0];
-        assert_eq!(
-            json::to_value(stored).unwrap(),
-            json::to_value(&record).unwrap()
+        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+            &record,
+            "asm_history_records",
+            &super::HISTORY_RECORD_CLONE_COUNT,
         );
+        assert_eq!(stored, json::to_value(&record).unwrap());
     }
 
     #[test]
@@ -1753,49 +1834,18 @@ mod tests {
 
     #[test]
     fn entity_change_native_retained_limit_refuses_before_string_clone() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
         let change = super::AsmEntityChange {
             id: "f3d:native:entity_change#1".into(),
             parent: "f3d:native:bulletin#1".into(),
             byte_offset: 12,
             kind: super::AsmEntityChangeKind::Update { old: 8, new: 7 },
         };
-        let needed = json::to_vec(&change).unwrap().len();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        super::ENTITY_CHANGE_CLONE_COUNT.with(|count| count.set(0));
-        let error = namespace
-            .set_arena(
-                &limited,
-                "asm_entity_changes",
-                std::slice::from_ref(&change),
-            )
-            .unwrap_err();
-        super::ENTITY_CHANGE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        assert!(matches!(
-            cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"
-        ));
-
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(
-                &service,
-                "asm_entity_changes",
-                std::slice::from_ref(&change),
-            )
-            .unwrap();
-        assert_eq!(
-            json::to_value(&namespace.arenas()["asm_entity_changes"][0]).unwrap(),
-            json::to_value(&change).unwrap()
+        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+            &change,
+            "asm_entity_changes",
+            &super::ENTITY_CHANGE_CLONE_COUNT,
         );
+        assert_eq!(stored, json::to_value(&change).unwrap());
     }
 
     #[test]
@@ -1807,25 +1857,25 @@ mod tests {
     }
     #[test]
     fn history_record_framing_preserves_wire_and_rejects_opaque_metadata() {
-        let prefix =
-            r#"{"id":"record","parent":"state","revision_id":7,"index":0,"byte_offset":12,"name":"#;
+        let wire = |fields: &str| {
+            format!(
+                r#"{{"id":"record","parent":"state","revision_id":7,"index":0,"byte_offset":12,"name":{fields},"raw_bytes":""}}"#
+            )
+        };
         for fields in [
             r#""edge","entity_references":[7,-1]"#,
             r#""opaque_history_payload","framing_error":"invalid frame""#,
         ] {
-            let wire = format!("{prefix}{fields},\"raw_bytes\":\"\"}}");
-            let record: super::AsmHistoryRecord = serde_json::from_str(&wire).unwrap();
-            assert_eq!(json::to_string(&record).unwrap(), wire);
+            crate::test_support::assert_wire_preserved::<super::AsmHistoryRecord>(&wire(fields));
         }
         for fields in [
             r#""edge","framing_error":"invalid frame""#,
             r#""opaque_history_payload","framing_error":"invalid frame","entity_references":[7]"#,
         ] {
-            let wire = format!("{prefix}{fields},\"raw_bytes\":\"\"}}");
-            let error = serde_json::from_str::<super::AsmHistoryRecord>(&wire)
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains("framing_error"));
+            crate::test_support::assert_wire_refused::<super::AsmHistoryRecord>(
+                &wire(fields),
+                &["framing_error"],
+            );
         }
     }
 }

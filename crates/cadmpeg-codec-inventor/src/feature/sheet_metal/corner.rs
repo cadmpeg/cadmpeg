@@ -129,26 +129,62 @@ pub(crate) fn read<'a>(
     })
 }
 
+/// A control, relief, and secondary form whose unchanged reading is the most
+/// likely one, not a proven one.
+fn assumed_treatment(values: &Operands) -> bool {
+    matches!(
+        (values.control, values.relief_form, values.secondary_form),
+        (true, (501, 7), (501, 301 | 303)) | (false, (501, 102), (501, 303))
+    )
+}
+
 fn unchanged(
     values: &Operands,
     source: u32,
     inventory: &super::super::edge_selection::EdgeInventory,
 ) -> bool {
-    values.selection_sources.len() == 1
+    !values.selection_sources.is_empty()
         && values.option
         && values.raw_value == 0
         && values.corner_form == (8, 3)
-        && matches!(
-            (values.control, values.relief_form, values.secondary_form),
-            (true, (304, 103), (304, 303))
-                | (true, (501, 103), (501, 303))
-                | (false, (501, 100), (501, 303))
-        )
+        && (assumed_treatment(values)
+            || matches!(
+                (values.control, values.relief_form, values.secondary_form),
+                (true, (304, 103), (304, 303))
+                    | (true, (501, 103), (501, 303))
+                    | (false, (501, 100), (501, 303))
+            ))
         && inventory.generated_sources_complete
         && inventory
             .generated_sources
             .as_ref()
             .is_some_and(|names| !names.contains_key(&source))
+}
+
+/// The loss of an unchanged corner that has an assumed treatment form.
+fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
+    assumed_treatment(values).then(|| {
+        InventorLossCode::FeatureCornerTreatmentAssumed.note(format!(
+            "Feature {} has corner control {}, relief form {}:{}, and secondary form {}:{}; the reading assumes that the corner leaves the body unchanged.",
+            node.id,
+            values.control,
+            values.relief_form.0,
+            values.relief_form.1,
+            values.secondary_form.0,
+            values.secondary_form.1,
+        ))
+    })
+}
+
+/// The loss of an unchanged corner that selects more than one attachment edge.
+fn unchanged_edges_loss(values: &Operands, node: &Node) -> Option<LossNote> {
+    let count = values.selection_sources.len();
+    (count > 1).then(|| {
+        InventorLossCode::FeatureCornerUnchangedEdgesAssumed.note(format!(
+            "Feature {} selects {count} attachment edges and no generated name has its source; the reading assumes that the corner leaves the body unchanged.",
+            node.id
+        ))
+    })
 }
 
 fn active_main(node: &Node) -> bool {
@@ -233,7 +269,7 @@ pub(in crate::feature) fn project(
             })
             .filter(|item| {
                 matches!(item.operation(operations), Some(Operation::Bend(bend))
-                    if bend.plate == plate_id && single_edge(&bend.attachment))
+                    if bend.plate == plate_id && attachment_count(&bend.attachment) == Some(values.selection_sources.len()))
             })
             .map(|item| (item.node.id.clone(), item.node.ordinal));
         let dependencies = [
@@ -345,6 +381,8 @@ pub(in crate::feature) fn project(
                 operations.insert(source.id(), operation);
                 item.neutral = true;
                 added += 1;
+                losses.extend(assumed_treatment_loss(&values, &item.node));
+                losses.extend(unchanged_edges_loss(&values, &item.node));
             }
         }
         if !item.neutral {
@@ -443,13 +481,11 @@ fn option(
     Ok(())
 }
 
-/// Whether a bend attachment selects exactly one edge: one generated edge
-/// name, or one stored input-edge revision.
-fn single_edge(attachment: &EdgeRead) -> bool {
+fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
     match attachment {
-        EdgeRead::Generated { edges, .. } => edges.len() == 1,
-        EdgeRead::Historical { edges, .. } => edges.len() == 1,
-        EdgeRead::Native(_) => false,
+        EdgeRead::Generated { edges, .. } => Some(edges.len()),
+        EdgeRead::Historical { edges, .. } => Some(edges.len()),
+        EdgeRead::Native(_) => None,
     }
 }
 

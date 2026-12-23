@@ -1629,6 +1629,26 @@ pub(crate) mod reference_point_short_solved_cache {
     pub(crate) const ZERO_TRAILER: usize = 269;
 }
 
+/// Byte offsets for the `reference_point_middle_solved_cache` record.
+///
+/// Spec §2. Record length 281 B.
+///
+/// ```text
+/// Offsets begin at the byte after the UTF-16LE feature name. Unlisted bytes belong to the native construction state.
+/// ```
+pub(crate) mod reference_point_middle_solved_cache {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 281;
+    /// Offset of `zero_before_position` (`bytes[16]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_POSITION: usize = 231;
+    /// Offset of `position` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const POSITION: usize = 247;
+    /// Offset of `construction_form` (`u16`, little-endian). Spec §2.
+    pub(crate) const CONSTRUCTION_FORM: usize = 271;
+    /// Offset of `zero_trailer` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_TRAILER: usize = 273;
+}
+
 /// Byte offsets for the `reference_point_long_solved_cache` record.
 ///
 /// Spec §2. Record length 293 B.
@@ -4510,6 +4530,10 @@ pub(crate) mod extrusion_compact_operation_trailer {
 /// Offsets from the end-spec anchor: the class token, or the final `_c` bytes of a direct `moEndSpec_c` declaration. The compact blind form omits the second-direction word and begins its display-distance dimension child at +22; the other forms begin their continuation at +26.
 /// ```
 pub(crate) mod extrusion_end_spec_header {
+    /// Offset of `zero_after_class` (`bytes[2]`). Spec §2.
+    pub(crate) const ZERO_AFTER_CLASS: usize = 2;
+    /// Offset of `direction_count` (`u32`, little-endian). Spec §2.
+    pub(crate) const DIRECTION_COUNT: usize = 4;
     /// Offset of `boolean_word` (`u32`, little-endian). Spec §2.
     pub(crate) const BOOLEAN_WORD: usize = 8;
     /// Offset of `reversal` (`u32`, little-endian). Spec §2.

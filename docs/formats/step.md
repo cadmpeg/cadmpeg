@@ -1434,14 +1434,27 @@ A cone under a placement, and a span that crosses the apex where the section
 radius changes sign, state no net: the writer emits the circular
 `CONICAL_SURFACE` with `geometry.elliptical-cone-reduced`.
 
-A carrier that only constructs other geometry is not a shape loss when the
-file holds that geometry. The writer charges `geometry.construction-carrier-not-written`
-at Info, in place of `geometry.carrier-not-written`, for a carrier that is
-not written and that is named only by procedural curves whose own solved
-carriers are written, or only as the local curve of coedges whose edges are
-written on their own curves. A carrier that a face, an edge, a vertex, a
-procedural surface, a pcurve or a composite curve names keeps
-`geometry.carrier-not-written`.
+A carrier that only constructs other geometry is not a shape loss when the file
+holds that geometry. The writer charges
+`geometry.construction-carrier-not-written` at Info, in place of
+`geometry.carrier-not-written`, for a carrier that is not written and that is
+named only by procedural curves, by procedural surfaces, or as the local curve
+of coedges, in any combination. Each such coedge has its edge written on the
+edge's curve. Each such procedural curve or surface has one owning carrier, and
+that owner is one of these:
+
+- a written curve, except one that has no STEP-supported solved carrier and is
+  written as a fit of its construction;
+- a surface written as a STEP construction or from its solved carrier, which a
+  written face or geometric set uses, directly or as the support of a written
+  construction;
+- a carrier that the file does not hold and that is construction-only by this
+  rule.
+
+A surface or curve written as a fit of its construction does not make its
+inputs construction-only. A carrier that a face, an edge, a vertex, a pcurve or
+a composite curve names keeps `geometry.carrier-not-written`, as does a carrier
+that the source states as independent geometry.
 
 A NURBS `closed` or `periodic` field uses the STEP LOGICAL domain.
 TRUE and FALSE encode the property state. UNKNOWN is a valid LOGICAL value.
@@ -1595,7 +1608,9 @@ the forward branch increases the second endpoint by one period when it is
 below the first; the reversed branch increases the first endpoint by one
 period when it is below the second. A trimmed or offset surface whose
 construction is not valid, such as a trim with a zero parameter range, stays
-in the document as one unknown carrier that keeps its source record. A
+in the document as one unknown carrier that keeps its source record. The
+reader stores the opaque record that an unknown curve or surface carrier
+names, also when it reads the same instance for another use. A
 `SURFACE_REPLICA` retains the complete parent relation,
 including a rectangular or curve-bounded surface; its transformation changes
 model-space location and dimensions while preserving the parent parameter

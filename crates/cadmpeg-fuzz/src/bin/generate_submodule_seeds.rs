@@ -609,7 +609,7 @@ fn synthetic_cfb_seed() -> std::io::Result<Vec<u8>> {
     const FREE: u32 = 0xffff_ffff;
     const END: u32 = 0xffff_fffe;
     const FAT: u32 = 0xffff_fffd;
-    let mut file = vec![0_u8; 6656];
+    let mut file = [0_u8].repeat(6656);
     file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     put_u16(&mut file, 24, 0x003e);
     put_u16(&mut file, 26, 3);
@@ -688,14 +688,20 @@ fn synthetic_cfb_seed() -> std::io::Result<Vec<u8>> {
     Ok(file)
 }
 
-/// A part-document compound file: the `PSMroots` and `JSitesList` root entries
-/// below a root storage that carries the part class identifier.
-fn synthetic_solidedge_seed() -> std::io::Result<Vec<u8>> {
+const NO_SECTOR: u32 = 0xffff_ffff;
+
+/// A three-sector compound file with the FAT in sector 1. Sector 0 holds a root
+/// storage of class `root_class` whose child is entry `root_child`, and the
+/// empty streams `streams` as index, name, left, and right.
+fn synthetic_storage_cfb(
+    root_child: u32,
+    root_class: [u8; 16],
+    streams: &[(usize, &str, u32, u32)],
+) -> std::io::Result<Vec<u8>> {
     const SECTOR: usize = 512;
-    const FREE: u32 = 0xffff_ffff;
     const END: u32 = 0xffff_fffe;
     const FAT: u32 = 0xffff_fffd;
-    let mut file = vec![0_u8; 1536];
+    let mut file = [0_u8; 1536].to_vec();
     file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     put_u16(&mut file, 24, 0x003e);
     put_u16(&mut file, 26, 3);
@@ -708,7 +714,7 @@ fn synthetic_solidedge_seed() -> std::io::Result<Vec<u8>> {
     put_u32(&mut file, 60, END);
     put_u32(&mut file, 68, END);
     for index in 0..109 {
-        put_u32(&mut file, 76 + index * 4, FREE);
+        put_u32(&mut file, 76 + index * 4, NO_SECTOR);
     }
     put_u32(&mut file, 76, 1);
 
@@ -723,28 +729,24 @@ fn synthetic_solidedge_seed() -> std::io::Result<Vec<u8>> {
         DirectoryEntry {
             name: "Root Entry",
             object_type: 5,
-            left: FREE,
-            right: FREE,
-            child: 1,
+            left: NO_SECTOR,
+            right: NO_SECTOR,
+            child: root_child,
             start_sector: END,
             size: 0,
         },
     )?;
-    // Part root class 23c52e80-4698-11ce-b307-0800363a1e02, first three fields little-endian.
-    directory[80..96].copy_from_slice(&[
-        0x80, 0x2e, 0xc5, 0x23, 0x98, 0x46, 0xce, 0x11, 0xb3, 0x07, 0x08, 0x00, 0x36, 0x3a, 0x1e,
-        0x02,
-    ]);
-    for (index, name, right) in [(1, "PSMroots", 2), (2, "JSitesList", FREE)] {
+    directory[80..96].copy_from_slice(&root_class);
+    for &(index, name, left, right) in streams {
         directory_entry(
             directory,
             index,
             DirectoryEntry {
                 name,
                 object_type: 2,
-                left: FREE,
+                left,
                 right,
-                child: FREE,
+                child: NO_SECTOR,
                 start_sector: END,
                 size: 0,
             },
@@ -758,78 +760,39 @@ fn synthetic_solidedge_seed() -> std::io::Result<Vec<u8>> {
     Ok(file)
 }
 
+/// A part-document compound file: the `PSMroots` and `JSitesList` root entries
+/// below a root storage that carries the part class identifier.
+fn synthetic_solidedge_seed() -> std::io::Result<Vec<u8>> {
+    // Part root class 23c52e80-4698-11ce-b307-0800363a1e02, first three fields little-endian.
+    synthetic_storage_cfb(
+        1,
+        [
+            0x80, 0x2e, 0xc5, 0x23, 0x98, 0x46, 0xce, 0x11, 0xb3, 0x07, 0x08, 0x00, 0x36, 0x3a,
+            0x1e, 0x02,
+        ],
+        &[
+            (1, "PSMroots", NO_SECTOR, 2),
+            (2, "JSitesList", NO_SECTOR, NO_SECTOR),
+        ],
+    )
+}
+
 /// A scene compound file: the `Brep Data`, `Shape Data`, and `Document Data`
 /// root streams below a root storage that carries the scene class identifier.
 fn synthetic_ironcad_seed() -> std::io::Result<Vec<u8>> {
-    const SECTOR: usize = 512;
-    const FREE: u32 = 0xffff_ffff;
-    const END: u32 = 0xffff_fffe;
-    const FAT: u32 = 0xffff_fffd;
-    let mut file = vec![0_u8; 1536];
-    file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
-    put_u16(&mut file, 24, 0x003e);
-    put_u16(&mut file, 26, 3);
-    put_u16(&mut file, 28, 0xfffe);
-    put_u16(&mut file, 30, 9);
-    put_u16(&mut file, 32, 6);
-    put_u32(&mut file, 44, 1);
-    put_u32(&mut file, 48, 0);
-    put_u32(&mut file, 56, 4096);
-    put_u32(&mut file, 60, END);
-    put_u32(&mut file, 68, END);
-    for index in 0..109 {
-        put_u32(&mut file, 76 + index * 4, FREE);
-    }
-    put_u32(&mut file, 76, 1);
-
-    let directory = sector_mut(&mut file, SECTOR, 0);
-    for entry in directory.chunks_exact_mut(128) {
-        entry.fill(0);
-        entry[68..80].fill(0xff);
-    }
-    directory_entry(
-        directory,
-        0,
-        DirectoryEntry {
-            name: "Root Entry",
-            object_type: 5,
-            left: FREE,
-            right: FREE,
-            child: 2,
-            start_sector: END,
-            size: 0,
-        },
-    )?;
     // Scene root class 0002c52b-0000-0000-c000-000000000046, first three fields little-endian.
-    directory[80..96].copy_from_slice(&[
-        0x2b, 0xc5, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x46,
-    ]);
-    for (index, name, left, right) in [
-        (1, "Brep Data", FREE, FREE),
-        (2, "Shape Data", 1, 3),
-        (3, "Document Data", FREE, FREE),
-    ] {
-        directory_entry(
-            directory,
-            index,
-            DirectoryEntry {
-                name,
-                object_type: 2,
-                left,
-                right,
-                child: FREE,
-                start_sector: END,
-                size: 0,
-            },
-        )?;
-    }
-
-    let fat = sector_mut(&mut file, SECTOR, 1);
-    fat.fill(0xff);
-    put_u32(fat, 0, END);
-    put_u32(fat, slot_offset(1), FAT);
-    Ok(file)
+    synthetic_storage_cfb(
+        2,
+        [
+            0x2b, 0xc5, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x46,
+        ],
+        &[
+            (1, "Brep Data", NO_SECTOR, NO_SECTOR),
+            (2, "Shape Data", 1, 3),
+            (3, "Document Data", NO_SECTOR, NO_SECTOR),
+        ],
+    )
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {
@@ -843,7 +806,7 @@ fn synthetic_registry_seed() -> Vec<u8> {
 }
 
 fn synthetic_database_seed() -> std::io::Result<Vec<u8>> {
-    let mut bytes = vec![0x42; 16];
+    let mut bytes = [0x42; 16].to_vec();
     push_u32(&mut bytes, 31);
     push_version(&mut bytes, 24);
     bytes.extend_from_slice(&17_u64.to_le_bytes());
@@ -1234,7 +1197,8 @@ mod tests {
 
     #[test]
     fn rse_bulk_longer_than_metadata_body_is_refused() {
-        let error = pad_rse_bulk(vec![1; 13], 12).expect_err("13-byte bulk over a 12-byte body");
+        let error =
+            pad_rse_bulk([1; 13].to_vec(), 12).expect_err("13-byte bulk over a 12-byte body");
         assert_eq!(
             error.to_string(),
             "the RSe bulk record pads out to the 12-byte metadata body; this one states 13"

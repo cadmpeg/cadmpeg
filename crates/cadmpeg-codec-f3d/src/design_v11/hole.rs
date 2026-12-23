@@ -24,9 +24,9 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::body::{construction, input, Source, MM_PER_CM};
+use super::body::{input, Source, MM_PER_CM};
 use super::pattern::has_role;
-use super::{read, selections};
+use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
@@ -115,7 +115,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     let mut hole = Hole {
         positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
-        direction: direction.map(|direction| construction(Vec::new(), Some(direction))),
+        direction: direction.map(|direction| Construction::new(Vec::new(), Some(direction))),
         shape,
         extent,
         standard,
@@ -144,7 +144,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
 }
 
 /// The participant bodies of the hole: the whole bodies of its one group of
-/// role `0x4` or, as an assumption, `0x8`.
+/// role `0x4` or `0x8`.
 fn targets(source: &mut Source<'_>) -> Targets {
     const BODIES: &str = "the target bodies";
     let (read, scope) = (source.read, source.scope);
@@ -171,12 +171,6 @@ fn targets(source: &mut Source<'_>) -> Targets {
             format_args!(
                 "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
             ),
-        );
-    }
-    if group.role() == DesignOperandRole::BODIES_B {
-        source.assume(
-            F3dLossCode::HoleParticipantBodiesAssumed,
-            "the members of its role-0x8 body group are read as its participant bodies (DR-4207)",
         );
     }
     Targets::Selected(source.members(Some(group), BODIES))
@@ -252,7 +246,7 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
                 .into_iter()
                 .map(|point| {
                     let [x, y, z] = point.map(|value| value.get() * MM_PER_CM);
-                    Some(construction(
+                    Some(Construction::new(
                         Vec::new(),
                         Some(FinitePoint3::new(Point3::new(x, y, z))?),
                     ))
@@ -483,13 +477,14 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
     }
 }
 
-/// A hole with extent control 0 and a saved depth ends on the face of its
-/// sole group of role 0x5 where it has no depth of its own. A hole with
+/// A hole with extent control 0 and a saved depth ends on the face or plane of
+/// its sole group of role 0x5 where it has no depth of its own. A hole with
 /// extent control 1 and only start-face operands is Through All, whether it
 /// keeps its depth in the saved-depth property or as a `HoleDepth` that does
 /// not bound it. A saved-depth Hole with a sole end-face member keeps that
 /// face. A whole-body extent with further operands is Through All with a
-/// loss. Any other extent stays unread with a loss.
+/// loss, whichever one of the two keeps the depth. Any other extent stays
+/// unread with a loss.
 fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
     let Some(extent) = &stored.extent else {
         source.unstated("the extent");
@@ -499,12 +494,16 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
     let saved = extent.saved_non_distance_depth.is_some();
     Some(match (extent.extent_control, depth) {
         (Some(0), None) if saved => {
-            let face = source.group(DesignOperandRole::ROLE_0X5);
-            Limit::ToGeometry {
-                target: source.members(face, "the face of the extent"),
-                offset: None,
-                extend: None,
-                far: None,
+            const TARGET: &str = "the target of the extent";
+            let group = source.group(DesignOperandRole::ROLE_0X5);
+            match group.and_then(|group| extrude::travel_plane(group, TARGET, source)) {
+                Some(plane) => Limit::ToPlane(plane),
+                None => Limit::ToGeometry {
+                    target: source.members(group, TARGET),
+                    offset: None,
+                    extend: None,
+                    far: None,
+                },
             }
         }
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
@@ -518,10 +517,13 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             far: None,
         },
         (Some(1), depth) if saved != depth.is_some() && through_all(source) => Limit::ThroughAll,
-        (Some(1), None) if saved && sole_body(source, DesignOperandRole::ROLE_0X5).is_some() => {
+        (Some(1), depth)
+            if saved != depth.is_some()
+                && sole_body(source, DesignOperandRole::ROLE_0X5).is_some() =>
+        {
             source.assume(
                 F3dLossCode::HoleThroughAllAssumed,
-                "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent and Extents To stores control 0 (DR-470)",
+                "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent, its role-0x5 group holds one whole body, and Extents To stores control 0 and an end face (DR-470)",
             );
             Limit::ThroughAll
         }

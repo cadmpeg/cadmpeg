@@ -4,8 +4,8 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
-    feature_input_blocks, format_feature_history_id, unique_offset_data_block_id,
-    visit_feature_history_operation_records, DatumPlaneBlockLane,
+    format_feature_history_id, try_visit_feature_history_operation_records,
+    unique_offset_data_block_id, DatumPlaneBlockLane, OperationStores,
 };
 use crate::container::Container;
 use crate::om::compact::CompactIndexAtom;
@@ -17,7 +17,6 @@ use serde::{
     ser::{SerializeSeq, SerializeStruct},
     Deserialize, Serialize,
 };
-use std::collections::BTreeSet;
 
 /// A retained common header with an optional decoded construction branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,105 +65,74 @@ impl FeatureDatumPlaneHeader {
 pub(in crate::native) fn feature_datum_plane_headers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
+    stores: &OperationStores<'_>,
 ) -> Result<Vec<FeatureDatumPlaneHeader>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let inputs = feature_input_blocks(container)?;
     let mut headers = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let projected = (|| -> Result<(), cadmpeg_core::CodecError> {
-                let Some(header) =
-                    datum_plane_header::datum_plane_payload_header(record.payload_view())
-                else {
-                    return Ok(());
-                };
-                let Some(source_offset) = entry_offset.checked_add(
-                    cadmpeg_core::decode::u64_from_index(record.payload_offset()),
-                ) else {
-                    return Ok(());
-                };
-                let parsed = datum_plane_header::datum_plane_descriptor_reference_branch(
-                    record.payload_view(),
-                )
-                .or_else(|| {
-                    datum_plane_header::datum_plane_double_reference_branch(record.payload_view())
-                });
-                let branch = match parsed {
-                    Some(frame) => {
-                        let Some(frame) = frame.relocate(entry_offset) else {
-                            return Ok(());
-                        };
-                        Some(frame)
-                    }
-                    None => None,
-                };
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                let mut input_prefixes = BTreeSet::new();
-                for input in inputs
-                    .iter()
-                    .filter(|input| input.operation_label == operation_label)
-                {
-                    let Some((prefix, _)) = input.data_block.rsplit_once(":block#") else {
-                        continue;
-                    };
-                    input_prefixes.insert(prefix);
-                }
-                let branch = branch.map(|branch| {
-                    let single_prefix = if input_prefixes.len() == 1 {
-                        input_prefixes.first().copied()
-                    } else {
-                        None
-                    };
-                    let resolved = single_prefix.and_then(|input_prefix| {
-                        branch.resolve(|index| {
-                            unique_offset_data_block_id(&indexed, index).filter(|data_block| {
-                                data_block
-                                    .rsplit_once(":block#")
-                                    .is_some_and(|(prefix, _)| prefix == input_prefix)
-                            })
-                        })
+            let Some(header) =
+                datum_plane_header::datum_plane_payload_header(record.payload_view())
+            else {
+                return Ok(());
+            };
+            let Some(source_offset) = entry_offset.checked_add(
+                cadmpeg_core::decode::u64_from_index(record.payload_offset()),
+            ) else {
+                return Ok(());
+            };
+            let parsed =
+                datum_plane_header::datum_plane_descriptor_reference_branch(record.payload_view())
+                    .or_else(|| {
+                        datum_plane_header::datum_plane_double_reference_branch(
+                            record.payload_view(),
+                        )
                     });
-                    resolved
-                        .map_or_else(|| Construction::Unresolved(branch), Construction::Resolved)
+            let branch = match parsed {
+                Some(frame) => {
+                    let Some(frame) = frame.relocate(entry_offset) else {
+                        return Ok(());
+                    };
+                    Some(frame)
+                }
+                None => None,
+            };
+            let operation_label =
+                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
+            let branch = branch.map(|branch| {
+                let resolved = stores.unique(&operation_label).and_then(|input_prefix| {
+                    branch.resolve(|index| {
+                        unique_offset_data_block_id(&indexed, index).filter(|data_block| {
+                            data_block
+                                .rsplit_once(":block#")
+                                .is_some_and(|(prefix, _)| prefix == input_prefix)
+                        })
+                    })
                 });
-                let id = format_feature_history_id(
-                    "datum-plane-header",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                ctx.charge_entities(1, "NX datum-plane header")?;
+                resolved.map_or_else(|| Construction::Unresolved(branch), Construction::Resolved)
+            });
+            let id = format_feature_history_id(
+                "datum-plane-header",
+                section_key,
+                operation_ordinal,
+                None,
+            );
+            ctx.charge_entities(1, "NX datum-plane header")?;
 
-                headers.push(FeatureDatumPlaneHeader {
-                    id,
-                    operation_label,
-                    control: header.control,
-                    construction: branch.unwrap_or(Construction::HeaderOnly {
-                        declared_count: header.declared_count,
-                        branch_tag: header.branch_tag,
-                        source_offset,
-                    }),
-                });
-                Ok(())
-            })();
-            if let Err(error) = projected {
-                failure = Some(error);
-            }
+            headers.push(FeatureDatumPlaneHeader {
+                id,
+                operation_label,
+                control: header.control,
+                construction: branch.unwrap_or(Construction::HeaderOnly {
+                    declared_count: header.declared_count,
+                    branch_tag: header.branch_tag,
+                    source_offset,
+                }),
+            });
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(headers)
 }
 
@@ -530,18 +498,21 @@ impl<'de> Deserialize<'de> for FeatureDatumPlaneHeader {
 #[cfg(test)]
 mod tests {
     use super::FeatureDatumPlaneHeader;
+    use crate::test_support::test_prt::composed_history_container;
+    use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn composed_datum_plane_header_resolves_its_blocks() {
-        let container = {
-            crate::container::scan_bytes(
-                crate::test_support::test_prt::composed_feature_history_prt(),
-            )
-        }
-        .expect("composed datum plane container");
+        let container = composed_history_container();
         let headers = crate::test_support::with_decode_context(|ctx| {
-            super::feature_datum_plane_headers(ctx, &container)
+            let inputs = crate::native::features::feature_input_blocks(&container)?;
+            super::feature_datum_plane_headers(
+                ctx,
+                &container,
+                &super::OperationStores::new(&inputs),
+            )
         })
         .expect("admitted datum plane headers");
         assert!(headers
@@ -570,7 +541,12 @@ mod tests {
     fn datum_plane_header_route_preserves_header_only_record() {
         let container = datum_plane_container();
         let headers = crate::test_support::with_decode_context(|ctx| {
-            super::feature_datum_plane_headers(ctx, &container)
+            let inputs = crate::native::features::feature_input_blocks(&container)?;
+            super::feature_datum_plane_headers(
+                ctx,
+                &container,
+                &super::OperationStores::new(&inputs),
+            )
         })
         .unwrap();
         assert_eq!(headers.len(), 1);
@@ -605,8 +581,7 @@ mod tests {
             r#"{"id":"header","operation_label":"operation","control":1,"declared_count":3,"branch_tag":41,"object_indices":[3,4],"raw_object_indices":["f003","f004"],"object_data_blocks":["first","second"],"object_source_offsets":[20,27],"source_offset":10}"#,
             r#"{"id":"header","operation_label":"operation","control":1,"declared_count":3,"branch_tag":40,"descriptor_indices":[3],"raw_descriptor_indices":["03"],"object_indices":[4],"raw_object_indices":["f004"],"descriptor_source_offsets":[20],"object_source_offsets":[25],"source_offset":10}"#,
         ] {
-            let header: FeatureDatumPlaneHeader = serde_json::from_str(json).unwrap();
-            assert_eq!(json::to_string(&header).unwrap(), json);
+            assert_canonical_wire::<FeatureDatumPlaneHeader>(json);
         }
     }
 
@@ -643,8 +618,7 @@ mod tests {
     #[test]
     fn branch_tokens_preserve_distinct_descriptor_and_object_grammars() {
         let json = r#"{"id":"header","operation_label":"operation","control":1,"declared_count":2,"branch_tag":27,"descriptor_indices":[4096],"raw_descriptor_indices":["9000"],"object_indices":[256],"raw_object_indices":["f10100"],"descriptor_data_blocks":["descriptor"],"object_data_blocks":["object"],"descriptor_source_offsets":[20],"object_source_offsets":[23],"source_offset":10}"#;
-        let header: FeatureDatumPlaneHeader = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&header).unwrap(), json);
+        let header = assert_canonical_wire::<FeatureDatumPlaneHeader>(json);
         assert_eq!(
             header
                 .resolved_data_blocks(super::DatumPlaneBlockLane::Descriptor)
@@ -688,8 +662,7 @@ mod tests {
             r#"{"id":"header","operation_label":"operation","control":255,"declared_count":2,"branch_tag":35,"descriptor_indices":[0],"raw_descriptor_indices":["00"],"object_indices":[256],"raw_object_indices":["f10100"],"descriptor_data_blocks":[""],"object_data_blocks":["object"],"descriptor_source_offsets":[110],"object_source_offsets":[112],"source_offset":100}"#,
             r#"{"id":"header","operation_label":"operation","control":255,"declared_count":2,"branch_tag":41,"object_indices":[0,256],"raw_object_indices":["f000","f10100"],"object_source_offsets":[110,123],"source_offset":100}"#,
         ] {
-            let header: FeatureDatumPlaneHeader = serde_json::from_str(json).unwrap();
-            assert_eq!(json::to_string(&header).unwrap(), json);
+            assert_canonical_wire::<FeatureDatumPlaneHeader>(json);
             let original: serde_json::Value = serde_json::from_str(json).unwrap();
             for column in ["descriptor_source_offsets", "object_source_offsets"] {
                 if let Some(offsets) = original[column].as_array() {
@@ -702,9 +675,12 @@ mod tests {
                 }
             }
             for origin in [101, u64::MAX - 10, u64::MAX] {
-                let mut wire = original.clone();
-                wire["source_offset"] = origin.into();
-                assert!(json::from_value::<FeatureDatumPlaneHeader>(wire).is_err());
+                assert!(json::from_value::<FeatureDatumPlaneHeader>(with_member(
+                    &original,
+                    "source_offset",
+                    origin.into()
+                ))
+                .is_err());
             }
         }
         for count in [0, 1] {

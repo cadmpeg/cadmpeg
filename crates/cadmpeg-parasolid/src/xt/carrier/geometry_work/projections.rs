@@ -66,28 +66,30 @@ impl Store {
         let Some(limit) = MAX_SHARED_PROJECTION_BYTES.checked_sub(bytes) else {
             return false;
         };
+        if self.bytes <= limit {
+            return true;
+        }
+        if self.exhausted == Some(self.generation) {
+            return false;
+        }
+        let mut evictable = self
+            .surfaces
+            .iter()
+            .filter(|(_, surface)| surface.running.is_empty() && surface.used < self.generation)
+            .map(|(key, surface)| (surface.used, Arc::clone(key)))
+            .collect::<Vec<_>>();
+        evictable.sort_unstable_by_key(|(used, _)| *used);
+        let mut evictable = evictable.into_iter().peekable();
         while self.bytes > limit {
-            if self.exhausted == Some(self.generation) {
-                return false;
-            }
-            let oldest = self
-                .surfaces
-                .values()
-                .filter(|surface| surface.running.is_empty() && surface.used < self.generation)
-                .map(|surface| surface.used)
-                .min();
-            let Some(oldest) = oldest else {
+            let Some(&(oldest, _)) = evictable.peek() else {
                 self.exhausted = Some(self.generation);
                 return false;
             };
-            self.surfaces.retain(|_, surface| {
-                if surface.used == oldest && surface.running.is_empty() {
+            while let Some((_, key)) = evictable.next_if(|(used, _)| *used == oldest) {
+                if let Some(surface) = self.surfaces.remove(&key) {
                     self.bytes -= surface.bytes;
-                    false
-                } else {
-                    true
                 }
-            });
+            }
         }
         true
     }
@@ -360,25 +362,9 @@ fn replay(ctx: &DecodeContext<'_>, budget: &WorkBudget, entry: &Entry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_test_support::model::unit_square_surface;
     use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn surface() -> NurbsSurface {
-        NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .unwrap()
-    }
 
     #[test]
     fn full_generation_releases_cold_surfaces_on_the_next_state() {
@@ -424,7 +410,7 @@ mod tests {
     fn completed_projections_share_work_across_sufficient_allowances() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let calls = Cell::new(0);
             shared.scope(|| {
                 for (point, limit) in [
@@ -456,7 +442,7 @@ mod tests {
     fn an_exhausted_search_only_replays_at_its_own_allowance() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             let calls = Cell::new(0);
             shared.scope(|| {
@@ -488,7 +474,7 @@ mod tests {
 
         crate::test_support::with_decode_context(|ctx| {
             let solves = ReplaySolves::default();
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             let budget = WorkBudget::new(100);
             let expected = solves
@@ -525,7 +511,7 @@ mod tests {
                 let start = &start;
                 scope.spawn(move || {
                     crate::test_support::with_decode_context(|ctx| {
-                        let surface = surface();
+                        let surface = unit_square_surface();
                         let budget = WorkBudget::new(100);
                         start.wait();
                         let value = shared
@@ -558,7 +544,7 @@ mod tests {
     fn sharing_keeps_real_projection_work_slice_results() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             for limit in [0, 1, 10, 100, 1_000, 10_000] {
                 let run = |budget: &WorkBudget| {
@@ -584,7 +570,7 @@ mod tests {
     fn sharing_an_exhausted_slice_preserves_its_parent_charge() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             let calls = Cell::new(0);
             for _ in 0..2 {
@@ -613,7 +599,7 @@ mod tests {
     fn an_exhausted_parent_is_not_charged_for_a_zero_work_result() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             for _ in 0..2 {
                 let parent = WorkBudget::new(0);
@@ -636,7 +622,7 @@ mod tests {
     fn sharing_preserves_real_projection_charges_to_parent_slices() {
         crate::test_support::with_decode_context(|ctx| {
             let shared = Arc::new(Projections::default());
-            let surface = surface();
+            let surface = unit_square_surface();
             let point = Point3::new(0.2, 0.3, 0.0);
             for limit in [0, 1, 10, 100, 1_000, 10_000] {
                 let run = |budget: &WorkBudget| {
@@ -665,7 +651,7 @@ mod tests {
     #[test]
     fn sharing_reexecutes_when_the_decode_limit_changes() {
         let shared = Arc::new(Projections::default());
-        let surface = surface();
+        let surface = unit_square_surface();
         let point = Point3::new(0.2, 0.3, 0.0);
         crate::test_support::with_decode_context(|ctx| {
             let budget = WorkBudget::new(100);
@@ -677,7 +663,7 @@ mod tests {
             });
             assert!(result.unwrap().is_some());
         });
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| {
                 policy.limits.max_recursion_depth = 0;
@@ -709,7 +695,7 @@ mod tests {
             std::thread::scope(|scope| {
                 let runner = scope.spawn(move || {
                     crate::test_support::with_decode_context(|ctx| {
-                        let surface = surface();
+                        let surface = unit_square_surface();
                         let parent = WorkBudget::new(100);
                         let slice = parent.charging_slice(4);
                         let result = shared_ref
@@ -751,7 +737,7 @@ mod tests {
 
                 let waiter = scope.spawn(move || {
                     crate::test_support::with_decode_context(|ctx| {
-                        let surface = surface();
+                        let surface = unit_square_surface();
                         let parent = WorkBudget::new(100);
                         let slice = parent.charging_slice(waiter_limit);
                         entered_ref.wait();

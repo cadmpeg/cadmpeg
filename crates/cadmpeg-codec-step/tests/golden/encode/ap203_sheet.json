@@ -59,13 +59,13 @@
           "code": {
             "kind": "namespaced",
             "value": {
-              "code": "geometry.carrier-not-written",
+              "code": "geometry.construction-carrier-not-written",
               "kind": "geometry_not_transferred",
               "namespace": "step"
             }
           },
-          "message": "1 geometry carrier(s) were not written: 'step:data:surface#28'",
-          "severity": "warning"
+          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: 'step:data:surface#28'",
+          "severity": "info"
         },
         {
           "code": {
@@ -149,13 +149,13 @@
           "code": {
             "kind": "namespaced",
             "value": {
-              "code": "geometry.carrier-not-written",
+              "code": "geometry.construction-carrier-not-written",
               "kind": "geometry_not_transferred",
               "namespace": "step"
             }
           },
-          "message": "1 geometry carrier(s) were not written: 'step:data:surface#28'",
-          "severity": "warning"
+          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: 'step:data:surface#28'",
+          "severity": "info"
         },
         {
           "code": {
@@ -227,13 +227,13 @@
           "code": {
             "kind": "namespaced",
             "value": {
-              "code": "geometry.carrier-not-written",
+              "code": "geometry.construction-carrier-not-written",
               "kind": "geometry_not_transferred",
               "namespace": "step"
             }
           },
-          "message": "1 geometry carrier(s) were not written: 'step:data:surface#28'",
-          "severity": "warning"
+          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: 'step:data:surface#28'",
+          "severity": "info"
         },
         {
           "code": {

@@ -45,11 +45,8 @@ pub struct ModelCheckpoint {
 impl ModelCheckpoint {
     /// Capture a decoded document's arena lengths.
     pub fn capture(document: &CadIr) -> Self {
-        macro_rules! capture_lengths {
-            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => { [$(document.$home.$field.len()),*] };
-        }
         Self {
-            lengths: crate::document::arena_registry!(capture_lengths),
+            lengths: crate::document::arena_lengths(document),
         }
     }
 
@@ -773,7 +770,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         let ModelDraft {
             staged,
             accounting,
-            insertion_index,
+            mut insertion_index,
         } = draft;
         let mut annotations_admitted = self
             .state
@@ -781,19 +778,22 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .as_ref()
             .is_some_and(|state| state.annotations_admitted);
         let annotation_owners = if annotations_admitted && !accounting.exactness.is_empty() {
-            Some(index_model_identities(&staged))
+            if insertion_index.is_none() {
+                insertion_index = index_model_identities(&staged).ok();
+            }
+            insertion_index.as_ref()
         } else {
             None
         };
         for (key, exactness) in accounting.exactness {
-            if let Some(Ok(owners)) = &annotation_owners {
+            if let Some(owners) = annotation_owners {
                 annotations_admitted &= identity_index_contains(
                     &staged,
                     owners,
                     identity_hash(key.as_str()),
                     key.as_str(),
                 );
-            } else if annotation_owners.is_some() {
+            } else {
                 annotations_admitted = false;
             }
             transaction.exactness(key, exactness);

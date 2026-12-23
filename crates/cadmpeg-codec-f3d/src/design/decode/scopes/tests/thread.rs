@@ -2,7 +2,6 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::design::decode::scopes::thread::ThreadPrefix;
 use crate::design::decode::scopes::thread::{
@@ -12,7 +11,28 @@ use crate::design::decode::scopes::thread::{
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
-use crate::test_support::lp_utf16;
+use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
+
+fn set_class_pair(scope: &mut DesignParameterScope, class: &str, paired: &str) {
+    let class_tag =
+        |tag: &str| crate::records::references::DesignClassTag::try_from(tag.to_owned()).unwrap();
+    scope.class_tag = class_tag(class);
+    scope.paired_class_tag = class_tag(paired);
+}
+
+/// Applies `edit`, then places the paired header after the frame and lays out
+/// the reference table and the tail.
+fn edit_and_lay_out(
+    scope: &mut DesignParameterScope,
+    edit: impl FnOnce(&mut crate::records::feature::scope::DesignParameterScopeDraft),
+) {
+    scope
+        .try_edit(|draft| {
+            edit(draft);
+            draft.layout_fixture_in_frame();
+        })
+        .unwrap();
+}
 
 #[test]
 fn thread_scope_decodes_standard_size_and_face_group() {
@@ -55,6 +75,7 @@ fn thread_scope_decodes_standard_size_and_face_group() {
         )
         .unwrap(),
         modeled: true,
+        full_length: None,
         extended: None,
     };
     assert_thread_construction(
@@ -66,35 +87,21 @@ fn thread_scope_decodes_standard_size_and_face_group() {
         crate::records::feature::scope::DesignFeatureKind::Thread,
         987,
     );
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("901".to_owned()).unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("902".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 200;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    set_class_pair(&mut scope, "901", "902");
+    edit_and_lay_out(&mut scope, |draft| {
+        draft.frame_length = 200;
+        draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
+    });
     let decoded = exact_thread_construction(&bytes, &scope, &[]).ok().unwrap();
     assert_eq!(decoded.class.as_str(), "6g");
     assert_thread_construction(Some(decoded), &expected);
 
     scope.id = "f3d:test:standard-thread#987".into();
-    scope
-        .try_edit(|draft| {
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![990, 993, 988, 989]);
-            draft.frame_length += 22;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    edit_and_lay_out(&mut scope, |draft| {
+        draft.reference_members =
+            crate::records::identity::ReferenceRun::unlocated(vec![990, 993, 988, 989]);
+        draft.frame_length += 22;
+    });
     let owners = [990, 993]
         .into_iter()
         .enumerate()
@@ -127,16 +134,10 @@ fn thread_scope_decodes_standard_size_and_face_group() {
         DesignThreadForm::Standard.scoped_face_groups(&scope, &[]),
         vec![990]
     );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
-            draft.frame_length -= 22;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    edit_and_lay_out(&mut scope, |draft| {
+        draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
+        draft.frame_length -= 22;
+    });
 
     let mut owner_marked = bytes;
     owner_marked.splice(20..20, [1, 0, 0, 0]);
@@ -231,6 +232,7 @@ fn thread_scope_decodes_the_legacy_standard_tail_under_any_class_pair() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     assert_thread_construction(
@@ -243,19 +245,13 @@ fn thread_scope_decodes_the_legacy_standard_tail_under_any_class_pair() {
         crate::records::feature::scope::DesignFeatureKind::Thread,
         987,
     );
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("334".to_owned()).unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("262".to_owned()).unwrap();
+    set_class_pair(&mut scope, "334", "262");
     scope
         .try_edit(|draft| {
             draft.reference_count_offset = u64_from_index(bytes.len());
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![988, 991]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_thread_construction(
@@ -263,10 +259,7 @@ fn thread_scope_decodes_the_legacy_standard_tail_under_any_class_pair() {
         &expected,
     );
 
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("350".to_owned()).unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("259".to_owned()).unwrap();
+    set_class_pair(&mut scope, "350", "259");
     assert_thread_construction(
         exact_thread_construction(&bytes, &scope, &[]).ok(),
         &expected,
@@ -350,6 +343,7 @@ fn thread_scope_decodes_standard_prefix_compact_marker_form() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     for zero_run in [2, 3] {
@@ -369,20 +363,11 @@ fn thread_scope_decodes_standard_prefix_compact_marker_form() {
         crate::records::feature::scope::DesignFeatureKind::Thread,
         611,
     );
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("901".to_owned()).unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("902".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 200;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![612, 615]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    set_class_pair(&mut scope, "901", "902");
+    edit_and_lay_out(&mut scope, |draft| {
+        draft.frame_length = 200;
+        draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![612, 615]);
+    });
     assert_thread_construction(
         exact_thread_construction(&owner_marked, &scope, &[]).ok(),
         &expected(42),
@@ -626,6 +611,7 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     assert_thread_construction(
@@ -676,16 +662,11 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
     );
     scope.class_tag =
         crate::records::references::DesignClassTag::try_from("903".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 200;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![988, 989, 992, 993]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    edit_and_lay_out(&mut scope, |draft| {
+        draft.frame_length = 200;
+        draft.reference_members =
+            crate::records::identity::ReferenceRun::unlocated(vec![988, 989, 992, 993]);
+    });
     scope.paired_class_tag =
         crate::records::references::DesignClassTag::try_from("904".to_owned()).unwrap();
     let mut plural_expected = expected.clone();
@@ -723,10 +704,7 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
                 values.push(994);
                 crate::records::identity::ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -774,6 +752,7 @@ fn thread_scope_decodes_the_legacy_compact_tail_under_any_class_pair() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     assert_thread_construction(
@@ -786,30 +765,18 @@ fn thread_scope_decodes_the_legacy_compact_tail_under_any_class_pair() {
         crate::records::feature::scope::DesignFeatureKind::Thread,
         987,
     );
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("414".to_owned()).unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 300;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    set_class_pair(&mut scope, "414", "263");
+    edit_and_lay_out(&mut scope, |draft| {
+        draft.frame_length = 300;
+        draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![988, 989]);
+    });
     assert_thread_construction(
         exact_thread_construction(&bytes, &scope, &[]).ok(),
         &expected,
     );
 
     for (class, paired) in [("334", "262"), ("452", "260")] {
-        scope.class_tag =
-            crate::records::references::DesignClassTag::try_from(class.to_owned()).unwrap();
-        scope.paired_class_tag =
-            crate::records::references::DesignClassTag::try_from(paired.to_owned()).unwrap();
+        set_class_pair(&mut scope, class, paired);
         assert_thread_construction(
             exact_thread_construction(&bytes, &scope, &[]).ok(),
             &expected,
@@ -817,28 +784,35 @@ fn thread_scope_decodes_the_legacy_compact_tail_under_any_class_pair() {
     }
 }
 
-#[test]
-fn localized_sketch_scope_retains_its_generic_reference_table() {
+/// Scope record 12 with two references, the state that it commits, its kind
+/// name, and `tail`, followed by the paired header.
+fn two_reference_scope_frame(
+    (class_tag, paired_tag): (&[u8; 3], &[u8; 3]),
+    references: [u32; 2],
+    state: u32,
+    kind: &str,
+    tail: &[u8],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"301");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
+    indexed_header(&mut bytes, *class_tag, 12);
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&2u32.to_le_bytes());
-    for record_index in [55u32, 56] {
-        bytes.push(1);
-        bytes.extend_from_slice(&record_index.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
+    for record_index in references {
+        push_marked_reference(&mut bytes, record_index);
     }
-    bytes.extend_from_slice(&7u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Esquisse");
+    bytes.extend_from_slice(&state.to_le_bytes());
+    lp_utf16(&mut bytes, kind);
+    bytes.extend_from_slice(tail);
+    indexed_header(&mut bytes, *paired_tag, 12);
+    bytes
+}
+
+#[test]
+fn localized_sketch_scope_retains_its_generic_reference_table() {
     let mut tail = [0; 78];
     tail[0..4].copy_from_slice(&1u32.to_le_bytes());
     tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"261");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
+    let bytes = two_reference_scope_frame((b"301", b"261"), [55, 56], 7, "Esquisse", &tail);
     let header = DesignRecordHeader {
         id: "generated:scope-header#0".into(),
         record_index: 12,
@@ -875,38 +849,12 @@ fn localized_sketch_scope_retains_its_generic_reference_table() {
 #[test]
 fn scope_without_its_own_history_state_keeps_its_predecessor() {
     let frame = |current_state: u32, previous_state: u32| {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"344");
-        bytes.extend_from_slice(&12u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        for record_index in [16u32, 19] {
-            bytes.push(1);
-            bytes.extend_from_slice(&record_index.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
-        }
-        bytes.extend_from_slice(&current_state.to_le_bytes());
-        lp_utf16(&mut bytes, "Thread");
         let mut tail = [0; 87];
         tail[0..4].copy_from_slice(&3u32.to_le_bytes());
         tail[31..35].copy_from_slice(&previous_state.to_le_bytes());
-        bytes.extend_from_slice(&tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"262");
-        bytes.extend_from_slice(&12u32.to_le_bytes());
-        bytes
+        two_reference_scope_frame((b"344", b"262"), [16, 19], current_state, "Thread", &tail)
     };
-    let parse = |bytes: &[u8]| {
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            12,
-            &crate::records::references::DesignClassTag::try_from("344".to_owned()).unwrap(),
-            0,
-        )
-        .unwrap()
-    };
+    let parse = |bytes: &[u8]| crate::design::test_support::parse_scope_record(bytes, 12, "344", 0);
 
     let scope = parse(&frame(u32::MAX, 9)).expect("scope that commits no state");
     assert_eq!(
@@ -966,16 +914,11 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
             crate::records::feature::scope::DesignFeatureKind::Thread,
             100,
         );
-        scope
-            .try_edit(|draft| {
-                draft.frame_length = 500;
-                draft.paired_byte_offset = 500;
-                draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(vec![101, 104, 109, 112]);
-                draft.layout_fixture_references();
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
+        edit_and_lay_out(&mut scope, |draft| {
+            draft.frame_length = 500;
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![101, 104, 109, 112]);
+        });
         let owner_indices = if standard { [109u32, 112] } else { [101, 104] };
         let owners = owner_indices
             .into_iter()

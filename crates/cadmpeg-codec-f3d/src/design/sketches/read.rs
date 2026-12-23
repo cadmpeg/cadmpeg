@@ -11,7 +11,7 @@ use super::{
     Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity,
 };
-use crate::design::dimensions::DimensionConstraintInputs;
+use crate::design::dimensions::{DimensionConstraintInputs, TypedFrameConflicts};
 use crate::design::features::Feature;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
@@ -22,7 +22,7 @@ use crate::records::dimensions::{
 };
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::sketch_geometry::{
-    SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
+    SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
@@ -109,6 +109,7 @@ pub(crate) fn read(
             sources.texts,
         )
         .with_foot_origin(sources.foot_origin),
+        sources.linear_tolerance,
     )?;
     let spatial = crate::design::sketch_project::project_spatial_sketch_design(
         ctx,
@@ -154,8 +155,8 @@ pub(crate) fn read(
         &mut out.planar,
         &mut out.spatial,
     ));
-    let kept = constraints(ctx, sources, &mut out)?;
-    charge_kept_relations(&kept, losses);
+    let conflicts = constraints(ctx, sources, &mut out)?;
+    charge_typed_frame_conflicts(&conflicts, losses);
     let fixed = crate::design::constraints::spatial_fixed_point_constraints(
         sources.points,
         sources.relations,
@@ -180,7 +181,7 @@ pub(crate) fn read(
         })
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .collect::<BTreeSet<_>>();
-    let mut fixed = BTreeMap::<&str, [usize; 2]>::new();
+    let mut fixed = BTreeMap::<&str, [[usize; 2]; 2]>::new();
     for curve in sources
         .curves
         .iter()
@@ -189,9 +190,10 @@ pub(crate) fn read(
         let counts = fixed
             .entry(native_stream(&curve.id).unwrap_or(crate::ids::DEFAULT_STREAM))
             .or_default();
-        counts[usize::from(!stated.contains(curve.id.as_str()))] += 1;
+        let circular = matches!(curve.geometry, Some(SketchCurveGeometry::Arc { .. }));
+        counts[usize::from(circular)][usize::from(!stated.contains(curve.id.as_str()))] += 1;
     }
-    for (stream, [projected, unprojected]) in fixed {
+    for (stream, [[projected, unprojected], [projected_circular, unprojected_circular]]) in fixed {
         if projected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedLineAssumed.note(format!(
                 "{projected} planar sketch line(s) in {stream} store a unit auxiliary normal and `1` in the third pad byte after two point references, which f3d.md §3.1 gives for a fixed line; each is read as a fixed line and states a Fixed relation."
@@ -202,38 +204,83 @@ pub(crate) fn read(
                 "{unprojected} planar sketch line(s) in {stream} store a unit auxiliary normal and `1` in the third pad byte after two point references, as a fixed line does, but project to no planar sketch entity; the reader emits no Fixed relation for them."
             )));
         }
+        if projected_circular != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedArcAssumed.note(format!(
+                "{projected_circular} circular sketch curve(s) in {stream} store the fixed byte `1`, which f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve and states a Fixed relation."
+            )));
+        }
+        if unprojected_circular != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note(format!(
+                "{unprojected_circular} circular sketch curve(s) in {stream} store the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."
+            )));
+        }
     }
     Ok(out)
 }
 
-/// The most companion-relation notes one decode charges by frame; one further note
-/// counts the frames past this bound.
-const COMPANION_RELATION_NOTES: usize = 16;
+/// The most notes of one typed-frame loss code that one decode charges by frame;
+/// one further note counts the frames past this bound.
+const TYPED_FRAME_NOTES: usize = 16;
 
-/// Charge one loss for each typed-reference frame of `kept`, up to
-/// [`COMPANION_RELATION_NOTES`], and one loss that counts the rest.
-fn charge_kept_relations(kept: &[String], losses: &mut Vec<LossNote>) {
-    for frame in kept.iter().take(COMPANION_RELATION_NOTES) {
-        losses.push(crate::loss::F3dLossCode::DimensionCompanionRelationAssumed.note(format!(
-            "Typed-reference dimension frame {frame} states a relation other than the kept relation of its parameter; the companion relation is kept."
-        )));
-    }
-    let rest = kept.get(COMPANION_RELATION_NOTES..).map_or(0, <[_]>::len);
+/// Charge the assumption of each typed-reference frame of `conflicts`.
+fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Vec<LossNote>) {
+    charge_frames(
+        conflicts.kept.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} states a relation other than the kept relation of its parameter; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "state a relation other than the kept relation of their parameter; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
+        conflicts.replaced.iter().map(|replaced| {
+            let measures = replaced
+                .measures
+                .iter()
+                .map(|measure| format!("the repeated relation {} over {}", measure.constraint, measure.members))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            format!(
+                "Typed-reference dimension frame {} states one relation of its parameter, which replaces {measures}.",
+                replaced.frame
+            )
+        }),
+        crate::loss::F3dLossCode::DimensionFrameRelationAssumed,
+        "each state one relation of their parameter, which replaces a repeated relation",
+        losses,
+    );
+}
+
+/// Charge `code` with each of `notes`, up to [`TYPED_FRAME_NOTES`], and once
+/// for the count of the rest. `statement` tells what those frames state.
+fn charge_frames(
+    mut notes: impl ExactSizeIterator<Item = String>,
+    code: crate::loss::F3dLossCode,
+    statement: &str,
+    losses: &mut Vec<LossNote>,
+) {
+    losses.extend(
+        notes
+            .by_ref()
+            .take(TYPED_FRAME_NOTES)
+            .map(|note| code.note(note)),
+    );
+    let rest = notes.len();
     if rest != 0 {
-        losses.push(crate::loss::F3dLossCode::DimensionCompanionRelationAssumed.note(format!(
-            "{rest} further typed-reference dimension frame(s) state a relation other than the kept relation of their parameter; the companion relation is kept."
+        losses.push(code.note(format!(
+            "{rest} further typed-reference dimension frame(s) {statement}."
         )));
     }
 }
 
 /// Read the relations and the dimensions of the sketches of `out`. Returns
-/// the typed-reference frames whose relation differs from the kept relation
-/// of their parameter.
+/// the typed-reference frames whose relation is not the companion relation of
+/// their parameter.
 fn constraints(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
     out: &mut Sketches,
-) -> Result<Vec<String>, CodecError> {
+) -> Result<TypedFrameConflicts, CodecError> {
     let mut constraints = crate::design::constraints::project_sketch_constraints(
         ctx,
         sources.placements,
@@ -264,7 +311,7 @@ fn constraints(
         curves: sources.curves,
         entities: &out.entities,
     };
-    let (dimensions, kept) = crate::design::dimensions::project_dimension_constraints(
+    let (dimensions, conflicts) = crate::design::dimensions::project_dimension_constraints(
         &inputs,
         sources.presentation_frames,
         &out.spatial,
@@ -287,7 +334,7 @@ fn constraints(
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints = constraints;
     out.spatial_constraints = spatial;
-    Ok(kept)
+    Ok(conflicts)
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::families::a5a8::records::rolling_ball_jet_derivative;
+use crate::families::e5::expand_knots;
 use crate::layout::e5_rolling_ball_tail as d8_tail;
 use crate::math::distance;
 use cadmpeg_core::decode::View;
@@ -850,37 +851,12 @@ fn expand_nurbs_axis(
     multiplicities: &[u32],
     payload_size: usize,
 ) -> Option<(Vec<f64>, usize)> {
-    if knots.len() != multiplicities.len()
-        || knots.iter().any(|knot| !knot.is_finite())
-        || knots.windows(2).any(|pair| pair[0] >= pair[1])
-        || multiplicities.contains(&0)
-    {
+    if knots.iter().any(|knot| !knot.is_finite()) || knots.first() >= knots.last() {
         return None;
     }
-    let total = multiplicities
-        .iter()
-        .try_fold(0usize, |total, multiplicity| {
-            total.checked_add(usize::try_from(*multiplicity).ok()?)
-        })?;
-    if total > payload_size {
-        return None;
-    }
-    let (degree, control_count) = usize::try_from(degree)
-        .ok()
-        .and_then(|degree| Some((degree, total.checked_sub(degree.checked_add(1)?)?)))?;
-    if control_count <= degree || knots.first() >= knots.last() {
-        return None;
-    }
-
-    let mut expanded = Vec::new();
-
-    for (knot, multiplicity) in knots.iter().zip(multiplicities) {
-        let Ok(count) = usize::try_from(*multiplicity) else {
-            return None;
-        };
-        expanded.extend(std::iter::repeat_with(|| *knot).take(count));
-    }
-    (expanded.len() == total).then_some((expanded, control_count))
+    expand_knots(degree, knots, multiplicities, |total, _| {
+        total <= payload_size
+    })
 }
 
 fn e5_cylinder(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength)> {
@@ -906,6 +882,7 @@ use super::graph::E5Edge;
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_e5::append_nurbs_axis;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -979,16 +956,6 @@ mod tests {
         assert_close(actual.x, expected.x);
         assert_close(actual.y, expected.y);
         assert_close(actual.z, expected.z);
-    }
-
-    fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
-        payload.extend_from_slice(&degree.to_le_bytes());
-        payload.extend_from_slice(&[0; 8]);
-        payload.extend_from_slice(&2_u32.to_le_bytes());
-        payload.extend_from_slice(&[0; 4]);
-        payload.extend_from_slice(&[0.0_f64.to_le_bytes(), 1.0_f64.to_le_bytes()].concat());
-        payload.extend_from_slice(&2_u32.to_le_bytes());
-        payload.extend_from_slice(&2_u32.to_le_bytes());
     }
 
     #[test]

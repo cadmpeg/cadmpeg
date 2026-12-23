@@ -1,7 +1,10 @@
 //! In-context (assembly) references: `moContextChainComponent_c` and the
 //! chain it names, and the backed-up sketch geometry records.
 
-use super::super::reader::{bad, Ptr, Reader, Res, V};
+use std::sync::Arc;
+
+use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
+use super::feature::f64s;
 use super::feature::{isver, objat, ver_or, FFFEFF};
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
@@ -15,10 +18,7 @@ pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     if (a, b) != (1, 0) || fl > 1 {
         return Err(bad("context transform head"));
     }
-    let mut m = Vec::new();
-    for _ in 0..if fl != 0 { 12 } else { 3 } {
-        m.push(V::from(r.f64()?));
-    }
+    let m = f64s(r, if fl != 0 { 12 } else { 3 })?;
     if r.f64()? != 1.0 {
         return Err(bad("context transform scale"));
     }
@@ -58,10 +58,7 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<V> {
     if flag > 1 {
         return Err(bad("placement flag"));
     }
-    let mut values = Vec::new();
-    for _ in 0..if flag == 1 { 12 } else { 3 } {
-        values.push(V::from(r.f64()?));
-    }
+    let values = f64s(r, if flag == 1 { 12 } else { 3 })?;
     if r.f64()? != 1.0 {
         return Err(bad("placement scale"));
     }
@@ -565,8 +562,23 @@ const CONTEXT_SHORT_REACH: usize = 64;
 /// Where form A's sixteen `ff` bytes start after the component identifier.
 const CONTEXT_FF_AT: usize = 32;
 
-/// `moContextChainComponent_c`.
+/// `moContextChainComponent_c`. Forms A and D hold the place of the referenced entity's component,
+/// forms B and C the place of the part itself.
 pub(crate) fn contextcomp(r: &mut Reader<'_>) -> Res<V> {
+    let chain_at = r.p + 2;
+    let value = contextcomp_body(r)?;
+    if let V::Map(fields) = &value {
+        if let (Some(V::Ptr(chain)), Some(V::Str(form))) = (fields.get("chain"), fields.get("form"))
+        {
+            if let Some(path) = r.pointed_component_path(chain_at, chain) {
+                r.note_context(matches!(form.as_str(), "B" | "C"), path);
+            }
+        }
+    }
+    Ok(value)
+}
+
+fn contextcomp_body(r: &mut Reader<'_>) -> Res<V> {
     if r.u16()? != 2 {
         return Err(bad("context u16 2"));
     }
@@ -729,7 +741,12 @@ const CHAIN_COMPONENT_OLD_WORDS: usize = 12;
 /// `moReferenceChain_c`.
 pub(crate) fn refchain(r: &mut Reader<'_>) -> Res<V> {
     r.u16()?;
-    Ok(V::from(r.ptr(Some(&["moExtFeatureList_c"]))?))
+    let at = r.p;
+    let list = r.ptr(Some(&["moExtFeatureList_c"]))?;
+    if let Some(path) = r.pointed_component_path(at, &list) {
+        r.note_component_path(path);
+    }
+    Ok(V::from(list))
 }
 
 /// `moExtFeatureList_c`.
@@ -741,11 +758,41 @@ pub(crate) fn extfeatlist(r: &mut Reader<'_>) -> Res<V> {
     }
     r.u32()?;
     let cfg = r.cstring()?;
+    if let Some(path) = component_path(r, &fs, &cfg) {
+        r.note_component_path(Arc::new(path));
+    }
     r.u32()?;
     if r.zeros(r.p, 4) && r.pu16(r.p + 4)? != 0 {
         r.skip(4);
     }
     Ok(V::map([("features", V::from(fs)), ("cfg", V::from(cfg))]))
+}
+
+/// The component path of a list of external features: the document of the first is the assembly,
+/// and each names one instance, from the assembly down. None where a name is unread.
+fn component_path(r: &Reader<'_>, features: &[Ptr], configuration: &str) -> Option<ComponentPath> {
+    let field = |feature: &Ptr, name: &str| {
+        let Ptr::Obj {
+            value: V::Map(fields),
+            ..
+        } = feature
+        else {
+            return None;
+        };
+        let V::Ptr(pointer) = fields.get(name)? else {
+            return None;
+        };
+        r.pointed_string(pointer)
+            .filter(|text| !text.trim().is_empty())
+    };
+    Some(ComponentPath {
+        assembly: field(features.first()?, "path")?,
+        instances: features
+            .iter()
+            .map(|feature| field(feature, "inst"))
+            .collect::<Option<_>>()?,
+        configuration: (!configuration.trim().is_empty()).then(|| configuration.to_owned()),
+    })
 }
 
 /// The first `swVersion` whose `moExtFeature_c` always writes its second `CString`.

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! component search tests.
 
-use super::{Arc, HashSet, MeshPartialEndpointConstraint, MeshQuotient};
-use crate::solve::missing_edge::MeshBoundaryEdgeCandidate;
-use crate::solve::missing_edge::MeshFaceBoundaryDomain;
+use super::{two_edge_deferred_face, Arc, HashSet, MeshPartialEndpointConstraint, MeshQuotient};
 
 #[test]
 fn incidence_components_filter_complete_solutions_during_search() {
@@ -410,21 +408,7 @@ fn incidence_component_prefix_can_prove_the_consumer_result_before_exhaustion() 
 fn compact_boundary_advance_completes_a_two_edge_cycle() {
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::WorkBudget;
-    let use_ = |edge| MeshBoundaryEdgeCandidate {
-        edge,
-        start: edge,
-        end: (edge + 1) % 2,
-        reversed: Some(false),
-    };
-    let domain = MeshFaceBoundaryDomain::DeferredValidation(
-        crate::solve::missing_edge::MeshDeferredFaceBoundary {
-            cycles: vec![crate::solve::missing_edge::MeshDeferredBoundaryCycle {
-                length: 2,
-                exact_uses: vec![(use_(0), 1), (use_(1), 1)],
-            }],
-            missing_edges: Vec::new(),
-        },
-    );
+    let domain = two_edge_deferred_face(false);
     catia_test_context!(service_ctx);
     let choices = vec![vec![[0, 1]], vec![[0, 1]]];
     let quotient = crate::solve::mesh_quotient::quotient::initial_mesh_quotient(

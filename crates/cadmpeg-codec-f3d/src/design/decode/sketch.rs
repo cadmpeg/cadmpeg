@@ -13,15 +13,20 @@ use cadmpeg_core::container::ContainerRole;
 
 use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
 use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::{
-    f64s_at, take_reference, typed_local_reference, Reference, TYPED_LOCAL_REFERENCE_LEN,
-};
+use crate::bytes::lp_u32_bytes_at;
+use crate::bytes::{f64s_at, take_reference, Reference};
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::design_record_id;
 
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::{self, native_stream};
 use crate::layout::sketch_container_visibility_member_prefix as visibility_member;
+use crate::layout::sketch_curve_members_end as members_end;
+use crate::layout::sketch_curve_members_v7 as members_v7;
+use crate::layout::sketch_curve_members_v8 as members_v8;
+use crate::layout::sketch_curve_members_v9 as members_v9;
 use crate::layout::sketch_explicit_member_head as marked_head;
 use crate::layout::sketch_item_geometry_member_run_head as member_run_head;
 use crate::layout::sketch_null_explicit_member_head as null_head;
@@ -1420,13 +1425,8 @@ pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<
 }
 
 fn lp_ascii_matches(bytes: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if count != expected.len() {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(count)?;
-    (bytes.get(start..end) == Some(expected)).then_some(end)
+    let (value, end) = lp_u32_bytes_at(bytes, at)?;
+    (value == expected).then_some(end)
 }
 
 /// Parse the counted member-record run of the Geometry member paired with an
@@ -2436,11 +2436,7 @@ fn decode_pattern_definition(
 }
 
 fn trailing_sketch_owner_reference(record: &[u8]) -> Option<u32> {
-    let tail = record.len().checked_sub(11)?;
-    if record.get(tail) != Some(&1) || record.get(tail + 5..tail + 11) != Some(&[0u8; 6][..]) {
-        return None;
-    }
-    View::u32_le_at(record, tail + 1)
+    marked_record_reference(record, record.len().checked_sub(MARKED_REFERENCE_LEN)?)
 }
 
 #[cfg(test)]
@@ -3182,15 +3178,19 @@ fn textex_class_tail(
     Some((placement, mirrored, reference_index(&owner)?))
 }
 
+/// Reads the class tail that closes a sketch text record.
+type ReadClassTail = fn(&[u8], usize) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)>;
+
 /// Read the alignment fields, text content, and class tail under one pair of
 /// slot forms, requiring the walk to end exactly on the owning-sketch
-/// reference.
+/// reference. `class_tail` reads the tail of the record class.
 fn decode_sketch_text_tail(
     payload: &[u8],
     mut cursor: usize,
     first_slot: TextReferenceSlot,
     second_slot: TextReferenceSlot,
     width_factor: NonNegativeReal,
+    class_tail: ReadClassTail,
 ) -> Result<Option<SketchTextTail>, CodecError> {
     (|| {
         let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
@@ -3210,7 +3210,7 @@ fn decode_sketch_text_tail(
         let vertical_neutral = payload.get(cursor + 4)? == &0;
         let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
         cursor = cursor.checked_add(9)?;
-        let (placement, mirrored, owner) = textex_class_tail(payload, cursor)?;
+        let (placement, mirrored, owner) = class_tail(payload, cursor)?;
         Some(Ok(SketchTextTail {
             layout: SketchTextLayout::TextexTag {
                 width_factor,
@@ -3373,63 +3373,24 @@ fn decode_txt_tag_sketch_text_tail(
     .transpose()
 }
 
-/// Read the indexed `textex_tag` tail. The member and alignment fields match
-/// the common text body. The indexed class then writes a text-type u32, the
-/// frame (`0`) or path (`1`) discriminator of the legacy class tail, and closes
-/// the record with the fixed suffix of [`indexed_text_suffix`]. Frame text can
-/// instead close with the rest of the legacy class tail ([`textex_class_tail`]).
-/// A record that closes with the fixed suffix carries no neutral anchor or
-/// rotation.
-fn decode_indexed_sketch_text_tail(
+/// Read the indexed `textex_tag` class tail: a text-type u32, the frame (`0`)
+/// or path (`1`) discriminator of the legacy class tail, and then the fixed
+/// suffix of [`indexed_text_suffix`]. Frame text can instead close with the rest
+/// of the legacy class tail ([`textex_class_tail`]). A record that closes with
+/// the fixed suffix carries no neutral anchor or rotation.
+fn indexed_textex_class_tail(
     payload: &[u8],
-    mut cursor: usize,
-    first_slot: TextReferenceSlot,
-    second_slot: TextReferenceSlot,
-    width_factor: NonNegativeReal,
-) -> Result<Option<SketchTextTail>, CodecError> {
-    (|| {
-        let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
-        let horizontal_alignment = View::u32_le_at(payload, cursor)?;
-        let horizontal_neutral = payload.get(cursor + 4..cursor + 7)? == [0; 3];
-        cursor = cursor.checked_add(7)?;
-        let text_count = usize::try_from(View::u32_le_at(payload, cursor)?).ok()?;
-        if text_count == 0 || text_count > 1_048_576 {
-            return None;
-        }
-        let (text, after_text) = lp_utf16_bounded(payload, cursor, text_count..=text_count)?;
-        cursor = after_text;
-        let second_reference = read_text_reference(payload, &mut cursor, second_slot)?;
-        let vertical_alignment = View::u32_le_at(payload, cursor)?;
-        let vertical_neutral = payload.get(cursor + 4)? == &0;
-        let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
-        cursor = cursor.checked_add(9)?;
-        let text_type = View::u32_le_at(payload, cursor)?;
-        let suffix = matches!(text_type, 0 | 1)
-            .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
-            .flatten();
-        let (placement, mirrored, owner) = match (suffix, text_type) {
-            (Some(owner), _) => (None, false, owner),
-            (None, 0) => textex_class_tail(payload, cursor)?,
-            (None, _) => return None,
-        };
-        Some(Ok(SketchTextTail {
-            layout: SketchTextLayout::TextexTag {
-                width_factor,
-                alignment: Some(SketchTextAlignment {
-                    horizontal: horizontal_alignment,
-                    vertical: vertical_alignment,
-                }),
-                first_reference: reference_index(&first_reference),
-                second_reference: reference_index(&second_reference),
-                placement,
-            },
-            text,
-            font_weight,
-            owner_reference: owner,
-            neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
-        }))
-    })()
-    .transpose()
+    cursor: usize,
+) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+    let text_type = View::u32_le_at(payload, cursor)?;
+    let suffix = matches!(text_type, 0 | 1)
+        .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
+        .flatten();
+    match (suffix, text_type) {
+        (Some(owner), _) => Some((None, false, owner)),
+        (None, 0) => textex_class_tail(payload, cursor),
+        (None, _) => None,
+    }
 }
 
 /// Read the suffix of an indexed `textex_tag` record at `at`: u32 values `1,
@@ -3465,20 +3426,24 @@ fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
     reference_index(&owner)
 }
 
-fn decode_indexed_sketch_text_record_tail(
+/// Reads the tail under each pair of slot forms. Returns it only when exactly
+/// one pair closes the record.
+fn decode_closed_sketch_text_tail(
     payload: &[u8],
     cursor: usize,
     width_factor: NonNegativeReal,
+    class_tail: ReadClassTail,
 ) -> Result<Option<SketchTextTail>, CodecError> {
     let mut closed = None;
     for first_slot in TEXT_REFERENCE_SLOTS {
         for second_slot in TEXT_REFERENCE_SLOTS {
-            let Some(tail) = decode_indexed_sketch_text_tail(
+            let Some(tail) = decode_sketch_text_tail(
                 payload,
                 cursor,
                 first_slot,
                 second_slot,
                 width_factor,
+                class_tail,
             )?
             else {
                 continue;
@@ -3502,23 +3467,7 @@ fn decode_legacy_sketch_text_record_tail(
             decode_txt_tag_sketch_text_tail(payload, cursor, class_version, rotation)
         }
         SketchTextIdentity::TextexTag { width_factor } => {
-            let mut closed = None;
-            for first_slot in TEXT_REFERENCE_SLOTS {
-                for second_slot in TEXT_REFERENCE_SLOTS {
-                    if let Some(tail) = decode_sketch_text_tail(
-                        payload,
-                        cursor,
-                        first_slot,
-                        second_slot,
-                        width_factor,
-                    )? {
-                        if closed.replace(tail).is_some() {
-                            return Ok(None);
-                        }
-                    }
-                }
-            }
-            Ok(closed)
+            decode_closed_sketch_text_tail(payload, cursor, width_factor, textex_class_tail)
         }
     }
 }
@@ -3542,8 +3491,13 @@ pub(crate) fn sketch_text_neutral_state(text: &SketchText) -> Option<bool> {
         }
     }
     let (head, width_factor) = decode_indexed_sketch_text_head(payload).ok()??;
-    let tail =
-        decode_indexed_sketch_text_record_tail(payload, head.cursor, width_factor).ok()??;
+    let tail = decode_closed_sketch_text_tail(
+        payload,
+        head.cursor,
+        width_factor,
+        indexed_textex_class_tail,
+    )
+    .ok()??;
     Some(tail.neutral_orientation)
 }
 
@@ -3639,8 +3593,12 @@ pub(crate) fn decode_sketch_text_record(
             Ok(head) => head?,
             Err(error) => return Some(Err(error)),
         };
-        let tail = match decode_indexed_sketch_text_record_tail(payload, head.cursor, width_factor)
-        {
+        let tail = match decode_closed_sketch_text_tail(
+            payload,
+            head.cursor,
+            width_factor,
+            indexed_textex_class_tail,
+        ) {
             Ok(tail) => tail?,
             Err(error) => return Some(Err(error)),
         };
@@ -4100,17 +4058,8 @@ const SKETCH_GEOMETRY_GROUP_TYPE: (&str, u32, &str) =
 const SKETCH_GEOMETRY_GROUP_BASE_TYPE: (&str, u32, &str) =
     ("0F551F3B-B195-4486-93D0-711CB83482CE", 0, "Geometry");
 
-fn matches_sketch_type(
-    data: &crate::records::entity_header::SegmentTypeData,
-    expected: (&str, u32, &str),
-) -> bool {
-    data.type_guid.as_str().eq_ignore_ascii_case(expected.0)
-        && data.version == expected.1
-        && data.module == expected.2
-}
-
 fn is_sketch_geometry_group_type(data: &crate::records::entity_header::SegmentTypeData) -> bool {
-    matches_sketch_type(data, SKETCH_GEOMETRY_GROUP_TYPE)
+    data.is_registered_as(SKETCH_GEOMETRY_GROUP_TYPE)
 }
 
 #[derive(Debug)]
@@ -4255,7 +4204,7 @@ fn collect_sketch_geometry_groups(
             )?;
             let (_, base) = super::meta::dynamic_type(meta, &nested.class_tag)?;
             if nested.record_index != index
-                || !matches_sketch_type(base, SKETCH_GEOMETRY_GROUP_BASE_TYPE)
+                || !base.is_registered_as(SKETCH_GEOMETRY_GROUP_BASE_TYPE)
                 || !containers.contains(&u64::from(group.sketch))
             {
                 return None;
@@ -4457,9 +4406,8 @@ const SKETCH_ELLIPSE_TYPE: (&str, u32, &str) =
     ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry");
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
 const SKETCH_CONIC_TYPE: (&str, u32, &str) = ("111A78C2-801B-4D1D-B92D-05E2B34D991F", 1, "MSketch");
-/// Base type of the sketch line, the circular curve, and the conic.
-const SKETCH_CURVE_BASE_TYPE: (&str, u32, &str) =
-    ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", 9, "Geometry");
+/// Type GUID and add-in of the base type of every sketch-curve class.
+const SKETCH_CURVE_BASE_TYPE: (&str, &str) = ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
 
 /// Geometry grammar selected by a sketch curve's stable type identity and
 /// record version. Dynamic class tags are segment-local table ordinals and do
@@ -4533,12 +4481,11 @@ fn decode_sketch_curve_identities_with_frames(
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchCurveIdentity>, CodecError> {
     let groups = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
-    let mut conics = 0usize;
+    let base_version = sketch_curve_base_version(meta);
     let mut unlisted = Vec::new();
-    let mut short_tails = 0usize;
-    let mut typed_tails = 0usize;
-    let mut ellipses = 0usize;
-    let mut unread_fixed_tails = 0usize;
+    let mut unread_members = 0usize;
+    let mut open_construction = 0usize;
+    let mut unread_fixed = 0usize;
     let mut out = Vec::new();
     for frame in frames {
         let payload = &bytes[frame.start..frame.end];
@@ -4596,60 +4543,40 @@ fn decode_sketch_curve_identities_with_frames(
         } else {
             None
         };
-        let (geometry, geometry_offset, tail_payload_len, planar_z_noise) = parsed_geometry.map_or(
+        let (geometry, geometry_offset, slots, planar_z_noise) = parsed_geometry.map_or(
             (
                 None,
                 unread_geometry_offset(payload, geometry_shift, curve_class),
-                PLANAR_ANALYTIC_PAYLOAD_LEN,
+                None,
                 None,
             ),
             |parsed| {
                 (
                     Some(parsed.geometry),
                     parsed.geometry_offset,
-                    parsed.tail_payload_len,
+                    parsed.slots,
                     parsed.planar_z_noise,
                 )
             },
         );
 
-        let planar_tail = geometry
-            .as_ref()
-            .filter(|geometry| {
-                matches!(
-                    geometry,
-                    SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. }
-                )
-            })
-            .and_then(|geometry| {
-                planar_curve_tail_for_payload(
-                    payload,
-                    geometry_offset,
-                    tail_payload_len,
-                    matches!(geometry, SketchCurveGeometry::Line { .. }),
-                )
-            });
-        if planar_tail.is_some_and(|tail| tail.short) {
-            short_tails += 1;
+        let members = base_version.and_then(|version| match (slots, geometry.as_ref()) {
+            (Some(slots), _) => sketch_curve_members(payload, slots, version),
+            (None, Some(SketchCurveGeometry::Conic { .. })) => {
+                conic_curve_members(bytes, meta, frame, version)
+            }
+            (None, _) => None,
+        });
+        let construction = members.map(|members| match members.construction {
+            CurveConstruction::Stated(construction) => construction,
+            CurveConstruction::Open => {
+                open_construction += 1;
+                false
+            }
+        });
+        if geometry.is_some() && members.is_none() {
+            unread_members += 1;
         }
-        if planar_tail.is_some_and(|tail| tail.typed_assumed) {
-            typed_tails += 1;
-        }
-        let elliptical_construction = geometry
-            .as_ref()
-            .filter(|geometry| matches!(geometry, SketchCurveGeometry::Ellipse { .. }))
-            .map(|_| elliptical_curve_construction(payload, geometry_offset));
-        if elliptical_construction == Some(None) {
-            ellipses += 1;
-        }
-        let conic_construction = geometry
-            .as_ref()
-            .filter(|geometry| matches!(geometry, SketchCurveGeometry::Conic { .. }))
-            .map(|_| conic_curve_construction(bytes, meta, frame));
-        if conic_construction == Some(None) {
-            conics += 1;
-        }
-        let tail_marker = planar_tail.map(|tail| tail.marker);
         let analytic = match geometry.as_ref() {
             Some(SketchCurveGeometry::Conic { .. }) => false,
             Some(SketchCurveGeometry::Line { .. }) => geometry_offset
@@ -4675,13 +4602,9 @@ fn decode_sketch_curve_identities_with_frames(
             Some(SketchCurveGeometry::Ellipse { .. } | SketchCurveGeometry::Nurbs { .. })
             | None => false,
         };
-        let construction = elliptical_construction
-            .or(conic_construction)
-            .unwrap_or_else(|| planar_tail.and_then(|tail| tail.construction));
-        let unit_line = analytic && matches!(geometry, Some(SketchCurveGeometry::Line { .. }));
-        let fixed = planar_tail.and_then(|tail| tail.fixed);
-        if !unit_line && fixed == Some(true) {
-            unread_fixed_tails += 1;
+        let fixed = members.map(|members| members.fixed);
+        if !analytic && fixed == Some(true) {
+            unread_fixed += 1;
         }
         let Some(geometry_offset) = super::record::recover_frame(
             u32::try_from(geometry_offset)
@@ -4716,39 +4639,26 @@ fn decode_sketch_curve_identities_with_frames(
             secondary_id,
             geometry,
             planar_z_noise,
-            tail_marker,
+            tail_marker: None,
             construction,
-            fixed: fixed.filter(|_| unit_line),
+            fixed: fixed.filter(|_| analytic),
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
-    if ellipses != 0 {
-        losses.push(F3dLossCode::SketchEllipseConstructionAssumed.note(format!(
-            "{ellipses} elliptical sketch curve(s) in {stream} do not store the complete tail form that f3d.md §3.1 gives; each is read as profile geometry."
-        )));
-    }
-    if unread_fixed_tails != 0 {
+    if unread_fixed != 0 {
         let scope = ids::native_scope(stream);
         losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
-            "{unread_fixed_tails} planar sketch curve(s) in {scope} store `1` in the third pad byte after two point references, as a fixed line does, but are not lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
+            "{unread_fixed} sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
         )));
     }
-    if short_tails != 0 {
-        losses.push(F3dLossCode::SketchCurveTailMarkerAssumed.note(format!(
-            "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; the byte before the u32 lane is read as the tail marker."
-        )));
+    if open_construction != 0 {
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
-            "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry."
+            "{open_construction} sketch curve(s) in {stream} store construction value 2, whose meaning is open (DR-463); each is read as profile geometry."
         )));
     }
-    if typed_tails != 0 {
-        losses.push(F3dLossCode::SketchTypedCurveTailAssumed.note(format!(
-            "{typed_tails} planar sketch-line tail(s) in {stream} after two inline-typed point references are read at the field positions of the eleven-byte reference tail: the zero byte in the marker position is read as the tail marker, the first pad byte as the construction state where the lane is 1, as the stored Extrude region loops leave out the lines that store 1 there, and the zero third pad byte as a line that is not fixed; the opaque bytes and the lanes 0x101 and 0x201 carry no reading (DR-463)."
-        )));
-    }
-    if conics != 0 {
-        losses.push(F3dLossCode::SketchConicConstructionAssumed.note(format!(
-            "{conics} conic sketch curve(s) in {stream} do not end with the nested sketch-curve sequence in the form that DR-1243 gives, so they keep their construction state unread and each is read as profile geometry."
+    if unread_members != 0 {
+        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
+            "{unread_members} sketch curve(s) in {stream} do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."
         )));
     }
     Ok(out)
@@ -5226,288 +5136,184 @@ fn decode_sketch_curve_identity_variant(
     ))
 }
 
-/// Bytes of the planar analytic payload that precede the reference run.
+/// Bytes of the twelve-value analytic payload of a line or a circular curve.
 const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
-/// Bytes of the planar tail that the reference run, pad, and marker occupy.
-const PLANAR_TAIL_WINDOW_LEN: usize = 80;
+/// Bytes of the thirteen-value payload of an elliptical curve.
+const ELLIPTICAL_ANALYTIC_PAYLOAD_LEN: usize = 104;
+/// Bytes between the control points and the reference slot of a sketch NURBS:
+/// an f64, two Boolean bytes, and the start and end parameters.
+const NURBS_CURVE_TRAILER_LEN: usize = 26;
 
-/// Fields of the planar analytic tail after its reference run and pad.
+/// The point-reference slots that a sketch-curve class stores between its
+/// payload and its base members.
+#[derive(Clone, Copy, Debug)]
+struct CurveSlots {
+    at: usize,
+    count: usize,
+}
+
+/// The construction value of the sketch-curve base members.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PlanarCurveTail {
-    pub(crate) marker: u8,
-    pub(crate) construction: Option<bool>,
-    /// The tail stores two opaque bytes before the marker.
-    pub(crate) short: bool,
-    /// Whether the third pad byte after two references is `1`, which a fixed
-    /// line stores; `None` for one or three references.
-    pub(crate) fixed: Option<bool>,
-    /// The tail follows two inline-typed point references and is read at the
-    /// DR-463 field positions.
-    pub(crate) typed_assumed: bool,
+enum CurveConstruction {
+    Stated(bool),
+    /// Value `2`, whose meaning is open (DR-463).
+    Open,
 }
 
-/// Read the planar analytic tail that follows the payload at
-/// `geometry_offset`: `N` (1 to 3) marked references, `P` pad bytes (zero,
-/// except the first and third after two references, which are `0` or `1`),
-/// three or two opaque bytes, the marker, the u32 lane, and the construction
-/// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
-/// `1`. Two inline-typed sketch-point references can take the place of the
-/// marked references, or open a spline control-frame tail.
-/// `None` for a tail of another shape.
-#[cfg(test)]
-pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Option<PlanarCurveTail> {
-    planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN, true)
+/// The decoded members of the sketch-curve base type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SketchCurveMembers {
+    construction: CurveConstruction,
+    fixed: bool,
 }
 
-#[cfg(test)]
-pub(crate) fn planar_curve_tail_for_test(
+/// The version of the segment's sketch-curve base type, which selects the
+/// layout of the base members of every curve in the segment.
+fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
+    let mut rows = meta.types.iter().filter(|row| {
+        row.module == SKETCH_CURVE_BASE_TYPE.1
+            && row
+                .type_guid
+                .as_str()
+                .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
+    });
+    let version = rows.next()?.version;
+    rows.next().is_none().then_some(version)
+}
+
+/// Offsets of the base members before the counted reference list, in the
+/// layout of one version of the sketch-curve base type.
+struct CurveMembersHead {
+    len: usize,
+    construction: usize,
+    fixed: usize,
+    /// Boolean bytes that carry no reading.
+    flags: &'static [usize],
+    zeros: &'static [usize],
+}
+
+const CURVE_MEMBERS_HEAD_V7: CurveMembersHead = CurveMembersHead {
+    len: members_v7::LEN,
+    construction: members_v7::CONSTRUCTION,
+    fixed: members_v7::FIXED,
+    flags: &[
+        members_v7::FLAG_Z,
+        members_v7::CURVE_FLAG_A,
+        members_v7::REFERENCE_FLAG_B,
+        members_v7::FLAG_I,
+    ],
+    zeros: &[members_v7::ZERO_A, members_v7::ZERO_B],
+};
+const CURVE_MEMBERS_HEAD_V8: CurveMembersHead = CurveMembersHead {
+    len: members_v8::LEN,
+    construction: members_v8::CONSTRUCTION,
+    fixed: members_v8::FIXED,
+    flags: &[
+        members_v8::FLAG_G,
+        members_v8::CURVE_FLAG_A,
+        members_v8::REFERENCE_FLAG_B,
+        members_v8::FLAG_I,
+    ],
+    zeros: &[members_v8::ZERO_A, members_v8::ZERO_B],
+};
+const CURVE_MEMBERS_HEAD_V9: CurveMembersHead = CurveMembersHead {
+    len: members_v9::LEN,
+    construction: members_v9::CONSTRUCTION,
+    fixed: members_v9::FIXED,
+    flags: &[
+        members_v9::FLAG_G,
+        members_v9::CURVE_FLAG_A,
+        members_v9::REFERENCE_FLAG_B,
+        members_v9::FLAG_I,
+    ],
+    zeros: &[
+        members_v9::ZERO_A,
+        members_v9::ZERO_PAIR,
+        members_v9::ZERO_PAIR + 1,
+    ],
+};
+
+/// Read the sketch-curve base members that follow `slots`, in the layout of
+/// base-type `version` (f3d.md §3.1). `None` for another version or for bytes
+/// outside that layout.
+fn sketch_curve_members(
     payload: &[u8],
-    geometry_offset: usize,
-    payload_len: usize,
-) -> Option<PlanarCurveTail> {
-    planar_curve_tail_for_payload(payload, geometry_offset, payload_len, true)
-}
-
-/// Read the planar tail after the analytic payload of a line (`line`) or an
-/// arc record.
-fn planar_curve_tail_for_payload(
-    payload: &[u8],
-    geometry_offset: usize,
-    payload_len: usize,
-    line: bool,
-) -> Option<PlanarCurveTail> {
-    let start = geometry_offset.checked_add(payload_len)?;
-    let end = start
-        .checked_add(PLANAR_TAIL_WINDOW_LEN)?
-        .min(payload.len());
-    let tail = payload.get(start..end)?;
-    let mut references = 0usize;
-    let mut cursor = 0usize;
-    while tail.get(cursor) == Some(&1) && tail.get(cursor + 5..cursor + 11) == Some(&[0; 6][..]) {
-        references += 1;
-        cursor += 11;
-    }
-    if !(1..=3).contains(&references) {
-        return inline_guid_control_frame_tail(payload, start).or_else(|| {
-            line.then(|| typed_point_reference_tail(payload, start))
-                .flatten()
-        });
-    }
-    let pad = tail_pad(tail, cursor, references)?;
-    if let Some(lane) = short_lane(tail, pad.fields) {
-        return Some(PlanarCurveTail {
-            marker: *tail.get(pad.fields + 2)?,
-            construction: Some(lane == 1 || pad.first == 1),
-            short: true,
-            fixed: (references == 2).then_some(pad.third == 1),
-            typed_assumed: false,
-        });
-    }
-    let fields = long_tail_fields(tail, pad.fields)?;
-    Some(PlanarCurveTail {
-        marker: fields.marker,
-        construction: fields.lane.zip(fields.flag).and_then(|pair| match pair {
-            (0, 1) | (1, 0) => Some(pad.first == 1),
-            (1, 1) => Some(true),
-            _ => None,
-        }),
-        short: false,
-        fixed: (references == 2).then_some(pad.third == 1),
-        typed_assumed: false,
-    })
-}
-
-/// The pad after a run of point references.
-struct TailPad {
-    /// The first pad byte after two references; `0` otherwise.
-    first: u8,
-    /// The third pad byte after two references; `0` otherwise.
-    third: u8,
-    /// Offset in the tail of the byte after the pad.
-    fields: usize,
-}
-
-/// Read the pad after `references` point references that end at `cursor`:
-/// five zero bytes after one reference, three bytes after two or three, all
-/// zero except the first and third after two references, which are `0` or
-/// `1`.
-fn tail_pad(tail: &[u8], cursor: usize, references: usize) -> Option<TailPad> {
-    let len = if references == 1 { 5 } else { 3 };
-    let bytes = tail.get(cursor..cursor + len)?;
-    let (first, zeros, third) = if references == 2 {
-        (bytes[0], &bytes[1..2], bytes[2])
-    } else {
-        (0, bytes, 0)
+    slots: CurveSlots,
+    version: u32,
+) -> Option<SketchCurveMembers> {
+    let layout = match version {
+        7 => CURVE_MEMBERS_HEAD_V7,
+        8 => CURVE_MEMBERS_HEAD_V8,
+        9 => CURVE_MEMBERS_HEAD_V9,
+        _ => return None,
     };
-    if first > 1 || zeros.iter().any(|&byte| byte != 0) || third > 1 {
-        return None;
+    let mut at = slots.at;
+    for _ in 0..slots.count {
+        take_curve_reference(payload, &mut at)?;
     }
-    Some(TailPad {
-        first,
-        third,
-        fields: cursor + len,
-    })
-}
-
-/// The u32 lane of the two-opaque-byte form at `fields`: a lane of `0` or
-/// `1` followed by byte `1`.
-fn short_lane(tail: &[u8], fields: usize) -> Option<u32> {
-    View::u32_le_at(tail, fields + 3).filter(|lane| *lane <= 1 && tail.get(fields + 7) == Some(&1))
-}
-
-/// The marker, u32 lane, and flag byte that follow three opaque bytes at
-/// `fields`; the lane and flag are `None` past the end of `tail`.
-struct LongTailFields {
-    marker: u8,
-    lane: Option<u32>,
-    flag: Option<u8>,
-}
-
-fn long_tail_fields(tail: &[u8], fields: usize) -> Option<LongTailFields> {
-    Some(LongTailFields {
-        marker: *tail.get(fields + 3)?,
-        lane: View::u32_le_at(tail, fields + 4),
-        flag: tail.get(fields + 8).copied(),
-    })
-}
-
-/// Whether `tail[at..at + 51]` is an inline-typed local reference to a sketch
-/// point whose record index is a nonzero u32.
-fn typed_point_reference(tail: &[u8], at: usize) -> bool {
-    typed_local_reference(tail, at)
-        .is_some_and(|(index, guid)| index != 0 && guid == SKETCH_POINT_TYPE_GUID)
-}
-
-/// The number of consecutive inline-typed point references at the start of
-/// `tail`, and the offset of the byte after them.
-fn typed_point_reference_run(tail: &[u8]) -> (usize, usize) {
-    let mut references = 0usize;
-    let mut cursor = 0usize;
-    while typed_point_reference(tail, cursor) {
-        references += 1;
-        cursor += TYPED_LOCAL_REFERENCE_LEN;
-    }
-    (references, cursor)
-}
-
-/// The u32 values that the lane position of an inline-typed tail stores.
-const TYPED_TAIL_LANES: [u32; 3] = [1, 0x101, 0x201];
-
-/// Read a planar line tail whose two point references are inline-typed
-/// references, at the positions of the three-opaque-byte eleven-byte tail,
-/// when its bytes take the values DR-463 gives: first pad byte `0` or `1`,
-/// second and third pad bytes zero, opaque bytes `0` or `1`, a zero marker, a
-/// u32 in `TYPED_TAIL_LANES`, and a zero flag byte. Lane `1` states
-/// construction geometry when the first pad byte is `1` and profile geometry
-/// when it is `0`; the other lanes leave the construction state undecoded.
-fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurveTail> {
-    let tail = payload.get(start..)?;
-    let (references, cursor) = typed_point_reference_run(tail);
-    if references != 2 {
-        return None;
-    }
-    let pad = tail_pad(tail, cursor, references)?;
-    let opaque = tail.get(pad.fields..pad.fields + 3)?;
-    let fields = long_tail_fields(tail, pad.fields)?;
-    let lane = fields.lane?;
-    if pad.third != 0
-        || opaque.iter().any(|&byte| byte > 1)
-        || fields.marker != 0
-        || !TYPED_TAIL_LANES.contains(&lane)
-        || fields.flag != Some(0)
+    let head = payload.get(at..at.checked_add(layout.len)?)?;
+    if layout.flags.iter().any(|&flag| head[flag] > 1)
+        || layout.zeros.iter().any(|&zero| head[zero] != 0)
+        || head[layout.fixed] > 1
     {
         return None;
     }
-    Some(PlanarCurveTail {
-        marker: 0,
-        construction: (lane == 1).then_some(pad.first == 1),
-        short: false,
-        fixed: Some(false),
-        typed_assumed: true,
-    })
-}
-
-/// Read a planar line tail whose two point references carry an inline
-/// sketch-point type GUID: two 51-byte entries (`0x01`, u32 record index,
-/// four zero bytes, u32 length `36`, ASCII `SKETCH_POINT_TYPE_GUID`, two zero
-/// bytes) followed by pad `[1, 0, 0]`, three zero opaque bytes, zero marker,
-/// zero u32 lane, zero flag byte, and trailing byte `1`. That form marks a
-/// spline control-frame line, which is construction geometry and bounds no
-/// profile loop.
-fn inline_guid_control_frame_tail(payload: &[u8], start: usize) -> Option<PlanarCurveTail> {
-    const TRAILER: [u8; 13] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
-
-    let tail = payload.get(start..)?;
-    let (references, cursor) = typed_point_reference_run(tail);
-    if references != 2 {
-        return None;
-    }
-    // pad = [1, 0, 0], opaque = [0, 0, 0], marker = 0, lane = 0 (u32),
-    // flag = 0, followed by byte 1.
-    if tail.get(cursor..cursor + TRAILER.len()) != Some(&TRAILER[..]) {
-        return None;
-    }
-    Some(PlanarCurveTail {
-        marker: 0,
-        construction: Some(true),
-        short: false,
-        fixed: Some(false),
-        typed_assumed: false,
-    })
-}
-
-/// Bytes of the elliptical analytic payload that precede the slot run.
-const ELLIPTICAL_ANALYTIC_PAYLOAD_LEN: usize = 104;
-
-/// Whether the elliptical curve whose payload starts at `geometry_offset` is
-/// construction geometry: after its payload, five nullable slots that hold
-/// three marked references to nonzero record indices, seven zero bytes, a u32 lane of `0` or `1`, and a
-/// byte `1`. Lane `1` marks construction geometry. `None` for a tail of
-/// another shape.
-pub(crate) fn elliptical_curve_construction(
-    payload: &[u8],
-    geometry_offset: usize,
-) -> Option<bool> {
-    let tail = payload.get(geometry_offset.checked_add(ELLIPTICAL_ANALYTIC_PAYLOAD_LEN)?..)?;
-    let mut cursor = 0usize;
-    let mut references = 0usize;
-    for _ in 0..5 {
-        match tail.get(cursor)? {
-            0 => cursor += 1,
-            1 if View::u32_le_at(tail, cursor + 1)? != 0
-                && tail.get(cursor + 5..cursor + 11)? == [0; 6] =>
-            {
-                references += 1;
-                cursor += 11;
-            }
-            _ => return None,
+    // Version 7 stores the construction value as a u8, later versions as a u32.
+    let construction = match version {
+        7 => u32::from(head[layout.construction]),
+        _ => View::u32_le_at(head, layout.construction)?,
+    };
+    let construction = match construction {
+        0 => CurveConstruction::Stated(false),
+        1 => CurveConstruction::Stated(true),
+        2 => CurveConstruction::Open,
+        _ => return None,
+    };
+    at += layout.len;
+    let references = View::u32_le_at(payload, at)?;
+    at += 4;
+    for _ in 0..references {
+        if !take_curve_reference(payload, &mut at)? {
+            return None;
         }
     }
-    if references != 3 || tail.get(cursor..cursor + 7)? != [0; 7] {
+    let end = payload.get(at..at.checked_add(members_end::LEN)?)?;
+    if end[members_end::PROJECTED_MARKER] > 1
+        || View::f32_le_at(end, members_end::SCALE_A) != Some(members_end::SCALE_A_VALUE)
+        || View::f32_le_at(end, members_end::SCALE_B) != Some(members_end::SCALE_B_VALUE)
+        || end[members_end::ZERO] != 0
+    {
         return None;
     }
-    let lane = View::u32_le_at(tail, cursor + 7)?;
-    match (lane, tail.get(cursor + 11)?) {
-        (0 | 1, 1) => Some(lane == 1),
+    Some(SketchCurveMembers {
+        construction,
+        fixed: head[layout.fixed] == 1,
+    })
+}
+
+/// Advance `at` past one same-segment reference, inline-typed or not, to a
+/// nonzero u32 record index, or past one null reference. Returns whether the
+/// reference is not null.
+fn take_curve_reference(payload: &[u8], at: &mut usize) -> Option<bool> {
+    match take_reference(payload, at)? {
+        Reference::Null => Some(false),
+        Reference::Local { target, .. } => {
+            (target != 0 && u32::try_from(target).is_ok()).then_some(true)
+        }
         _ => None,
     }
 }
 
-/// Whether the conic in `frame` is construction geometry. The frame ends with
-/// a nested class-member sequence of the sketch-curve base type: the indexed
-/// header with the conic's record index, eight zero bytes, the 42-byte curve
-/// tail of a sketch curve with two point references, and the marked sketch
-/// container reference. The reader admits that sequence with zero pad bytes,
-/// curve and reference flags `0`, the stated values of the tail's other
-/// fields, and a construction flag of `0` or `1`; flag `1` marks construction
-/// geometry. `None` for a frame of another shape.
-fn conic_curve_construction(
+/// Read the base members of the conic in `frame`. They follow the indexed
+/// header with the conic's record index and eight zero bytes of a nested
+/// sequence of the sketch-curve base type.
+fn conic_curve_members(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
     frame: &super::meta::DesignPrimaryFrame<'_>,
-) -> Option<bool> {
+    version: u32,
+) -> Option<SketchCurveMembers> {
     use crate::layout::sketch_conic_curve_members_head as head;
-    use crate::layout::sketch_item_curve_tail_points as tail;
 
     if frame.member_end >= frame.end {
         return None;
@@ -5515,46 +5321,29 @@ fn conic_curve_construction(
     let class_tag =
         super::meta::record_header_class_tag(bytes, frame.member_end, frame.end, frame.entity_id)?;
     let (_, base_type) = super::meta::dynamic_type(meta, &class_tag)?;
+    let members = bytes.get(frame.member_end..frame.end)?;
     if !base_type
         .type_guid
         .as_str()
         .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
-        || base_type.version != SKETCH_CURVE_BASE_TYPE.1
-        || base_type.module != SKETCH_CURVE_BASE_TYPE.2
+        || base_type.module != SKETCH_CURVE_BASE_TYPE.1
+        || base_type.version != version
+        || members.get(head::ZERO_RUN..head::LEN)? != [0; 8]
     {
         return None;
     }
-    let members = bytes.get(frame.member_end..frame.end)?;
-    let tail_fields = members.get(head::LEN..head::LEN + tail::LEN)?;
-    let container = members.get(head::LEN + tail::LEN..)?;
-    let zero = |run: Option<&[u8]>| run.is_some_and(|run| run.iter().all(|byte| *byte == 0));
-    if !zero(members.get(head::ZERO_RUN..head::LEN))
-        || !zero(tail_fields.get(tail::PAD..tail::CURVE_FLAG_A))
-        || tail_fields.get(tail::CURVE_FLAG_A) != Some(&0)
-        || tail_fields.get(tail::REFERENCE_FLAG_B) != Some(&0)
-        || !zero(tail_fields.get(tail::ZERO_PAIR..tail::CONSTRUCTION_FLAG))
-        || tail_fields.get(tail::MARKER) != Some(&tail::MARKER_VALUE)
-        || !zero(tail_fields.get(tail::ZERO_RUN_4..tail::PROJECTED_MARKER))
-        || tail_fields.get(tail::PROJECTED_MARKER) != Some(&1)
-        || View::f32_le_at(tail_fields, tail::SCALE_A) != Some(tail::SCALE_A_VALUE)
-        || View::f32_le_at(tail_fields, tail::SCALE_B) != Some(tail::SCALE_B_VALUE)
-        || !zero(tail_fields.get(tail::ZERO_RUN_5..))
-        || !marked_u32(container, 0).is_some_and(|(sketch_container, after)| {
-            sketch_container != 0 && container.get(after..) == Some(&[0; 6][..])
-        })
-    {
-        return None;
-    }
-    match View::u32_le_at(tail_fields, tail::CONSTRUCTION_FLAG)? {
-        flag @ (0 | 1) => Some(flag == 1),
-        _ => None,
-    }
+    let slots = CurveSlots {
+        at: head::LEN,
+        count: 0,
+    };
+    sketch_curve_members(members, slots, version)
 }
 
 struct DecodedSketchCurveGeometry {
     geometry: SketchCurveGeometry,
     geometry_offset: usize,
-    tail_payload_len: usize,
+    /// `None` for a conic, whose base members lie in a nested sequence.
+    slots: Option<CurveSlots>,
     planar_z_noise: Option<[f64; 3]>,
 }
 
@@ -5568,13 +5357,13 @@ fn decode_sketch_curve_geometry(
     let Some(geometry_payload) = payload.get(geometry_shift..) else {
         return Ok(None);
     };
-    let mut tail_payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
+    let mut payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
     let mut planar_z_noise = None;
     let decoded = match class {
         SketchCurveClass::Line => {
             if let Some((geometry, form)) = decode_line_family(geometry_payload, record_at)? {
                 if form == COMPACT_PLANAR_LINE_VALUES {
-                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
+                    payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(geometry_payload);
                 }
                 Some((geometry, 133))
@@ -5584,7 +5373,7 @@ fn decode_sketch_curve_geometry(
                     .as_ref()
                     .is_some_and(|(_, form)| *form == COMPACT_PLANAR_LINE_VALUES)
                 {
-                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
+                    payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(referenced);
                 }
                 decoded.map(|(geometry, _)| (geometry, 11 + 133))
@@ -5616,7 +5405,10 @@ fn decode_sketch_curve_geometry(
                 Some(geometry) => Some(geometry),
                 None => decode_sketch_nurbs(geometry_payload, record_at).transpose()?,
             };
-            geometry.map(|(geometry, _)| (geometry, 133))
+            geometry.map(|(geometry, end)| {
+                payload_len = end - 133 + NURBS_CURVE_TRAILER_LEN;
+                (geometry, 133)
+            })
         }
         SketchCurveClass::TextFrameLine => {
             decode_text_frame_line(payload, geometry_shift, record_index, record_at)?.and_then(
@@ -5630,11 +5422,24 @@ fn decode_sketch_curve_geometry(
             decode_conic(geometry_payload, record_at)?.map(|geometry| (geometry, 133))
         }
     };
+    let slot_count = match class {
+        SketchCurveClass::Line | SketchCurveClass::TextFrameLine => Some(2),
+        SketchCurveClass::Circular => Some(3),
+        SketchCurveClass::Ellipse => {
+            payload_len = ELLIPTICAL_ANALYTIC_PAYLOAD_LEN;
+            Some(5)
+        }
+        SketchCurveClass::Nurbs => Some(1),
+        SketchCurveClass::Conic => None,
+    };
     Ok(
         decoded.map(|(geometry, offset)| DecodedSketchCurveGeometry {
             geometry,
             geometry_offset: geometry_shift + offset,
-            tail_payload_len,
+            slots: slot_count.map(|count| CurveSlots {
+                at: geometry_shift + offset + payload_len,
+                count,
+            }),
             planar_z_noise,
         }),
     )
@@ -5644,13 +5449,9 @@ fn decode_circular_arc(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let mut values = [0.0; 12];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let Some(parsed) = View::f64_le_at(payload, 133 + ordinal * 8) else {
-            return Ok(None);
-        };
-        *value = parsed;
-    }
+    let Some(values) = f64s_at::<12>(payload, 133) else {
+        return Ok(None);
+    };
     let (Some(center_cm), Some(normal), Some(reference_direction), Some(radius_cm)) = (
         FinitePoint3::new(Point3::new(values[0], values[1], values[2])),
         UnitVector3::new(Vector3::new(values[3], values[4], values[5])),
@@ -5687,13 +5488,9 @@ fn decode_elliptical_arc(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let mut values = [0.0; 13];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let Some(parsed) = View::f64_le_at(payload, 133 + ordinal * 8) else {
-            return Ok(None);
-        };
-        *value = parsed;
-    }
+    let Some(values) = f64s_at::<13>(payload, 133) else {
+        return Ok(None);
+    };
     let (
         Some(center_cm),
         Some(major_direction),

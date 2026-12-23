@@ -4,7 +4,9 @@
 use super::super::parameter_scopes::{direct_extrude_operation_valid, extent_slot_expansion_valid};
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudeMeasurement,
+    DesignExtrudeOpaqueDistanceWord, DesignExtrudeOperation, DesignExtrudePrologue,
+    DesignExtrudeStart,
 };
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayload,
@@ -114,7 +116,6 @@ fn plain_scope_frame_rejects_operation_at_22_or_25() {
 #[test]
 fn plain_scope_frame_rejects_an_opaque_distance_word_at_23_only() {
     use crate::layout::current_extrude_non_target_extent_pair as pair;
-    use crate::records::feature::extrude::DesignExtrudeOpaqueDistanceWord;
 
     for (operation_offset, invalid) in [
         (23, true),
@@ -148,6 +149,200 @@ fn plain_scope_frame_rejects_an_opaque_distance_word_at_23_only() {
             invalid,
             "operation at {operation_offset}"
         );
+    }
+}
+
+/// A typed-reference Extrude scope with a distance prologue of direction and
+/// face extension, side extents, extent, opaque word, and tail measurement.
+fn typed_distance_scope(
+    direction_face_extend: [u32; 2],
+    side_extents: [u32; 2],
+    form: DesignExtrudeExtent,
+    word: u32,
+    tail_measurement: Option<DesignExtrudeMeasurement>,
+) -> DesignParameterScope {
+    use crate::layout::current_extrude_non_target_extent_pair as pair;
+    let mut scope = plain_one_sided_scope(24);
+    let typed_operation = 22;
+    let first_side = typed_operation + 49;
+    let option_offset = first_side + cadmpeg_core::decode::u64_from_index(pair::TARGET_OPTION);
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 1000;
+            draft.paired_byte_offset = 1000;
+            draft.reference_count_offset = 500;
+            draft.reference_members = ReferenceRun::from_columns(
+                vec![11, 22, 33],
+                vec![505, 556, 607],
+                "reference_members",
+            )
+            .unwrap();
+            draft.kind_offset = 665;
+            draft.feature_ordinal_offset = 1000
+                - cadmpeg_core::decode::u64_from_index(
+                    crate::layout::typed_reference_parameter_scope_tail::LEN,
+                );
+            draft.payload = DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                extrude_prologue: Some(DesignExtrudePrologue::ReferenceAware {
+                    reference: None,
+                    operation: DesignExtrudeOperation::Join,
+                    operation_offset: typed_operation,
+                    direction_face_extend_values: direction_face_extend,
+                    side_extent_discriminators: side_extents,
+                    side_extent_discriminator_offsets: [first_side, first_side + 13],
+                    first_side_target_ordinal: None,
+                    distance_tail: tail_measurement.map(|measurement| DesignExtrudeDistanceTail {
+                        target_option: word,
+                        target_option_offset: option_offset,
+                        measurement,
+                        measurement_offset: first_side + 25,
+                    }),
+                    opaque_distance_word: std::num::NonZeroU32::new(word).map(|value| {
+                        DesignExtrudeOpaqueDistanceWord {
+                            value,
+                            byte_offset: option_offset,
+                        }
+                    }),
+                    extent: form,
+                    direction_face_extend_offsets: [typed_operation + 4, typed_operation + 8],
+                    direction_reversed: false,
+                    direction_reversed_offset: typed_operation + 12,
+                    solid_operation: true,
+                    solid_operation_offset: typed_operation + 13,
+                    start: DesignExtrudeStart::ProfilePlane,
+                    start_offset: typed_operation + 14,
+                }),
+                ..DesignExtrudeScope::default()
+            }));
+        })
+        .unwrap();
+    scope
+}
+
+#[test]
+fn typed_scope_frame_takes_the_opaque_distance_words_of_the_decoder() {
+    use DesignExtrudeExtent::{SymmetricDistance, TwoSidedDistance};
+    use DesignExtrudeMeasurement::EachSide;
+    const WORD: u32 = 0x1234_abcd;
+    for (direction_face_extend, side_extents, form, word, tail_measurement, invalid) in [
+        ([2, 2], [1, 1], TwoSidedDistance, 0, None, false),
+        ([2, 2], [1, 1], TwoSidedDistance, 2, None, false),
+        ([2, 2], [1, 1], TwoSidedDistance, 3, None, true),
+        ([2, 0], [1, 1], TwoSidedDistance, 2, None, true),
+        (
+            [3, 2],
+            [1, 0],
+            SymmetricDistance,
+            WORD,
+            Some(EachSide),
+            false,
+        ),
+        (
+            [3, 2],
+            [1, 1],
+            SymmetricDistance,
+            WORD,
+            Some(EachSide),
+            false,
+        ),
+        ([3, 2], [1, 0], SymmetricDistance, WORD, None, true),
+    ] {
+        assert_eq!(
+            has_invalid_frame(typed_distance_scope(
+                direction_face_extend,
+                side_extents,
+                form,
+                word,
+                tail_measurement,
+            )),
+            invalid,
+            "{direction_face_extend:?} {side_extents:?} word {word}"
+        );
+    }
+}
+
+#[test]
+fn typed_scope_frame_takes_an_opaque_word_at_the_end_of_a_distance() {
+    use DesignExtrudeExtent::{OneSidedDistance, SymmetricDistance, TwoSidedDistance};
+    let two_sided = ([2, 0], [1, 1], TwoSidedDistance);
+    for ((direction_face_extend, side_extents, form), place, invalid) in [
+        (two_sided, 25, false),
+        (two_sided, 75, false),
+        (two_sided, 24, true),
+        (two_sided, 76, true),
+        (([2, 2], [1, 1], TwoSidedDistance), 25, false),
+        (([1, 2], [1, 0], OneSidedDistance), 25, false),
+        (([1, 0], [1, 0], OneSidedDistance), 25, false),
+        (([1, 2], [1, 0], OneSidedDistance), 24, true),
+        (([3, 2], [1, 1], SymmetricDistance), 25, true),
+    ] {
+        let mut scope = typed_distance_scope(direction_face_extend, side_extents, form, 0, None);
+        scope
+            .try_edit(|draft| {
+                if let DesignScopePayload::Extrude(Some(extrude)) = &mut draft.payload {
+                    if let Some(DesignExtrudePrologue::ReferenceAware {
+                        side_extent_discriminator_offsets: [first_side, _],
+                        opaque_distance_word,
+                        ..
+                    }) = &mut extrude.extrude_prologue
+                    {
+                        *opaque_distance_word = Some(DesignExtrudeOpaqueDistanceWord {
+                            value: std::num::NonZeroU32::MIN,
+                            byte_offset: *first_side + place,
+                        });
+                    }
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            has_invalid_frame(scope),
+            invalid,
+            "{direction_face_extend:?} {side_extents:?} place {place}"
+        );
+    }
+}
+
+/// An eleven-byte-reference scope takes the word on one side only.
+#[test]
+fn plain_scope_frame_rejects_an_opaque_word_of_a_symmetric_distance() {
+    use crate::layout::current_extrude_non_target_extent_pair as pair;
+    for (word, invalid) in [(None, false), (Some(0x1234_abcd), true)] {
+        let mut scope = plain_one_sided_scope(24);
+        scope
+            .try_edit(|draft| {
+                if let DesignScopePayload::Extrude(Some(extrude)) = &mut draft.payload {
+                    if let Some(DesignExtrudePrologue::ReferenceAware {
+                        direction_face_extend_values,
+                        side_extent_discriminator_offsets,
+                        distance_tail,
+                        opaque_distance_word,
+                        extent,
+                        ..
+                    }) = &mut extrude.extrude_prologue
+                    {
+                        let first_side = side_extent_discriminator_offsets[0];
+                        let option_offset =
+                            first_side + cadmpeg_core::decode::u64_from_index(pair::TARGET_OPTION);
+                        *direction_face_extend_values = [3, 2];
+                        *extent = DesignExtrudeExtent::SymmetricDistance;
+                        *distance_tail = Some(DesignExtrudeDistanceTail {
+                            target_option: 0,
+                            target_option_offset: option_offset,
+                            measurement: DesignExtrudeMeasurement::EachSide,
+                            measurement_offset: first_side + 25,
+                        });
+                        *opaque_distance_word =
+                            word.and_then(std::num::NonZeroU32::new).map(|value| {
+                                DesignExtrudeOpaqueDistanceWord {
+                                    value,
+                                    byte_offset: option_offset,
+                                }
+                            });
+                    }
+                }
+            })
+            .unwrap();
+        assert_eq!(has_invalid_frame(scope), invalid);
     }
 }
 

@@ -4,8 +4,10 @@ use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignPathFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
+use crate::test_support::optional_reference;
 use cadmpeg_core::decode::u64_from_index;
 
+mod end_conditions;
 mod stored_flags;
 
 fn loft_prefix(operation_offset: usize, standard: bool, three_flags: bool) -> Vec<u8> {
@@ -66,6 +68,9 @@ fn assert_loft_operation(bytes: &[u8], offset: u64) {
                 rail_groups: Vec::new(),
                 closed_flag: None,
                 solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
             }
         )
     );
@@ -114,6 +119,9 @@ fn standard_loft_reads_marked_group_reference() {
             rail_groups: Vec::new(),
             closed_flag: None,
             solid_flag: None,
+            merge_flag: None,
+            first_condition: None,
+            last_condition: None,
         }
     );
 
@@ -162,6 +170,9 @@ fn three_flag_standard_loft_with_zero_byte_33_reads_operation_at_28() {
                     rail_groups: Vec::new(),
                     closed_flag: None,
                     solid_flag: None,
+                    merge_flag: None,
+                    first_condition: None,
+                    last_condition: None,
                 }
             )
         );
@@ -240,13 +251,11 @@ fn unrecognized_loft_has_no_construction() {
 }
 
 fn push_reference(bytes: &mut Vec<u8>, target: u64, typed: bool) {
-    bytes.push(1);
-    bytes.extend_from_slice(&target.to_le_bytes());
-    if typed {
-        bytes.extend_from_slice(&36u32.to_le_bytes());
-        bytes.extend_from_slice(b"2CA5A1CD-C99B-4C9B-91AF-57989148E841");
-    }
-    bytes.extend_from_slice(&[0, 0]);
+    optional_reference(
+        bytes,
+        target,
+        typed.then_some("2CA5A1CD-C99B-4C9B-91AF-57989148E841"),
+    );
 }
 
 fn push_loft_body(
@@ -287,10 +296,7 @@ fn loft_scope_with_members(members: Vec<u32>) -> DesignParameterScope {
         .try_edit(|draft| {
             draft.reference_count_offset = 240;
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope

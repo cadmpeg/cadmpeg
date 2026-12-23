@@ -22,7 +22,7 @@ use super::super::sweep::extent::{
 };
 use super::super::sweep::planes::{
     feature_outline_planes, feature_plane_equations, generated_arc_cylinder_extent,
-    generated_cap_plane_extent,
+    generated_cap_plane_extent, start_cap_lies_on_section,
 };
 use super::super::uniqueness::{
     exactly_one, unique_feature_datum_plane, unique_feature_definition_for_transform,
@@ -59,6 +59,7 @@ use crate::decode::sketch_transfer::recipe::{
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
@@ -223,7 +224,12 @@ pub(super) fn linear_extrusion_extent_and_direction(
     }
     let cap = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
     let mut extent = cap.and_then(|(extent, direction)| extent.map(|extent| (extent, direction)));
-    let mut measured_from_section = false;
+    let mut measured_from_section = match (extent, unique_transform) {
+        (Some((_, direction)), Some(Some(transform))) => {
+            start_cap_lies_on_section(scan, feature_id, transform, direction)
+        }
+        _ => false,
+    };
     if extent.is_none() {
         if let Some(transform) = unique_transform {
             extent = generated_bounded_cylinder_extent(
@@ -341,8 +347,10 @@ pub(in super::super) fn schema_operation(
             crate::feature::dimensions::shell_thickness(&scan.features.dimensions, feature_id)
                 .and_then(|value| PositiveLength::new(value.get()));
         let side = super::shell::wall_side(scan, feature_id, ir, source_carriers, thickness);
+        let (removed, removed_from_reference) = super::shell::removed_faces(scan, feature_id)?;
         return Ok(Operation::Shell {
-            removed: super::selections::feature_face_selection(scan, feature_id)?,
+            removed,
+            removed_from_reference,
             thickness,
             side,
         });
@@ -444,9 +452,11 @@ pub(in super::super) fn schema_operation(
             &scan.surfaces.rows,
         );
         let mut solved = simple_hole_geometry(scan, feature_id);
-        if solved.is_none() {
+        let direction_from_axis = solved.is_none();
+        if direction_from_axis {
             solved = compact_simple_hole_geometry(scan, feature_id);
         }
+        let direction_from_axis = direction_from_axis && solved.is_some();
         let simple_form = solved.is_some() || compact_cylinder_id.is_some();
         let boundary_drilled = if drilled_dimensions.is_none()
             && drilled_placement.is_none()
@@ -609,6 +619,7 @@ pub(in super::super) fn schema_operation(
         return Ok(Operation::Hole(Hole {
             entry,
             placements,
+            direction_from_axis,
             form,
             diameter,
             depth: depth
@@ -963,9 +974,7 @@ pub(in super::super) fn unbounded_feature_plane_operation(
 pub(in super::super) fn numbered_feature_name_has_family(name: &str, family: &str) -> bool {
     name.strip_prefix(family)
         .and_then(|suffix| suffix.strip_prefix(' '))
-        .is_some_and(|ordinal| {
-            !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-        })
+        .is_some_and(is_decimal_digits)
 }
 
 pub(in super::super) fn section_sweep_allows_linear_extrusion(

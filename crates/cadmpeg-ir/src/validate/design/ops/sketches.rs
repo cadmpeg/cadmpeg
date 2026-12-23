@@ -10,13 +10,13 @@ use super::body::{self, RunKind};
 use super::{error, Site};
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation};
-use crate::design::ops::sketch::TextAlign;
 use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
     SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
 };
+use crate::design::ops::sketch::{SketchPolygon, SketchSlot, TextAlign};
 use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity};
 use crate::geometry::InlineCurve;
 use crate::math::Vector3;
@@ -220,7 +220,7 @@ impl<'a, S: Space> Entities<'a, S> {
 
     /// The shape of an entity's curve: its free curve or its solved one.
     fn shape(&self, id: &str) -> Option<Shape> {
-        curve(self.by_id.get(id)?).map(S::shape)
+        self.by_id.get(id)?.definition.solved_curve().map(S::shape)
     }
 
     fn form(&self, id: &str) -> Option<&'a EntityForm<S>> {
@@ -274,15 +274,10 @@ fn role_key(role: &DefiningRole) -> String {
     format!("{role:?}")
 }
 
-fn curve<S: SketchSpace>(entity: &SketchEntity<S>) -> Option<&S::Curve> {
-    match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
-}
-
 fn shape_in<'a, S: Space + 'a>(index: &DesignRecords<'a>, id: &str) -> Option<Shape> {
-    S::entity_by_id(index, id).and_then(curve).map(S::shape)
+    S::entity_by_id(index, id)
+        .and_then(|entity| entity.definition.solved_curve())
+        .map(S::shape)
 }
 
 /// The stated shape of the sketch entity a pick targets. `None` where the
@@ -846,7 +841,7 @@ fn check_role<S: Space>(
         );
         return;
     }
-    let holder_shape = curve(holder).map(S::shape);
+    let holder_shape = holder.definition.solved_curve().map(S::shape);
     let derived_unsolved = matches!(
         &holder.definition,
         EntityDefinition::Defined { form, solved: None } if matches!(**form, EntityForm::Derived(_))
@@ -1147,7 +1142,53 @@ fn check_constraint<S: Space>(
             crate::rule!("design.dimension-constraint-binds-parameter-states-name", "a dimension constraint that binds a parameter states a name; the parameter's name is its name"),
         );
     }
-    check_bound_scope(index, sketches, id, sketch, &constraint.relation, findings);
+    if may_bind(&constraint.relation) {
+        check_bound_scope(index, sketches, id, sketch, &constraint.relation, findings);
+    }
+}
+
+/// Whether a relation has a place that can bind a parameter: a dimension of
+/// its own, or one of a model selection it names.
+fn may_bind<S: Space>(relation: &SketchRelation<S>) -> bool {
+    let model = |operand: &Operand<S>| matches!(operand, Operand::Model(_));
+    match relation {
+        SketchRelation::Coincident { a, b }
+        | SketchRelation::Concentric { a, b }
+        | SketchRelation::Collinear { a, b }
+        | SketchRelation::Parallel { a, b }
+        | SketchRelation::Perpendicular { a, b }
+        | SketchRelation::Tangent { a, b, contact: _ }
+        | SketchRelation::Curvature { a, b, contact: _ } => model(a) || model(b),
+        SketchRelation::Horizontal { a, b } | SketchRelation::Vertical { a, b } => {
+            model(a) || b.as_ref().is_some_and(model)
+        }
+        SketchRelation::Midpoint { point: _, of } | SketchRelation::Fixed { of } => model(of),
+        SketchRelation::Symmetric { a, b, about } => model(a) || model(b) || model(about),
+        SketchRelation::Equal { members } => members.iter().any(model),
+        SketchRelation::EqualDistance { first, second } => first.iter().chain(second).any(model),
+        SketchRelation::Pierce { point: _, curve } => model(curve),
+        SketchRelation::Polygon(SketchPolygon {
+            center: _,
+            edges: _,
+            circle: _,
+            inscribed: _,
+        })
+        | SketchRelation::Slot(SketchSlot {
+            kind: _,
+            centers: _,
+            edges: _,
+        })
+        | SketchRelation::FixedLength { of: _ }
+        | SketchRelation::FixedAngle { of: _ } => false,
+        SketchRelation::Distance { .. }
+        | SketchRelation::Angle { .. }
+        | SketchRelation::Radial { .. }
+        | SketchRelation::Length { .. }
+        | SketchRelation::Offset(_)
+        | SketchRelation::Pattern(_)
+        | SketchRelation::Weight { .. }
+        | SketchRelation::Native { .. } => true,
+    }
 }
 
 /// A sketch dimension binds only design parameters of the sketch owner's
@@ -1900,7 +1941,10 @@ fn names_region_curve(
         .is_some_and(|entity| {
             &entity.sketch == sketch
                 && entity.construction != Some(true)
-                && curve(entity).is_none_or(|c| Planar::shape(c) != Shape::Point)
+                && entity
+                    .definition
+                    .solved_curve()
+                    .is_none_or(|c| Planar::shape(c) != Shape::Point)
         })
 }
 

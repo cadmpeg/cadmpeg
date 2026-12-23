@@ -322,9 +322,12 @@ fn oversized_serialized_lane_is_declined_before_geometry_work() {
             source_object: None,
         });
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-        let points = vec![Point3::new(0.0, 0.0, 0.0); MAX_SUPPORT_UV_SAMPLES + 1];
-        let values =
-            SupportUvLane::new(vec![[0.0, 0.0]; MAX_SUPPORT_UV_SAMPLES + 1], points.len()).unwrap();
+        let points = [Point3::new(0.0, 0.0, 0.0)].repeat(MAX_SUPPORT_UV_SAMPLES + 1);
+        let values = SupportUvLane::new(
+            [[0.0, 0.0]].repeat(MAX_SUPPORT_UV_SAMPLES + 1),
+            points.len(),
+        )
+        .unwrap();
         let geometry_budget = GeometryWorkBudget::from_context(geometry_ctx, 1);
 
         assert!(!support_uv_lane_matches_surface_with_budget(
@@ -691,53 +694,13 @@ fn lane_on_blend_with_spine_lane() -> (CadIr, cadmpeg_ir::ids::ProceduralCurveId
     (ir, spine)
 }
 
-#[test]
-fn a_blend_lane_counts_the_complete_sides_of_its_spine_lanes() {
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-    let (mut ir, spine) = lane_on_blend_with_spine_lane();
-    let blend = SurfaceId::mint("test:model:blend-surf#0").expect("identity grammar");
-    let plane = ir.geometry.surfaces[0].id.clone();
-    let count = |ir: &CadIr, surface: &SurfaceId| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        super::complete_blend_spine_lane_sides(&index, surface)
-    };
-    assert_eq!(count(&ir, &blend), 0);
-    assert_eq!(count(&ir, &plane), 0);
-    let lane = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("a degree-1 lane");
-    ir.geometry
-        .procedural_curves
-        .iter_mut()
-        .find(|procedural| procedural.id == spine)
-        .and_then(cadmpeg_ir::geometry::ProceduralCurve::intersection_context_mut)
-        .expect("the spine intersection")
-        .set_unmapped_pcurve(
-            0,
-            Some(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs: lane }),
-        );
-    assert_eq!(count(&ir, &blend), 1);
-    assert_eq!(count(&ir, &plane), 0);
-}
-
-#[test]
-fn a_blend_check_reads_the_incomplete_lanes_of_its_spine() {
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-    let (mut ir, spine) = lane_on_blend_with_spine_lane();
-    let blend = SurfaceId::mint("test:model:blend-surf#0").expect("identity grammar");
-    let plane = ir.geometry.surfaces[0].id.clone();
-    let reads = |ir: &CadIr, surface: &SurfaceId| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        super::blend_check_reads_incomplete_lane(&index, surface)
-    };
-    assert!(reads(&ir, &blend));
-    assert!(!reads(&ir, &plane));
-    let lane = PcurveNurbs::from_lanes(
+/// State a degree-1 lane on each of `sides` of the `spine` intersection.
+fn complete_spine_lanes(
+    ir: &mut CadIr,
+    spine: &cadmpeg_ir::ids::ProceduralCurveId,
+    sides: &[usize],
+) {
+    let lane = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
         vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
@@ -749,10 +712,10 @@ fn a_blend_check_reads_the_incomplete_lanes_of_its_spine() {
         .geometry
         .procedural_curves
         .iter_mut()
-        .find(|procedural| procedural.id == spine)
+        .find(|procedural| &procedural.id == spine)
         .and_then(cadmpeg_ir::geometry::ProceduralCurve::intersection_context_mut)
         .expect("the spine intersection");
-    for side in 0..2 {
+    for &side in sides {
         context.set_unmapped_pcurve(
             side,
             Some(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
@@ -760,6 +723,36 @@ fn a_blend_check_reads_the_incomplete_lanes_of_its_spine() {
             }),
         );
     }
+}
+
+#[test]
+fn a_blend_lane_counts_the_complete_sides_of_its_spine_lanes() {
+    let (mut ir, spine) = lane_on_blend_with_spine_lane();
+    let blend = SurfaceId::mint("test:model:blend-surf#0").expect("identity grammar");
+    let plane = ir.geometry.surfaces[0].id.clone();
+    let count = |ir: &CadIr, surface: &SurfaceId| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        super::complete_blend_spine_lane_sides(&index, surface)
+    };
+    assert_eq!(count(&ir, &blend), 0);
+    assert_eq!(count(&ir, &plane), 0);
+    complete_spine_lanes(&mut ir, &spine, &[0]);
+    assert_eq!(count(&ir, &blend), 1);
+    assert_eq!(count(&ir, &plane), 0);
+}
+
+#[test]
+fn a_blend_check_reads_the_incomplete_lanes_of_its_spine() {
+    let (mut ir, spine) = lane_on_blend_with_spine_lane();
+    let blend = SurfaceId::mint("test:model:blend-surf#0").expect("identity grammar");
+    let plane = ir.geometry.surfaces[0].id.clone();
+    let reads = |ir: &CadIr, surface: &SurfaceId| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        super::blend_check_reads_incomplete_lane(&index, surface)
+    };
+    assert!(reads(&ir, &blend));
+    assert!(!reads(&ir, &plane));
+    complete_spine_lanes(&mut ir, &spine, &[0, 1]);
     assert!(!reads(&ir, &blend));
 }
 

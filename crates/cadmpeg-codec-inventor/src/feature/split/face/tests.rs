@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::feature::operation::{Operation, SplitFaceTool};
+use crate::feature::split::tests::property_by_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use crate::test_support::split::{
@@ -124,6 +125,7 @@ fn face_split_refuses_empty_multi_index_and_untyped_face_items_with_the_pinned_l
     for kind in [
         face_item(&[]),
         face_item(&[0]),
+        face_item(&[7, 0]),
         face_item(&[7, 8]),
         boolean(false),
     ] {
@@ -162,17 +164,95 @@ fn face_split_refuses_empty_multi_index_and_untyped_face_items_with_the_pinned_l
     }
 }
 
+#[test]
+fn face_split_reads_several_items_and_charges_the_count() {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let (source, properties) = several_face_items(&[9]);
+    let plane = work_plane(42, [0.0, 0.0, 1.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let index = ProjectionIndex {
+        properties: properties
+            .iter()
+            .map(|p| {
+                (
+                    (p.identity.segment_token.as_str(), p.identity.record_ordinal),
+                    Some(p),
+                )
+            })
+            .collect(),
+        work_planes: [((plane.identity.segment_token.as_str(), 42), Some(&plane))]
+            .into_iter()
+            .collect(),
+        ..ProjectionIndex::default()
+    };
+    let placement = |ordinal, kind| HistoryPlacement {
+        ordinal,
+        kind,
+        below_end_of_part: false,
+        model_history: true,
+        model_root: 0,
+        holder: crate::feature::history::WorkGeometryHolder::User,
+    };
+    let history = History {
+        placements: [
+            (42, placement(0, HistoryNodeKind::WorkPlane)),
+            (30, placement(1, HistoryNodeKind::Feature)),
+        ]
+        .into_iter()
+        .collect(),
+        ..History::default()
+    };
+    let mut losses = Vec::new();
+    split::project(&ctx, &source, None, &index, &history, &mut losses)
+        .expect("projection")
+        .expect("feature");
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        [
+            "feature.split-face-count-assumed",
+            "feature.split-face-selection-native"
+        ]
+    );
+}
+
+/// The face fixture with a second face item that lists `selectors`.
+fn several_face_items(selectors: &[u32]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
+    let (source, mut properties) = fixture(false);
+    let mut second = crate::feature::tests::test_property(75, face_item(selectors));
+    second.identity.type_id = RecordTypeId::from_bytes(crate::feature::FACE_ITEM_TYPE);
+    properties.push(second);
+    set_kind(
+        &mut properties,
+        11,
+        PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::FaceCollection,
+            items: reference_list(&[74, 76]),
+        },
+    );
+    (source, properties)
+}
+
+#[test]
+fn face_split_refuses_a_second_item_without_one_new_selector() {
+    let (source, properties) = several_face_items(&[9]);
+    assert!(admit(&source, &properties).is_ok());
+    for selectors in [&[][..], &[0], &[7], &[9, 10]] {
+        let (source, properties) = several_face_items(selectors);
+        assert!(admit(&source, &properties).is_err(), "{selectors:?}");
+    }
+}
+
 fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Result<Operation, split::NativeReason> {
     split::noted(
         source,
-        |index| {
-            properties
-                .iter()
-                .find(|p| p.identity.record_ordinal + 1 == index)
-        },
+        property_by_index(properties),
         |_| Some(crate::feature::history_feature_id(&source.identity).expect("synthetic plane")),
         |_| None,
     )
@@ -395,7 +475,7 @@ fn sketch_face_fixture() -> (
         KERNEL_ENTITY_LINK_TYPE,
     };
     use crate::pmdc::PmDcContentHeader;
-    use crate::sketch::read::{frame_value, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+    use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes};
     use crate::sketch::{PmDcSketchEntity, PmDcSketchPayload};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::design::ids::{FeatureId, SketchId};
@@ -545,7 +625,11 @@ fn sketch_face_fixture() -> (
         id: sketch_id.clone(),
         owner: FeatureId::mint("test:design:feature#sketch").expect("owner"),
         name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+            axes.origin,
+            axes.normal,
+            axes.u_axis,
+        ),
         axes,
         profiles: Vec::new(),
         native_ref: None,
@@ -778,4 +862,206 @@ fn sketch_face_split_refuses_invalid_patch_controls_and_slot_five() {
         },
     );
     assert!(check(&source, &props).is_err());
+}
+
+/// The sketch face fixture turned into a solid split (mode 3) or a body trim
+/// (mode 1).
+fn sketch_body_split(mode: u16, results: &[u32]) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
+    let (mut source, mut properties, ..) = sketch_face_fixture();
+    set_kind(
+        &mut properties,
+        0,
+        PmDcFeaturePropertyKind::Enumeration {
+            family: PmDcFeatureEnumFamily::Auxiliary,
+            type_value: 3,
+            value: mode,
+        },
+    );
+    set_slot(&mut source, 2, reference(0));
+    if mode == 3 {
+        set_slot(&mut source, 9, reference(68));
+        set_kind(
+            &mut properties,
+            6,
+            PmDcFeaturePropertyKind::References {
+                family: PmDcFeatureReferenceFamily::ObjectCollection,
+                items: reference_list(results),
+            },
+        );
+    } else {
+        set_kind(
+            &mut properties,
+            7,
+            PmDcFeaturePropertyKind::SurfaceBody {
+                body: crate::pmdc::PmDcReference::new(1, false).expect("metadata reference"),
+            },
+        );
+    }
+    (source, properties)
+}
+
+fn admit_sketch(
+    source: &PmDcFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Result<Operation, split::NativeReason> {
+    split::noted(
+        source,
+        |index| {
+            properties
+                .iter()
+                .find(|p| p.identity.record_ordinal + 1 == index)
+        },
+        |_| None,
+        |_| {
+            Some(vec![cadmpeg_ir::design::ids::SketchEntityId::mint(
+                "test:design:sketch-entity#c",
+            )
+            .expect("curve")])
+        },
+    )
+}
+
+fn sketch_split_losses(source: &PmDcFeature, properties: &[PmDcFeatureProperty]) -> Vec<String> {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let (_, _, label, sketch_record, raw_entity, style_link, neutral, entity, link, body) =
+        sketch_face_fixture();
+    let token = source.identity.segment_token.as_str();
+    let entities = [entity];
+    let raw_entities = [raw_entity];
+    let style_links = [style_link];
+    let links = [link];
+    let bodies = [body];
+    let sketch_record_id = sketch_record.id();
+    let index = ProjectionIndex {
+        properties: properties
+            .iter()
+            .map(|p| {
+                (
+                    (p.identity.segment_token.as_str(), p.identity.record_ordinal),
+                    Some(p),
+                )
+            })
+            .collect(),
+        sketches: [((token, 20), Some(&sketch_record))].into_iter().collect(),
+        sketch_ids: [(sketch_record_id.as_str(), neutral.id.clone())]
+            .into_iter()
+            .collect(),
+        sketches_by_id: [(neutral.id.as_str(), &neutral)].into_iter().collect(),
+        profiles: crate::feature::profile::ProfileIndex::new(
+            &bodies,
+            &links,
+            &style_links,
+            &raw_entities,
+            &entities,
+        ),
+        ..ProjectionIndex::default()
+    };
+    let placement = |ordinal, kind| HistoryPlacement {
+        ordinal,
+        kind,
+        below_end_of_part: false,
+        model_history: true,
+        model_root: 0,
+        holder: crate::feature::history::WorkGeometryHolder::User,
+    };
+    let history = History {
+        placements: [
+            (20, placement(0, HistoryNodeKind::Sketch)),
+            (30, placement(1, HistoryNodeKind::Feature)),
+        ]
+        .into_iter()
+        .collect(),
+        ..History::default()
+    };
+    let mut losses = Vec::new();
+    split::project(&ctx, source, Some(&label), &index, &history, &mut losses)
+        .expect("projection")
+        .expect("feature");
+    losses
+        .iter()
+        .map(|loss| loss.code.local_code().to_owned())
+        .collect()
+}
+
+#[test]
+fn solid_split_reads_a_sketch_tool_and_more_than_two_results() {
+    let (source, properties) = sketch_body_split(3, &[70, 71]);
+    assert!(matches!(
+        admit_sketch(&source, &properties),
+        Ok(Operation::SplitBody {
+            tool: crate::feature::operation::SplitTool::Sketch { .. },
+            ..
+        })
+    ));
+    assert_eq!(
+        sketch_split_losses(&source, &properties),
+        ["feature.split-sketch-tool-assumed"]
+    );
+    let (source, properties) = sketch_body_split(3, &[69, 70, 71]);
+    assert_eq!(
+        sketch_split_losses(&source, &properties),
+        [
+            "feature.split-sketch-tool-assumed",
+            "feature.split-result-count-assumed"
+        ]
+    );
+    for results in [&[70][..], &[70, 71, 70]] {
+        let (source, properties) = sketch_body_split(3, results);
+        assert!(admit_sketch(&source, &properties).is_err(), "{results:?}");
+    }
+    // A sketch tool beside a work plane or a surface is refused.
+    for slot in [5, 8] {
+        for stored in [
+            reference(70),
+            crate::pmdc::PmDcReference::new(0, true).expect("qualified null"),
+        ] {
+            let (mut source, properties) = sketch_body_split(3, &[70, 71]);
+            set_slot(&mut source, slot, stored);
+            assert!(admit_sketch(&source, &properties).is_err(), "slot {slot}");
+        }
+    }
+    // Sketch curves that do not resolve keep the record native.
+    let (source, properties) = sketch_body_split(3, &[70, 71]);
+    assert!(admit(&source, &properties).is_err());
+}
+
+#[test]
+fn body_trim_reads_a_sketch_tool_and_keeps_its_side_native() {
+    let (source, properties) = sketch_body_split(1, &[]);
+    assert!(matches!(
+        admit_sketch(&source, &properties),
+        Ok(Operation::TrimAtSketch {
+            keep: crate::feature::operation::TrimSide::Unread,
+            ..
+        })
+    ));
+    assert_eq!(
+        sketch_split_losses(&source, &properties),
+        [
+            "feature.split-sketch-tool-assumed",
+            "feature.split-trim-side-native"
+        ]
+    );
+    for slot in 0..10 {
+        let (mut source, properties) = sketch_body_split(1, &[]);
+        let stored = source.properties.references()[slot];
+        let other = if stored.index() == 0 { 70 } else { 0 };
+        set_slot(&mut source, slot, reference(other));
+        assert!(admit_sketch(&source, &properties).is_err(), "slot {slot}");
+        set_slot(
+            &mut source,
+            slot,
+            crate::pmdc::PmDcReference::new(stored.index(), !stored.qualified())
+                .expect("reference"),
+        );
+        assert!(
+            admit_sketch(&source, &properties).is_err(),
+            "qualifier {slot}"
+        );
+    }
+    // Sketch curves that do not resolve keep the record native.
+    let (source, properties) = sketch_body_split(1, &[]);
+    assert!(admit(&source, &properties).is_err());
 }

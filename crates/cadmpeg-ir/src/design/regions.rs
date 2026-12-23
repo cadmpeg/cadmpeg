@@ -504,7 +504,7 @@ impl Curve {
 
     /// The points where the carriers of two supported curves meet. A point may
     /// lie off either curve.
-    fn carrier_points(self, other: Self) -> Vec<Point2> {
+    fn carrier_points(self, other: Self) -> [Option<Point2>; 2] {
         match (self, other) {
             (Self::Line { .. }, Self::Line { .. }) => line_line(self, other),
             (
@@ -565,7 +565,7 @@ impl Curve {
             | (
                 Self::Arc { .. } | Self::Circle { .. },
                 Self::EllipticalArc { .. } | Self::Ellipse { .. },
-            ) => Vec::new(),
+            ) => [None, None],
         }
     }
 
@@ -687,7 +687,7 @@ fn angle_about(point: Point2, center: Point2, base: f64) -> f64 {
     ((point.v - center.v).portable_atan2(point.u - center.u) - base).rem_euclid(TAU)
 }
 
-fn line_line(first: Curve, second: Curve) -> Vec<Point2> {
+fn line_line(first: Curve, second: Curve) -> [Option<Point2>; 2] {
     let (
         Curve::Line {
             start: a,
@@ -699,7 +699,7 @@ fn line_line(first: Curve, second: Curve) -> Vec<Point2> {
         },
     ) = (first, second)
     else {
-        return Vec::new();
+        return [None, None];
     };
     let (d1, d2) = (
         (a_end.u - a.u, a_end.v - a.v),
@@ -707,31 +707,34 @@ fn line_line(first: Curve, second: Curve) -> Vec<Point2> {
     );
     let cross = d1.0 * d2.1 - d1.1 * d2.0;
     if cross.abs() <= EPS_PARALLEL_SINE * d1.0.portable_hypot(d1.1) * d2.0.portable_hypot(d2.1) {
-        return Vec::new();
+        return [None, None];
     }
     let along = ((b.u - a.u) * d2.1 - (b.v - a.v) * d2.0) / cross;
-    vec![Point2::new(
-        along.mul_add(d1.0, a.u),
-        along.mul_add(d1.1, a.v),
-    )]
+    [
+        Some(Point2::new(
+            along.mul_add(d1.0, a.u),
+            along.mul_add(d1.1, a.v),
+        )),
+        None,
+    ]
 }
 
-fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64) -> Vec<Point2> {
+fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64) -> [Option<Point2>; 2] {
     let (du, dv) = (end.u - start.u, end.v - start.v);
     let length_squared = du * du + dv * dv;
     let foot = ((center.u - start.u) * du + (center.v - start.v) * dv) / length_squared;
     let nearest = Point2::new(foot.mul_add(du, start.u), foot.mul_add(dv, start.v));
     let gap = distance(nearest, center);
     if gap > radius + EPS_CUT_MM {
-        return Vec::new();
+        return [None, None];
     }
     if (gap - radius).abs() <= EPS_CUT_MM {
-        return vec![nearest];
+        return [Some(nearest), None];
     }
     let half = (radius * radius - gap * gap).sqrt() / length_squared.sqrt();
     [foot - half, foot + half]
         .map(|at| Point2::new(at.mul_add(du, start.u), at.mul_add(dv, start.v)))
-        .to_vec()
+        .map(Some)
 }
 
 fn line_ellipse(
@@ -740,7 +743,7 @@ fn line_ellipse(
     center: Point2,
     [ux, uy]: [f64; 2],
     [major_r, minor_r]: [f64; 2],
-) -> Vec<Point2> {
+) -> [Option<Point2>; 2] {
     let local = |du: f64, dv: f64| {
         (
             (du * ux + dv * uy) / major_r,
@@ -752,7 +755,7 @@ fn line_ellipse(
     let len2 = dx * dx + dy * dy;
     let tangent_norm = (major_r * dx).portable_hypot(minor_r * dy);
     if len2 == 0.0 || tangent_norm == 0.0 {
-        return Vec::new();
+        return [None, None];
     }
     let foot = -(x0 * dx + y0 * dy) / len2;
     let fx = foot.mul_add(dx, x0);
@@ -762,7 +765,7 @@ fn line_ellipse(
     let local_scale = (major_r * minor_r * dx.portable_hypot(dy)) / tangent_norm;
     let gap = (norm - 1.0).abs() * local_scale;
     if norm > 1.0 && gap > EPS_CUT_MM {
-        return Vec::new();
+        return [None, None];
     }
     let at_line = |param: f64| {
         Point2::new(
@@ -772,7 +775,7 @@ fn line_ellipse(
     };
     if gap <= EPS_CUT_MM {
         if norm == 0.0 {
-            return vec![at_line(foot)];
+            return [Some(at_line(foot)), None];
         }
         // Project the parallel-tangent point on the ellipse onto the line in
         // sketch millimetres so both curves keep the same contact tolerance.
@@ -785,11 +788,10 @@ fn line_ellipse(
         let (du, dv) = (end.u - start.u, end.v - start.v);
         let proj = ((tangent_point.u - start.u) * du + (tangent_point.v - start.v) * dv)
             / (du * du + dv * dv);
-        return vec![at_line(proj)];
+        return [Some(at_line(proj)), None];
     }
     let half = ((1.0 - norm2).max(0.0) / len2).sqrt();
     [foot - half, foot + half]
-        .into_iter()
         .map(|mut param| {
             let norm_x = param.mul_add(dx, x0);
             let norm_y = param.mul_add(dy, y0);
@@ -799,7 +801,7 @@ fn line_ellipse(
             }
             at_line(param)
         })
-        .collect()
+        .map(Some)
 }
 
 fn pair_supported(first: Curve, second: Curve) -> bool {
@@ -960,39 +962,46 @@ fn conics_separated(first: Curve, second: Curve) -> bool {
     conic_in_target_separated(&a, &b) || conic_in_target_separated(&b, &a)
 }
 
-fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64) -> Vec<Point2> {
+fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64) -> [Option<Point2>; 2] {
     let between = distance(first, second);
     if between <= EPS_CUT_MM || between > radius + other + EPS_CUT_MM {
-        return Vec::new();
+        return [None, None];
     }
     let inside = (radius - other).abs();
     if between < inside - EPS_CUT_MM {
-        return Vec::new();
+        return [None, None];
     }
     let (du, dv) = (
         (second.u - first.u) / between,
         (second.v - first.v) / between,
     );
     if (between - (radius + other)).abs() <= EPS_CUT_MM {
-        return vec![Point2::new(
-            radius.mul_add(du, first.u),
-            radius.mul_add(dv, first.v),
-        )];
+        return [
+            Some(Point2::new(
+                radius.mul_add(du, first.u),
+                radius.mul_add(dv, first.v),
+            )),
+            None,
+        ];
     }
     if (between - inside).abs() <= EPS_CUT_MM {
         let reach = if radius > other { radius } else { -radius };
-        return vec![Point2::new(
-            reach.mul_add(du, first.u),
-            reach.mul_add(dv, first.v),
-        )];
+        return [
+            Some(Point2::new(
+                reach.mul_add(du, first.u),
+                reach.mul_add(dv, first.v),
+            )),
+            None,
+        ];
     }
     let along = (radius * radius - other * other + between * between) / (2.0 * between);
     let half = (radius * radius - along * along).max(0.0).sqrt();
     let base = Point2::new(along.mul_add(du, first.u), along.mul_add(dv, first.v));
-    vec![
+    [
         Point2::new(base.u - half * dv, base.v + half * du),
         Point2::new(base.u + half * dv, base.v - half * du),
     ]
+    .map(Some)
 }
 
 /// What the entities of a sketch are for cutting.
@@ -1032,6 +1041,7 @@ pub struct Arrangement {
     slots: BTreeMap<SketchEntityId, Slot>,
     /// The cuts of each curve, found when the curve is first used.
     cuts: Vec<OnceCell<Cuts>>,
+    intervals: Vec<(usize, Bounds, f64)>,
     /// The faces, found when they are first asked for.
     faces: OnceCell<Projected<Faces>>,
 }
@@ -1121,6 +1131,17 @@ impl Arrangement {
             };
             slots.insert(entity.id.clone(), slot);
         }
+        let mut intervals: Vec<_> = curves
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (i, c.bounds(), 0.0))
+            .collect();
+        intervals.sort_unstable_by(|a, b| a.1.low.u.total_cmp(&b.1.low.u));
+        let mut high = f64::NEG_INFINITY;
+        for (_, bounds, prefix) in &mut intervals {
+            high = high.max(bounds.high.u);
+            *prefix = high;
+        }
         let cuts = curves.iter().map(|_| OnceCell::new()).collect();
         Ok(Self {
             sketch: sketch.clone(),
@@ -1128,6 +1149,7 @@ impl Arrangement {
             unread,
             entities: named,
             slots,
+            intervals,
             cuts,
             faces: OnceCell::new(),
         })
@@ -1152,13 +1174,18 @@ impl Arrangement {
         let own_ends = curve.ends();
         let mut found = Vec::new();
         let mut unsupported_pair = false;
-        for (at, other) in self.curves.iter().enumerate() {
-            if at == index {
+        let end = self.intervals.partition_point(|(_, b, _)| {
+            b.low.u - EPS_USE_END_MM <= around.high.u + EPS_USE_END_MM
+        });
+        let start = self.intervals[..end]
+            .partition_point(|(_, _, high)| *high + EPS_USE_END_MM < around.low.u - EPS_USE_END_MM);
+        for &(at, bounds, _) in &self.intervals[start..end] {
+            let other = &self.curves[at];
+            if at == index || !around.meets(bounds, EPS_USE_END_MM) {
                 continue;
             }
             if !pair_supported(curve, *other) {
-                if around.meets(other.bounds(), EPS_USE_END_MM) && !conics_separated(curve, *other)
-                {
+                if !conics_separated(curve, *other) {
                     unsupported_pair = true;
                 }
                 continue;
@@ -1166,6 +1193,7 @@ impl Arrangement {
             let crossings = curve
                 .carrier_points(*other)
                 .into_iter()
+                .flatten()
                 .filter(|point| other.parameter(*point).is_some());
             let touches = other.ends().into_iter().flatten();
             for point in crossings.chain(touches) {

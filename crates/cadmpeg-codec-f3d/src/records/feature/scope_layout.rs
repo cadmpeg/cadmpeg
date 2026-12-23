@@ -408,7 +408,7 @@ mod tests {
         references: &[usize],
         prefix: usize,
     ) {
-        let mut tail = vec![0; length];
+        let mut tail = [0].repeat(length);
         tail[16] = 1;
         tail[prefix] = 1;
         tail[prefix + 1] = 1;

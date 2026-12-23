@@ -7,6 +7,7 @@ disallowed-macros = [
 ]
 
 disallowed-methods = [
+  { path = "alloc::vec::from_elem", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
   { path = "alloc::vec::Vec::with_capacity", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
   { path = "alloc::vec::Vec::reserve", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
   { path = "alloc::vec::Vec::reserve_exact", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },

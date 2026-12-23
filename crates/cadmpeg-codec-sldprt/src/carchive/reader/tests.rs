@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::test_support::service_decode_context;
 
 #[test]
@@ -53,6 +54,31 @@ fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
     assert!(reader.pattern_seeds[0].axis_line);
 }
 
+/// Gives `reader` a plane object at 20, that index `7` names, and one at 300.
+fn hold_two_planes(
+    reader: &mut Reader<'_>,
+    earlier: Option<u32>,
+    in_place: Option<u32>,
+) -> [PlaneObject; 2] {
+    let planes = [
+        PlaneObject {
+            start: 20,
+            end: 180,
+            feature: earlier,
+        },
+        PlaneObject {
+            start: 300,
+            end: 420,
+            feature: in_place,
+        },
+    ];
+    reader.positions.insert(7, planes[0].start);
+    for plane in planes {
+        reader.plane_objects.insert(plane.start, plane);
+    }
+    planes
+}
+
 /// An `sgSketch` plane pointer records the `moCompRefPlane_c` object it
 /// names: written in place at the pointer, or read earlier for a
 /// back-reference (`sldprt.md` §2.3).
@@ -61,19 +87,7 @@ fn sketch_plane_pointers_name_their_plane_object() {
     let ctx = service_decode_context();
     let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
     let plane = || -> Arc<str> { PLANE_CLASS.into() };
-    let earlier = PlaneObject {
-        start: 20,
-        end: 180,
-        feature: Some(2),
-    };
-    let in_place = PlaneObject {
-        start: 300,
-        end: 420,
-        feature: None,
-    };
-    reader.positions.insert(7, 20);
-    reader.plane_objects.insert(20, earlier);
-    reader.plane_objects.insert(300, in_place);
+    let [earlier, in_place] = hold_two_planes(&mut reader, Some(2), None);
     reader.positions.insert(8, 40);
     let snapshot = reader.snapshot();
     for (site, pointer, named) in [
@@ -187,19 +201,7 @@ fn pattern_mirror_plane_pointers_resolve_inline_and_back_ref_planes() {
     let ctx = service_decode_context();
     let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
     let plane = || -> Arc<str> { PLANE_CLASS.into() };
-    let earlier = PlaneObject {
-        start: 20,
-        end: 180,
-        feature: Some(4),
-    };
-    let in_place = PlaneObject {
-        start: 300,
-        end: 420,
-        feature: Some(5),
-    };
-    reader.positions.insert(7, 20);
-    reader.plane_objects.insert(20, earlier);
-    reader.plane_objects.insert(300, in_place);
+    let [earlier, in_place] = hold_two_planes(&mut reader, Some(4), Some(5));
     reader.open.push(("moMirrorPattern_c".into(), 100));
     reader.note_pattern_seeds(&Ptr::Obj {
         class: "suObList".into(),
@@ -291,17 +293,12 @@ fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
 #[test]
 fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
     use crate::test_support::carchive::inline_declaration;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceLimits};
+    use cadmpeg_core::decode::DecodeArena;
 
     for tag in [vec![1, 0x80], inline_declaration("moNodeName_c")] {
         let mut bytes = tag;
         bytes.extend([2, 0]);
-        let policy = DecodePolicy {
-            limits: ResourceLimits {
-                max_recursion_depth: 0,
-                ..ResourceLimits::desktop()
-            },
-        };
+        let policy = recursion_depth_policy(0);
         let arena = DecodeArena::new();
         let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let known = HashMap::from([(1, Arc::from("moNodeName_c"))]);
@@ -333,4 +330,43 @@ fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
         };
         panic!("the object must exceed the depth limit");
     }
+}
+
+/// An entry of a face or edge vector can refer back to a hop that an earlier object wrote. The
+/// list keeps that hop at the place of the entry.
+#[test]
+fn lists_keep_a_hop_that_an_entry_refers_back_to_in_its_place() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let class = "moFromSktEntSurfIdRep_c";
+    let own = || {
+        [3_u32, 1, 1, 0]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let own = |words: usize| own()[..words * 4].to_vec();
+    let words = crate::resolved_features::hops::own_words(class).expect("a listed class");
+    let write = |reader: &mut Reader<'_>, at: usize, index: u32, fid: u32| {
+        reader.open.push((class.into(), at));
+        reader.positions.insert(index, at);
+        reader.p = at + 4;
+        reader.note_id_rep(class, fid, 7, own(words));
+        reader.open.pop();
+    };
+    write(&mut reader, 8, 10, 42);
+    // The vector starts at 20: entry 1 refers back, and entry 2 stands in place.
+    let start = 20;
+    let snapshot = reader.snapshot();
+    reader.p = 24;
+    reader.note_ref_pointer(10);
+    write(&mut reader, 26, 11, 43);
+    let producers = |lists: Option<Vec<Vec<u32>>>| {
+        let lists = lists.expect("every hop has a list");
+        lists.iter().map(|list| list[1]).collect::<Vec<_>>()
+    };
+    assert_eq!(producers(reader.lists_from(start)), [42, 43]);
+    reader.restore(snapshot);
+    assert_eq!(reader.lists_from(start), Some(Vec::new()));
 }

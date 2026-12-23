@@ -32,6 +32,7 @@ use crate::layout::{
     class_296_261_two_sided_to_faces_extrude_prefix as class_296_two_faces,
     legacy_class_397_symmetric_extrude_frame as class_397,
     legacy_class_415_symmetric_extrude_prefix as class_415,
+    surface_ruled_controls as ruled_controls,
 };
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
 use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
@@ -43,6 +44,61 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
+
+/// Whether the controls of a ruled surface stand after the header that its
+/// property block gives, and its references stand in the scope reference table.
+pub(super) fn ruled_surface_operation_valid(
+    scope: &DesignParameterScope,
+    operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
+) -> bool {
+    let members = scope
+        .reference_members()
+        .values()
+        .copied()
+        .collect::<Vec<_>>();
+    let at = |field: usize| {
+        scope
+            .byte_offset()
+            .checked_add(u64_from_index(operation.controls_offset() + field))
+    };
+    operation.header_holds()
+        && at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
+        && at(ruled_controls::MITERED_CORNER) == Some(operation.corner_offset)
+        && at(ruled_controls::RULED_TYPE) == Some(operation.method_offset)
+        && operation.distance_owner_record_index != operation.angle_owner_record_index
+        && operation.references_hold(&members)
+        && operation.direction.as_ref().is_none_or(|direction| {
+            operation.method == records::feature::surface_ops::DesignRuledSurfaceMethod::Direction
+                && operation.input_record_indices.last() == Some(&direction.carrier_record_index)
+                && members.contains(&direction.selector_record_index)
+        })
+}
+
+/// Whether the boundary groups and the selection inputs of a ruled surface have
+/// the form that the decoder reads without an assumption.
+pub(super) fn ruled_surface_inputs_hold(
+    scope: &DesignParameterScope,
+    operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
+    groups: &[&records::topology::construction::DesignConstructionOperandGroup],
+    edges: &[records::topology::edge_identity::DesignEdgeOperand],
+) -> bool {
+    let stream = design_stream(&scope.id);
+    let group = |record: u32| {
+        groups
+            .iter()
+            .copied()
+            .find(|group| group.record_index == record)
+    };
+    let edge = |record: u32| {
+        let mut operands = edges.iter().filter(|edge| {
+            edge.record_index() == record
+                && edge.scope_record_index == scope.record_index
+                && design_stream(&edge.id) == stream
+        });
+        operands.next().filter(|_| operands.next().is_none())
+    };
+    operation.boundary_groups_hold(group, edge) && operation.input_deviation(group, edge).is_none()
+}
 
 /// Whether the ordinal before a shape target stands five bytes before the
 /// first-side extent and names the one role-`0x05` group of `scope` in
@@ -231,6 +287,9 @@ pub(super) fn validate_parameter_scopes(
             .contour_flange_operation()
             .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
+                .bend_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
                 .unfold_operation()
                 .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
@@ -328,8 +387,8 @@ pub(super) fn validate_parameter_scopes(
                             .values()
                             .any(|value| value == index)
                     })
-                    && operation.bend_radius_offset > scope.byte_offset()
-                    && operation.bend_radius_offset < scope.paired_byte_offset()
+                    && operation.thickness_copy_offset > scope.byte_offset()
+                    && operation.thickness_copy_offset < scope.paired_byte_offset()
             }
         };
         let hem_link = match scope.hem_operation() {
@@ -343,25 +402,7 @@ pub(super) fn validate_parameter_scopes(
                     operation.aggregate_operand_record_index(),
                     operation.settings_record_index,
                 ];
-                match &operation.parameter_owners {
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::GapLength {
-                        gap_owner_record_index,
-                        length_owner_record_index,
-                    } => claimed.extend([*gap_owner_record_index, *length_owner_record_index]),
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::RadiusAngle {
-                        radius_owner_record_index,
-                        angle_owner_record_index,
-                    } => claimed.extend([*radius_owner_record_index, *angle_owner_record_index]),
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::GapLengthRadius {
-                        gap_owner_record_index,
-                        length_owner_record_index,
-                        radius_owner_record_index,
-                    } => claimed.extend([
-                        *gap_owner_record_index,
-                        *length_owner_record_index,
-                        *radius_owner_record_index,
-                    ]),
-                }
+                claimed.extend(operation.parameter_owners.slots().into_iter().flatten());
                 claimed.iter().copied().collect::<HashSet<_>>().len() == claimed.len()
                     && claimed.len() == scope.reference_members().len()
                     && claimed.iter().all(|index| {
@@ -370,8 +411,8 @@ pub(super) fn validate_parameter_scopes(
                             .values()
                             .any(|value| value == index)
                     })
-                    && operation.bend_radius_offset > scope.byte_offset()
-                    && operation.bend_radius_offset < scope.paired_byte_offset()
+                    && operation.thickness_copy_offset > scope.byte_offset()
+                    && operation.thickness_copy_offset < scope.paired_byte_offset()
             }
         };
         let copy_paste_link = match scope.copy_paste_bodies_operation() {
@@ -570,6 +611,9 @@ pub(super) fn validate_parameter_scopes(
                     .any(|carrier| {
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)
+                            && (!carrier.is_identity
+                                || origin.joint_origin_transform
+                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
                             && carrier.has_registered_types(target, stream_types)
                             && carrier
                                 .construction_index(
@@ -801,14 +845,11 @@ pub(super) fn validate_parameter_scopes(
                                     );
                                 let envelope_ends = paths.each_ref().map(|path| {
                                     let link = path.link();
-                                    let skipped_index = (rigid_as_built || compact_as_built)
-                                        && design::assembly::typed_as_built_path_wrapper_gap(
-                                            link.locator_record_index,
-                                            path.record_index,
-                                            link.wrapper_record_index,
-                                            stream_types,
-                                        )
-                                        && path.two_keys_in_one_typed_record();
+                                    let skipped_index = design::assembly::path_has_wrapper_gap(
+                                        scope,
+                                        path,
+                                        stream_types,
+                                    );
                                     let continuation_count = if counted_wrapper && !skipped_index {
                                         link.wrapper_record_index
                                             .checked_sub(link.locator_record_index)?
@@ -1106,6 +1147,7 @@ pub(super) fn validate_parameter_scopes(
                     rigid_group_members_link(scope, alignment, rigid_as_built, stream_types);
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
+                    && alignment.joint_reference.is_none()
                     && (alignment.additional_owner_run.is_none()
                         || design::assembly::placement_ordered_as_built_scope(scope)
                         || design::assembly::ownerless_as_built_scope(scope))
@@ -1246,6 +1288,13 @@ pub(super) fn validate_parameter_scopes(
                     }
                     _ => false,
                 };
+                let frame_matches_transform =
+                    match crate::records::feature::assembly_features::component_insert_tail_form(
+                        scope,
+                    ) {
+                        Some(form) => form.admits(scope, construction),
+                        None => frame_matches_transform,
+                    };
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()
@@ -1471,7 +1520,11 @@ pub(super) fn validate_parameter_scopes(
                     .scoped_face_groups(scope, &native.design_parameter_owners);
                 construction
                     .form
-                    .owners_hold(scope, &native.design_parameter_owners)
+                    .owners_hold(
+                        scope,
+                        &native.design_parameter_owners,
+                        construction.full_length,
+                    )
                     && construction
                         .form
                         .reference_count_holds(scope.reference_members().len())
@@ -1840,6 +1893,7 @@ pub(super) fn validate_parameter_scopes(
                 side_extent_discriminators,
                 side_extent_discriminator_offsets,
                 first_side_target_ordinal,
+                distance_tail,
                 opaque_distance_word,
                 extent,
                 direction_face_extend_offsets,
@@ -1999,18 +2053,23 @@ pub(super) fn validate_parameter_scopes(
                     operation_offset
                         .checked_sub(scope.byte_offset())
                         .and_then(|operation| usize::try_from(operation).ok())
-                        .is_some_and(|operation| {
-                            design::decode::scopes::extrude::admits_opaque_distance_word(
+                        .zip(
+                            word.byte_offset
+                                .checked_sub(side_extent_discriminator_offsets[0])
+                                .and_then(|place| usize::try_from(place).ok()),
+                        )
+                        .is_some_and(|(operation, place)| {
+                            design::decode::scopes::extrude::OpaqueDistanceWordForm {
                                 operation,
-                                direction_face_extend_values,
-                                side_extent_discriminators,
-                                solid_operation,
+                                typed: typed_references,
+                                direction_face_extend: direction_face_extend_values,
+                                side_extents: side_extent_discriminators,
+                                solid: solid_operation,
                                 start,
-                            )
+                                measured: distance_tail.is_some(),
+                            }
+                            .admits(word.value, place)
                         })
-                        && side_extent_discriminator_offsets[0].checked_add(u64_from_index(
-                            crate::layout::current_extrude_non_target_extent_pair::TARGET_OPTION,
-                        )) == Some(word.byte_offset)
                 });
                 let second_side_offset_valid = (if side_extent_discriminators == [2, 2]
                     || (side_extent_discriminators == [2, 1]
@@ -2544,44 +2603,14 @@ pub(super) fn validate_parameter_scopes(
             _ => true,
         } && match &scope.payload() {
             records::feature::scope::DesignScopePayload::SurfaceRuled(operation) => {
-                scope
-                    .byte_offset()
-                    .checked_add(20)
-                    .is_some_and(|expected_offset| operation.method_offset == expected_offset)
-                    && scope
-                        .byte_offset()
-                        .checked_add(27)
-                        .is_some_and(|expected_offset| {
-                            operation.alternate_face_offset == expected_offset
-                        })
-                    && scope
-                        .byte_offset()
-                        .checked_add(50)
-                        .is_some_and(|expected_offset| operation.corner_offset == expected_offset)
-                    && scope.reference_members().values().next()
-                        == Some(&operation.distance_owner_record_index)
-                    && scope.reference_members().values().nth(1)
-                        == Some(&operation.angle_owner_record_index)
-                    && operation.distance_owner_record_index != operation.angle_owner_record_index
-                    && !operation.edge_group_record_indices.is_empty()
-                    && operation
-                        .edge_group_record_indices
-                        .iter()
-                        .all(|record_index| {
-                            scope
-                                .reference_members()
-                                .values()
-                                .any(|value| value == record_index)
-                        })
-                    && match operation.method {
-                        records::feature::surface_ops::DesignRuledSurfaceMethod::Direction => {
-                            operation.direction_entity_id.is_some()
-                        }
-                        records::feature::surface_ops::DesignRuledSurfaceMethod::Normal
-                        | records::feature::surface_ops::DesignRuledSurfaceMethod::Tangent => {
-                            operation.direction_entity_id.is_none()
-                        }
-                    }
+                ruled_surface_operation_valid(scope, operation)
+                    && operation.direction.as_ref().is_none_or(|direction| {
+                        stream_types
+                            .get(&u64::from(direction.carrier_record_index))
+                            .is_some_and(|(guid, version)| {
+                                records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, *version)
+                            })
+                    })
             }
             _ => true,
         } && deleted_members_hold(scope, records_by_index, native_stream)
@@ -2656,6 +2685,27 @@ pub(super) fn validate_parameter_scopes(
                 "Fusion Design parameter scope has an invalid paired frame",
                 Some(scope.id.clone()),
             );
+        }
+        if scope.ruled_surface_operation().is_some_and(|operation| {
+            !ruled_surface_inputs_hold(
+                scope,
+                operation,
+                &scope_groups.clone().collect::<Vec<_>>(),
+                &native.design_edge_operands,
+            )
+        }) {
+            findings.push(Finding {
+                rule: cadmpeg_ir::rule_name!(
+                    "f3d/parameter_scopes.fusion-ruled-surface-inputs-assumed"
+                ),
+                related: Vec::new(),
+                check: Check::NativeLinks,
+                severity: Severity::Warning,
+                message:
+                    "Fusion SurfaceRuled boundary groups are not all edge groups, or its selection inputs do not start with the first ruled edge or hold an input of unknown meaning"
+                        .into(),
+                entity: Some(scope.id.clone()),
+            });
         }
         if split_face_link
             && scope.split_face_operation().is_some_and(

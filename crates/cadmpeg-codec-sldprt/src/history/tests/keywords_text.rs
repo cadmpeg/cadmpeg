@@ -62,6 +62,15 @@ fn unread(decoded: &Decoded) -> LossNote {
     part.loss()
 }
 
+/// The one give-up of a member that yields no history, of the kind `kind`.
+#[track_caller]
+fn unread_history(decoded: &Decoded, kind: &cadmpeg_ir::report::loss::LossKind) -> LossNote {
+    assert!(decoded.histories.is_empty());
+    let loss = unread(decoded);
+    assert_eq!(loss.code, *kind);
+    loss
+}
+
 fn codes(losses: &[LossNote]) -> Vec<SldprtLossCode> {
     [
         SldprtLossCode::HistoryApplicationNotTransferred,
@@ -84,12 +93,7 @@ fn history_that_does_not_parse_is_unread_with_the_parser_message() {
         br#"<Keywords Name="Part"><Feature id="1" Name="Sketch1"/><Feature id="2" Name="Boss"><Dimension Name="D1">5"#,
     ] {
         let decoded = decode("swXmlContents/KeyWords", text);
-        assert!(decoded.histories.is_empty());
-        let loss = unread(&decoded);
-        assert_eq!(
-            loss.code,
-            cadmpeg_ir::unknown::part::record_unreadable_kind()
-        );
+        let loss = unread_history(&decoded, &cadmpeg_ir::unknown::part::record_unreadable_kind());
         let message = &loss.message;
         assert!(message.contains("its XML does not parse: "), "{message}");
         assert!(message.contains("swXmlContents/KeyWords"), "{message}");
@@ -311,11 +315,9 @@ fn history_member_with_another_root_is_unread() {
         "swXmlContents/KeyWords",
         br#"<Other Name="Part"><Feature id="1" Name="Boss"/></Other>"#,
     );
-    assert!(decoded.histories.is_empty());
-    let loss = unread(&decoded);
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    let loss = unread_history(
+        &decoded,
+        &cadmpeg_ir::unknown::part::record_undecoded_kind(),
     );
     let message = &loss.message;
     assert!(message.contains(r#"its root element "Other""#), "{message}");
@@ -355,11 +357,9 @@ fn history_whose_xml_passes_the_expanded_bytes_ceiling_refuses_the_decode() {
 #[test]
 fn history_member_that_is_not_text_is_unread() {
     let decoded = decode("swXmlContents/KeyWords", &[0x84, b'<', 0xff, b'>']);
-    assert!(decoded.histories.is_empty());
-    let charge = unread(&decoded);
-    assert_eq!(
-        charge.code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
+    let charge = unread_history(
+        &decoded,
+        &cadmpeg_ir::unknown::part::record_unreadable_kind(),
     );
     assert!(
         charge

@@ -87,25 +87,6 @@ struct SplineCurve {
     terminal_value: FiniteReal,
 }
 
-fn reals(
-    ctx: &DecodeContext<'_>,
-    cursor: &mut Cursor<'_>,
-    count: u32,
-) -> Result<Vec<FiniteReal>, CodecError> {
-    let count = cursor.view().counted(u64::from(count), 8).ok_or_else(|| {
-        CodecError::malformed("Inventor spline scalar count exceeds remaining payload")
-    })?;
-    let mut values = ctx.alloc_filled(
-        count.get(),
-        FiniteReal::ZERO,
-        "read Inventor spline scalars",
-    )?;
-    for value in &mut values {
-        *value = cursor.f64("spline scalar")?;
-    }
-    Ok(values)
-}
-
 fn width(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
     if cursor.u32("spline scalar width")? != curve_prefix::SCALAR_WIDTH_VALUE {
         return Err(CodecError::NotImplemented(
@@ -122,7 +103,13 @@ fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve
     let knot_count = cursor.u32("spline knot count")?;
     let knot_value = cursor.u32("spline knot value")?;
     width(cursor)?;
-    let knots = reals(ctx, cursor, knot_count)?;
+    let knots = cursor.counted_reals(
+        ctx,
+        knot_count,
+        "read Inventor spline scalars",
+        "spline scalar",
+        "Inventor spline scalar count exceeds remaining payload",
+    )?;
     let knot_values = cursor.u32_array("spline knot values")?;
     if knot_values != [0, 0] {
         return Err(CodecError::NotImplemented(
@@ -139,11 +126,8 @@ fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve
         .ok_or_else(|| {
             CodecError::malformed("Inventor spline pole count exceeds remaining payload")
         })?;
-    let mut poles = ctx.alloc_filled(
-        count.get(),
-        [FiniteReal::ZERO; 2],
-        "read Inventor spline poles",
-    )?;
+    let mut poles =
+        ctx.alloc_filled_bounded(count, [FiniteReal::ZERO; 2], "read Inventor spline poles")?;
     for pole in &mut poles {
         *pole = super::point2(cursor, "spline pole")?;
     }
@@ -352,8 +336,7 @@ impl SplineRecord {
     /// listed points that equal its end poles. The order list gives the order
     /// of the listed points along the curve; its first and last entries select
     /// the end points, which lie at the end poles within the kernel linear
-    /// tolerance. A record that lists several points selects two distinct end
-    /// points.
+    /// tolerance. One point at both ends requires equal end poles.
     fn stored_curve(
         &self,
         entity: &PmDcSketchEntity,
@@ -375,7 +358,7 @@ impl SplineRecord {
         let first = usize::try_from(order[0]).map_err(|_| CurveRefusal::EndpointJoin)?;
         let last =
             usize::try_from(order[order.len() - 1]).map_err(|_| CurveRefusal::EndpointJoin)?;
-        if references.len() > 1 && first == last {
+        if references[first] == references[last] && !curve.periodic() {
             return Err(CurveRefusal::EndpointJoin);
         }
         let poles = [

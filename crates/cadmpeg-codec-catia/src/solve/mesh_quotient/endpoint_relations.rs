@@ -425,21 +425,26 @@ pub(super) fn propagate_endpoint_relation_domains(
             }
         }
         let mut queue = VecDeque::new();
+        let mut queued = HashSet::new();
         if first_pass && dirty_faces.is_empty() {
             for (face, arcs) in constraints.arcs.iter().enumerate() {
                 for arc in 0..arcs.len() {
+                    queued.insert((face, arc));
                     queue.push_back((face, arc));
                 }
             }
         } else {
             for face in dirty_faces.drain(..) {
                 for &incoming in &constraints.incoming[face] {
-                    queue.push_back(incoming);
+                    if queued.insert(incoming) {
+                        queue.push_back(incoming);
+                    }
                 }
             }
         }
         first_pass = false;
         while let Some((face, arc_index)) = queue.pop_front() {
+            queued.remove(&(face, arc_index));
             let arc = &constraints.arcs[face][arc_index];
             let neighbor_active = &active[arc.neighbor];
             let before = domains[face].len();
@@ -470,7 +475,9 @@ pub(super) fn propagate_endpoint_relation_domains(
                 .iter()
                 .filter(|&&(source, _)| source != arc.neighbor)
             {
-                queue.push_back(incoming);
+                if queued.insert(incoming) {
+                    queue.push_back(incoming);
+                }
             }
         }
         // A pair present with one value in every surviving choice of one face
@@ -1195,24 +1202,139 @@ pub(super) fn resolve_endpoint_configuration_relation_streaming(
     })
 }
 
+#[cfg(test)]
+fn enumerated_choice(
+    id: usize,
+    assignments: Vec<usize>,
+    edge_pairs: Vec<(usize, [usize; 2])>,
+) -> MeshEndpointRelationChoice {
+    MeshEndpointRelationChoice {
+        id,
+        selection: MeshEndpointRelationSelection::Enumerated {
+            assignments,
+            edge_pairs,
+        },
+    }
+}
+
+/// Gives one triangle face `copies` identical boundary assignments, each with
+/// the same endpoint configuration, and checks that the relation solves it.
+#[cfg(test)]
+#[track_caller]
+fn assert_configuration_relation_solves_triangle(copies: usize, unsolved: &str) {
+    catia_test_context!(ctx);
+    let edge_rows = (0..3)
+        .map(|_| {
+            assert!(EdgeRow::new(1, Vec::new(), EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
+            EdgeRow::new(1, vec![0, 0], EdgeBoundaryLayout::CompleteBoundaryRun)
+                .expect("admitted edge row")
+        })
+        .collect::<Vec<_>>();
+    let vertex_points = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let edge_candidates = vec![vec![[0, 1]], vec![[1, 2]], vec![[0, 2]]];
+    let boundary_use = |edge, start, end| MeshBoundaryEdgeCandidate {
+        edge,
+        start,
+        end,
+        reversed: None,
+    };
+    let assignment = MeshFaceBoundaryAssignment {
+        boundaries: vec![vec![
+            boundary_use(0, 0, 1),
+            boundary_use(1, 1, 2),
+            boundary_use(2, 2, 0),
+        ]],
+    };
+    let assignments = vec![vec![assignment; copies]];
+    let configuration = Some(vec![vec![(0, [0, 1]), (1, [1, 2]), (2, [0, 2])]]);
+    let endpoint_configurations = vec![vec![configuration; copies]];
+    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
+    let result = resolve_endpoint_configuration_relation_streaming(
+        &ctx,
+        ResolveEndpointConfigurationRelationStreamingInputs {
+            assignments: &assignments,
+            endpoint_configurations: &endpoint_configurations,
+            edge_candidates: &edge_candidates,
+            edge_rows: &edge_rows,
+            vertex_points: &vertex_points,
+            port_identities: &[[0, 1], [2, 3], [4, 5]],
+            budget: &budget,
+            partial_solution_valid: None,
+            complete_solution_valid: None,
+            candidate_gauge: None,
+            priority_edges: None,
+            coordinate_domains: None,
+        },
+    )
+    .expect("resolve endpoint configuration relation");
+
+    let Some(MeshSolve::Solved((topology, point_assignment))) = result else {
+        panic!("{unsolved}");
+    };
+    assert_eq!(topology.faces.len(), 1);
+    assert_eq!(point_assignment, vec![0, 1, 2]);
+}
+
+/// Propagates two face domains over `edge_count` edges and checks which choice
+/// ids survive on each face.
+#[cfg(test)]
+#[track_caller]
+fn assert_propagated_choice_ids(
+    mut domains: Vec<Vec<MeshEndpointRelationChoice>>,
+    edge_count: usize,
+    expected: [&[usize]; 2],
+) {
+    catia_test_context!(ctx);
+    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
+    let constraints = build_endpoint_relation_constraints(&ctx, &domains, &budget)
+        .expect("build endpoint relation constraints")
+        .expect("shared-edge relation constraints should build");
+    let mut assigned = vec![None; edge_count];
+
+    assert!(propagate_endpoint_relation_domains(
+        &ctx,
+        &mut domains,
+        &mut assigned,
+        &constraints,
+        &budget,
+    )
+    .expect("propagate endpoint relation domains"));
+    for (domain, expected) in domains.iter().zip(expected) {
+        assert_eq!(
+            domain.iter().map(|choice| choice.id).collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+/// Builds the constraints of two faces that hold the same choice on one shared
+/// edge, applies `edit` to the domains, and reports what propagation returns.
+#[cfg(test)]
+fn propagate_shared_edge_choices(
+    edit: impl FnOnce(&mut Vec<Vec<MeshEndpointRelationChoice>>),
+) -> bool {
+    let choice = enumerated_choice(0, vec![0], vec![(0, [0, 1])]);
+    let mut domains = vec![vec![choice.clone()], vec![choice]];
+    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
+    catia_test_context!(ctx);
+    let constraints = build_endpoint_relation_constraints(&ctx, &domains, &budget)
+        .expect("build endpoint relation constraints")
+        .expect("shared edge creates relation constraints");
+    edit(&mut domains);
+    propagate_endpoint_relation_domains(&ctx, &mut domains, &mut [None], &constraints, &budget)
+        .expect("propagate endpoint relation domains")
+}
+
 #[test]
 fn relation_coordinate_candidates_keep_only_surviving_pair_values() {
     let base_candidates = vec![vec![[0, 1], [0, 2]], vec![[1, 2]]];
     let domains = vec![
-        vec![MeshEndpointRelationChoice {
-            id: 0,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![0],
-                edge_pairs: vec![(0, [0, 1]), (1, [1, 2])],
-            },
-        }],
-        vec![MeshEndpointRelationChoice {
-            id: 1,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![0],
-                edge_pairs: vec![(0, [0, 1])],
-            },
-        }],
+        vec![enumerated_choice(
+            0,
+            vec![0],
+            vec![(0, [0, 1]), (1, [1, 2])],
+        )],
+        vec![enumerated_choice(1, vec![0], vec![(0, [0, 1])])],
     ];
     let assigned = vec![None, None];
     assert_eq!(
@@ -1238,137 +1360,18 @@ fn relation_coordinate_candidates_keep_only_surviving_pair_values() {
 
 #[test]
 fn endpoint_configuration_relation_solves_cycle_orientation_globally() {
-    catia_test_context!(ctx);
-    let edge_rows = (0..3)
-        .map(|_| {
-            assert!(EdgeRow::new(1, Vec::new(), EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![0, 0], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        })
-        .collect::<Vec<_>>();
-    let vertex_points = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-    let edge_candidates = vec![vec![[0, 1]], vec![[1, 2]], vec![[0, 2]]];
-    let assignments = vec![vec![MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![
-            MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 1,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 1,
-                start: 1,
-                end: 2,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 2,
-                start: 2,
-                end: 0,
-                reversed: None,
-            },
-        ]],
-    }]];
-    let endpoint_configurations = vec![vec![Some(vec![vec![
-        (0, [0, 1]),
-        (1, [1, 2]),
-        (2, [0, 2]),
-    ]])]];
-    let port_identities = vec![[0, 1], [2, 3], [4, 5]];
-    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-
-    let Some(MeshSolve::Solved((topology, point_assignment))) =
-        resolve_endpoint_configuration_relation_streaming(
-            &ctx,
-            ResolveEndpointConfigurationRelationStreamingInputs {
-                assignments: &assignments,
-                endpoint_configurations: &endpoint_configurations,
-                edge_candidates: &edge_candidates,
-                edge_rows: &edge_rows,
-                vertex_points: &vertex_points,
-                port_identities: &port_identities,
-                budget: &budget,
-                partial_solution_valid: None,
-                complete_solution_valid: None,
-                candidate_gauge: None,
-                priority_edges: None,
-                coordinate_domains: None,
-            },
-        )
-        .expect("resolve endpoint configuration relation")
-    else {
-        panic!("endpoint configuration relation did not solve the cycle");
-    };
-
-    assert_eq!(topology.faces.len(), 1);
-    assert_eq!(point_assignment, vec![0, 1, 2]);
+    assert_configuration_relation_solves_triangle(
+        1,
+        "endpoint configuration relation did not solve the cycle",
+    );
 }
 
 #[test]
 fn fixed_endpoint_pairs_materialize_duplicate_boundary_assignments() {
-    catia_test_context!(ctx);
-    let edge_rows = (0..3)
-        .map(|_| {
-            assert!(EdgeRow::new(1, Vec::new(), EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![0, 0], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        })
-        .collect::<Vec<_>>();
-    let vertex_points = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-    let edge_candidates = vec![vec![[0, 1]], vec![[1, 2]], vec![[0, 2]]];
-    let assignment = MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![
-            MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 1,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 1,
-                start: 1,
-                end: 2,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 2,
-                start: 2,
-                end: 0,
-                reversed: None,
-            },
-        ]],
-    };
-    let assignments = vec![vec![assignment.clone(), assignment]];
-    let endpoint_configurations = vec![vec![
-        Some(vec![vec![(0, [0, 1]), (1, [1, 2]), (2, [0, 2])]]),
-        Some(vec![vec![(0, [0, 1]), (1, [1, 2]), (2, [0, 2])]]),
-    ]];
-    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let result = resolve_endpoint_configuration_relation_streaming(
-        &ctx,
-        ResolveEndpointConfigurationRelationStreamingInputs {
-            assignments: &assignments,
-            endpoint_configurations: &endpoint_configurations,
-            edge_candidates: &edge_candidates,
-            edge_rows: &edge_rows,
-            vertex_points: &vertex_points,
-            port_identities: &[[0, 1], [2, 3], [4, 5]],
-            budget: &budget,
-            partial_solution_valid: None,
-            complete_solution_valid: None,
-            candidate_gauge: None,
-            priority_edges: None,
-            coordinate_domains: None,
-        },
-    )
-    .expect("resolve endpoint configuration relation");
-
-    let Some(MeshSolve::Solved((topology, point_assignment))) = result else {
-        panic!("endpoint relation did not materialize duplicate assignments");
-    };
-    assert_eq!(topology.faces.len(), 1);
-    assert_eq!(point_assignment, vec![0, 1, 2]);
+    assert_configuration_relation_solves_triangle(
+        2,
+        "endpoint relation did not materialize duplicate assignments",
+    );
 }
 
 #[test]
@@ -1407,53 +1410,17 @@ fn endpoint_relation_keeps_stopped_face_assignments() {
 fn raw_endpoint_relation_state_signature_ignores_local_order() {
     let left = vec![
         vec![
-            MeshEndpointRelationChoice {
-                id: 7,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![2, 0, 2],
-                    edge_pairs: vec![(1, [3, 2]), (0, [1, 0])],
-                },
-            },
-            MeshEndpointRelationChoice {
-                id: 3,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![4],
-                    edge_pairs: vec![(2, [5, 4])],
-                },
-            },
+            enumerated_choice(7, vec![2, 0, 2], vec![(1, [3, 2]), (0, [1, 0])]),
+            enumerated_choice(3, vec![4], vec![(2, [5, 4])]),
         ],
-        vec![MeshEndpointRelationChoice {
-            id: 9,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![3, 1],
-                edge_pairs: vec![(0, [1, 0])],
-            },
-        }],
+        vec![enumerated_choice(9, vec![3, 1], vec![(0, [1, 0])])],
     ];
     let right = vec![
         vec![
-            MeshEndpointRelationChoice {
-                id: 30,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![4],
-                    edge_pairs: vec![(2, [4, 5])],
-                },
-            },
-            MeshEndpointRelationChoice {
-                id: 70,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![0, 2],
-                    edge_pairs: vec![(0, [0, 1]), (1, [2, 3])],
-                },
-            },
+            enumerated_choice(30, vec![4], vec![(2, [4, 5])]),
+            enumerated_choice(70, vec![0, 2], vec![(0, [0, 1]), (1, [2, 3])]),
         ],
-        vec![MeshEndpointRelationChoice {
-            id: 90,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![1, 3],
-                edge_pairs: vec![(0, [0, 1])],
-            },
-        }],
+        vec![enumerated_choice(90, vec![1, 3], vec![(0, [0, 1])])],
     ];
     let left_assigned = vec![Some([3, 2]), None, Some([5, 4])];
     let right_assigned = vec![Some([2, 3]), None, Some([4, 5])];
@@ -1466,147 +1433,80 @@ fn raw_endpoint_relation_state_signature_ignores_local_order() {
 
 #[test]
 fn endpoint_relation_requires_one_joint_support_for_all_shared_edges() {
-    catia_test_context!(ctx);
-    let mut domains = vec![
+    assert_propagated_choice_ids(
         vec![
-            MeshEndpointRelationChoice {
-                id: 0,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![0],
-                    edge_pairs: vec![(0, [0, 1]), (1, [2, 3])],
-                },
-            },
-            MeshEndpointRelationChoice {
-                id: 1,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![1],
-                    edge_pairs: vec![(0, [4, 5]), (1, [6, 7])],
-                },
-            },
+            vec![
+                enumerated_choice(0, vec![0], vec![(0, [0, 1]), (1, [2, 3])]),
+                enumerated_choice(1, vec![1], vec![(0, [4, 5]), (1, [6, 7])]),
+            ],
+            vec![
+                enumerated_choice(0, vec![0], vec![(0, [0, 1]), (1, [6, 7])]),
+                enumerated_choice(1, vec![1], vec![(0, [4, 5]), (1, [6, 7])]),
+            ],
         ],
-        vec![
-            MeshEndpointRelationChoice {
-                id: 0,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![0],
-                    edge_pairs: vec![(0, [0, 1]), (1, [6, 7])],
-                },
-            },
-            MeshEndpointRelationChoice {
-                id: 1,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![1],
-                    edge_pairs: vec![(0, [4, 5]), (1, [6, 7])],
-                },
-            },
-        ],
-    ];
-    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let constraints = build_endpoint_relation_constraints(&ctx, &domains, &budget)
-        .expect("build endpoint relation constraints")
-        .expect("shared-edge relation constraints should build");
-    let mut assigned = vec![None; 2];
-
-    assert!(propagate_endpoint_relation_domains(
-        &ctx,
-        &mut domains,
-        &mut assigned,
-        &constraints,
-        &budget,
-    )
-    .expect("propagate endpoint relation domains"));
-    assert_eq!(
-        domains[0]
-            .iter()
-            .map(|choice| choice.id)
-            .collect::<Vec<_>>(),
-        vec![1]
-    );
-    assert_eq!(
-        domains[1]
-            .iter()
-            .map(|choice| choice.id)
-            .collect::<Vec<_>>(),
-        vec![1]
+        2,
+        [&[1], &[1]],
     );
 }
 
 #[test]
-fn endpoint_relation_treats_optional_shared_edges_as_wildcards() {
+fn endpoint_relation_propagation_evaluates_a_waiting_arc_once() {
     catia_test_context!(ctx);
+    let choice = |id, pair| MeshEndpointRelationChoice {
+        id,
+        selection: MeshEndpointRelationSelection::Enumerated {
+            assignments: vec![id],
+            edge_pairs: vec![(0, pair)],
+        },
+    };
     let mut domains = vec![
-        vec![
-            MeshEndpointRelationChoice {
-                id: 0,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![0],
-                    edge_pairs: vec![(0, [0, 1])],
-                },
-            },
-            MeshEndpointRelationChoice {
-                id: 1,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![1],
-                    edge_pairs: vec![(0, [2, 3])],
-                },
-            },
-        ],
-        vec![
-            MeshEndpointRelationChoice {
-                id: 0,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![0],
-                    edge_pairs: vec![(0, [4, 5])],
-                },
-            },
-            MeshEndpointRelationChoice {
-                id: 1,
-                selection: MeshEndpointRelationSelection::Enumerated {
-                    assignments: vec![1],
-                    edge_pairs: Vec::new(),
-                },
-            },
-        ],
+        vec![choice(0, [0, 1]), choice(1, [0, 2])],
+        vec![choice(0, [0, 1])],
+        vec![choice(0, [0, 1])],
     ];
-    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let constraints = build_endpoint_relation_constraints(&ctx, &domains, &budget)
-        .expect("build endpoint relation constraints")
-        .expect("shared-edge relation constraints should build");
-    let mut assigned = vec![None];
-
+    let constraints = build_endpoint_relation_constraints(
+        &ctx,
+        &domains,
+        &WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS),
+    )
+    .expect("build endpoint relation constraints")
+    .expect("shared-edge relation constraints should build");
+    // The first pass costs 4 units for its choices, 2 for the arc that shrinks
+    // face 0, 5 for the other arcs and 3 for the forced pairs. The second pass
+    // costs 3 + 3.
+    let budget = WorkBudget::new(20);
     assert!(propagate_endpoint_relation_domains(
         &ctx,
         &mut domains,
-        &mut assigned,
+        &mut [None],
         &constraints,
         &budget,
     )
     .expect("propagate endpoint relation domains"));
-    assert_eq!(
-        domains[0]
-            .iter()
-            .map(|choice| choice.id)
-            .collect::<Vec<_>>(),
-        vec![0, 1]
-    );
-    assert_eq!(
-        domains[1]
-            .iter()
-            .map(|choice| choice.id)
-            .collect::<Vec<_>>(),
-        vec![1]
+    assert_eq!(domains[0].len(), 1);
+}
+
+#[test]
+fn endpoint_relation_treats_optional_shared_edges_as_wildcards() {
+    assert_propagated_choice_ids(
+        vec![
+            vec![
+                enumerated_choice(0, vec![0], vec![(0, [0, 1])]),
+                enumerated_choice(1, vec![1], vec![(0, [2, 3])]),
+            ],
+            vec![
+                enumerated_choice(0, vec![0], vec![(0, [4, 5])]),
+                enumerated_choice(1, vec![1], Vec::new()),
+            ],
+        ],
+        1,
+        [&[0, 1], &[1]],
     );
 }
 
 #[test]
 fn relation_choice_on_an_unknown_edge_yields_no_coordinate_candidates() {
-    let domains = [vec![MeshEndpointRelationChoice {
-        id: 0,
-        selection: MeshEndpointRelationSelection::Enumerated {
-            assignments: vec![0],
-            edge_pairs: vec![(1, [0, 1])],
-        },
-    }]];
+    let domains = [vec![enumerated_choice(0, vec![0], vec![(1, [0, 1])])]];
     let run = || relation_coordinate_candidate_domains(&domains, &[None], &[vec![[0, 1]]]);
     assert!(run().is_none());
 }
@@ -1633,13 +1533,7 @@ fn face_choices_refuse_configurations_on_an_unknown_edge() {
 #[test]
 fn endpoint_relation_constraints_build_with_and_without_optional_edges() {
     let make_domains = |optional_edge: bool| {
-        let choice = |id, edge_pairs| MeshEndpointRelationChoice {
-            id,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![0],
-                edge_pairs,
-            },
-        };
+        let choice = |id, edge_pairs| enumerated_choice(id, vec![0], edge_pairs);
         let mut right = vec![choice(0, vec![(0, [0, 1]), (1, [2, 3])])];
         if optional_edge {
             right.push(choice(1, vec![(0, [0, 1])]));
@@ -1661,20 +1555,8 @@ fn endpoint_relation_constraints_build_with_and_without_optional_edges() {
 #[test]
 fn endpoint_relation_walk_fails_when_the_evaluator_accepts_nothing() {
     let choices = vec![
-        MeshEndpointRelationChoice {
-            id: 0,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![0],
-                edge_pairs: vec![(0, [0, 1])],
-            },
-        },
-        MeshEndpointRelationChoice {
-            id: 1,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![1],
-                edge_pairs: vec![(0, [0, 1])],
-            },
-        },
+        enumerated_choice(0, vec![0], vec![(0, [0, 1])]),
+        enumerated_choice(1, vec![1], vec![(0, [0, 1])]),
     ];
     let assignment = MeshFaceBoundaryAssignment {
         boundaries: vec![vec![MeshBoundaryEdgeCandidate {
@@ -1719,56 +1601,10 @@ fn endpoint_relation_walk_fails_when_the_evaluator_accepts_nothing() {
 
 #[test]
 fn endpoint_relation_propagation_keeps_matching_shared_edge_choices() {
-    let choice = MeshEndpointRelationChoice {
-        id: 0,
-        selection: MeshEndpointRelationSelection::Enumerated {
-            assignments: vec![0],
-            edge_pairs: vec![(0, [0, 1])],
-        },
-    };
-    let domains = vec![vec![choice.clone()], vec![choice]];
-    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    catia_test_context!(service_ctx);
-    let constraints = build_endpoint_relation_constraints(&service_ctx, &domains, &budget)
-        .expect("build endpoint relation constraints")
-        .expect("shared edge creates relation constraints");
-    let mut service_domains = domains.clone();
-    assert!(propagate_endpoint_relation_domains(
-        &service_ctx,
-        &mut service_domains,
-        &mut [None],
-        &constraints,
-        &budget,
-    )
-    .expect("propagate endpoint relation domains"));
+    assert!(propagate_shared_edge_choices(|_| {}));
 }
 
 #[test]
 fn endpoint_relation_propagation_rejects_an_empty_face_domain() {
-    let choice = MeshEndpointRelationChoice {
-        id: 0,
-        selection: MeshEndpointRelationSelection::Enumerated {
-            assignments: vec![0],
-            edge_pairs: vec![(0, [0, 1])],
-        },
-    };
-    let domains = vec![vec![choice.clone()], vec![choice]];
-    catia_test_context!(service_ctx);
-    let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let constraints = build_endpoint_relation_constraints(&service_ctx, &domains, &budget)
-        .expect("build endpoint relation constraints")
-        .expect("shared edge creates relation constraints");
-    let mut empty = domains.clone();
-    empty[0].clear();
-    assert!(!propagate_endpoint_relation_domains(
-        &service_ctx,
-        &mut empty,
-        &mut [None],
-        &constraints,
-        &budget,
-    )
-    .expect("propagate endpoint relation domains"));
-
-    let mut empty = domains;
-    empty[0].clear();
+    assert!(!propagate_shared_edge_choices(|domains| domains[0].clear()));
 }

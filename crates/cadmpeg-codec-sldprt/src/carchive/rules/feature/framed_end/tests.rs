@@ -1,8 +1,8 @@
 //! Byte-level tests of where a framed block ends at the next named feature.
 
 use super::named_end;
-use crate::test_support::carchive::{declaration, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_with;
 
 /// Four zero bytes, then a declared `class` object followed by its declared name object.
 fn named(class: &str) -> Vec<u8> {
@@ -10,10 +10,9 @@ fn named(class: &str) -> Vec<u8> {
 }
 
 fn end_of(bytes: &[u8], frame: Option<usize>) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    named_end(&reader_over(&ctx, bytes), 64, frame).expect("search")
+    read_with(bytes, None, |reader| {
+        named_end(reader, 64, frame).expect("search")
+    })
 }
 
 #[test]

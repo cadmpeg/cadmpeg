@@ -325,8 +325,7 @@ fn compact_json<T: Serialize + ?Sized>(value: &T, limit: usize) -> Result<Vec<u8
     let mut projection = CompactProjection {
         bytes: Vec::new(),
         limit,
-        in_string: false,
-        escaped: false,
+        tokens: crate::hash::finite_json::JsonTokens::default(),
     };
     write_serde_json(
         CanonicalAdmission::unlimited(),
@@ -452,14 +451,14 @@ impl Bundle {
             .into_iter()
             .map(|arena| {
                 let values = value.pointer(&arena).unwrap_or(&Value::Null);
+                let mut size = ByteCount(0);
+                json::to_writer(&mut size, values).map_err(CodecError::malformed)?;
                 Ok(ManifestEntry {
                     description: format!("{} records", arena.rsplit('/').next().unwrap_or("arena")),
                     arena: NonBlankString::new(arena.trim_start_matches('/').replace('/', "."))
                         .ok_or_else(|| CodecError::malformed("an arena address is blank"))?,
                     rows: u64_from_index(values.as_array().map_or(0, Vec::len)),
-                    serialized_bytes: u64_from_index(
-                        json::to_vec(values).map_err(CodecError::malformed)?.len(),
-                    ),
+                    serialized_bytes: u64_from_index(size.0),
                 })
             })
             .collect::<Result<_, CodecError>>()?;
@@ -470,29 +469,30 @@ impl Bundle {
 #[cfg(test)]
 mod tests;
 
+/// Counts the bytes written into it.
+struct ByteCount(usize);
+impl std::io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Compact JSON kept from the pretty JSON text written into it: the bytes
 /// outside string literals, less spaces and line feeds.
 struct CompactProjection {
     bytes: Vec<u8>,
     limit: usize,
-    in_string: bool,
-    escaped: bool,
+    tokens: crate::hash::finite_json::JsonTokens,
 }
 impl std::io::Write for CompactProjection {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         for &byte in bytes {
-            if self.in_string {
-                if self.escaped {
-                    self.escaped = false;
-                } else if byte == b'\\' {
-                    self.escaped = true;
-                } else if byte == b'"' {
-                    self.in_string = false;
-                }
-            } else if byte == b' ' || byte == b'\n' {
+            if !self.tokens.keeps(byte) {
                 continue;
-            } else if byte == b'"' {
-                self.in_string = true;
             }
             if self.bytes.len() == self.limit {
                 return Err(std::io::Error::other("fragment byte limit exceeded"));

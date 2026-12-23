@@ -345,24 +345,18 @@ impl Parser<'_, '_, '_> {
         if !(unresolved.is_empty() && pending.is_empty()) {
             self.propagate_omissions(records, unresolved, pending, &mut listing, omitted)?;
         }
+        let removed: BTreeMap<u64, usize> = self
+            .given_up_names
+            .iter()
+            .filter(|(id, _)| !records.contains_key(**id) && !external.contains(id))
+            .map(|(&id, &part)| (id, part))
+            .collect();
         for id in listing {
-            let Some(mut record) = records.get(id).cloned() else {
+            let Some(record) = records.get_mut(id) else {
                 continue;
             };
             let mut lost = Vec::new();
-            drop_unordered_entries(
-                &mut record,
-                |target| {
-                    if records.contains_key(target) || external.contains(&target) {
-                        return None;
-                    }
-                    self.given_up_names.get(&target).copied()
-                },
-                &mut lost,
-            );
-            if let Some(entry) = records.get_mut(id) {
-                *entry = record;
-            }
+            drop_unordered_entries(record, &removed, &mut lost);
             for (part, entry) in lost {
                 if let Some(statement) = self.given_up.get_mut(part) {
                     statement.lost.push((id, entry));
@@ -490,7 +484,7 @@ fn visit_record_references(
 /// statement and the entry's instance name to `lost`.
 fn drop_unordered_entries(
     record: &mut RawRecord,
-    removed: impl Fn(u64) -> Option<usize>,
+    removed: &BTreeMap<u64, usize>,
     lost: &mut Vec<(usize, u64)>,
 ) {
     let simple = record.partials.len() == 1;
@@ -505,8 +499,8 @@ fn drop_unordered_entries(
             }
             let mut kept = std::mem::take(entries).into_vec();
             kept.retain(|entry| match untyped(entry) {
-                Value::Reference(id) => match removed(*id) {
-                    Some(part) => {
+                Value::Reference(id) => match removed.get(id) {
+                    Some(&part) => {
                         lost.push((part, *id));
                         false
                     }

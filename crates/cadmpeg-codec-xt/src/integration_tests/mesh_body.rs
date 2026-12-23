@@ -13,11 +13,12 @@ use cadmpeg_ir::tessellation::{Meshed, TessellationTriangleGroup};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_parasolid::test_support::mesh::mesh_only_body;
+use cadmpeg_test_support::assembly::part_definition;
 
 use super::POSITION_TOLERANCE;
 use crate::dialect::registry_ids::XT_TRANSMIT_BINARY;
 use crate::loss::XtLossCode;
-use crate::test_support::{part, place};
+use crate::test_support::place;
 use crate::XtCodec;
 
 fn write(ir: &CadIr) -> (Vec<u8>, ExportReport) {
@@ -41,7 +42,7 @@ fn read(bytes: &[u8]) -> DecodeResult {
 /// The mesh-only model with one root occurrence that places its body.
 fn placed_mesh_body(transform: Transform) -> CadIr {
     let mut ir = mesh_only_body(BodyKind::General).expect("the mesh fixture");
-    let definition = part(
+    let definition = part_definition(
         "test:model:product#mesh",
         vec![ir.geometry.bodies[0].id.clone()],
     );

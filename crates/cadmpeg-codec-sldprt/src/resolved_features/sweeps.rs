@@ -3,19 +3,20 @@
 mod paths;
 pub(super) mod read;
 
-use super::component_paths::component_feature_precedes;
 use super::scalars::FeatureObjectNames;
 use super::selections::{
     compact_child_prefix_at, compact_general_curve_ref_at, compact_profile_general_curve_ref_at,
-    component_profile_source_at, declared_general_curve_profile_prefix,
-    identified_section_prefix_at, short_component_source_at,
+    declared_general_curve_profile_prefix, header_word_source_at, identified_section_prefix_at,
+    section_profile_source_at, short_component_source_at,
 };
+use super::terminations::sweep_source_feature;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
 use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::design_read::SweepPath;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::sole::sole;
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -25,22 +26,6 @@ pub(crate) struct Geometry<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) entities: &'a mut Vec<SketchEntity>,
     pub(crate) spatial_entities: &'a mut Vec<SpatialSketchEntity>,
-}
-
-fn producer<'a>(
-    source: u32,
-    consumer: &crate::records::Feature,
-    histories: &'a [FeatureHistory],
-) -> Option<&'a crate::records::Feature> {
-    let mut candidates = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .filter(|feature| {
-            feature.source_value() == Some(source) && feature.parent == consumer.parent
-        });
-    let feature = candidates.next()?;
-    (candidates.next().is_none() && component_feature_precedes(feature.into(), consumer.into()))
-        .then_some(feature)
 }
 
 fn bind_path(
@@ -223,24 +208,40 @@ fn object_span(
     Some((start, end))
 }
 
-/// Whether a lane names a sketch of the sweep `record` through the component
-/// source of the section it uses, or of its path prefix, at prefix +41.
-fn short_source(
+/// The placements of a sweep's component sources that no stored surface
+/// confirms.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SourceForms {
+    /// The section it uses, or its path, names its sketch at prefix +41.
+    short: bool,
+    /// The section it uses names its sketch after a u32 header word.
+    section_header: bool,
+}
+
+/// The unconfirmed placements through which a lane names the sketches of the
+/// sweep `record`.
+fn source_forms(
     record: &crate::records::Feature,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-) -> bool {
-    lanes.iter().any(|lane| {
+) -> SourceForms {
+    let mut forms = SourceForms::default();
+    for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
-        object_span(record, histories, lane, &names).is_some_and(|(start, end)| {
-            let payload = &lane.native_payload[..end];
-            let path = read::path_prefix(lane, start, end)
-                .is_some_and(|prefix| short_component_source_at(payload, prefix));
-            let section = used_section_prefix(lane, start, end)
-                .is_some_and(|prefix| short_component_source_at(payload, prefix));
-            path || section
-        })
-    })
+        let Some((start, end)) = object_span(record, histories, lane, &names) else {
+            continue;
+        };
+        let payload = &lane.native_payload[..end];
+        let path = read::path_prefix(lane, start, end);
+        let section = used_section_prefix(lane, start, end);
+        forms.short |= [path, section]
+            .into_iter()
+            .flatten()
+            .any(|prefix| short_component_source_at(payload, prefix));
+        forms.section_header |=
+            section.is_some_and(|prefix| header_word_source_at(payload, prefix));
+    }
+    forms
 }
 
 /// The child prefix of the one pre-contact section `lane` uses in
@@ -276,7 +277,7 @@ fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Opt
     let declared = stated
         .iter()
         .filter_map(|(_, prefix)| *prefix)
-        .filter(|prefix| component_profile_source_at(scoped, *prefix).is_some())
+        .filter(|prefix| section_profile_source_at(scoped, *prefix).is_some())
         .collect::<Vec<_>>();
     let mut seen_offset = None;
     let mut seen_prefix = None;
@@ -314,7 +315,7 @@ fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Opt
                 if compact_profile_general_curve_ref_at(scoped, offset) {
                     let prefix = offset.checked_add(6);
                     let resolved = prefix
-                        .filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
+                        .filter(|prefix| section_profile_source_at(scoped, *prefix).is_some());
                     observe(offset, resolved);
                 }
             }
@@ -385,7 +386,11 @@ pub(crate) fn operands(
     let source = operand.source;
     Some(SweepOperands {
         path: source
-            .and_then(|source| producer(source, record, histories))
+            .and_then(|source| {
+                sweep_source_feature(source, record, histories, |feature| {
+                    feature.parent == record.parent
+                })
+            })
             .map(|feature| feature.id.clone()),
         radius: operand.radius_mm.and_then(PositiveLength::new),
     })
@@ -414,13 +419,20 @@ pub(crate) fn sweeps<'map>(
             record.input_class.as_deref(),
             Some("moSweep_c" | "moSweepCut_c" | "moSweepRefSurface_c")
         );
-        if sweep_class && short_source(record, histories, lanes) {
-            losses.push(
-                SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
-                "{} names its section or path sketch through a short component source placement.",
-                node.id
-            )),
-            );
+        if sweep_class {
+            let forms = source_forms(record, histories, lanes);
+            if forms.short {
+                losses.push(SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
+                    "{} names its section or path sketch through a short component source placement.",
+                    node.id
+                )));
+            }
+            if forms.section_header {
+                losses.push(SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
+                    "{} names its section sketch through a component source after a u32 header word.",
+                    node.id
+                )));
+            }
         }
         if has_path {
             result.insert(record.id.clone(), SweepPath::Direct);
@@ -461,14 +473,13 @@ pub(crate) fn sweeps<'map>(
             "sldprt:feature-input:sweep-path:{lane_key}:{}",
             operand.offset
         );
-        let selected = operand
-            .source
-            .and_then(|source| producer(source, record, histories));
-        let selected = selected.and_then(|selected| {
-            let mut matches = nodes.iter().filter(|node| node.native_ref == selected.id);
-            let node = matches.next()?;
-            matches.next().is_none().then_some(node)
+        let selected = operand.source.and_then(|source| {
+            sweep_source_feature(source, record, histories, |feature| {
+                feature.parent == record.parent
+            })
         });
+        let selected = selected
+            .and_then(|selected| sole(nodes.iter().filter(|node| node.native_ref == selected.id)));
         let resolved = selected.and_then(|producer| {
             if !matches!(producer.role, Role::Sketch(_) | Role::SpatialSketch(_)) {
                 return Some((SweepPath::Direct, Vec::new()));

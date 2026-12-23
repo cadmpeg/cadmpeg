@@ -4,20 +4,14 @@
 //! Inputs come from [`crate::test_support`] builders. Shared harness:
 //! [`cadmpeg_test_support::golden`]. `UPDATE_GOLDEN=1` rewrites goldens only.
 
-use cadmpeg_core::serde_erase::json;
-use std::io::Cursor;
-
-use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
-use cadmpeg_test_support::EditableDecodeResult;
+use cadmpeg_test_support::golden::{decode_snapshot, inspect_snapshot, Branch, Harness};
+use cadmpeg_test_support::zip_fixture::stored_archive;
 
 use crate::test_support::solids::{
     cone_stream, cylinder_stream, holed_block, polyhedron_stream, PlanarCarrier,
 };
 use crate::test_support::{
-    assembly, assembly_structure, bracket_member, cube_package, exact_assembly, package,
-    solid_package,
+    assembly, assembly_structure, bracket_member, cube_package, exact_assembly, solid_package,
 };
 use crate::PvzCodec;
 
@@ -29,8 +23,8 @@ fn harness() -> Harness {
 
 fn branches() -> [Branch; 2] {
     [
-        Branch::named("inspect", inspect_snapshot),
-        Branch::named("decode", decode_snapshot),
+        Branch::named("inspect", |bytes| inspect_snapshot(&PvzCodec, bytes)),
+        Branch::named("decode", |bytes| decode_snapshot(&PvzCodec, bytes)),
     ]
 }
 
@@ -51,7 +45,7 @@ fn xml_package() -> Vec<u8> {
   <property_component_ref><property name="Source_file_name" value="top.asm"/></property_component_ref>
 </section_properties>
 </PV_FILE>"#;
-    package(&[("model.pvs", structure), ("bracket.ol", &bracket_member())])
+    stored_archive(&[("model.pvs", structure), ("bracket.ol", &bracket_member())])
 }
 
 fn inputs() -> Vec<(String, Vec<u8>)> {
@@ -68,7 +62,7 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
     inputs.push(("exact_cubes".to_owned(), exact_assembly()));
     inputs.push((
         "structure_without_geometry".to_owned(),
-        package(&[("model.pvs", &assembly_structure("PV-PVS0304"))]),
+        stored_archive(&[("model.pvs", &assembly_structure("PV-PVS0304"))]),
     ));
     inputs.extend([
         (
@@ -90,29 +84,6 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
         ),
     ]);
     inputs
-}
-
-fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value = match PvzCodec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
-        Ok(summary) => json::to_value(summary).expect("serialize inspect summary"),
-        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-    };
-    snapshot_text(&value)
-}
-
-fn decode_snapshot(bytes: &[u8]) -> String {
-    let value = match PvzCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) {
-        Ok(result) => {
-            let result = EditableDecodeResult::from(result);
-            cadmpeg_core::json!({
-                "ir": result.ir(),
-                "report": result.report(),
-                "source_fidelity": cadmpeg_test_support::golden::fidelity_snapshot(result.ir(), result.source_fidelity()),
-            })
-        }
-        Err(error) => cadmpeg_core::json!({ "decode_error": error.to_string() }),
-    };
-    snapshot_text(&value)
 }
 
 #[test]

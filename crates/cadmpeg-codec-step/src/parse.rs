@@ -6,6 +6,8 @@
 //! A statement that cannot be read is given up as one part, and the records
 //! that need it are named as dropped by that part.
 
+use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -1033,13 +1035,9 @@ struct PartialNameList<'a>(&'a partials::RecordPartials);
 
 impl fmt::Display for PartialNameList<'_> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, part) in self.0.iter().enumerate() {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(&part.name)?;
-        }
-        Ok(())
+        write_separated(output, self.0.iter(), ", ", |output, part| {
+            output.write_str(&part.name)
+        })
     }
 }
 
@@ -1047,13 +1045,7 @@ struct SortedPartialNameList<'a>(&'a [&'a str]);
 
 impl fmt::Display for SortedPartialNameList<'_> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, name) in self.0.iter().enumerate() {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(name)?;
-        }
-        Ok(())
+        write_separated(output, self.0, ", ", |output, name| output.write_str(name))
     }
 }
 
@@ -2530,22 +2522,17 @@ fn is_decodable_string(value: &Value, implementation_level: ImplementationLevel)
     decoded_string(value, implementation_level).is_some()
 }
 
+fn is_nonempty_list_of(value: Option<&Value>, accepts: impl Fn(&Value) -> bool) -> bool {
+    matches!(value, Some(Value::List(values)) if !values.is_empty() && values.iter().all(accepts))
+}
+
 fn is_decodable_string_list(
     value: Option<&Value>,
     implementation_level: ImplementationLevel,
 ) -> bool {
-    let Some(Value::List(values)) = value else {
-        return false;
-    };
-    if values.is_empty() {
-        return false;
-    }
-    for value in values {
-        if !is_decodable_string(value, implementation_level) {
-            return false;
-        }
-    }
-    true
+    is_nonempty_list_of(value, |value| {
+        is_decodable_string(value, implementation_level)
+    })
 }
 
 fn is_decodable_string_or_omitted(
@@ -2571,18 +2558,9 @@ fn string_list_within_limit(
     implementation_level: ImplementationLevel,
     limit: usize,
 ) -> bool {
-    let Some(Value::List(values)) = value else {
-        return false;
-    };
-    if values.is_empty() {
-        return false;
-    }
-    for value in values {
-        if !string_within_limit(value, implementation_level, limit) {
-            return false;
-        }
-    }
-    true
+    is_nonempty_list_of(value, |value| {
+        string_within_limit(value, implementation_level, limit)
+    })
 }
 
 fn string_or_omitted_within_limit(
@@ -2911,6 +2889,8 @@ impl From<CodecError> for ResolveError {
 
 /// What an item's expansion is known to do before it copies anything.
 enum KnownOutcome {
+    /// The item names nothing to expand, so its values stay as they are.
+    Unchanged,
     /// Every expansion in the item fits the remaining nodes.
     Fits,
     /// The item stops at this bound.
@@ -3002,6 +2982,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     ) -> Result<Option<String>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
+            KnownOutcome::Unchanged => return Ok(None),
             KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
             KnownOutcome::Unknown if self.discard_allowance.is_none() => {
                 return Ok(Some(Self::discard_limit_bound()));
@@ -3032,6 +3013,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         let node_limit = Self::node_limit_bound();
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
+        let mut changes = false;
         let mut pending = values
             .iter()
             .rev()
@@ -3046,6 +3028,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                     else {
                         continue;
                     };
+                    changes = true;
                     if let Some((_, nodes, octets)) = self.memo.get(name) {
                         let Some(rest) = budget.checked_sub(*nodes) else {
                             return KnownOutcome::Bounded(node_limit);
@@ -3065,12 +3048,18 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                         return KnownOutcome::Unknown;
                     }
                 }
-                Value::List(values) => pending.extend(values.iter().rev()),
+                Value::List(values) => {
+                    pending.extend(values.iter().rev());
+                }
                 Value::Typed(_, value) => pending.push(value),
                 _ => {}
             }
         }
-        KnownOutcome::Fits
+        if changes {
+            KnownOutcome::Fits
+        } else {
+            KnownOutcome::Unchanged
+        }
     }
 
     fn resolve_root(&mut self, value: &Value) -> Result<Value, ResolveError> {
@@ -3329,6 +3318,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
     ) -> Result<Option<String>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
+            KnownOutcome::Unchanged => return Ok(None),
             KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
             KnownOutcome::Unknown if self.discard_allowance.is_none() => {
                 return Ok(Some(Self::discard_limit_bound()));
@@ -3359,6 +3349,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
         let node_limit = Self::node_limit_bound();
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
+        let mut changes = false;
         let mut pending = values
             .iter()
             .rev()
@@ -3378,6 +3369,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 }
                 _ => continue,
             };
+            changes |= self.bindings.contains_key(&key);
             let Some(fragment) = self
                 .bindings
                 .get(&key)
@@ -3411,7 +3403,11 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 return KnownOutcome::Unknown;
             }
         }
-        KnownOutcome::Fits
+        if changes {
+            KnownOutcome::Fits
+        } else {
+            KnownOutcome::Unchanged
+        }
     }
 
     fn clone_leaf(&mut self, value: &Value) -> Result<Value, ResolveError> {
@@ -3473,7 +3469,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             )));
         }
         let Some(anchor) = self.anchors.get(fragment) else {
-            return if is_uuid_fragment(fragment) {
+            return if is_guid_hyphenated(fragment) {
                 self.clone_leaf(original)
             } else {
                 self.clone_leaf(&Value::Omitted)
@@ -3590,15 +3586,6 @@ fn reference_target_matches(name: ReferenceName, value: &Value) -> bool {
             Value::Reference(_) | Value::ConstantEntity(_) | Value::Resource(_)
         ),
     }
-}
-
-fn is_uuid_fragment(fragment: &str) -> bool {
-    fragment.len() == 36
-        && fragment.as_bytes().iter().enumerate().all(|(index, byte)| {
-            matches!(index, 8 | 13 | 18 | 23)
-                .then_some(*byte == b'-')
-                .unwrap_or_else(|| byte.is_ascii_hexdigit())
-        })
 }
 
 /// Count the value nodes of `value` before anchor expansion copies it. A

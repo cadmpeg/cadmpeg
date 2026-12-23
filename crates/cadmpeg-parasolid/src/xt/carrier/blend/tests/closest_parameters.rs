@@ -9,31 +9,40 @@ use cadmpeg_ir::geometry::nurbs::{bezier::homogeneous_spans, NurbsCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 
+/// The weights of a quartic with four branches near the origin.
+const CLOSE_BRANCH_WEIGHTS: [f64; 5] = [1.0, 1.1, 0.9, 1.2, 1.0];
+/// Its weighted pole coordinates.
+const CLOSE_BRANCH_NUMERATORS: [f64; 5] = [
+    0.006_306_3,
+    -0.029_213_45,
+    0.095_295_133_333_333_34,
+    -0.070_192_95,
+    0.024_297_3,
+];
+
+/// The close-branch quartic as a pcurve along `u`.
+fn close_branch_pcurve() -> PcurveGeometry {
+    let controls = CLOSE_BRANCH_NUMERATORS
+        .into_iter()
+        .zip(CLOSE_BRANCH_WEIGHTS)
+        .map(|(numerator, weight)| Point2::new(numerator / weight, 0.0))
+        .collect();
+    PcurveGeometry::Nurbs {
+        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            4,
+            vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+            controls,
+            Some(CLOSE_BRANCH_WEIGHTS.to_vec()),
+            false,
+        )
+        .unwrap(),
+    }
+}
+
 #[test]
 fn rational_pcurve_incidence_isolates_close_branches() {
     crate::test_support::with_decode_context(|geometry_ctx| {
-        let weights = [1.0, 1.1, 0.9, 1.2, 1.0];
-        let controls = [
-            0.006_306_3,
-            -0.029_213_45,
-            0.095_295_133_333_333_34,
-            -0.070_192_95,
-            0.024_297_3,
-        ]
-        .into_iter()
-        .zip(weights)
-        .map(|(numerator, weight)| Point2::new(numerator / weight, 0.0))
-        .collect::<Vec<_>>();
-        let pcurve = PcurveGeometry::Nurbs {
-            nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                4,
-                vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                controls,
-                Some(weights.to_vec()),
-                false,
-            )
-            .unwrap(),
-        };
+        let pcurve = close_branch_pcurve();
         let roots =
             closest_pcurve_parameters(geometry_ctx, &pcurve, Point2::new(0.0, 0.0), Some(0.11))
                 .expect("evaluation stays within session limits")
@@ -49,28 +58,7 @@ fn rational_pcurve_incidence_isolates_close_branches() {
 #[test]
 fn rational_pcurve_closest_search_retains_close_global_branches() {
     crate::test_support::with_decode_context(|geometry_ctx| {
-        let weights = [1.0, 1.1, 0.9, 1.2, 1.0];
-        let control_points = [
-            0.006_306_3,
-            -0.029_213_45,
-            0.095_295_133_333_333_34,
-            -0.070_192_95,
-            0.024_297_3,
-        ]
-        .into_iter()
-        .zip(weights)
-        .map(|(numerator, weight)| Point2::new(numerator / weight, 0.0))
-        .collect();
-        let pcurve = PcurveGeometry::Nurbs {
-            nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-                4,
-                vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                control_points,
-                Some(weights.to_vec()),
-                false,
-            )
-            .unwrap(),
-        };
+        let pcurve = close_branch_pcurve();
         let parameters =
             closest_pcurve_parameters(geometry_ctx, &pcurve, Point2::new(0.0, 1.0e-4), Some(0.11))
                 .expect("evaluation stays within session limits")
@@ -86,23 +74,16 @@ fn rational_pcurve_closest_search_retains_close_global_branches() {
 #[test]
 fn rational_spine_closest_search_resolves_close_global_branches() {
     crate::test_support::with_decode_context(|geometry_ctx| {
-        let weights = [1.0, 1.1, 0.9, 1.2, 1.0];
-        let control_points = [
-            0.006_306_3,
-            -0.029_213_45,
-            0.095_295_133_333_333_34,
-            -0.070_192_95,
-            0.024_297_3,
-        ]
-        .into_iter()
-        .zip(weights)
-        .map(|(numerator, weight)| Point3::new(numerator / weight, 0.0, 0.0))
-        .collect();
+        let control_points = CLOSE_BRANCH_NUMERATORS
+            .into_iter()
+            .zip(CLOSE_BRANCH_WEIGHTS)
+            .map(|(numerator, weight)| Point3::new(numerator / weight, 0.0, 0.0))
+            .collect::<Vec<_>>();
         let curve = NurbsCurve::from_lanes(
             4,
             vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
             control_points,
-            Some(weights.to_vec()),
+            Some(CLOSE_BRANCH_WEIGHTS.to_vec()),
             false,
         )
         .unwrap();
@@ -215,7 +196,7 @@ fn coincident_pcurve_interval_retains_seed_and_boundaries() {
             nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 2,
                 vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                vec![Point2::new(2.0, -3.0); 3],
+                [Point2::new(2.0, -3.0); 3].to_vec(),
                 None,
                 false,
             )

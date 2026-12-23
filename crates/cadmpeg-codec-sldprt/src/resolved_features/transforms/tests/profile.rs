@@ -14,7 +14,8 @@ use crate::records::ObjectId;
 use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputEdgeSelection, FeatureInputLane,
     FeatureInputName, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputKind, SketchInputLink, SketchRelationKind,
+    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind, SketchInputLink,
+    SketchRelationKind,
 };
 use crate::resolved_features::component_paths::project_dissected_sketches;
 use crate::resolved_features::curves::closed_marker_profiles;
@@ -29,6 +30,11 @@ use crate::resolved_features::relation_loci::relation_operand_marker;
 use crate::resolved_features::selections::input_owned_edge_selections;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
+use crate::test_support::datums::component_record;
+use crate::test_support::design::front_sketch;
+use crate::test_support::design::point_entity;
+use crate::test_support::design::project_marker_sketches;
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -38,10 +44,10 @@ use std::collections::{BTreeMap, HashMap};
 const EPS_FIT: f64 = 1.0e-8;
 const EPS_ARC_CONNECT: f64 = 1.0e-8;
 
-#[test]
-fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
-    const LANE: &str = "sldprt:feature-input:resolved-features#1";
-    let native_feature = |id: &str, source: u32, name: &str, xml_tag: &str| NativeFeature {
+/// The record `id` of the history `"history"`, with `source` as its identity and
+/// ordinal.
+fn history_record(id: &str, source: u32, name: &str, xml_tag: &str) -> NativeFeature {
+    NativeFeature {
         id: id.into(),
         parent: "history".into(),
         xml_tag: xml_tag.into(),
@@ -57,20 +63,12 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
         properties: BTreeMap::new(),
         text: None,
         content: Vec::new(),
-    };
-    let histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            native_feature("front-native", 2, "Front Plane", "Feature"),
-            native_feature("plane-native", 5, "Plane1", "Feature"),
-            native_feature("sketch-native", 7, "Sketch1", "Sketch"),
-        ],
-    }];
-    let node = |id: &str, native_ref: &str, role| Node {
+    }
+}
+
+/// The node `id` of the history record `native_ref`, in `role`.
+fn record_node(id: &str, native_ref: &str, role: Role) -> Node {
+    Node {
         id: FeatureId::mint(id).expect("identity grammar"),
         name: None,
         suppressed: false,
@@ -78,7 +76,67 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
         role,
         references: Vec::new(),
         repeats: None,
+    }
+}
+
+/// The corners and sides of a triangle of the sketch `"sketch-native"` in
+/// `lane`, at consecutive offsets from `offset`.
+fn corner_triangle(lane: &str, offset: u64) -> Vec<SketchInputEntity> {
+    let marker = |id: &str, ordinal: u32, coordinates_m: [f64; 2]| {
+        let mut marker = SketchInputEntity::new(
+            String::from(id),
+            String::from(lane),
+            ordinal,
+            offset + u64::from(ordinal),
+            SketchInputKind::Point,
+        );
+        marker.feature_ref = Some("sketch-native".into());
+        marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
+        marker
     };
+    let side = |id: &str, ordinal: u32, first: &str, second: &str| {
+        let mut line = marker(id, ordinal, [0.0, 0.0]);
+        line.reclassify(SketchInputKind::LineOrCircle);
+        line.links = crate::records::SketchInputLinks::new(
+            0,
+            vec![
+                SketchInputLink {
+                    local_id: 10,
+                    entity_ref: first.into(),
+                },
+                SketchInputLink {
+                    local_id: 11,
+                    entity_ref: second.into(),
+                },
+            ],
+        );
+        line
+    };
+    vec![
+        marker("corner-0", 0, [0.010, 0.011]),
+        marker("corner-1", 1, [0.020, 0.010]),
+        marker("corner-2", 2, [0.015, 0.020]),
+        side("side-0", 3, "corner-0", "corner-1"),
+        side("side-1", 4, "corner-1", "corner-2"),
+        side("side-2", 5, "corner-2", "corner-0"),
+    ]
+}
+
+#[test]
+fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
+    const LANE: &str = "sldprt:feature-input:resolved-features#1";
+    let histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            history_record("front-native", 2, "Front Plane", "Feature"),
+            history_record("plane-native", 5, "Plane1", "Feature"),
+            history_record("sketch-native", 7, "Sketch1", "Sketch"),
+        ],
+    }];
     let lifted = cadmpeg_ir::units::OrthogonalPlaneFrame::new(
         Point3::new(0.0, 0.0, 24.6),
         Vector3::new(0.0, 0.0, 1.0),
@@ -86,14 +144,14 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
     )
     .unwrap();
     let mut features = vec![
-        node(
+        record_node(
             "synthetic:test:id#front",
             "front-native",
             Role::Plane(Plane::Principal(
                 crate::classification::PrincipalPlane::Front,
             )),
         ),
-        node(
+        record_node(
             "synthetic:test:id#plane",
             "plane-native",
             Role::Plane(Plane::Placed {
@@ -101,7 +159,7 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
                 constructed: false,
             }),
         ),
-        node(
+        record_node(
             "synthetic:test:id#sketch",
             "sketch-native",
             Role::Sketch(None),
@@ -129,58 +187,11 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
         value: value.into(),
         object_id: ObjectId::from_value(object),
     };
-    let lane_marker = |id: &str, ordinal, offset, coordinates_m: [f64; 2]| {
-        let mut marker = crate::records::SketchInputEntity::new(
-            String::from(id),
-            String::from(LANE),
-            ordinal,
-            offset,
-            SketchInputKind::Point,
-        );
-        marker.feature_ref = Some("sketch-native".into());
-        marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
-        marker
-    };
-    let side = |id: &str, ordinal, offset, first: &str, second: &str| {
-        let mut line = lane_marker(id, ordinal, offset, [0.0, 0.0]);
-        line.reclassify(SketchInputKind::LineOrCircle);
-        line.links = crate::records::SketchInputLinks::new(
-            0,
-            vec![
-                SketchInputLink {
-                    local_id: 10,
-                    entity_ref: first.into(),
-                },
-                SketchInputLink {
-                    local_id: 11,
-                    entity_ref: second.into(),
-                },
-            ],
-        );
-        line
-    };
     let lanes = vec![FeatureInputLane {
-        id: LANE.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![name(0, 0, "Plane1", 5), name(1, 300, "Sketch1", 7)],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: vec![
-            lane_marker("corner-0", 0, 400, [0.010, 0.011]),
-            lane_marker("corner-1", 1, 401, [0.020, 0.010]),
-            lane_marker("corner-2", 2, 402, [0.015, 0.020]),
-            side("side-0", 3, 403, "corner-0", "corner-1"),
-            side("side-1", 4, 404, "corner-1", "corner-2"),
-            side("side-2", 5, 405, "corner-2", "corner-0"),
-        ],
+        sketch_entities: corner_triangle(LANE, 400),
+        ..bare_lane(LANE)
     }];
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
@@ -597,10 +608,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     payload[axis + 74..axis + 76].copy_from_slice(&2u16.to_le_bytes());
     payload[axis + 84..axis + 89].copy_from_slice(LEGACY_SKETCH_MARKER);
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![
             FeatureInputName {
                 id: "plane-name".into(),
@@ -619,20 +627,13 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
                 object_id: ObjectId::from_value(7),
             },
         ],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![point, curve, endpoint, arc, arc_start, arc_end, arc_center]
             .into_iter()
             .chain(triangle_points)
             .chain(triangle)
             .chain([display_handle])
             .collect(),
+        ..bare_lane("lane")
     };
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
@@ -777,11 +778,14 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         content: "Label A".to_owned(),
         format: None,
         anchor: Some(cadmpeg_ir::math::Point2::new(1.0, 2.0)),
+        outline: None,
     }];
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
     exact.texts.insert(
         "lane".to_owned(),
         vec![crate::carchive::reader::WalkedText {
+            outline: std::sync::Arc::default(),
+            characters: Vec::new(),
             at: 101,
             content: "Label A".to_owned(),
             position: [0.001, 0.002, 0.003],
@@ -861,14 +865,14 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         text: None,
         content: Vec::new(),
     };
-    let histories = vec![FeatureHistory {
+    let history = FeatureHistory {
         id: "history".into(),
         part_name: None,
         properties: BTreeMap::new(),
         content: Vec::new(),
         configurations: Vec::new(),
         features: vec![native_feature],
-    }];
+    };
     let mut features = vec![Node {
         id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
         name: Some("generated-profile".into()),
@@ -879,48 +883,11 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         repeats: None,
     }];
     let lanes = vec![FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: vec![0].into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![marker("point", Some([0.001, 0.002]))],
+        ..bare_lane("lane")
     }];
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("marker profile fixture fits service policy");
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-            texts: &mut Vec::new(),
-        },
-        crate::resolved_features::profiles::MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
-    .expect("marker profile projection fits service policy");
+    let (sketches, entities) = project_marker_sketches(&mut features, &history, &lanes);
 
     assert_eq!(sketches.len(), 1);
     assert_eq!(sketches[0].placement, SketchPlacement::Unresolved {});
@@ -957,12 +924,8 @@ fn marker_circle_fit_requires_one_circle_through_every_endpoint() {
 fn connected_marker_arcs_use_their_shared_endpoint_circle() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, position| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#entity-{id}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-        )
-        .with_native_ref(Some(id.into()))
+        point_entity(format!("synthetic:test:id#entity-{id}"), &sketch, position)
+            .with_native_ref(Some(id.into()))
     };
     let arc = |id: &str, start: &str, end: &str| {
         SketchEntity::new(
@@ -1054,17 +1017,8 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let mut sketches = vec![Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
+        ..front_sketch(sketch_id.clone())
     }];
     let parameter = |ordinal: u32, diameter: f64| Parameter {
         id: ParameterId::mint(format!("synthetic:test:id#parameter-{ordinal}"))
@@ -1100,20 +1054,9 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     native_payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
     native_payload[80..84].copy_from_slice(&1u32.to_le_bytes());
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: native_payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![center, first, second],
+        ..bare_lane("lane")
     };
     let carrier = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#carrier").unwrap(),
@@ -1126,23 +1069,17 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     .with_native_ref(Some("center".into()));
     let mut entities = vec![
         carrier,
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#first-entity").unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(5.0, 0.0),
-            })
-            .unwrap(),
+        point_entity(
+            "synthetic:test:id#first-entity",
+            &sketch_id,
+            Point2::new(5.0, 0.0),
         )
         .with_construction(true)
         .with_native_ref(Some("first".into())),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#second-entity").unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 8.0),
-            })
-            .unwrap(),
+        point_entity(
+            "synthetic:test:id#second-entity",
+            &sketch_id,
+            Point2::new(0.0, 8.0),
         )
         .with_construction(true)
         .with_native_ref(Some("second".into())),
@@ -1288,26 +1225,6 @@ fn front_plane_record(feature: u32) -> Vec<u8> {
     record
 }
 
-/// A component frame record whose plane has normal `-Y` through
-/// `(0, 0, -31)` mm.
-fn component_frame_record() -> Vec<u8> {
-    let mut record = vec![0; 138];
-    record[..4].copy_from_slice(&89u32.to_le_bytes());
-    record[14] = 1;
-    for (index, value) in [
-        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.031, 1.0,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let offset = 15 + index * 8;
-        record[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    record[122..126].copy_from_slice(&4u32.to_le_bytes());
-    record[126..130].copy_from_slice(&[0xff; 4]);
-    record
-}
-
 /// The origin and normal of the configuration-object sketch of `Sketch1`.
 /// The main lane places the sketch on a plane with origin `(0, 31, 0)` mm
 /// and normal `+Y`. The configuration lane holds a Front plane record and,
@@ -1315,58 +1232,32 @@ fn component_frame_record() -> Vec<u8> {
 fn configuration_object_sketch_frame(config_named: bool) -> (Point3, Vector3) {
     const MAIN: &str = "sldprt:feature-input:resolved-features#1";
     const CONFIG: &str = "sldprt:feature-input:config-objects#1";
-    let native_feature = |id: &str, source: u32, name: &str, xml_tag: &str| NativeFeature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: xml_tag.into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(source),
-        ordinal: source,
-        name: name.into(),
-        kind: String::new(),
-        input_class: None,
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    };
-    let histories = vec![FeatureHistory {
+    let history = FeatureHistory {
         id: "history".into(),
         part_name: None,
         properties: BTreeMap::new(),
         content: Vec::new(),
         configurations: Vec::new(),
         features: vec![
-            native_feature("top-native", 1, "Top Plane", "Feature"),
-            native_feature("front-native", 2, "Front Plane", "Feature"),
-            native_feature("sketch-native", 7, "Sketch1", "Sketch"),
+            history_record("top-native", 1, "Top Plane", "Feature"),
+            history_record("front-native", 2, "Front Plane", "Feature"),
+            history_record("sketch-native", 7, "Sketch1", "Sketch"),
         ],
-    }];
-    let node = |id: &str, native_ref: &str, role| Node {
-        id: FeatureId::mint(id).expect("identity grammar"),
-        name: None,
-        suppressed: false,
-        native_ref: native_ref.into(),
-        role,
-        references: Vec::new(),
-        repeats: None,
     };
     let mut features = vec![
-        node(
+        record_node(
             "synthetic:test:id#top",
             "top-native",
             Role::Plane(Plane::Principal(crate::classification::PrincipalPlane::Top)),
         ),
-        node(
+        record_node(
             "synthetic:test:id#front",
             "front-native",
             Role::Plane(Plane::Principal(
                 crate::classification::PrincipalPlane::Front,
             )),
         ),
-        node(
+        record_node(
             "synthetic:test:id#sketch",
             "sketch-native",
             Role::Sketch(None),
@@ -1381,23 +1272,15 @@ fn configuration_object_sketch_frame(config_named: bool) -> (Point3, Vector3) {
         object_id: ObjectId::from_value(object),
     };
     let lane = |id: &str, payload: Vec<u8>, names, sketch_entities| FeatureInputLane {
-        id: id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..bare_lane(id)
     };
     let mut main_payload = vec![0; 100];
-    main_payload.extend(component_frame_record());
+    main_payload.extend(component_record([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.031,
+    ]));
     main_payload.resize(400, 0);
     let main = lane(
         MAIN,
@@ -1410,37 +1293,6 @@ fn configuration_object_sketch_frame(config_named: bool) -> (Point3, Vector3) {
     );
     let mut config_payload = front_plane_record(2);
     config_payload.resize(400, 0);
-    let config_marker = |id: &str, ordinal, offset, coordinates_m: [f64; 2]| {
-        let mut marker = crate::records::SketchInputEntity::new(
-            String::from(id),
-            String::from(CONFIG),
-            ordinal,
-            offset,
-            SketchInputKind::Point,
-        );
-        marker.feature_ref = Some("sketch-native".into());
-        marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
-        marker
-    };
-    let point = config_marker;
-    let line = |id: &str, ordinal, offset, first: &str, second: &str| {
-        let mut line = config_marker(id, ordinal, offset, [0.0, 0.0]);
-        line.reclassify(SketchInputKind::LineOrCircle);
-        line.links = crate::records::SketchInputLinks::new(
-            0,
-            vec![
-                SketchInputLink {
-                    local_id: 10,
-                    entity_ref: first.into(),
-                },
-                SketchInputLink {
-                    local_id: 11,
-                    entity_ref: second.into(),
-                },
-            ],
-        );
-        line
-    };
     let config = lane(
         CONFIG,
         config_payload,
@@ -1449,42 +1301,10 @@ fn configuration_object_sketch_frame(config_named: bool) -> (Point3, Vector3) {
         } else {
             Vec::new()
         },
-        vec![
-            point("corner-0", 0, 200, [0.010, 0.011]),
-            point("corner-1", 1, 201, [0.020, 0.010]),
-            point("corner-2", 2, 202, [0.015, 0.020]),
-            line("side-0", 3, 203, "corner-0", "corner-1"),
-            line("side-1", 4, 204, "corner-1", "corner-2"),
-            line("side-2", 5, 205, "corner-2", "corner-0"),
-        ],
+        corner_triangle(CONFIG, 200),
     );
     let lanes = vec![main, config];
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("marker profile fixture fits service policy");
-    project_marker_backed_sketches(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-            texts: &mut Vec::new(),
-        },
-        crate::resolved_features::profiles::MarkerSources {
-            histories: &histories,
-            lanes: &lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
-    .expect("marker profile projection fits service policy");
+    let (sketches, _) = project_marker_sketches(&mut features, &history, &lanes);
 
     let placed = sketches
         .iter()

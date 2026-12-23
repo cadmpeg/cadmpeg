@@ -18,6 +18,7 @@ use crate::transform::Transform;
 use crate::CadIr;
 
 mod resolver;
+pub(super) use resolver::apply_chain;
 pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
 
 /// A stored state with its base and deltas composed (§5.4, §5.5), whose

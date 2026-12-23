@@ -248,6 +248,10 @@ fn area(polygon: &[Uv]) -> f64 {
         .sum()
 }
 
+/// The rounding of a crossing that [`inside`] computes, as a fraction of the
+/// largest `u` magnitude of its polygon.
+const CROSSING_ROUNDING: f64 = 16.0 * f64::EPSILON;
+
 /// Whether `point` is inside `polygon` by the even-odd rule.
 fn inside(polygon: &[Uv], point: Uv) -> bool {
     let mut odd = false;
@@ -261,6 +265,26 @@ fn inside(polygon: &[Uv], point: Uv) -> bool {
         }
     }
     odd
+}
+
+/// The box outside which [`inside`] is false for every point of the plane:
+/// the bounds of `polygon`, widened in `u` by the rounding of a crossing.
+fn reach(polygon: &[Uv]) -> [Uv; 2] {
+    let mut low = [f64::INFINITY; 2];
+    let mut high = [f64::NEG_INFINITY; 2];
+    for point in polygon {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let rounding = CROSSING_ROUNDING * low[0].abs().max(high[0].abs());
+    [[low[0] - rounding, low[1]], [high[0] + rounding, high[1]]]
+}
+
+/// Whether `point` is outside the box from `low` to `high`.
+fn outside([low, high]: [Uv; 2], point: Uv) -> bool {
+    (0..2).any(|axis| point[axis] < low[axis] || point[axis] > high[axis])
 }
 
 /// Twice the signed area that the closed loop `curves` encloses in
@@ -299,10 +323,15 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
         .iter()
         .map(|polygon| polygon[SPAN_SAMPLES / 2 % polygon.len()])
         .collect();
+    let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| reach(polygon)).collect();
     let holders: Vec<Vec<usize>> = (0..loops.len())
         .map(|index| {
             (0..loops.len())
-                .filter(|other| *other != index && inside(&polygons[*other], probes[index]))
+                .filter(|other| {
+                    *other != index
+                        && !outside(reaches[*other], probes[index])
+                        && inside(&polygons[*other], probes[index])
+                })
                 .collect()
         })
         .collect();
@@ -319,10 +348,13 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
             reversed_loop(&curves).ok_or("a trim curve does not reverse")?
         });
     }
-    let mut faces: Vec<(usize, FaceLoops)> = Vec::new();
+    let mut faces: Vec<FaceLoops> = Vec::new();
+    // The face of each outer loop.
+    let mut slots: Vec<Option<usize>> = vec![None; oriented.len()];
     for (index, curves) in oriented.iter().enumerate() {
         if depth(index) % 2 == 0 {
-            faces.push((index, vec![curves.clone()]));
+            slots[index] = Some(faces.len());
+            faces.push(vec![curves.clone()]);
         }
     }
     for index in 0..oriented.len() {
@@ -331,12 +363,12 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
                 .iter()
                 .find(|holder| depth(**holder) + 1 == depth(index))
                 .ok_or_else(|| format!("trim loop {index} has no holding loop"))?;
-            if let Some((_, face)) = faces.iter_mut().find(|(outer, _)| outer == parent) {
-                face.push(oriented[index].clone());
+            if let Some(slot) = slots[*parent] {
+                faces[slot].push(oriented[index].clone());
             }
         }
     }
-    Ok((faces.into_iter().map(|(_, face)| face).collect(), assumed))
+    Ok((faces, assumed))
 }
 
 /// Builds the B-rep records of the faces of one surface.
@@ -345,7 +377,7 @@ struct Builder<'a> {
     brep: Brep,
 }
 
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3)
         .map(|axis| (a[axis] - b[axis]).powi(2))
         .sum::<f64>()
@@ -354,15 +386,6 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 fn midpoint(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|axis| f64::midpoint(a[axis], b[axis]))
-}
-
-fn helper(record: &NurbsCurveRecord<3>) -> Option<Nurbs<3>> {
-    Some(Nurbs {
-        degree: record.order.checked_sub(1)?,
-        knots: record.knots.clone(),
-        points: record.points.clone(),
-        weights: record.weights.clone(),
-    })
 }
 
 fn record<const N: usize>(curve: &Nurbs<N>) -> NurbsCurveRecord<N> {
@@ -412,7 +435,8 @@ impl Builder<'_> {
     /// other, and the nearest parameters on `known` of the samples of
     /// `curve` decrease.
     fn opposite(&self, known: &NurbsCurveRecord<3>, curve: &NurbsCurveRecord<3>) -> bool {
-        let (Some(known), Some(curve)) = (helper(known), helper(curve)) else {
+        let (Some(known), Some(curve)) = (Nurbs::from_record(known), Nurbs::from_record(curve))
+        else {
             return false;
         };
         let near = |from: &Nurbs<3>, onto: &Nurbs<3>| -> Option<Vec<f64>> {

@@ -2180,7 +2180,7 @@ enum PlanarOuter {
 #[derive(Debug, Clone)]
 enum PlanarHole {
     Polygon {
-        boundary: TrimPolygon,
+        boundary: Box<TrimPolygon>,
         triangles: Vec<[Point2; 3]>,
         bounds: Option<(Point2, Point2)>,
         triangle_boxes: Vec<(Point2, Point2)>,
@@ -2189,24 +2189,9 @@ enum PlanarHole {
 }
 
 impl PlanarHole {
-    fn polygon(boundary: Vec<Point2>, tolerance: f64, work: &WorkBudget) -> Option<Self> {
-        let triangles = triangulate_polygon_checked(&boundary, tolerance, work, true)?;
-        Some(Self::from_triangulated(
-            TrimPolygon::new(boundary),
-            triangles,
-        ))
-    }
-
-    fn polygon_presumed_simple(
-        boundary: Vec<Point2>,
-        tolerance: f64,
-        work: &WorkBudget,
-    ) -> Option<Self> {
-        let triangles = triangulate_polygon_checked(&boundary, tolerance, work, false)?;
-        Some(Self::from_triangulated(
-            TrimPolygon::new_simple_at(boundary, tolerance),
-            triangles,
-        ))
+    fn polygon(boundary: TrimPolygon, tolerance: f64, work: &WorkBudget) -> Option<Self> {
+        let triangles = triangulate_polygon(&boundary, tolerance, work)?;
+        Some(Self::from_triangulated(boundary, triangles))
     }
 
     fn from_triangulated(boundary: TrimPolygon, triangles: Vec<[Point2; 3]>) -> Self {
@@ -2224,7 +2209,7 @@ impl PlanarHole {
             });
         }
         Self::Polygon {
-            boundary,
+            boundary: Box::new(boundary),
             triangles,
             bounds: overall,
             triangle_boxes,
@@ -2916,13 +2901,16 @@ fn planar_trim(
         }
         (PlanarOuter::Circle(outer), planar_holes)
     } else {
+        let mut polygons = polygons
+            .into_iter()
+            .map(TrimPolygon::new)
+            .collect::<Vec<_>>();
         // Every polygon participates in a containment pair when more than
         // one is present. Establish simplicity once before testing pairs.
-        let presumed_simple = polygons.len() > 1;
-        if presumed_simple
+        if polygons.len() > 1
             && !polygons.iter().all(|polygon| {
-                charge_product(work, polygon.len(), polygon.len())
-                    && is_simple_polygon(polygon, sampling_tolerance)
+                charge_product(work, polygon.points.len(), polygon.points.len())
+                    && polygon.is_simple(sampling_tolerance)
             })
         {
             return None;
@@ -2934,20 +2922,17 @@ fn planar_trim(
                 if index == inner_index {
                     continue;
                 }
-                if !charge_product(work, inner.len(), outer.len()) {
-                    return None;
-                }
-                if !polygon_inside_polygon(inner, outer, sampling_tolerance) {
+                if !polygon_inside_polygon(inner, outer, sampling_tolerance, work)? {
                     contains_all = false;
                     break;
                 }
             }
             if contains_all {
                 for circle in &circles {
-                    if !work.charge_by(outer.len()) {
+                    if !work.charge_by(outer.points.len()) {
                         return None;
                     }
-                    if !circle_inside_polygon(outer, *circle, sampling_tolerance) {
+                    if !circle_inside_polygon(&outer.points, *circle, sampling_tolerance) {
                         contains_all = false;
                         break;
                     }
@@ -2958,24 +2943,17 @@ fn planar_trim(
             }
         }
         let outer_index = outer_index?;
-        let outer_polygon = &polygons[outer_index];
-        let mut polygon_holes = Vec::new();
-        for (index, polygon) in polygons.iter().enumerate() {
-            if index != outer_index {
-                polygon_holes.push(polygon);
-            }
-        }
+        let outer_trim = polygons.remove(outer_index);
+        let polygon_holes = polygons;
         for (index, left) in polygon_holes.iter().enumerate() {
             for right in &polygon_holes[index + 1..] {
-                if !charge_product(work, left.len(), right.len())
-                    || polygons_overlap(left, right, sampling_tolerance)
-                {
+                if polygons_overlap(left, right, sampling_tolerance, work)? {
                     return None;
                 }
             }
             for circle in &circles {
-                if !work.charge_by(left.len())
-                    || circle_overlaps_polygon(*circle, left, sampling_tolerance)
+                if !work.charge_by(left.points.len())
+                    || circle_overlaps_polygon(*circle, &left.points, sampling_tolerance)
                 {
                     return None;
                 }
@@ -2998,22 +2976,8 @@ fn planar_trim(
             holes.push(PlanarHole::Circle(circle));
         }
         for polygon in polygon_holes {
-            let mut boundary = Vec::new();
-            boundary.extend_from_slice(polygon);
-            let hole = if presumed_simple {
-                PlanarHole::polygon_presumed_simple(boundary, sampling_tolerance, work)?
-            } else {
-                PlanarHole::polygon(boundary, sampling_tolerance, work)?
-            };
-            holes.push(hole);
+            holes.push(PlanarHole::polygon(polygon, sampling_tolerance, work)?);
         }
-        let mut outer = Vec::new();
-        outer.extend_from_slice(outer_polygon);
-        let outer_trim = if presumed_simple {
-            TrimPolygon::new_simple_at(outer, sampling_tolerance)
-        } else {
-            TrimPolygon::new(outer)
-        };
         (PlanarOuter::Polygon(outer_trim), holes)
     };
     Some(PlanarTrim {
@@ -3447,117 +3411,83 @@ fn signed_area_twice(left: Point2, middle: Point2, right: Point2) -> f64 {
     (middle.u - left.u) * (right.v - middle.v) - (middle.v - left.v) * (right.u - middle.u)
 }
 
-fn is_simple_polygon(polygon: &[Point2], tolerance: f64) -> bool {
-    simple_polygon_area_twice(polygon, tolerance).is_some()
+/// One edge of a polygon, with the box of its ends.
+#[derive(Debug, Clone)]
+struct SweptEdge {
+    /// The index of the start vertex.
+    index: usize,
+    start: Point2,
+    end: Point2,
+    u: (f64, f64),
+    v: (f64, f64),
 }
 
-/// Twice the signed area of a simple polygon: at least three vertices, an
-/// area above the squared tolerance, and no two non-adjacent edges that
-/// meet.
-fn simple_polygon_area_twice(
-    polygon: &[Point2],
-    tolerance: f64,
-) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    if polygon.len() < 3 {
-        return None;
-    }
-    let area = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?;
-    if area.get().abs() <= tolerance * tolerance {
-        return None;
-    }
-    let len = polygon.len();
-    if len >= 12 && tolerance.is_finite() && tolerance >= 0.0 {
-        let mut edges = Vec::with_capacity(len);
-        for index in 0..len {
-            let start = polygon[index];
-            let end = polygon[(index + 1) % len];
-            edges.push((
+impl SweptEdge {
+    /// The edges of `polygon` by their lowest `u`.
+    fn of(polygon: &[Point2]) -> Vec<Self> {
+        let mut edges = polygon
+            .iter()
+            .zip(polygon.iter().cycle().skip(1))
+            .enumerate()
+            .map(|(index, (&start, &end))| Self {
                 index,
-                start.u.min(end.u),
-                start.u.max(end.u),
-                start.v.min(end.v),
-                start.v.max(end.v),
-            ));
-        }
-        edges.sort_by(|left, right| left.1.total_cmp(&right.1));
-        for (i, &(left_idx, _, left_max_u, left_min_v, left_max_v)) in edges.iter().enumerate() {
-            let u_limit = left_max_u + tolerance;
-            for &(right_idx, right_min_u, _, right_min_v, right_max_v) in &edges[i + 1..] {
-                if right_min_u > u_limit {
-                    break;
-                }
-                if right_min_v > left_max_v + tolerance || left_min_v > right_max_v + tolerance {
-                    continue;
-                }
-                let (lo, hi) = if left_idx < right_idx {
-                    (left_idx, right_idx)
-                } else {
-                    (right_idx, left_idx)
-                };
-                if hi == lo + 1 || (lo == 0 && hi + 1 == len) {
-                    continue;
-                }
-                if segments_intersect(
-                    polygon[lo],
-                    polygon[(lo + 1) % len],
-                    polygon[hi],
-                    polygon[(hi + 1) % len],
-                    tolerance,
-                ) {
-                    return None;
-                }
-            }
-        }
-        return Some(area);
+                start,
+                end,
+                u: (start.u.min(end.u), start.u.max(end.u)),
+                v: (start.v.min(end.v), start.v.max(end.v)),
+            })
+            .collect::<Vec<_>>();
+        edges.sort_by(|left, right| left.u.0.total_cmp(&right.u.0));
+        edges
     }
-    for left in 0..len {
-        for right in left + 1..len {
-            if right == left + 1 || (left == 0 && right + 1 == len) {
-                continue;
-            }
-            if segments_intersect(
-                polygon[left],
-                polygon[(left + 1) % len],
-                polygon[right],
-                polygon[(right + 1) % len],
-                tolerance,
-            ) {
-                return None;
-            }
-        }
+
+    /// The edges of `later` that start within the `u` range of this edge.
+    /// `later` is in order and starts no lower than this edge.
+    fn reached<'a>(&self, later: &'a [Self], tolerance: f64) -> impl Iterator<Item = &'a Self> {
+        let limit = self.u.1 + tolerance;
+        later.iter().take_while(move |other| other.u.0 <= limit)
     }
-    Some(area)
+
+    /// As [`segments_intersect`] answers.
+    fn meets(&self, other: &Self, tolerance: f64) -> bool {
+        other.v.0 <= self.v.1 + tolerance
+            && self.v.0 <= other.v.1 + tolerance
+            && segments_intersect(self.start, self.end, other.start, other.end, tolerance)
+    }
 }
 
-#[cfg(test)]
+/// Whether the polygon with these `edges` is simple: at least three vertices, an
+/// area above the squared tolerance, and no two non-adjacent edges that meet.
+fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) -> bool {
+    // The area admits only a polygon of finite vertices.
+    if polygon.len() < 3
+        || cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+            .is_none_or(|area| area.get().abs() <= tolerance * tolerance)
+    {
+        return false;
+    }
+    let adjacent = |left: usize, right: usize| {
+        let (low, high) = (left.min(right), left.max(right));
+        high - low == 1 || (low == 0 && high + 1 == polygon.len())
+    };
+    edges.iter().enumerate().all(|(place, edge)| {
+        edge.reached(&edges[place + 1..], tolerance)
+            .all(|other| adjacent(edge.index, other.index) || !edge.meets(other, tolerance))
+    })
+}
+
 fn triangulate_polygon(
-    polygon: &[Point2],
+    boundary: &TrimPolygon,
     tolerance: f64,
     work: &WorkBudget,
 ) -> Option<Vec<[Point2; 3]>> {
-    triangulate_polygon_checked(polygon, tolerance, work, true)
-}
-
-fn triangulate_polygon_checked(
-    polygon: &[Point2],
-    tolerance: f64,
-    work: &WorkBudget,
-    check_simple: bool,
-) -> Option<Vec<[Point2; 3]>> {
-    if !charge_product(work, polygon.len(), polygon.len()) {
+    let polygon = boundary.points.as_slice();
+    if !charge_product(work, polygon.len(), polygon.len()) || !boundary.is_simple(tolerance) {
         return None;
     }
-    // The area admits only a polygon of finite vertices.
-    let area = if check_simple {
-        simple_polygon_area_twice(polygon, tolerance)?
-    } else {
-        let area = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?;
-        if area.get().abs() <= tolerance * tolerance {
-            return None;
-        }
-        area
-    };
-    let orientation = area.get().signum();
+    let orientation = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?
+        .get()
+        .signum();
     let finite_tol = tolerance.is_finite() && tolerance >= 0.0;
     let mut remaining = Vec::new();
     remaining.extend(0..polygon.len());
@@ -3750,11 +3680,18 @@ const MIN_EDGE_BANDS: usize = 4;
 /// stays a normal number.
 const MIN_INDEXED_POLYGON_SCALE: f64 = 1.0e-200;
 
-/// A planar trim boundary, with its edges indexed by `v` when that pays.
+/// A planar trim boundary and the indexes that its tests read.
 #[derive(Debug, Clone)]
 struct TrimPolygon {
     points: Vec<Point2>,
+    /// The edges by `v`, when that pays.
     bands: Option<EdgeBands>,
+    /// The edges by their lowest `u`.
+    edges: Vec<SweptEdge>,
+    /// `None` when a vertex is not finite.
+    bounds: Option<(Point2, Point2)>,
+    /// Whether the polygon is convex, if it is simple.
+    convex: bool,
     /// The first tolerance whose simplicity was tested, and the answer.
     simple_at: std::sync::OnceLock<(u64, bool)>,
 }
@@ -3763,31 +3700,34 @@ impl TrimPolygon {
     fn new(points: Vec<Point2>) -> Self {
         Self {
             bands: EdgeBands::new(&points),
+            edges: SweptEdge::of(&points),
+            bounds: polygon_bounds(&points),
+            convex: polygon_is_convex(&points),
             points,
             simple_at: std::sync::OnceLock::new(),
         }
     }
 
-    fn new_simple_at(points: Vec<Point2>, tolerance: f64) -> Self {
-        let simple_at = std::sync::OnceLock::new();
-        simple_at.get_or_init(|| (tolerance.to_bits(), true));
-        Self {
-            bands: EdgeBands::new(&points),
-            points,
-            simple_at,
-        }
-    }
-
     fn is_simple(&self, tolerance: f64) -> bool {
         let key = tolerance.to_bits();
-        let cached = self
-            .simple_at
-            .get_or_init(|| (key, is_simple_polygon(&self.points, tolerance)));
+        let test = || is_simple_polygon(&self.points, &self.edges, tolerance);
+        let cached = self.simple_at.get_or_init(|| (key, test()));
         if cached.0 == key {
             cached.1
         } else {
-            is_simple_polygon(&self.points, tolerance)
+            test()
         }
+    }
+
+    /// Charges the edges that a containment test of `point` reads. `None` when
+    /// the budget is spent.
+    fn charge_containment(&self, point: Point2, tolerance: f64, work: &WorkBudget) -> Option<()> {
+        let read = self
+            .bands
+            .as_ref()
+            .and_then(|bands| bands.near(point, tolerance))
+            .map_or(self.points.len(), |edges| edges.len());
+        work.charge_by(read.max(1)).then_some(())
     }
 
     /// [`polygon_boundary_within`] over this polygon.
@@ -3981,7 +3921,11 @@ impl EdgeBands {
     /// The reach doubles that test's margin, which leaves room for rounding
     /// millions of times larger than its few ulps. `None` when `point` or
     /// `tolerance` is not finite.
-    fn near(&self, point: Point2, tolerance: f64) -> Option<impl Iterator<Item = usize> + '_> {
+    fn near(
+        &self,
+        point: Point2,
+        tolerance: f64,
+    ) -> Option<impl ExactSizeIterator<Item = usize> + '_> {
         if !point.is_finite() || !tolerance.is_finite() {
             return None;
         }
@@ -4003,7 +3947,6 @@ impl EdgeBands {
 struct CheckedPlanarPolygon<'a> {
     boundary: &'a TrimPolygon,
     tolerance: f64,
-    convex: bool,
     work: &'a WorkBudget,
 }
 
@@ -4013,10 +3956,9 @@ impl<'a> CheckedPlanarPolygon<'a> {
         if !charge_product(work, length, length) {
             return None;
         }
-        boundary.is_simple(tolerance).then(|| Self {
+        boundary.is_simple(tolerance).then_some(Self {
             boundary,
             tolerance,
-            convex: polygon_is_convex(&boundary.points),
             work,
         })
     }
@@ -4025,7 +3967,6 @@ impl<'a> CheckedPlanarPolygon<'a> {
         let Self {
             boundary,
             tolerance,
-            convex,
             work,
         } = *self;
         if triangle
@@ -4035,7 +3976,7 @@ impl<'a> CheckedPlanarPolygon<'a> {
             return false;
         }
         let points = &boundary.points;
-        if convex {
+        if boundary.convex {
             return charge_product(work, 3, points.len())
                 && triangle
                     .iter()
@@ -4186,16 +4127,23 @@ fn polygon_bounds(polygon: &[Point2]) -> Option<(Point2, Point2)> {
     Some((minimum, maximum))
 }
 
-/// Both polygons passed the owning trim's simplicity check.
-fn polygon_inside_polygon(inner: &[Point2], outer: &[Point2], tolerance: f64) -> bool {
-    let Some(first) = inner.first() else {
-        return true;
+/// Whether `outer` contains `inner`. Both polygons passed the owning trim's
+/// simplicity check. `None` when the budget is spent.
+fn polygon_inside_polygon(
+    inner: &TrimPolygon,
+    outer: &TrimPolygon,
+    tolerance: f64,
+    work: &WorkBudget,
+) -> Option<bool> {
+    let Some((first, rest)) = inner.points.split_first() else {
+        return Some(true);
     };
-    if !polygon_contains(outer, *first, tolerance) {
-        return false;
+    outer.charge_containment(*first, tolerance, work)?;
+    if !outer.contains(*first, tolerance) {
+        return Some(false);
     }
-    if tolerance.is_finite() && tolerance >= 0.0 && polygon_is_convex(outer) {
-        if let Some((minimum, maximum)) = polygon_bounds(inner) {
+    if tolerance.is_finite() && tolerance >= 0.0 && outer.convex {
+        if let Some((minimum, maximum)) = inner.bounds {
             let corners = [
                 minimum,
                 Point2::new(minimum.u, maximum.v),
@@ -4204,88 +4152,94 @@ fn polygon_inside_polygon(inner: &[Point2], outer: &[Point2], tolerance: f64) ->
             ];
             let mut contained = true;
             for corner in corners {
-                if !polygon_strictly_contains(outer, corner, tolerance) {
+                outer.charge_containment(corner, tolerance, work)?;
+                if !outer.strictly_contains(corner, tolerance) {
                     contained = false;
                     break;
                 }
             }
             // Convexity and strict containment of the box exclude boundary contact.
             if contained {
-                return true;
+                return Some(true);
             }
         }
     }
-    for point in &inner[1..] {
-        if !polygon_contains(outer, *point, tolerance) {
-            return false;
+    for point in rest {
+        outer.charge_containment(*point, tolerance, work)?;
+        if !outer.contains(*point, tolerance) {
+            return Some(false);
         }
     }
-    for (left_index, left) in inner.iter().enumerate() {
-        for (right_index, right) in outer.iter().enumerate() {
-            if segments_intersect(
-                *left,
-                inner[(left_index + 1) % inner.len()],
-                *right,
-                outer[(right_index + 1) % outer.len()],
-                tolerance,
-            ) {
-                return false;
-            }
-        }
-    }
-    true
+    Some(!boundaries_meet(inner, outer, tolerance, work)?)
 }
 
-fn polygons_overlap(first: &[Point2], second: &[Point2], tolerance: f64) -> bool {
-    // Preserve the first-pair early exit before the linear bounds pass.
-    if let Some((first_start, second_start)) = first.first().zip(second.first()) {
-        if segments_intersect(
-            *first_start,
-            first[1 % first.len()],
-            *second_start,
-            second[1 % second.len()],
-            tolerance,
-        ) {
-            return true;
+/// Whether an edge of `first` meets an edge of `second`, as
+/// [`segments_intersect`] answers. `None` when the budget is spent.
+fn boundaries_meet(
+    first: &TrimPolygon,
+    second: &TrimPolygon,
+    tolerance: f64,
+    work: &WorkBudget,
+) -> Option<bool> {
+    let (mut first, mut second) = (first.edges.as_slice(), second.edges.as_slice());
+    // The edge that starts at the lowest `u` meets only later edges that start
+    // within its own `u` range.
+    while let (Some(left), Some(right)) = (first.first(), second.first()) {
+        if !work.charge() {
+            return None;
+        }
+        let (edge, others) = if left.u.0.total_cmp(&right.u.0).is_le() {
+            first = &first[1..];
+            (left, second)
+        } else {
+            second = &second[1..];
+            (right, first)
+        };
+        for other in edge.reached(others, tolerance) {
+            if !work.charge() {
+                return None;
+            }
+            if edge.meets(other, tolerance) {
+                return Some(true);
+            }
         }
     }
+    Some(false)
+}
+
+/// Whether two simple polygons overlap or touch. `None` when the budget is
+/// spent.
+fn polygons_overlap(
+    first: &TrimPolygon,
+    second: &TrimPolygon,
+    tolerance: f64,
+    work: &WorkBudget,
+) -> Option<bool> {
     if tolerance.is_finite() && tolerance >= 0.0 {
         if let Some(((first_min, first_max), (second_min, second_max))) =
-            polygon_bounds(first).zip(polygon_bounds(second))
+            first.bounds.zip(second.bounds)
         {
             if first_max.u + tolerance < second_min.u
                 || second_max.u + tolerance < first_min.u
                 || first_max.v + tolerance < second_min.v
                 || second_max.v + tolerance < first_min.v
             {
-                return false;
+                return work.charge().then_some(false);
             }
         }
     }
-    for (first_index, first_start) in first.iter().enumerate() {
-        for (second_index, second_start) in second.iter().enumerate() {
-            if first_index == 0 && second_index == 0 {
-                continue;
-            }
-            if segments_intersect(
-                *first_start,
-                first[(first_index + 1) % first.len()],
-                *second_start,
-                second[(second_index + 1) % second.len()],
-                tolerance,
-            ) {
-                return true;
+    if boundaries_meet(first, second, tolerance, work)? {
+        return Some(true);
+    }
+    for (inner, outer) in [(first, second), (second, first)] {
+        for point in &inner.points {
+            outer.charge_containment(*point, tolerance, work)?;
+            if outer.strictly_contains(*point, tolerance) {
+                return Some(true);
             }
         }
     }
-    for (points, boundary) in [(first, second), (second, first)] {
-        for point in points {
-            if polygon_strictly_contains(boundary, *point, tolerance) {
-                return true;
-            }
-        }
-    }
-    false
+    Some(false)
 }
 
 fn triangles_have_positive_overlap(

@@ -99,36 +99,40 @@ pub fn apply_seam_rewrites(
     brep: &mut ProjectedBrep,
     rewrites: SeamRewrites,
 ) -> Result<(), CodecError> {
-    for (id, position) in rewrites.points {
-        if let Some(point) = brep.points.iter_mut().find(|point| point.id == id) {
-            point.set_position(position);
+    let mut points: HashMap<_, _> = rewrites.points.into_iter().collect();
+    for record in &mut brep.points {
+        if let Some(position) = points.remove(&record.id) {
+            record.set_position(position);
         }
     }
-    for (edge, curve) in rewrites.edge_curves {
-        if let Some(record) = brep.edges.iter_mut().find(|record| record.id == edge) {
+    let mut edge_curves: HashMap<_, _> = rewrites.edge_curves.into_iter().collect();
+    for record in &mut brep.edges {
+        if let Some(curve) = edge_curves.remove(&record.id) {
             record
                 .set_curve(Some(curve))
                 .map_err(CodecError::malformed)?;
         }
     }
-    for (coedge, loop_id) in rewrites.coedge_owners {
-        if let Some(record) = brep.coedges.iter_mut().find(|record| record.id == coedge) {
-            record.owner_loop = loop_id;
+    let mut coedge_owners: HashMap<_, _> = rewrites.coedge_owners.into_iter().collect();
+    for record in &mut brep.coedges {
+        if let Some(owner) = coedge_owners.remove(&record.id) {
+            record.owner_loop = owner;
         }
     }
-    for (loop_id, boundary) in rewrites.loop_boundaries {
-        if let Some(record) = brep.loops.iter_mut().find(|record| record.id == loop_id) {
+    let mut loop_boundaries: HashMap<_, _> = rewrites.loop_boundaries.into_iter().collect();
+    for record in &mut brep.loops {
+        if let Some(boundary) = loop_boundaries.remove(&record.id) {
             record.boundary = boundary;
         }
     }
-    for (face, loops) in rewrites.face_loops {
-        if let Some(record) = brep.faces.iter_mut().find(|record| record.id == face) {
+    let mut face_loops: HashMap<_, _> = rewrites.face_loops.into_iter().collect();
+    for record in &mut brep.faces {
+        if let Some(loops) = face_loops.remove(&record.id) {
             record.loops = FaceLoops::unspecified(loops);
         }
     }
-    for id in rewrites.removed_loops {
-        brep.loops.retain(|lp| lp.id != id);
-    }
+    let removed: std::collections::HashSet<_> = rewrites.removed_loops.into_iter().collect();
+    brep.loops.retain(|lp| !removed.contains(&lp.id));
     Ok(())
 }
 
@@ -235,6 +239,8 @@ pub fn synthesize_cylinder_seams(
             *edge_uses.entry(&ends.end).or_default() += 1;
         }
     }
+    let vertex_point_ids: HashMap<_, _> =
+        vertices.iter().rev().map(|v| (&v.id, &v.point)).collect();
     let point_positions = points
         .iter()
         .map(|point| (&point.id, point.position().get()))
@@ -361,11 +367,7 @@ pub fn synthesize_cylinder_seams(
             if pinned || !moved.insert(vertex_id.clone()) {
                 continue;
             }
-            let Some(point_id) = vertices
-                .iter()
-                .find(|vertex| vertex.id == *vertex_id)
-                .map(|vertex| &vertex.point)
-            else {
+            let Some(&point_id) = vertex_point_ids.get(vertex_id) else {
                 continue;
             };
             seams.steps.push(SeamStep::Point {
@@ -729,7 +731,13 @@ pub fn synthesize_sphere_seams(
     // Phase one writes from a private copy so phase two sees its effect.
     let mut edges_local = edges.to_vec();
     let mut curves_local = curves.to_vec();
-    let mut points_local = points.to_vec();
+    let vertex_point_ids: HashMap<_, _> =
+        vertices.iter().rev().map(|v| (&v.id, &v.point)).collect();
+    let mut points_local: HashMap<_, _> = points
+        .iter()
+        .rev()
+        .map(|p| (&p.id, p.position().get()))
+        .collect();
     let mut existing = Vec::new();
     for face in faces {
         let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) =
@@ -795,19 +803,15 @@ pub fn synthesize_sphere_seams(
         };
         let seam_vertices: Vec<VertexId> = edges_local[edge_index].vertices().cloned().collect();
         for vertex_id in &seam_vertices {
-            let Some(point_id) = vertices
-                .iter()
-                .find(|vertex| &vertex.id == vertex_id)
-                .map(|vertex| &vertex.point)
-            else {
+            let Some(&point_id) = vertex_point_ids.get(vertex_id) else {
                 continue;
             };
             seams.steps.push(SeamStep::Point {
                 id: point_id.clone(),
                 position: degenerate.point(),
             });
-            if let Some(vertex_point) = points_local.iter_mut().find(|item| item.id == *point_id) {
-                vertex_point.set_position(degenerate.point());
+            if let Some(vertex_point) = points_local.get_mut(point_id) {
+                *vertex_point = degenerate.point().get();
             }
         }
         let key = format!(
@@ -871,9 +875,8 @@ pub fn synthesize_sphere_seams(
         .iter()
         .filter_map(|vertex| {
             points_local
-                .iter()
-                .find(|point| point.id == vertex.point)
-                .map(|point| (&vertex.id, point.position().get()))
+                .get(&vertex.point)
+                .map(|point| (&vertex.id, *point))
         })
         .collect::<HashMap<_, _>>();
     let mut candidates = Vec::new();

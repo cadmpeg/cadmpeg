@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// The bytes of the `solidcraft:json-v87` document that the encoder writes for `ir`.
+fn generated_bytes(ir: &CadIr) -> Vec<u8> {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    bytes
+}
+
+/// The `solidcraft:json-v87` document that the encoder writes for `ir`.
+fn generate(ir: &CadIr) -> serde_json::Value {
+    cadmpeg_core::serde_erase::json::from_slice(&generated_bytes(ir)).unwrap()
+}
+
 pub(super) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::body::PatternSeeds;
@@ -73,7 +91,6 @@ pub(super) fn rectangular_pattern_ir() -> CadIr {
 
 #[test]
 fn generated_body_operations() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let cases = [
         (
             rectangular_pattern_ir(),
@@ -99,16 +116,7 @@ fn generated_body_operations() {
         ),
     ];
     for (index, (ir, expected)) in cases.into_iter().enumerate() {
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-            )
-            .unwrap();
-        let mut bytes = Vec::new();
-        plan.write_to(&mut bytes).unwrap();
-        let document: serde_json::Value =
-            cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let document = generate(&ir);
         let feature = &document["features"][1];
         if index == 0 {
             assert_eq!(feature["pattern"], expected);
@@ -222,16 +230,8 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
 
 #[test]
 fn divided_circle_selects_the_right_region() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_b_ir();
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut output = Vec::new();
-    plan.write_to(&mut output).unwrap();
-    let result: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&output).unwrap();
+    let result = generate(&ir);
     assert_eq!(
         result["features"][1]["profiles"],
         json!({"type":"sided_curves",
@@ -241,7 +241,6 @@ fn divided_circle_selects_the_right_region() {
 
 #[test]
 fn divided_circle_selects_both_regions() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::regions::Arrangement;
     use cadmpeg_ir::design::selection::{
@@ -283,14 +282,7 @@ fn divided_circle_selects_both_regions() {
         panic!()
     };
     extrude.profile.picks = Picks::Named(Members::new(picks).unwrap());
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut output = Vec::new();
-    plan.write_to(&mut output).unwrap();
-    let result: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&output).unwrap();
+    let result = generate(&ir);
     let loops = result["features"][1]["profiles"]["loops"]
         .as_array()
         .unwrap();
@@ -301,7 +293,6 @@ fn divided_circle_selects_both_regions() {
 
 #[test]
 fn selected_circle_curve_takes_both_faces() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks};
     let mut ir = scenario_b_ir();
@@ -335,14 +326,7 @@ fn selected_circle_curve_takes_both_faces() {
         }])
         .unwrap(),
     );
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut output = Vec::new();
-    plan.write_to(&mut output).unwrap();
-    let result: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&output).unwrap();
+    let result = generate(&ir);
     assert_eq!(
         result["features"][1]["profiles"]["loops"]
             .as_array()
@@ -354,8 +338,6 @@ fn selected_circle_curve_takes_both_faces() {
 
 #[test]
 fn generated_planar_sketch_and_whole_profile_extrude_read_back() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-
     let source = json!({
         "format": "solidcraft/87", "name": "Plate", "units": "mm", "params": [],
         "features": [
@@ -366,26 +348,7 @@ fn generated_planar_sketch_and_whole_profile_extrude_read_back() {
             {"id": 2, "name": "Extrude", "type": "extrude", "sketch": 1, "profiles": {"type":"all"}, "extent": {"distance":"5 mm", "direction":"positive"}, "operation":"new_body"}
         ]
     });
-    let bytes = serde_json::to_vec(&source).unwrap();
-    let decoded = EditableDecodeResult::from(
-        SolidcraftCodec
-            .decode(
-                &mut Cursor::new(bytes),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap(),
-    );
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(decoded.ir(), None)
-                .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
+    let bytes = generated_bytes(&crate::test_support::design_ir(&source));
     let generated: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
     assert_eq!(
         generated["features"][0]["plane"]["plane"]["y_dir"],
@@ -412,8 +375,6 @@ fn generated_planar_sketch_and_whole_profile_extrude_read_back() {
 
 #[test]
 fn generated_two_sided_extrude_keeps_both_distances_and_offset() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-
     let source = json!({
         "format": "solidcraft/87", "name": "Plate", "units": "mm", "params": [],
         "features": [
@@ -424,26 +385,7 @@ fn generated_two_sided_extrude_keeps_both_distances_and_offset() {
             {"id": 2, "name": "Extrude", "type": "extrude", "sketch": 1, "profiles": {"type":"all"}, "extent": {"distance":"5 mm", "distance2":"2 mm", "start_offset":"3 mm", "direction":"positive"}, "operation":"new_body"}
         ]
     });
-    let decoded = EditableDecodeResult::from(
-        SolidcraftCodec
-            .decode(
-                &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .unwrap(),
-    );
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(decoded.ir(), None)
-                .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    let generated: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let generated = generate(&crate::test_support::design_ir(&source));
     assert_eq!(generated["features"][1]["extent"]["distance"], "5 mm");
     assert_eq!(generated["features"][1]["extent"]["distance2"], "2 mm");
     assert_eq!(generated["features"][1]["extent"]["start_offset"], "3 mm");
@@ -512,16 +454,8 @@ pub(super) fn scenario_a_ir() -> cadmpeg_ir::document::CadIr {
 
 #[test]
 fn constrained_rectangle_retains_live_dimensions() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_a_ir();
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut output = Vec::new();
-    plan.write_to(&mut output).unwrap();
-    let result: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&output).unwrap();
+    let result = generate(&ir);
     let constraints = result["features"][0]["sketch"]["constraints"]
         .as_array()
         .unwrap();
@@ -567,22 +501,12 @@ pub(super) fn scenario_c_ir() -> cadmpeg_ir::document::CadIr {
 }
 
 fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
     use cadmpeg_ir::design::names::{GenerationRole, NameKind, TopoName};
     use cadmpeg_ir::design::ops::sketch::SketchPlane;
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     let base = scenario_a_ir();
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&base, None)
-                .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    let mut source: serde_json::Value =
-        cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let mut source = generate(&base);
     source["params"].as_array_mut().unwrap().extend([
         json!({"name":"pocket_r","expr":"3 mm","unit":"mm","model":false}),
         json!({"name":"pocket_d","expr":"10 mm","unit":"mm","model":false}),
@@ -792,16 +716,8 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
 
 #[test]
 fn face_attached_sketch_uses_live_lineage() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_c1_ir();
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut output = Vec::new();
-    plan.write_to(&mut output).unwrap();
-    let result: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&output).unwrap();
+    let result = generate(&ir);
     let plane = &result["features"][2]["plane"];
     assert_eq!(plane["type"], "face");
     assert_eq!(plane["name"], "F2:top");
@@ -839,16 +755,8 @@ fn face_attached_sketch_in_non_root_component_is_refused() {
 
 #[test]
 fn fillet_on_pocket_rim_keeps_lineage_and_parameter() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = scenario_c_ir();
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    let document: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let document = generate(&ir);
     let fillet = &document["features"][4];
     assert_eq!(
         fillet["edge_names"],
@@ -902,7 +810,6 @@ pub(super) fn scenario_chamfer_ir() -> cadmpeg_ir::document::CadIr {
 
 #[test]
 fn chamfer_size_forms_are_written() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::dressup::ChamferSize;
@@ -924,16 +831,7 @@ fn chamfer_size_forms_are_written() {
             panic!()
         };
         chamfer.sets[0].size = Some(size.clone());
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-            )
-            .unwrap();
-        let mut bytes = Vec::new();
-        plan.write_to(&mut bytes).unwrap();
-        let document: serde_json::Value =
-            cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let document = generate(&ir);
         let result = &document["features"][4];
         assert_eq!(result["distance"], "1 mm");
         assert_eq!(result["tangent_chain"], false);
@@ -950,7 +848,6 @@ fn chamfer_size_forms_are_written() {
 
 #[test]
 fn fillet_sets_write_one_radius_per_edge() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
@@ -979,14 +876,7 @@ fn fillet_sets_write_one_radius_per_edge() {
         )));
     }
     fillet.sets = vec![first, second];
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    let document: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let document = generate(&ir);
     let result = &document["features"][4];
     assert_eq!(result["radius"], "1 mm");
     assert_eq!(result["edge_radii"], json!(["1 mm", "2 mm"]));
@@ -994,96 +884,18 @@ fn fillet_sets_write_one_radius_per_edge() {
 }
 
 pub(crate) fn dependency_cut_ir() -> CadIr {
-    use cadmpeg_ir::design::evaluation::{
-        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
-    };
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
-    use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Position};
-    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
-
-    let mut source = box_document("solidcraft/87");
-    source["params"] = json!([{"name":"r","expr":"2 mm","unit":"mm","model":false}]);
-    source["features"] = json!([
-        {"id":1,"name":"Base","type":"box","corner":[0,0,0],"length":"20 mm","width":"10 mm","height":"5 mm","operation":"new_body"},
-        {"id":2,"name":"Sketch","type":"sketch","plane":{"type":"custom","plane":{"origin":[0,0,5],"x_dir":[1,0,0],"y_dir":[0,1,0]}},"sketch":{"points":[{"id":"origin","pos":[0,0],"fixed":true},{"id":"center","pos":[10,5],"fixed":true}],"curves":[{"id":"circle","type":"circle","c":1,"r":2.0}],"constraints":[{"id":"radius","type":"radius","c":0,"value":2.0,"param":"r"}]}},
-        {"id":3,"name":"Extrude","type":"extrude","sketch":2,"profiles":{"type":"all"},"extent":{"distance":"5 mm","direction":"negative"},"operation":"cut"}
-    ]);
-    let decoded = SolidcraftCodec
-        .decode(
-            &mut Cursor::new(serde_json::to_vec(&source).unwrap()),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
-    let mut ir = decoded.ir().clone();
-    ir.source = None;
-    let corners = [
-        [0., 0., 0.],
-        [20., 0., 0.],
-        [20., 10., 0.],
-        [0., 10., 0.],
-        [0., 0., 5.],
-        [20., 0., 5.],
-        [20., 10., 5.],
-        [0., 10., 5.],
-    ];
-    let faces = cadmpeg_test_support::polyhedron::box_faces([0, 1, 2, 3, 4, 5, 6, 7]);
-    let refs: Vec<_> = faces.iter().map(<[usize; 4]>::as_slice).collect();
-    ir.geometry = cadmpeg_test_support::polyhedron::polyhedron(&corners, &refs)
-        .unwrap()
-        .geometry;
-    let body = ir.geometry.bodies[0].id.clone();
-    ir.model.product_definitions[0].bodies = vec![body.clone()];
-    ir.design.features[0].definition.operation = FeatureOperation::Native {
-        kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
-        marker: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    };
-    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[2].definition.operation else {
-        panic!()
-    };
-    extrude.output.boolean = Some(Boolean::Apply {
-        op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: Some(vec![EntityRef::Body(body)]),
-                    resolution: None,
-                }])
-                .unwrap(),
-            ),
-            native: None,
-        })),
-    });
-    ir.design.evaluations = vec![Evaluation {
-        id: "synthetic:test:evaluation#boundary".try_into().unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(
-            ir.design.features[0].id.clone(),
-        ))),
-        status: EvaluationStatus::Current,
-        content: Some(StateContent {
-            base: StateBase::Empty,
-            delta: StateDelta {
-                records: ir.geometry.clone(),
-                ..Default::default()
-            },
-        }),
-        native_ref: None,
-    }];
-    ir.design.scopes[0].current.clear();
-    ir
+    cadmpeg_test_support::solidcraft::dependency_cut_ir(box_document("solidcraft/87"), |source| {
+        let decoded = SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(source).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        decoded.ir().clone()
+    })
 }
 
 #[test]
@@ -1214,7 +1026,6 @@ pub(super) fn revolve_ir() -> cadmpeg_ir::document::CadIr {
 
 #[test]
 fn generated_revolve_preserves_spans() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -1267,16 +1078,7 @@ fn generated_revolve_preserves_spans() {
             panic!()
         };
         revolve.span = Some(span);
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-            )
-            .unwrap();
-        let mut bytes = Vec::new();
-        plan.write_to(&mut bytes).unwrap();
-        let document: serde_json::Value =
-            cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let document = generate(&ir);
         let feature = &document["features"][1];
         assert_eq!(feature["angle"], expected);
         assert_eq!(feature.get("angle2").and_then(|v| v.as_str()), second);
@@ -1358,16 +1160,8 @@ pub(super) fn shell_ir() -> CadIr {
 
 #[test]
 fn shell_writes_live_thickness_and_face() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let ir = shell_ir();
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let doc = generate(&ir);
     assert_eq!(doc["features"][1]["type"], "shell");
     assert_eq!(doc["features"][1]["thickness"], "t");
     assert_eq!(doc["features"][1]["face_names"], json!(["F1:+z"]));
@@ -1376,7 +1170,6 @@ fn shell_writes_live_thickness_and_face() {
 
 #[test]
 fn dressup_and_move_records() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::feature::FeatureOperation;
     let scenarios = [
         (
@@ -1422,15 +1215,7 @@ fn dressup_and_move_records() {
             _ => panic!("operation was not decoded"),
         }
         ir.design.features[1].definition.operation = op;
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-            )
-            .unwrap();
-        let mut bytes = Vec::new();
-        plan.write_to(&mut bytes).unwrap();
-        let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let doc = generate(&ir);
         assert_eq!(doc["features"][1]["type"], expected);
         if expected == "hole" {
             assert_eq!(
@@ -1442,14 +1227,7 @@ fn dressup_and_move_records() {
     let ir = body_operation_ir(
         &json!({"id":2,"name":"Move","type":"move","bodies":["Body1"],"translate":["2 mm","0 mm","0 mm"],"copy":false}),
     );
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let doc = generate(&ir);
     assert_eq!(doc["features"][1]["type"], "move");
     assert_eq!(
         doc["features"][1]["translate"],
@@ -1463,14 +1241,7 @@ fn dressup_and_move_records() {
         panic!()
     };
     motion.transformation.steps.truncate(1);
-    let plan = crate::test_support::encoder()
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let doc = generate(&ir);
     assert_eq!(doc["features"][1]["rotate_axis"], json!([0.0, 0.0, 1.0]));
     assert_eq!(doc["features"][1]["angle"], "1 rad");
     assert_eq!(doc["features"][1]["copy"], true);
@@ -1641,20 +1412,12 @@ pub(super) fn chord_fillet_ir() -> CadIr {
 
 #[test]
 fn generated_dressup_and_reversed_origin_conventions() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     for (ir, index) in [
         (chord_fillet_ir(), 4),
         (reversed_plane_ir(), 1),
         (partial_revolve_ir(), 1),
     ] {
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-            )
-            .unwrap();
-        let mut bytes = Vec::new();
-        plan.write_to(&mut bytes).unwrap();
+        let bytes = generated_bytes(&ir);
         let document: serde_json::Value =
             cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
         let feature = &document["features"][index];
@@ -1757,7 +1520,6 @@ pub(super) fn isolated_fillet_ir() -> CadIr {
 
 #[test]
 fn revolve_two_sided_and_flipped_axes_keep_right_hand_sides() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::design::construction::{AxisValue, PostStep};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -1792,15 +1554,7 @@ fn revolve_two_sided_and_flipped_axes_keep_right_hand_sides() {
                     .unwrap(),
             });
         }
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
-            )
-            .unwrap();
-        let mut bytes = Vec::new();
-        plan.write_to(&mut bytes).unwrap();
-        let doc: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        let doc = generate(&ir);
         let feature = &doc["features"][1];
         let expected = if case == 0 {
             ("0.5 rad", "1 rad")

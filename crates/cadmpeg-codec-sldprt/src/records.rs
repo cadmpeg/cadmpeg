@@ -331,6 +331,16 @@ mod tree_parent_wire {
 pub(crate) const LAYER_XML_TAG: &str = "Layer";
 
 impl Feature {
+    /// The source identifier as text: `-1` for the reserved one, and the
+    /// record id without one.
+    pub(crate) fn source_text(&self) -> String {
+        match self.source_id {
+            Some(FeatureSource::Reserved) => "-1".to_owned(),
+            Some(FeatureSource::Id(id)) => id.value().to_string(),
+            None => self.id.clone(),
+        }
+    }
+
     pub(crate) fn source_ordinal(&self) -> u32 {
         self.id
             .strip_prefix("sldprt:history:feature#")
@@ -533,6 +543,23 @@ pub(crate) struct FeatureHistory {
     /// Ordered construction-history features, in regeneration order.
     #[serde(default)]
     pub(crate) features: Vec<Feature>,
+}
+
+impl FeatureHistory {
+    /// The one feature of each source identifier. `None` marks an identifier
+    /// that more than one feature states.
+    pub(crate) fn features_by_source(&self) -> HashMap<u32, Option<&Feature>> {
+        let mut by_source = HashMap::<u32, Option<&Feature>>::new();
+        for feature in &self.features {
+            if let Some(source) = feature.source_value() {
+                by_source
+                    .entry(source)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(feature));
+            }
+        }
+        by_source
+    }
 }
 
 /// Every history's features by record id, and in history order.
@@ -2743,7 +2770,7 @@ mod tests {
         use super::{
             FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks,
         };
-        let mut payload = vec![0u8; 39];
+        let mut payload = [0u8; 39].to_vec();
         payload[..5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
         payload[5..13].fill(0xff);
         payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
@@ -2829,7 +2856,7 @@ mod tests {
     fn feature_input_marker_coordinate_wire_proof() {
         use super::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 
-        let mut payload = vec![0u8; 39];
+        let mut payload = [0u8; 39].to_vec();
         payload[..5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
         payload[5..13].fill(0xff);
         payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);

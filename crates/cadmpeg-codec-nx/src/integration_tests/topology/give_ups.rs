@@ -3,6 +3,8 @@
 //! stream, or a FACE, LOOP, or EDGE under its own record id, and the records
 //! that need them are named in that charge.
 
+use crate::test_support::listed_ids;
+use cadmpeg_core::bytes::find;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
@@ -10,23 +12,21 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::unknown::part::record_undecoded_kind;
 
-use super::{Graph, Node, NodeKind};
-use crate::test_support::test_bytes::{put_f64, put_ref, record};
+use super::{charged_spans, Graph, Node, NodeKind};
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_streams::{
-    primary_stopped_topology_stream, primary_terminated_topology_stream,
-    shared_region_shells_partition_stream, topology_partition_stream,
+    primary_stopped_topology_stream, primary_terminated_topology_stream, push_face_14,
+    shared_region_shells_partition_stream,
 };
 use crate::NxCodec;
+use cadmpeg_parasolid::test_support::fixed_record::{put_ref, record};
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
 /// `stream` with its prologue's schema token blanked, so a pinned decode
 /// judges it by its give-ups alone.
 fn schemaless(mut stream: Vec<u8>) -> Vec<u8> {
-    let schema = stream
-        .windows(4)
-        .position(|window| window == b"SCH_")
-        .expect("fixture prologue states a schema token");
+    let schema = find(&stream, b"SCH_").expect("fixture prologue states a schema token");
     stream[schema] = b'X';
     stream
 }
@@ -80,24 +80,6 @@ fn record_charge<'l>(losses: &'l [LossNote], id: &str) -> &'l LossNote {
         .unwrap_or_else(|| panic!("the record {id} is given up by its id: {losses:#?}"))
 }
 
-/// The ids a charge names as dropped with its record.
-fn dropped(loss: &LossNote) -> Vec<&str> {
-    loss.message
-        .split_once("dropped=[")
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(ids, _)| ids.split(", ").filter(|id| !id.is_empty()).collect())
-        .unwrap_or_default()
-}
-
-/// The ids a charge marks.
-fn marked(loss: &LossNote) -> Vec<&str> {
-    loss.message
-        .split_once("marked=[")
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(ids, _)| ids.split(", ").filter(|id| !id.is_empty()).collect())
-        .unwrap_or_default()
-}
-
 fn has_id<T: AsRef<str>>(ids: impl IntoIterator<Item = T>, id: &str) -> bool {
     ids.into_iter().any(|candidate| candidate.as_ref() == id)
 }
@@ -125,11 +107,15 @@ fn a_vertex_whose_point_does_not_resolve_is_given_up_with_the_records_that_need_
     ));
     let charge = part_charge(&result.report().losses, vertex);
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         ["nx:s0:edge#8", "nx:s0:fin#7", "nx:s0:loop#5"],
         "{charge:#?}"
     );
-    assert_eq!(marked(charge), ["nx:s0:face#4"], "{charge:#?}");
+    assert_eq!(
+        listed_ids(charge, "marked=["),
+        ["nx:s0:face#4"],
+        "{charge:#?}"
+    );
 
     let pinned = decode_with(&stream, true).expect("a pinned decode accepts the give-up");
     part_charge(&pinned.report().losses, vertex);
@@ -144,7 +130,7 @@ fn an_edge_whose_fin_does_not_resolve_is_given_up_with_its_loop_fin_and_vertex()
     let result = decode(&stream);
     let charge = record_charge(&result.report().losses, "nx:s0:edge#8");
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         ["nx:s0:fin#7", "nx:s0:loop#5", "nx:s0:vertex#10"],
         "{charge:#?}"
     );
@@ -164,42 +150,7 @@ fn two_face_shell_stream(surface: u16) -> Vec<u8> {
     let first = node_at(&stream, NodeKind::Face, 4);
     put_ref(&mut stream, first.0 + 18, 14);
 
-    let mut face = record(14, 39);
-    put_ref(&mut face, 2, 14);
-    put_f64(&mut face, 10, 0.000_2);
-    put_ref(&mut face, 18, 1);
-    put_ref(&mut face, 20, 4);
-    put_ref(&mut face, 22, 15);
-    put_ref(&mut face, 24, 3);
-    put_ref(&mut face, 26, surface);
-    face[28] = b'+';
-    stream.extend(face);
-
-    let mut loop_ = record(15, 16);
-    put_ref(&mut loop_, 2, 15);
-    put_ref(&mut loop_, 10, 16);
-    put_ref(&mut loop_, 12, 14);
-    put_ref(&mut loop_, 14, 1);
-    stream.extend(loop_);
-
-    let mut fin = record(17, 23);
-    put_ref(&mut fin, 2, 16);
-    put_ref(&mut fin, 6, 15);
-    put_ref(&mut fin, 8, 16);
-    put_ref(&mut fin, 10, 16);
-    put_ref(&mut fin, 12, 10);
-    put_ref(&mut fin, 14, 1);
-    put_ref(&mut fin, 16, 17);
-    put_ref(&mut fin, 18, 9);
-    fin[22] = b'+';
-    stream.extend(fin);
-
-    let mut edge = record(16, 32);
-    put_ref(&mut edge, 2, 17);
-    put_f64(&mut edge, 10, 0.000_3);
-    put_ref(&mut edge, 18, 16);
-    put_ref(&mut edge, 24, 9);
-    stream.extend(edge);
+    push_face_14(&mut stream, 4, 3, surface);
     stream
 }
 
@@ -225,7 +176,7 @@ fn a_face_with_no_surface_in_a_kept_shell_is_given_up_with_its_loop() {
     ));
     let charge = record_charge(&result.report().losses, "nx:s0:face#14");
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         ["nx:s0:edge#17", "nx:s0:fin#16", "nx:s0:loop#15"],
         "{charge:#?}"
     );
@@ -254,7 +205,7 @@ fn a_shell_whose_region_another_body_owns_is_given_up_with_its_body_and_faces() 
     ));
     let charge = part_charge(&result.report().losses, shell);
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         [
             "nx:s0:body#20",
             "nx:s0:edge#17",
@@ -318,11 +269,15 @@ fn the_loops_of_a_face_whose_loop_chain_does_not_resolve_are_given_up_with_their
     assert!(model.edges.is_empty());
     let charge = record_charge(&result.report().losses, "nx:s0:loop#5");
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         ["nx:s0:edge#8", "nx:s0:fin#7", "nx:s0:vertex#10"],
         "{charge:#?}"
     );
-    assert_eq!(marked(charge), ["nx:s0:face#4"], "{charge:#?}");
+    assert_eq!(
+        listed_ids(charge, "marked=["),
+        ["nx:s0:face#4"],
+        "{charge:#?}"
+    );
 
     let pinned = decode_with(&stream, true).expect("a pinned decode accepts the give-up");
     record_charge(&pinned.report().losses, "nx:s0:loop#5");
@@ -357,7 +312,7 @@ fn a_vertex_whose_point_the_primary_framing_refuses_is_dropped_with_the_point() 
     let losses = &result.report().losses;
     let charge = part_charge(losses, point);
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         [
             "nx:s0:edge#8",
             "nx:s0:fin#7",
@@ -366,7 +321,11 @@ fn a_vertex_whose_point_the_primary_framing_refuses_is_dropped_with_the_point() 
         ],
         "{charge:#?}"
     );
-    assert_eq!(marked(charge), ["nx:s0:face#4"], "{charge:#?}");
+    assert_eq!(
+        listed_ids(charge, "marked=["),
+        ["nx:s0:face#4"],
+        "{charge:#?}"
+    );
     assert!(
         !losses.iter().any(|loss| is_part_charge(loss, vertex)),
         "{losses:#?}"
@@ -389,24 +348,9 @@ fn a_vertex_whose_point_the_primary_framing_refuses_is_dropped_with_the_point() 
 /// The `(offset, length)` of each part of stream 0 of `kind` that `losses`
 /// gives up.
 fn part_spans(losses: &[LossNote], kind: &str) -> Vec<(usize, usize)> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == record_undecoded_kind())
-        .filter(|loss| {
-            loss.message
-                .starts_with(&format!("part {kind} stream=\"nx:parasolid#0:"))
-        })
-        .filter_map(|loss| {
-            let field = |name: &str| -> Option<usize> {
-                let (_, rest) = loss.message.split_once(&format!(" {name}="))?;
-                rest.split(|c: char| !c.is_ascii_digit())
-                    .next()?
-                    .parse()
-                    .ok()
-            };
-            Some((field("offset")?, field("length")?))
-        })
-        .collect()
+    charged_spans(losses, |message| {
+        message.starts_with(&format!("part {kind} stream=\"nx:parasolid#0:"))
+    })
 }
 
 #[test]

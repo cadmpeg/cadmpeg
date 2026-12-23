@@ -8,6 +8,7 @@ use crate::history::face_resolution::{
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::test_support::operand_group_frame;
 use std::collections::HashMap;
 
 #[test]
@@ -59,24 +60,8 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
                 offset: 1_010,
             }],
             lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 1_008,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 1_048,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 1_052,
-                    variant: false,
-                    closing_flag: false,
-                },
-            )
-            .unwrap(),
+            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1_008, 1_048))
+                .unwrap(),
             operand_role:
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::ROLE_0X10,
@@ -266,6 +251,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             diameters: crate::records::feature::thread::DesignThreadDiameters::new(0.4, 0.2, 0.3)
                 .unwrap(),
             modeled: false,
+            full_length: None,
             extended: None,
         });
     }
@@ -489,13 +475,13 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
                     "major_diameter": 0.7866, "minor_diameter": 0.6466,
                     "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
                     "angle": 60.0, "face_group_record_indices": [100],
-                    "extended": {"external": true, "full_length": true, "right_handed": true}
+                    "full_length": true,
+                    "extended": {"external": true, "right_handed": true}
                 }))
                 .unwrap();
             construction.diameters = DesignThreadDiameters::new(0.7866, 0.6466, 0.7188).unwrap();
             construction.extended = external.map(|external| DesignThreadExtended {
                 external,
-                full_length: None,
                 right_handed: None,
             });
             *slot = Some(construction);

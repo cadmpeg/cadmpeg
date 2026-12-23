@@ -68,7 +68,11 @@ pub(super) fn project(
         let mut scales = Vec::new();
         let site = View::u32_le_at(source.bytes, crate::layout::part_reference::SITE)
             .and_then(|id| cluster.object(id))
-            .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JSite"));
+            .filter(|o| {
+                types
+                    .class_name(o.form, o.flags)
+                    .is_some_and(|name| crate::assembly::SITE_CLASSES.contains(&name))
+            });
         let path = site
             .and_then(|o| snapshot.stream(&crate::assembly::site_stream(o.id)))
             .and_then(|entry| snapshot.open(ctx, entry).ok())

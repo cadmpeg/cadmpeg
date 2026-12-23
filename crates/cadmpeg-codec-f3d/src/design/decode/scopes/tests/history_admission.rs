@@ -13,11 +13,11 @@ use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 
 fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("test decode context");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[0],
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        run,
+    )
 }
 
 fn history(states: Vec<crate::test_support::history::State>) -> AsmHistory {
@@ -54,10 +54,7 @@ fn scope(
             draft.previous_history_state_id = Some(previous_state_id);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope
@@ -247,10 +244,7 @@ fn retains_later_equivalent_scope_envelope_without_history_binding() {
             )
             .unwrap();
             draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     older.paired_class_tag =
@@ -262,10 +256,7 @@ fn retains_later_equivalent_scope_envelope_without_history_binding() {
             draft.byte_offset = 200;
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     newer.class_tag =
@@ -321,10 +312,7 @@ fn relocated_variants(
                     draft.byte_offset = byte_offset;
                     draft.reference_count_offset = draft.byte_offset + 9;
                     draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-                    draft.layout_fixture_references();
-                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                    draft.layout_fixture_tail();
+                    draft.layout_fixture_frame();
                 })
                 .unwrap();
             fill(&mut scope, copy);
@@ -386,7 +374,8 @@ fn labeled_variants(kind: &DesignFeatureKind, labels: [&str; 2]) -> Vec<DesignPa
                     stationary_group: located(10, 36),
                     rule_record_index: None,
                     rule_reference_assumed: false,
-                    rule_material_scalar: Some(Located {
+                    rule_values_assumed: false,
+                    rule_k_factor: Some(Located {
                         value: real(0.5),
                         offset: at + 44,
                     }),

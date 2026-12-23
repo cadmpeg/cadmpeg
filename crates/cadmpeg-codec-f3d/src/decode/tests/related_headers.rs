@@ -118,6 +118,7 @@ fn compact_thread_trailer_record_is_a_related_record() {
         )
         .unwrap(),
         modeled: false,
+        full_length: None,
         extended: None,
     };
     let mut scope = DesignParameterScope::empty(

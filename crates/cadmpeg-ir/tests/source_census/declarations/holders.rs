@@ -13,13 +13,13 @@ use super::{
     TRAITS_WITHOUT_ASSOCIATED_TYPES, WIRE_ROOTS,
 };
 use crate::{
-    collect_rust_sources, container_conversion, derive_list_names_deserialize,
-    derive_list_names_serialize, derive_list_names_tagged_reader, field_states, is_test_module,
-    is_test_path, parse_source, states_default, states_skip,
+    collect_rust_sources, derive_list_names_deserialize, derive_list_names_serialize,
+    derive_list_names_tagged_reader, is_test_module, is_test_path, parse_source, serde_states,
+    serde_string, states_default, states_skip,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum HolderMention {
+pub(super) enum HolderMention {
     None,
     Direct,
     Wrapped,
@@ -113,11 +113,11 @@ fn walk_items(
                     name: declaration.ident.to_string(),
                 };
                 let groups = declaration.variants.iter().map(|variant| {
-                    let skipped = field_attrs_state(&variant.attrs, "skip");
+                    let skipped = serde_states(&variant.attrs, &["skip"]);
                     let variant_writes =
-                        !skipped && !field_attrs_state(&variant.attrs, "skip_serializing");
+                        !skipped && !serde_states(&variant.attrs, &["skip_serializing"]);
                     let variant_reads =
-                        !skipped && !field_attrs_state(&variant.attrs, "skip_deserializing");
+                        !skipped && !serde_states(&variant.attrs, &["skip_deserializing"]);
                     (variant_writes, variant_reads, &variant.fields)
                 });
                 check_container_fields(
@@ -161,25 +161,6 @@ fn walk_items(
     }
 }
 
-fn field_attrs_state(attrs: &[syn::Attribute], name: &str) -> bool {
-    let mut stated = false;
-    for attribute in attrs {
-        if !attribute.path().is_ident("serde") {
-            continue;
-        }
-        attribute
-            .parse_nested_meta(|meta| {
-                if meta.path.is_ident(name) {
-                    stated = true;
-                }
-                crate::skip_meta_value(&meta)?;
-                Ok(())
-            })
-            .expect("every serde attribute in the wire crates parses as a nested meta list");
-    }
-    stated
-}
-
 fn check_container_fields<'a>(
     owner: &Declaration,
     attrs: &[syn::Attribute],
@@ -190,13 +171,13 @@ fn check_container_fields<'a>(
     offenders: &mut Vec<String>,
 ) {
     let writes = attrs.iter().any(derive_list_names_serialize)
-        && container_conversion(attrs, "into").is_none()
-        && container_conversion(attrs, "remote").is_none();
+        && serde_string(attrs, &["into"]).is_none()
+        && serde_string(attrs, &["remote"]).is_none();
     let reads = (attrs.iter().any(derive_list_names_deserialize)
         || attrs.iter().any(derive_list_names_tagged_reader))
-        && container_conversion(attrs, "from").is_none()
-        && container_conversion(attrs, "try_from").is_none()
-        && container_conversion(attrs, "remote").is_none();
+        && serde_string(attrs, &["from"]).is_none()
+        && serde_string(attrs, &["try_from"]).is_none()
+        && serde_string(attrs, &["remote"]).is_none();
     if !writes && !reads {
         return;
     }
@@ -209,11 +190,13 @@ fn check_container_fields<'a>(
     };
     for (group_writes, group_reads, fields) in groups {
         for field in fields {
-            if field_states(field, "skip") {
+            if serde_states(&field.attrs, &["skip"]) {
                 continue;
             }
-            let field_writes = writes && group_writes && !field_states(field, "skip_serializing");
-            let field_reads = reads && group_reads && !field_states(field, "skip_deserializing");
+            let field_writes =
+                writes && group_writes && !serde_states(&field.attrs, &["skip_serializing"]);
+            let field_reads =
+                reads && group_reads && !serde_states(&field.attrs, &["skip_deserializing"]);
             if !field_writes && !field_reads {
                 continue;
             }
@@ -246,7 +229,7 @@ fn check_container_fields<'a>(
                             offenders.push(format!(
                                 "{at} holds {holder} in a tuple field, so None writes null and {holder} refuses it"
                             ));
-                        } else if field_states(field, "flatten") {
+                        } else if serde_states(&field.attrs, &["flatten"]) {
                             offenders.push(format!(
                                 "{at} flattens {holder}, so None cannot be omitted by key"
                             ));
@@ -746,6 +729,16 @@ impl Declarations {
         else {
             return Ok(HolderMention::None);
         };
+        // A walk that is already inside a parameter leaves that parameter out,
+        // so only a walk that starts here has the whole answer.
+        let memo = (seen_params.is_empty() && site.impl_parameters.is_none())
+            .then(|| (owner.clone(), position, holder.clone()));
+        if let Some(mention) = memo
+            .as_ref()
+            .and_then(|memo| self.parameter_holders.borrow().get(memo).copied())
+        {
+            return Ok(mention);
+        }
         let key = (owner.clone(), position);
         if !seen_params.insert(key.clone()) {
             return Ok(HolderMention::None);
@@ -819,6 +812,9 @@ impl Declarations {
             );
         }
         seen_params.remove(&key);
+        if let Some(memo) = memo {
+            self.parameter_holders.borrow_mut().insert(memo, mention);
+        }
         Ok(mention)
     }
 
@@ -866,6 +862,16 @@ impl Declarations {
         let [trait_declaration] = declaring.as_slice() else {
             return Ok(HolderMention::None);
         };
+        // As for a parameter, a walk inside one does not have the whole answer.
+        let memo = seen_params
+            .is_empty()
+            .then(|| (trait_declaration.clone(), name.to_owned(), holder.clone()));
+        if let Some(mention) = memo
+            .as_ref()
+            .and_then(|memo| self.associated_holders.borrow().get(memo).copied())
+        {
+            return Ok(mention);
+        }
         let names = index.renamed(&trait_declaration.name);
         let no_generics = syn::Generics::default();
         let mut combined = HolderMention::None;
@@ -909,6 +915,9 @@ impl Declarations {
                 )?;
                 combined = combine_mentions(combined, mention);
             }
+        }
+        if let Some(memo) = memo {
+            self.associated_holders.borrow_mut().insert(memo, combined);
         }
         Ok(combined)
     }

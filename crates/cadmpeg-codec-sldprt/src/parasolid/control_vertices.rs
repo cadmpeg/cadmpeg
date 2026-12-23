@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reference-directed construction-curve control vertices.
 
-use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{bounded_count, u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 
@@ -586,14 +586,14 @@ pub(crate) fn construction_curve(
     let Some((vertices, nurbs)) = selected else {
         return Ok(None);
     };
-    let Some(count) = bounded_len(
+    let Some(count) = bounded_count(
         u64_from_index(vertices.count / 3),
         24,
         vertices.end - vertices.values,
     ) else {
         return Ok(None);
     };
-    let mut points = ctx.alloc_filled(
+    let mut points = ctx.alloc_filled_bounded(
         count,
         Point3::new(0.0, 0.0, 0.0),
         "decode SLDPRT construction control vertices",

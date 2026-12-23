@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face operands, source groups and the face-recipe postlude.
 
+use crate::test_support::assert_wire_preserved;
+use crate::test_support::assert_wire_refused;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -23,30 +25,20 @@ fn face_source_group_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn face_source_group_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignFaceSourceGroup,
-    }
+    use crate::records::topology::construction::PERSISTENT_IDENTITY_CLONE_COUNT;
+
     let wire = r#"{"id":"face-source","scope_record_index":1,"carrier_reference_ordinal":0,"carrier_record_index":2,"carrier_byte_offset":0,"carrier_class_tag":"302","carrier_frame_length":80,"paired_record_index":3,"paired_byte_offset":80,"paired_class_tag":"303","source_reference_offsets":[25],"source_members":[{"record_index":100,"byte_offset":1000,"class_tag":"304","persistent_identity":{"local_id":1,"local_id_offset":1021,"asset_id":"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE","asset_id_offset":1033,"context_id":"11111111-2222-4333-8444-555555555555","context_id_offset":1109,"tail_slot_present":false,"tail_slot_offset":1185,"next_record_index":101,"next_byte_offset":1190}}]}"#;
     let group: super::DesignFaceSourceGroup = serde_json::from_str(wire).unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:face-source#0",
-        value: &group,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    PERSISTENT_IDENTITY_CLONE_COUNT.with(|count| count.set(0));
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:face-source#0",
+        &group,
         "design_parameter_scopes",
-        || {
-            super::FACE_SOURCE_GROUP_CLONE_COUNT.with(|count| count.set(0));
-            crate::records::topology::construction::PERSISTENT_IDENTITY_CLONE_COUNT
-                .with(|count| count.set(0));
-        },
-        || {
-            super::FACE_SOURCE_GROUP_CLONE_COUNT.with(std::cell::Cell::get)
-                + crate::records::topology::construction::PERSISTENT_IDENTITY_CLONE_COUNT
-                    .with(std::cell::Cell::get)
-        },
+        &super::FACE_SOURCE_GROUP_CLONE_COUNT,
+    );
+    assert_eq!(
+        PERSISTENT_IDENTITY_CLONE_COUNT.with(std::cell::Cell::get),
+        0
     );
 }
 
@@ -62,18 +54,15 @@ fn face_source_rows_preserve_wire_and_reject_unequal_offsets() {
         let wire = format!(
             "{prefix},\"source_reference_offsets\":{offsets},\"source_members\":{members}}}"
         );
-        let group: super::DesignFaceSourceGroup =
-            serde_json::from_str(&wire).expect("Face source rows");
-        assert_eq!(json::to_string(&group).expect("Face source wire"), wire);
+        assert_wire_preserved::<super::DesignFaceSourceGroup>(&wire);
         let invalid = wire.replace(
             &format!("\"source_reference_offsets\":{offsets}"),
             "\"source_reference_offsets\":[25,36,47]",
         );
-        let error = serde_json::from_str::<super::DesignFaceSourceGroup>(&invalid)
-            .expect_err("unequal source arrays")
-            .to_string();
-        assert!(error.contains("source_members"));
-        assert!(error.contains("source_reference_offsets"));
+        assert_wire_refused::<super::DesignFaceSourceGroup>(
+            &invalid,
+            &["source_members", "source_reference_offsets"],
+        );
     }
 }
 
@@ -229,8 +218,7 @@ fn face_operand_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &operand,
         "design_face_operands",
-        || super::FACE_OPERAND_CLONE_COUNT.with(|count| count.set(0)),
-        || super::FACE_OPERAND_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::FACE_OPERAND_CLONE_COUNT,
     );
 }
 
@@ -240,9 +228,8 @@ fn face_recipe_postlude_derives_delimiters_and_rejects_other_programs() {
     let prefix = format!(r#"{{"root":0,"prelude":[1,2],"sides":[{side},{side}]"#);
     for value in [i32::MIN, -1, 0, 4, i32::MAX] {
         let wire = format!(r#"{prefix},"postlude":[-1,{value},-1,0,0,-1]}}"#);
-        let structure: super::DesignFaceRecipeStructure = serde_json::from_str(&wire).unwrap();
+        let structure: super::DesignFaceRecipeStructure = assert_wire_preserved(&wire);
         assert_eq!(structure.postlude_value, Some(value));
-        assert_eq!(json::to_string(&structure).unwrap(), wire);
     }
     let omitted = format!("{prefix}}}");
     for wire in [omitted.clone(), format!(r#"{prefix},"postlude":[]}}"#)] {
@@ -375,6 +362,47 @@ fn a_packed_token_reference_extends_the_preceding_prefix_operand() {
     );
     assert!(recipe_structure(1).has_valid_operand_ordinals(&references));
     assert!(!recipe_structure(2).has_valid_operand_ordinals(&references));
+}
+
+#[test]
+fn a_repeated_field_keeps_its_ordinal_after_other_fields() {
+    let references = [
+        recipe_reference(100, 108),
+        recipe_reference(125, 133),
+        recipe_reference(100, 108),
+        recipe_reference(150, 154),
+        recipe_reference(175, 183),
+    ];
+    assert_eq!(
+        super::prefix_operand_ordinals(&references),
+        Some(vec![0, 1, 0, 0, 2])
+    );
+    assert_eq!(super::prefix_operand_count(&[0, 1, 0, 0, 2]), 3);
+    assert_eq!(super::prefix_operand_count(&[]), 0);
+}
+
+#[test]
+fn numbering_fields_compares_each_field_with_a_bounded_number_of_others() {
+    thread_local! {
+        static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    struct Field(usize);
+    impl PartialEq for Field {
+        fn eq(&self, other: &Self) -> bool {
+            COMPARISONS.set(COMPARISONS.get() + 1);
+            self.0 == other.0
+        }
+    }
+    impl Eq for Field {}
+    impl std::hash::Hash for Field {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+    let count = 4096;
+    let ordinals = super::field_ordinals((0..count).chain(0..count).map(|at| (Field(at), false)));
+    assert_eq!(ordinals, Some((0..count).chain(0..count).collect()));
+    assert!(COMPARISONS.get() <= 8 * count, "{}", COMPARISONS.get());
 }
 
 #[test]
