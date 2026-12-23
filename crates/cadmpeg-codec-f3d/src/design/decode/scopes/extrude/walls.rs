@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
 use super::super::shared_frames::marked_record_reference;
+use super::side_controls::end_of_second_fields;
 use crate::layout::current_extrude_face_target_payload as target_payload;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_wall_block as wall_block;
@@ -12,8 +13,6 @@ use crate::records::feature::extrude::{
     DesignExtrudeWalls,
 };
 
-/// The zero bytes between the second-side value and the side-two taper slot.
-const TAPER_SLOT_GAP: usize = 6;
 const MARKED_REFERENCE_LEN: usize = 11;
 
 /// A nullable slot at `at`: the record index it names and the offset after it.
@@ -68,10 +67,18 @@ fn second_side_extent(
     }
 }
 
-/// The thin-wall block of a current reference-aware Extrude: six zero bytes
-/// after the second-side extent, the nullable side-two taper slot, a zero
-/// byte, the measurement word, the thin flag, and for each side a wall
-/// location and a nullable wall slot.
+/// Whether the scope of `prologue` stores a thin-wall block. In a scope of
+/// `typed` references the profile-group count follows the word that ends the
+/// distance tail.
+pub(crate) fn stores_wall_block(prologue: &DesignExtrudePrologue, typed: bool) -> bool {
+    !typed && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+}
+
+/// The thin-wall block of a current reference-aware Extrude: the prefix and
+/// the control word after the second-side extent, which are zero in a one-sided
+/// or face-target form, the nullable side-two taper slot, a zero byte, the
+/// measurement word, the thin flag, and for each side a wall location and a
+/// nullable wall slot.
 pub(crate) fn exact_extrude_walls(
     bytes: &[u8],
     prologue: &DesignExtrudePrologue,
@@ -82,7 +89,6 @@ pub(crate) fn exact_extrude_walls(
         side_extent_discriminators: [first_side, _],
         side_extent_discriminator_offsets: [first_at, second_at],
         first_side_target_ordinal: None,
-        opaque_distance_word: None,
         ..
     } = prologue
     else {
@@ -95,11 +101,7 @@ pub(crate) fn exact_extrude_walls(
         index_from_u64(*second_at)?,
         members,
     )?;
-    let gap = second_at.checked_add(4)?;
-    let taper_slot = gap.checked_add(TAPER_SLOT_GAP)?;
-    if bytes.get(gap..taper_slot)? != [0; TAPER_SLOT_GAP] {
-        return None;
-    }
+    let taper_slot = end_of_second_fields(bytes, second_at)?;
     let (_, separator) = nullable_slot(bytes, taper_slot, members)?;
     if bytes.get(separator) != Some(&0) {
         return None;

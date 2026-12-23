@@ -55,6 +55,65 @@ pub(crate) struct SelectionHops<'c> {
     pub(crate) classes: HashMap<u16, &'c str>,
 }
 
+/// The classes of a hop that wraps the hop of a face it copies or offsets: the class, its code
+/// in a `FACE_ID_2001` list (§5), and its own words, which stand before the wrapped hop there and
+/// after it in a lane. A word that the lane leaves out is `0`.
+const WRAPPING_CLASSES: [(&str, u32, usize); 9] = [
+    ("moDerivedSurfIdRep_c", code::DERIVED, 1),
+    ("moPLineSurfIdRep_c", code::SPLIT_LINE, 1),
+    ("moMirPatternSurfIdRep_c", code::MIRROR_PATTERN, 0),
+    ("moIndirectSurfIdRep_c", code::INDIRECT, 0),
+    ("moLPatternSurfIdRep_c", code::LINEAR_PATTERN, 2),
+    ("moCirPatternSurfIdRep_c", code::CIRCULAR_PATTERN, 1),
+    ("moCirPatternSurfIdRep2_c", code::CIRCULAR_PATTERN_2, 2),
+    ("moShellSurfIdRep_c", code::SHELL, 0),
+    ("moCopySurfIdRep_c", code::COPY, 1),
+];
+
+/// The codes of the wrapping classes in a `FACE_ID_2001` list.
+pub(crate) mod code {
+    pub(crate) const CIRCULAR_PATTERN: u32 = 52;
+    pub(crate) const COPY: u32 = 53;
+    pub(crate) const DERIVED: u32 = 55;
+    pub(crate) const INDIRECT: u32 = 56;
+    pub(crate) const LINEAR_PATTERN: u32 = 57;
+    pub(crate) const MIRROR_PATTERN: u32 = 59;
+    pub(crate) const SPLIT_LINE: u32 = 62;
+    pub(crate) const SHELL: u32 = 65;
+    pub(crate) const CIRCULAR_PATTERN_2: u32 = 124;
+}
+
+/// The own words of the wrapping class whose code is `code`.
+pub(crate) fn wrapper_words(code: u32) -> Option<usize> {
+    let mut classes = WRAPPING_CLASSES.iter();
+    classes
+        .find(|(_, known, _)| *known == code)
+        .map(|(_, _, words)| *words)
+}
+
+/// The `FACE_ID_2001` list of a hop of `class` that wraps the hop of the list `inner` and
+/// writes `words` after it.
+pub(crate) fn wrapper_list(
+    class: &str,
+    producer: u32,
+    timestamp: u32,
+    words: &[u32],
+    inner: &[u32],
+) -> Option<Vec<u32>> {
+    let &(_, code, own) = WRAPPING_CLASSES
+        .iter()
+        .find(|(name, _, _)| *name == class)?;
+    let written = words.len().min(own);
+    if words[written..].iter().any(|word| *word != 0) {
+        return None;
+    }
+    let mut list = vec![code, producer, timestamp, 0];
+    list.extend_from_slice(&words[..written]);
+    list.resize(list.len() + own - written, 0);
+    list.extend_from_slice(inner);
+    Some(list)
+}
+
 /// The own words one identity class writes (`sldprt.md` §2.3).
 pub(crate) fn own_words(class: &str) -> Option<usize> {
     CLASSES

@@ -18,6 +18,7 @@ use crate::container::ContainerScan;
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::legacy_geometry::LegacySurfaceNamespace;
 use crate::topology::HalfEdgeId;
+use crate::vecmath::{dot, normalize, unit_length};
 
 use super::super::native::annotate;
 use super::super::sketch_transfer::recipe::FeatureSchemaClasses;
@@ -36,6 +37,7 @@ use super::vertices::{solved_topological_vertices, VisibleModelCurves};
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
+const EPS_TWIN_CONSTANT: f64 = 1.0e-9;
 
 fn existing_plane_agrees_with_topology(
     geometry: &SurfaceGeometry,
@@ -206,6 +208,449 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
     Ok(transferred)
 }
 
+/// Transfer cylinder carriers proved by the analytic boundary curves of a
+/// topology face that has no surface row.
+pub(in crate::decode) fn transfer_topology_bound_cylinders(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
+    source_carriers: &mut SourceUnitCarriers,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
+    let solved_vertices = solved_topological_vertices(
+        ctx,
+        scan,
+        ir,
+        &carriers,
+        nurbs_endpoint_witnesses,
+        source_carriers,
+    )?;
+    let model_curves = VisibleModelCurves::new(&ir.geometry.curves);
+    let mut face_loops = BTreeMap::<u32, Vec<_>>::new();
+    for lp in &scan.topology.loops {
+        if let Some(face_id) = lp.face_id() {
+            face_loops.entry(face_id.get()).or_default().push(lp);
+        }
+    }
+    let mut existing_any = BTreeSet::new();
+    let mut existing_visible = BTreeMap::<u32, Vec<usize>>::new();
+    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
+        for prefix in [
+            "creo:visibgeom:surface#",
+            "creo:novisgeom:surface#",
+            "creo:actdatums:surface#",
+        ] {
+            if let Some(id) = crate::identity::numbered_identity(surface.id.as_str(), prefix) {
+                existing_any.insert(id);
+                if prefix == "creo:visibgeom:surface#" {
+                    existing_visible.entry(id).or_default().push(index);
+                }
+            }
+        }
+    }
+    let incidence: BTreeMap<HalfEdgeId, _> = scan
+        .topology
+        .half_edge_vertex_incidence
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect();
+    let edge_vertices =
+        crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
+    let mut transferred = 0;
+    for (face_id, loops) in face_loops {
+        let existing_indices = existing_visible
+            .get(&face_id)
+            .map_or(&[][..], Vec::as_slice);
+        let replace_unknown = match existing_indices {
+            [] => false,
+            [index] => matches!(
+                source_carriers.surface_geometry(&ir.geometry.surfaces[*index]),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+            ),
+            _ => continue,
+        };
+        if existing_any.contains(&face_id) && !replace_unknown {
+            continue;
+        }
+        let mut boundary = BTreeMap::new();
+        let mut complete = true;
+        for half_edge in loops.iter().flat_map(|lp| lp.half_edges().iter()) {
+            if boundary.contains_key(&half_edge.curve_id) {
+                continue;
+            }
+            let Some(curve) = model_curves.unique(&ir.geometry.curves, half_edge.curve_id) else {
+                complete = false;
+                break;
+            };
+            boundary.insert(half_edge.curve_id, source_carriers.curve_geometry(curve));
+        }
+        if !complete || boundary.len() < 3 {
+            continue;
+        }
+        let Some(frame) = topology_bound_cylinder_frame(
+            scan,
+            face_id,
+            &boundary,
+            &solved_vertices,
+            &edge_vertices,
+        ) else {
+            continue;
+        };
+        let TopologyBoundCylinderFrame {
+            origin,
+            axis,
+            reference,
+            radius,
+        } = frame;
+        let Ok(cylinder) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::from(origin),
+            Vector3::from(axis),
+            Vector3::from(reference),
+            radius,
+        ) else {
+            continue;
+        };
+        let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder));
+        let id = crate::identity::compose_checked::<SurfaceId>(
+            &crate::identity::VISIBGEOM_SURFACE,
+            face_id,
+        )?;
+        let reversed = if replace_unknown {
+            let Some(row) =
+                crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
+                    .into_iter()
+                    .find(|row| row.id == face_id)
+            else {
+                continue;
+            };
+            source_carriers.replace_surface_geometry(
+                ctx,
+                &mut ir.geometry.surfaces[existing_indices[0]],
+                geometry,
+            )?;
+            row.reversed
+        } else {
+            let Some(reversed) = topology_bound_cylinder_reversed(
+                face_id,
+                &loops,
+                &geometry,
+                scan,
+                &boundary,
+                &solved_vertices,
+                &incidence,
+            ) else {
+                continue;
+            };
+            ctx.charge_entities(1, "admit Creo model surfaces")?;
+            source_carriers.admit_surface(
+                ctx,
+                ir,
+                Surface {
+                    id: id.clone(),
+                    geometry,
+                    source_object: Some(SourceObjectAssociation {
+                        geometry_role: None,
+                        format: cadmpeg_ir::codec_id!("creo"),
+                        object_id: crate::identity::source_object_id_checked(format_args!(
+                            "VisibGeom:{face_id}"
+                        ))?,
+                        instance_path: Vec::new(),
+                    }),
+                },
+            )?;
+            reversed
+        };
+        source_carriers.mark_topology_bound_cylinder(id.clone(), reversed);
+        annotate(
+            annotations,
+            &id,
+            "VisibGeom",
+            0,
+            "cylinder_topology_boundary",
+            Exactness::Derived,
+        )?;
+        transferred += 1;
+    }
+    Ok(transferred)
+}
+
+fn rotate_about_axis(vector: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
+    let cosine = angle.cos();
+    let sine = angle.sin();
+    let cross = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(vector)));
+    let axial = dot(axis, vector);
+    std::array::from_fn(|index| {
+        vector[index] * cosine + cross[index] * sine + axis[index] * axial * (1.0 - cosine)
+    })
+}
+
+#[derive(Clone, Copy)]
+struct TopologyBoundCylinderFrame {
+    origin: [f64; 3],
+    axis: [f64; 3],
+    reference: [f64; 3],
+    radius: f64,
+}
+
+fn topology_bound_cylinder_frame(
+    scan: &ContainerScan,
+    face_id: u32,
+    boundary: &BTreeMap<u32, &CurveGeometry>,
+    solved_vertices: &BTreeMap<u32, [f64; 3]>,
+    edge_vertices: &BTreeMap<u32, [std::num::NonZeroU32; 2]>,
+) -> Option<TopologyBoundCylinderFrame> {
+    let mut circles = Vec::new();
+    let mut lines = Vec::new();
+    for (&curve_id, geometry) in boundary {
+        match geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
+                let center = circle.center().get();
+                circles.push((
+                    [center.x, center.y, center.z],
+                    unit_length(*circle.frame().axis()),
+                    circle.radius().get(),
+                ));
+            }
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+                lines.push((curve_id, analytic_boundary_line(geometry)?));
+            }
+            _ => return None,
+        }
+    }
+    if circles.len() < 2 || lines.is_empty() {
+        return None;
+    }
+    let (center0, base_axis, radius) = circles[0];
+    if !radius.is_finite() || radius <= EPS_NEAR_ZERO {
+        return None;
+    }
+    let scale = center0
+        .into_iter()
+        .chain(base_axis)
+        .map(f64::abs)
+        .fold(radius.max(1.0), f64::max);
+    for &(center, axis, circle_radius) in &circles {
+        (dot(axis, base_axis).abs() >= 1.0 - EPS_AGREE).then_some(())?;
+        ((circle_radius - radius).abs() <= EPS_AGREE * scale).then_some(())?;
+        let offset: [f64; 3] = std::array::from_fn(|index| center[index] - center0[index]);
+        let axial = dot(offset, base_axis);
+        let transverse: [f64; 3] =
+            std::array::from_fn(|index| offset[index] - axial * base_axis[index]);
+        (dot(transverse, transverse).sqrt() <= EPS_AGREE * scale).then_some(())?;
+    }
+    circles
+        .iter()
+        .any(|(center, _, _)| {
+            let offset: [f64; 3] = std::array::from_fn(|index| center[index] - center0[index]);
+            dot(offset, base_axis).abs() > EPS_AGREE * scale
+        })
+        .then_some(())?;
+    for &(_, line) in &lines {
+        (dot(line.direction, base_axis).abs() >= 1.0 - EPS_AGREE).then_some(())?;
+        let offset: [f64; 3] = std::array::from_fn(|index| line.origin[index] - center0[index]);
+        let axial = dot(offset, base_axis);
+        let transverse: [f64; 3] =
+            std::array::from_fn(|index| offset[index] - axial * base_axis[index]);
+        let distance = dot(transverse, transverse).sqrt();
+        ((distance - radius).abs() <= EPS_AGREE * scale).then_some(())?;
+    }
+    let mut chart: Option<TopologyBoundCylinderFrame> = None;
+    for &(curve_id, _) in &lines {
+        let paths: Vec<_> = scan
+            .curves
+            .pcurves
+            .iter()
+            .filter(|path| {
+                path.curve_id == curve_id
+                    && path
+                        .faces
+                        .iter()
+                        .flatten()
+                        .any(|face| face.get() == face_id)
+            })
+            .collect();
+        for path in paths {
+            let side = path
+                .faces
+                .iter()
+                .position(|face| face.map(std::num::NonZero::get) == Some(face_id))?;
+            let endpoints = if side == 0 {
+                path.face_0_endpoints
+            } else {
+                path.face_1_endpoints
+            };
+            let [first, second] = endpoints;
+            let parameter_scale = first[0]
+                .abs()
+                .max(second[0].abs())
+                .max(first[1].abs())
+                .max(second[1].abs())
+                .max(1.0);
+            ((first[0] - second[0]).abs() <= EPS_AGREE * parameter_scale).then_some(())?;
+            ((first[1] - second[1]).abs() > EPS_AGREE * parameter_scale).then_some(())?;
+            let reversed_directions =
+                crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id)
+                    .into_iter()
+                    .find(|row| row.id == curve_id)
+                    .is_some_and(|row| row.directions == [0xf6, 0x01]);
+            let [start_vertex, end_vertex] = *edge_vertices.get(&curve_id)?;
+            let [start_vertex, end_vertex] = if reversed_directions {
+                [end_vertex, start_vertex]
+            } else {
+                [start_vertex, end_vertex]
+            };
+            let start = *solved_vertices.get(&start_vertex.get())?;
+            let end = *solved_vertices.get(&end_vertex.get())?;
+            let displacement: [f64; 3] = std::array::from_fn(|index| end[index] - start[index]);
+            let delta_axis = dot(displacement, base_axis);
+            let delta_v = second[1] - first[1];
+            (delta_axis.abs() > EPS_AGREE * scale).then_some(())?;
+            let axis = if delta_axis * delta_v > 0.0 {
+                base_axis
+            } else {
+                base_axis.map(|value| -value)
+            };
+            let offset: [f64; 3] = std::array::from_fn(|index| start[index] - center0[index]);
+            let axial = dot(offset, axis);
+            let radial_vector: [f64; 3] =
+                std::array::from_fn(|index| offset[index] - axial * axis[index]);
+            let radial = normalize(radial_vector)?;
+            let reference = rotate_about_axis(radial, axis, -first[0]);
+            let reference = normalize(reference)?;
+            let origin: [f64; 3] =
+                std::array::from_fn(|index| center0[index] + axis[index] * (axial - first[1]));
+            let candidate = TopologyBoundCylinderFrame {
+                origin,
+                axis,
+                reference,
+                radius,
+            };
+            if let Some(previous) = chart {
+                let agree = |left: [f64; 3], right: [f64; 3]| {
+                    (0..3).all(|index| (left[index] - right[index]).abs() <= EPS_AGREE * scale)
+                };
+                (agree(candidate.origin, previous.origin)
+                    && agree(candidate.axis, previous.axis)
+                    && agree(candidate.reference, previous.reference))
+                .then_some(())?;
+            } else {
+                chart = Some(candidate);
+            }
+            let transverse = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(reference)));
+            let predicted: [f64; 3] = std::array::from_fn(|index| {
+                reference[index] * first[0].cos() + transverse[index] * first[0].sin()
+            });
+            let residual = dot(radial, predicted);
+            ((residual - 1.0).abs() <= EPS_AGREE).then_some(())?;
+            let start_v = dot(
+                std::array::from_fn(|index| start[index] - origin[index]),
+                axis,
+            );
+            let end_v = dot(
+                std::array::from_fn(|index| end[index] - origin[index]),
+                axis,
+            );
+            ((start_v - first[1]).abs() <= EPS_AGREE * scale
+                && (end_v - second[1]).abs() <= EPS_AGREE * scale)
+                .then_some(())?;
+        }
+    }
+    chart
+}
+
+fn uv_agrees(first: [f64; 2], second: [f64; 2]) -> bool {
+    let scale = first[0]
+        .abs()
+        .max(second[0].abs())
+        .max(first[1].abs())
+        .max(second[1].abs())
+        .max(1.0);
+    let mut delta = first[0] - second[0];
+    delta -= (delta / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+    delta.abs() <= 1.0e-5 * scale && (first[1] - second[1]).abs() <= 1.0e-5 * scale
+}
+
+fn surface_uv(geometry: &SurfaceGeometry, point: [f64; 3]) -> Option<[f64; 2]> {
+    let uv = cadmpeg_ir::eval::analytic_surface_parameters(geometry, Point3::from(point))?.get();
+    Some([uv.u, uv.v])
+}
+
+fn topology_bound_cylinder_reversed(
+    face_id: u32,
+    loops: &[&crate::topology::Loop],
+    geometry: &SurfaceGeometry,
+    scan: &ContainerScan,
+    boundary: &BTreeMap<u32, &CurveGeometry>,
+    solved_vertices: &BTreeMap<u32, [f64; 3]>,
+    incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
+) -> Option<bool> {
+    let mut total_twice_area: f64 = 0.0;
+    let mut scale = 1.0_f64;
+    for lp in loops {
+        let mut polygon: Vec<[f64; 2]> = Vec::new();
+        for half_edge in lp.half_edges() {
+            let binding = incidence.get(half_edge)?;
+            let start = *solved_vertices.get(&binding.start_vertex_id.get())?;
+            let end = *solved_vertices.get(&binding.end_vertex_id?.get())?;
+            let start_uv = surface_uv(geometry, start)?;
+            let end_uv = surface_uv(geometry, end)?;
+            let paths: Vec<_> = scan
+                .curves
+                .two_chart_pcurves
+                .iter()
+                .filter(|path| path.curve_id == half_edge.curve_id && path.faces.contains(&face_id))
+                .collect();
+            let points = if let [path] = paths.as_slice() {
+                let side = path.faces.iter().position(|face| *face == face_id)?;
+                let samples: Vec<[f64; 2]> =
+                    path.samples.iter().map(|sample| sample[side]).collect();
+                let first = *samples.first()?;
+                let last = *samples.last()?;
+                let forward = uv_agrees(first, start_uv) && uv_agrees(last, end_uv);
+                let reversed = uv_agrees(first, end_uv) && uv_agrees(last, start_uv);
+                if forward {
+                    samples
+                } else if reversed {
+                    samples.into_iter().rev().collect()
+                } else {
+                    return None;
+                }
+            } else {
+                matches!(
+                    boundary.get(&half_edge.curve_id)?,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+                )
+                .then_some(())?;
+                vec![start_uv, end_uv]
+            };
+            for mut point in points {
+                if let Some(previous) = polygon.last() {
+                    let mut delta = point[0] - previous[0];
+                    delta -= (delta / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+                    point[0] = previous[0] + delta;
+                }
+                polygon.push(point);
+            }
+        }
+        if polygon.len() < 3 {
+            return None;
+        }
+        let mut twice_area: f64 = 0.0;
+        for index in 0..polygon.len() {
+            let [first_u, first_v] = polygon[index];
+            let [second_u, second_v] = polygon[(index + 1) % polygon.len()];
+            twice_area += first_u * second_v - second_u * first_v;
+        }
+        for value in polygon.iter().flatten() {
+            scale = scale.max(value.abs());
+        }
+        total_twice_area += twice_area;
+    }
+    (total_twice_area.abs() > EPS_AGREE * scale * scale).then_some(total_twice_area > 0.0)
+}
+
 /// Solved vertex points of each face, in vertex-identifier order.
 fn topology_bound_face_points(
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
@@ -322,18 +767,23 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     }
     let mut curve_ids =
         ExactIdPositions::new(ir.geometry.curves.iter().map(|curve| curve.id.as_str()));
-    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
-        let id =
-            crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
+    let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
+    for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
+        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
         if curve_ids.contains(id.as_str()) {
             continue;
         }
         annotate(
             annotations,
             &id,
-            "VisibGeom",
+            section_name,
             cadmpeg_core::decode::u64_from_index(row.offset),
-            "unresolved_visible_curve_carrier",
+            if section_name == "NovisGeom" {
+                "unresolved_nonvisible_curve_carrier"
+            } else {
+                "unresolved_visible_curve_carrier"
+            },
             Exactness::Unknown,
         )?;
         ctx.charge_entities(1, "admit Creo model curves")?;
@@ -351,7 +801,7 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                     geometry_role: None,
                     format: cadmpeg_ir::codec_id!("creo"),
                     object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
+                        "{section_name}:{}",
                         row.id
                     ))?,
                     instance_path: Vec::new(),
@@ -889,12 +1339,170 @@ pub(in crate::decode) fn native_face_orientations(scan: &ContainerScan) -> BTree
             orientations.insert(plane.row.id, plane.row.reversed);
         }
     }
+    for (twin, partner) in periodic_twin_partners(scan) {
+        if let Some(&reversed) = orientations.get(&partner) {
+            orientations.insert(twin, reversed);
+        }
+    }
     orientations
+}
+
+pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMap<u32, u32> {
+    let visible_rows = UniqueById::new(scan.surfaces.rows.iter(), |row| row.id);
+    let mut known_ids = BTreeSet::new();
+    for row in scan
+        .surfaces
+        .rows
+        .iter()
+        .chain(&scan.surfaces.nonvisible_rows)
+        .chain(&scan.surfaces.cross_section_rows)
+    {
+        known_ids.insert(row.id);
+    }
+    for datum in &scan.planes.datum_cylinders {
+        known_ids.insert(datum.id);
+    }
+    for plane in &scan.planes.datum_boundary_planes {
+        known_ids.insert(plane.row.id);
+    }
+    let mut missing = BTreeSet::new();
+    for row in &scan.curves.topology_rows {
+        for face in row.faces.into_iter().flatten() {
+            if !known_ids.contains(&face.get()) {
+                missing.insert(face.get());
+            }
+        }
+    }
+    if missing.is_empty() {
+        return BTreeMap::new();
+    }
+    let constant_first = |curve_id: u32, face_id: u32| -> Option<bool> {
+        let charts: Vec<_> = scan
+            .curves
+            .two_chart_pcurves
+            .iter()
+            .filter(|path| path.curve_id == curve_id)
+            .collect();
+        if let [path] = charts.as_slice() {
+            let side = path.faces.iter().position(|face| *face == face_id)?;
+            let values = path.samples.iter().map(|sample| sample[side][0]);
+            let mut low = f64::INFINITY;
+            let mut high = f64::NEG_INFINITY;
+            for value in values {
+                if !value.is_finite() {
+                    return Some(false);
+                }
+                low = low.min(value);
+                high = high.max(value);
+            }
+            return Some(high - low <= EPS_TWIN_CONSTANT * high.abs().max(low.abs()).max(1.0));
+        }
+        let endpoints: Vec<_> = scan
+            .curves
+            .pcurves
+            .iter()
+            .filter(|path| path.curve_id == curve_id)
+            .collect();
+        let [path] = endpoints.as_slice() else {
+            return None;
+        };
+        let face = path
+            .faces
+            .iter()
+            .position(|face| face.map(std::num::NonZero::get) == Some(face_id))?;
+        let values = if face == 0 {
+            path.face_0_endpoints
+        } else {
+            path.face_1_endpoints
+        };
+        let scale = values
+            .iter()
+            .map(|endpoint| endpoint[0].abs())
+            .fold(1.0, f64::max);
+        Some((values[0][0] - values[1][0]).abs() <= EPS_TWIN_CONSTANT * scale)
+    };
+    let mut candidates = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
+        if !matches!(row.type_byte, 1 | 8) {
+            continue;
+        }
+        let [Some(first), Some(second)] = row.faces else {
+            continue;
+        };
+        let (twin, partner) = if missing.contains(&first.get()) && !missing.contains(&second.get())
+        {
+            (first.get(), second.get())
+        } else if missing.contains(&second.get()) && !missing.contains(&first.get()) {
+            (second.get(), first.get())
+        } else {
+            continue;
+        };
+        let Some(partner_row) = visible_rows.get(partner) else {
+            continue;
+        };
+        if !matches!(
+            partner_row.kind,
+            crate::surface::SurfaceKind::Cylinder
+                | crate::surface::SurfaceKind::Cone
+                | crate::surface::SurfaceKind::TorusOrSphere
+        ) {
+            continue;
+        }
+        if constant_first(row.id, twin) != Some(true) {
+            continue;
+        }
+        candidates.entry(twin).or_default().insert(partner);
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(twin, partners)| {
+            let mut partners = partners.into_iter();
+            let partner = partners.next()?;
+            partners.next().is_none().then_some((twin, partner))
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod namespace_tests {
     use super::native_face_orientations;
+
+    #[test]
+    fn periodic_twin_partner_follows_a_constant_u_seam() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+            id: 2,
+            kind: crate::surface::SurfaceKind::Cylinder,
+            feature_id: 1,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code00,
+            next_surface: 0,
+            offset: 0,
+        });
+        scan.curves
+            .topology_rows
+            .push(crate::curve::CurveTopologyRow {
+                id: 10,
+                type_byte: 1,
+                feature_id: 1,
+                directions: [1, 0xf6],
+                faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
+                next_edges: [0, 0],
+                offset: 0,
+            });
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 10,
+                faces: [1, 2],
+                samples: vec![[[0.5, 0.0], [0.5, 1.0]], [[0.5, 2.0], [0.5, 3.0]]],
+                offset: 0,
+            });
+        assert_eq!(
+            super::periodic_twin_partners(&scan).get(&1).copied(),
+            Some(2)
+        );
+    }
 
     #[test]
     fn native_face_orientations_reads_nonvisible_rows() {

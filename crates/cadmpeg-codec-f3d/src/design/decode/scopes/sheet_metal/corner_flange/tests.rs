@@ -36,7 +36,7 @@ fn frame() -> (Vec<u8>, Vec<u32>) {
     ] {
         write_marked_reference(&mut bytes, offset, index);
     }
-    bytes[layout::INSIDE_BEND_RADIUS..layout::INSIDE_BEND_RADIUS + 8]
+    bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.35f64.to_le_bytes());
     (
         bytes,
@@ -191,7 +191,7 @@ fn corner_flange_refuses_unproven_controls_counts_and_links() {
     }
     for radius in [0.0f64, -0.35, f64::NAN] {
         let mut invalid = bytes.clone();
-        invalid[layout::INSIDE_BEND_RADIUS..layout::INSIDE_BEND_RADIUS + 8]
+        invalid[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
             .copy_from_slice(&radius.to_le_bytes());
         assert!(
             exact_edge_flange_operation(&invalid, 0, layout::LEN, "361", "258", &references)

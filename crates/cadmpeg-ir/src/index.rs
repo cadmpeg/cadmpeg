@@ -269,6 +269,7 @@ macro_rules! define_model_index {
             curve_use_hulls: OnceLock<HashMap<&'a str, Option<[f64; 2]>, FastBuildHasher>>,
             edge_ranges: OnceLock<HashMap<&'a str, Option<crate::units::FiniteVector<2>>, FastBuildHasher>>,
             vertex_positions: OnceLock<HashMap<&'a str, (Point3, Option<f64>), FastBuildHasher>>,
+            single_use_edges: OnceLock<HashMap<&'a str, bool, FastBuildHasher>>,
             child_lists: OnceLock<crate::topology::ChildLists<'a>>,
             procedural: OnceLock<ProceduralLookups<'a>>,
             identities: OnceLock<IdentityUniverse<'a>>,
@@ -322,6 +323,7 @@ macro_rules! define_model_index {
                     curve_use_hulls: OnceLock::new(),
                     edge_ranges: OnceLock::new(),
                     vertex_positions: OnceLock::new(),
+                    single_use_edges: OnceLock::new(),
                     child_lists: OnceLock::new(),
                     procedural: OnceLock::new(),
                     identities: OnceLock::new(),
@@ -338,6 +340,14 @@ macro_rules! define_model_index {
             /// Builds the procedural construction index ahead of parallel queries.
             pub fn warm_procedural(&self) {
                 self.procedural();
+            }
+
+            /// Builds an identity universe large enough to be built in parallel,
+            /// ahead of queries from worker threads.
+            pub(crate) fn warm_identities(&self) {
+                if self.identity_slots() >= PARALLEL_UNIVERSE {
+                    self.identity_universe();
+                }
             }
 
             /// Builds all independent geometry indexes in parallel on large documents.
@@ -480,6 +490,20 @@ macro_rules! define_model_index {
                     }
                     positions
                 }).get(identity)
+            }
+
+            /// Whether exactly one coedge of the model uses `edge`.
+            pub fn edge_has_one_use(&self, edge: &str) -> bool {
+                self.single_use_edges.get_or_init(|| {
+                    let mut single = HashMap::default();
+                    for coedge in &self.ir.geometry.coedges {
+                        single
+                            .entry(coedge.edge.as_str())
+                            .and_modify(|single| *single = false)
+                            .or_insert(true);
+                    }
+                    single
+                }).get(edge) == Some(&true)
             }
 
             fn identity_universe(&self) -> &IdentityUniverse<'a> {
@@ -1019,7 +1043,7 @@ mod tests {
         };
         agree(&ir, true);
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .get_mut("records")
             .unwrap()
@@ -1069,7 +1093,7 @@ mod tests {
         assert!(!model_only.native_record_owns(native_id));
 
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .get_mut("records")
             .unwrap()

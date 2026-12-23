@@ -472,6 +472,10 @@ pub(crate) struct DesignEdgeOperand {
     pub(crate) recipe_structure: Option<DesignEdgeRecipeStructure>,
     /// Decode-only diagnostic, omitted from the wire representation.
     pub(crate) recipe_search_exhausted: bool,
+    /// Edges that the owning transition deletes and that the endpoint clauses
+    /// of the recipe bind, for a treatment operand. Decode-only, omitted from
+    /// the wire representation.
+    pub(crate) clause_edge_slots: Vec<i64>,
     /// Alternate two-clause structure decoded from a `SurfacePatch` edge
     /// recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -745,6 +749,7 @@ impl DesignEdgeOperand {
             recipe_program: draft.recipe_program,
             recipe_structure: draft.recipe_structure,
             recipe_search_exhausted: false,
+            clause_edge_slots: Vec::new(),
             surface_patch_recipe_structure: draft.surface_patch_recipe_structure,
             local_topology_references: draft.local_topology_references,
             candidate_faces: draft.candidate_faces,

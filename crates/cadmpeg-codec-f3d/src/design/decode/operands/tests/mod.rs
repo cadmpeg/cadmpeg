@@ -29,4 +29,5 @@ mod slotted_face_targets;
 mod construction_paths;
 
 mod multiple_profiles;
+mod point_data_references;
 mod text_selections;

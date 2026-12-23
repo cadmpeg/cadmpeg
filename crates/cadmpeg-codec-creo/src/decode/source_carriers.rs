@@ -32,6 +32,7 @@ pub(super) struct SourceUnitCarriers {
     length_scale_mm: Option<PositiveReal>,
     surfaces: BTreeMap<SurfaceId, SurfaceGeometry>,
     topology_bound_planes: BTreeSet<SurfaceId>,
+    topology_bound_cylinders: BTreeMap<SurfaceId, bool>,
     curves: BTreeMap<CurveId, CurveGeometry>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
     sections: Vec<Section>,
@@ -47,6 +48,7 @@ impl SourceUnitCarriers {
             length_scale_mm: length_scale_mm.filter(|scale| scale.get() != 1.0),
             surfaces: BTreeMap::new(),
             topology_bound_planes: BTreeSet::new(),
+            topology_bound_cylinders: BTreeMap::new(),
             curves: BTreeMap::new(),
             edge_parameter_ranges: BTreeMap::new(),
             sections: Vec::new(),
@@ -226,6 +228,14 @@ impl SourceUnitCarriers {
         self.topology_bound_planes.contains(id)
     }
 
+    pub(super) fn mark_topology_bound_cylinder(&mut self, id: SurfaceId, reversed: bool) {
+        self.topology_bound_cylinders.insert(id, reversed);
+    }
+
+    pub(super) fn topology_bound_cylinder_sense(&self, id: &SurfaceId) -> Option<bool> {
+        self.topology_bound_cylinders.get(id).copied()
+    }
+
     pub(super) fn admit_surface(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -260,6 +270,7 @@ impl SourceUnitCarriers {
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
         let source_geometry = geometry.clone();
         self.topology_bound_planes.remove(&source_id);
+        self.topology_bound_cylinders.remove(&source_id);
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
         {
@@ -593,6 +604,7 @@ impl SourceUnitCarriers {
 
     pub(super) fn remove_surface(&mut self, id: &SurfaceId) {
         self.topology_bound_planes.remove(id);
+        self.topology_bound_cylinders.remove(id);
         self.surfaces.remove(id);
     }
 }
@@ -857,6 +869,7 @@ mod tests {
             Operation::Hole(Hole {
                 entry: None,
                 placements: vec![placement],
+                direction_from_axis: false,
                 form,
                 diameter: Some(length(unit)),
                 depth: Some(depth(unit)),
@@ -921,6 +934,7 @@ mod tests {
             }),
             Operation::Shell {
                 removed: Faces::Unread,
+                removed_from_reference: false,
                 thickness: Some(length(unit)),
                 side: Some(cadmpeg_ir::design::options::WallSide::Inside),
             },

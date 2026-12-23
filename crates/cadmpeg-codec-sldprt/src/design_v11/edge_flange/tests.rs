@@ -130,7 +130,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     </Keywords>"#;
     let ir = super::super::tests::part_with_history(keywords, &[]);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -404,7 +404,7 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
         ],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

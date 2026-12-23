@@ -555,10 +555,10 @@ pub(crate) fn nurbs_parameter_at_point(
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let key = || {
-        super::inverse_cache::key(&(
-            [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
-            nurbs,
-        ))
+        let mut key = super::replay_solves::CompactInputKey::default();
+        key.add([target.x.to_bits(), target.y.to_bits(), target.z.to_bits()].into_iter())?;
+        key.nurbs_curve(nurbs)?;
+        Some(key)
     };
     super::inverse_cache::curve(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)
@@ -1939,6 +1939,14 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
                     (-circle_radius - major_radius, std::f64::consts::PI)
                 } else {
                     continue;
+                };
+                // A reversed parameter frame gives at `(u, v)` the point the
+                // table gives at `(u + pi, pi - v)`, so the table's latitude
+                // is mirrored and its phase moves by half a turn.
+                let (offset, shift) = if torus_surface.parameter_frame_reversed() {
+                    (-offset, std::f64::consts::PI - shift)
+                } else {
+                    (offset, shift)
                 };
                 (*axis, *ref_direction, height.atan2(offset), shift)
             }

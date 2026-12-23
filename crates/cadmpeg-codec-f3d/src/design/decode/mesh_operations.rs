@@ -7,6 +7,7 @@ use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
+use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use crate::records::feature::mesh_sources::DesignMeshSource;
 use crate::records::feature::mesh_tessellation::{
     DesignMeshTessellation, DesignMeshTessellationOperand,
@@ -30,6 +31,7 @@ pub(crate) fn scope_bytes<'a>(
 #[derive(Default)]
 pub(crate) struct Read {
     pub(crate) tessellations: Vec<(String, DesignMeshTessellation)>,
+    pub(crate) operations: Vec<(String, DesignMeshOperation)>,
     pub(crate) sources: Vec<(String, Vec<DesignMeshSource>)>,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -279,7 +281,24 @@ pub(crate) fn read(
             ));
             continue;
         }
-        let mut reduction_source = None;
+        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
+            let Some(group) = group else {
+                return Ok(DesignMeshSource {
+                    wrapper,
+                    ..Default::default()
+                });
+            };
+            let held = records.group_body_references(ctx, group)?;
+            Ok(DesignMeshSource {
+                wrapper,
+                group: Some(group),
+                declared_count: held.declared_count,
+                members: held.member_references,
+                bodies: held.references,
+                selections: held.selections,
+                complete: held.framing.is_none(),
+            })
+        };
         if let Some(operation) = MeshOperationKind::from_name(kind) {
             let Ok(frame) = records.validate_scope(operation, scope.record_index) else {
                 continue;
@@ -287,18 +306,33 @@ pub(crate) fn read(
             let Ok(parsed) = read_scope(operation, frame.window()) else {
                 continue;
             };
+            if let Some(settings) = stated_settings(parsed.fields) {
+                let group = (parsed.source_group != 0).then_some(parsed.source_group);
+                out.sources
+                    .push((scope.id.clone(), vec![source(None, group)?]));
+                out.operations.push((
+                    scope.id.clone(),
+                    DesignMeshOperation {
+                        prefix_word: parsed.prefix_word,
+                        input_geometry: (parsed.input_geometry != 0)
+                            .then_some(parsed.input_geometry),
+                        output_geometry: parsed.output_geometry,
+                        settings,
+                        deviations: parsed
+                            .deviations
+                            .into_iter()
+                            .map(|(field, value)| (field.to_owned(), value))
+                            .collect(),
+                    },
+                ));
+                continue;
+            }
             let mut omitted = Vec::new();
-            if operation != MeshOperationKind::Reduce && parsed.source_group != 0 {
+            if parsed.source_group != 0 {
                 omitted.push("the source mesh group");
                 let captured = records.group_body_references(ctx, parsed.source_group)?;
                 if captured.references.iter().any(|body| *body != 0) {
                     omitted.push("the source mesh body references");
-                }
-                if operation == MeshOperationKind::Remove
-                    && (captured.declared_count.is_some()
-                        || captured.member_references.iter().any(|member| *member != 0))
-                {
-                    omitted.push("the removal source group membership");
                 }
             }
             if parsed.input_geometry != 0 {
@@ -317,46 +351,24 @@ pub(crate) fn read(
                 MeshOperationFields::Section { .. } => {
                     omitted.push("the section group and sketch reference slots");
                 }
-                MeshOperationFields::Reduce { .. } => {
-                    omitted.push("the reduction distribution and target selectors");
-                }
                 MeshOperationFields::Repair { .. } => {
                     omitted.push("the repair method and rebuild selectors");
                 }
                 MeshOperationFields::Remesh { .. } => {
-                    omitted.push("the remesh distribution selector");
+                    omitted.push(
+                        "the remesh distribution and target selectors and the sharp-edges and boundary flags",
+                    );
                 }
-                MeshOperationFields::Smooth { .. }
+                MeshOperationFields::Reduce { .. }
+                | MeshOperationFields::Smooth { .. }
                 | MeshOperationFields::Shell { .. }
                 | MeshOperationFields::ReverseNormals
                 | MeshOperationFields::Remove => {}
             }
             out.omitted(scope, &omitted);
-            if operation != MeshOperationKind::Reduce {
-                continue;
-            }
-            reduction_source = (parsed.source_group != 0).then_some(parsed.source_group);
+            continue;
         }
-        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
-            let Some(group) = group else {
-                return Ok(DesignMeshSource {
-                    wrapper,
-                    ..Default::default()
-                });
-            };
-            let held = records.group_body_references(ctx, group)?;
-            Ok(DesignMeshSource {
-                wrapper,
-                group: Some(group),
-                declared_count: held.declared_count,
-                members: held.member_references,
-                bodies: held.references,
-                complete: held.framing.is_none(),
-            })
-        };
-        let sources = if kind == "MeshReduce" {
-            vec![source(None, reduction_source)?]
-        } else {
+        let sources = {
             let Ok(parsed) = records.conversion_scope(ctx, scope.record_index)? else {
                 continue;
             };
@@ -470,9 +482,13 @@ pub(crate) enum MeshOperationFields {
         method: u32,
     },
     Remesh {
+        density_owner: Option<u32>,
+        preserve_sharp_edges: bool,
         distribution: u32,
         shape_preservation_owner: Option<u32>,
-        edge_length_owner: u32,
+        preserve_boundaries: bool,
+        edge_length_owner: Option<u32>,
+        target: u32,
     },
     Smooth {
         smoothness_owner: u32,
@@ -482,6 +498,35 @@ pub(crate) enum MeshOperationFields {
     },
     ReverseNormals,
     Remove,
+}
+
+/// The settings of the operations whose scope the design layer states.
+fn stated_settings(fields: MeshOperationFields) -> Option<DesignMeshSettings> {
+    let owner = |record: u32| (record != 0).then_some(record);
+    Some(match fields {
+        MeshOperationFields::Reduce {
+            tolerance_owner,
+            distribution,
+            proportion_owner,
+            target,
+            face_count_owner,
+        } => DesignMeshSettings::Reduce {
+            tolerance_owner: owner(tolerance_owner),
+            distribution,
+            proportion_owner: owner(proportion_owner),
+            target,
+            face_count_owner: owner(face_count_owner),
+        },
+        MeshOperationFields::Smooth { smoothness_owner } => DesignMeshSettings::Smooth {
+            smoothness_owner: owner(smoothness_owner),
+        },
+        MeshOperationFields::ReverseNormals => DesignMeshSettings::ReverseNormals,
+        MeshOperationFields::Remove => DesignMeshSettings::Remove,
+        MeshOperationFields::Section { .. }
+        | MeshOperationFields::Repair { .. }
+        | MeshOperationFields::Remesh { .. }
+        | MeshOperationFields::Shell { .. } => return None,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -502,6 +547,7 @@ pub(crate) struct MeshOperationBodyReferences {
     pub(crate) declared_count: Option<u32>,
     pub(crate) member_references: Vec<u32>,
     pub(crate) references: Vec<u32>,
+    pub(crate) selections: Vec<Option<[u32; 2]>>,
     pub(crate) framing: Option<MeshOperationFraming>,
 }
 
@@ -509,6 +555,19 @@ impl std::fmt::Display for MeshOperationFraming {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.0)
     }
+}
+
+/// The two selection words after the body reference of a source member: a
+/// reference, the first word, two GUID texts, and the second word.
+fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
+    cursor.reference("source member selection reference").ok()?;
+    let first = cursor.u32("source member selection word").ok()?;
+    for _ in 0..2 {
+        let (guid, end) = crate::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
+        crate::bytes::is_guid_hyphenated(&guid).then_some(())?;
+        cursor.at = end;
+    }
+    Some([first, cursor.u32("source member selection word").ok()?])
 }
 
 struct Cursor<'a> {
@@ -562,6 +621,14 @@ impl Cursor<'_> {
             self.deviations.push((field, u32::from(value)));
         }
         Ok(())
+    }
+
+    fn boolean(&mut self, field: &'static str) -> Result<bool, MeshOperationFraming> {
+        let value = self.u8(field)?;
+        if value > 1 {
+            self.deviations.push((field, u32::from(value)));
+        }
+        Ok(value == 1)
     }
 
     fn expect_u32(
@@ -637,20 +704,20 @@ pub(crate) fn read_scope(
             method: cursor.u32("method selector")?,
         },
         MeshOperationKind::Remesh => {
-            cursor.expect_u8("remesh-leading-byte:0", 0)?;
-            cursor.expect_u8("remesh-leading-byte:1", 0)?;
+            let density_owner = cursor.optional_reference("density owner reference")?;
+            let preserve_sharp_edges = cursor.boolean("sharp-edges flag")?;
             let distribution = cursor.u32("distribution selector")?;
             let shape_preservation_owner =
                 cursor.optional_reference("shape-preservation owner reference")?;
-            cursor.expect_u8("remesh-byte-after-shape-preservation", 0)?;
-            let edge_length_owner = cursor
-                .optional_reference("edge-length owner reference")?
-                .unwrap_or(0);
-            cursor.expect_u32("remesh-word-after-edge-length", 1)?;
+            let preserve_boundaries = cursor.boolean("preserve-boundaries flag")?;
             MeshOperationFields::Remesh {
+                density_owner,
+                preserve_sharp_edges,
                 distribution,
                 shape_preservation_owner,
-                edge_length_owner,
+                preserve_boundaries,
+                edge_length_owner: cursor.optional_reference("edge-length owner reference")?,
+                target: cursor.u32("target selector")?,
             }
         }
         MeshOperationKind::Smooth => MeshOperationFields::Smooth {
@@ -857,6 +924,7 @@ impl<'a> MeshOperationRecords<'a> {
             declared_count: None,
             member_references: Vec::new(),
             references: Vec::new(),
+            selections: Vec::new(),
             framing: None,
         };
         let result = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
@@ -891,13 +959,16 @@ impl<'a> MeshOperationRecords<'a> {
             captured.references = ctx.alloc_filled(count, 0, "F3D mesh operation source bodies")?;
             captured.member_references =
                 ctx.alloc_filled(count, 0, "F3D mesh operation source member references")?;
+            captured.selections =
+                ctx.alloc_filled(count, None, "F3D mesh operation source member selections")?;
             let mut failure = complete
                 .is_none()
                 .then_some(MeshOperationFraming("source group member count"));
-            for (member, body) in captured
+            for ((member, body), selection) in captured
                 .member_references
                 .iter_mut()
                 .zip(&mut captured.references)
+                .zip(&mut captured.selections)
             {
                 let index = match cursor.reference("source group member reference") {
                     Ok(index) => index,
@@ -907,23 +978,25 @@ impl<'a> MeshOperationRecords<'a> {
                     }
                 };
                 *member = index;
-                let read = (|| {
+                let read = (|| -> Result<_, MeshOperationFraming> {
                     let record = self.source_record(
                         index,
                         "source member record",
                         "1AA9CC7B-5C34-45DA-AE14-0444E7F966F2",
                         "6144EA59-3ACA-4172-9F14-A6531E94D69B",
                     )?;
-                    Cursor {
+                    let mut cursor = Cursor {
                         bytes: record,
                         at: member::BODY_REFERENCE,
                         deviations: Vec::new(),
-                    }
-                    .reference("source member body reference")
+                    };
+                    let body = cursor.reference("source member body reference")?;
+                    Ok((body, selection_words(&mut cursor)))
                 })();
                 match read {
-                    Ok(index) => {
+                    Ok((index, words)) => {
                         *body = index;
+                        *selection = words;
                         if let Err(error) = self.record(
                             index,
                             "source body record",

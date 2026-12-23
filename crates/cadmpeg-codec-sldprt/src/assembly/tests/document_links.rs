@@ -207,9 +207,13 @@ fn subassembly_links_reach_the_decoded_native_namespace() {
     let mut decoded = decoded_without_a_model();
     project(&ctx(), &tree())
         .unwrap()
-        .apply(&ctx(), &mut decoded)
+        .apply(
+            &ctx(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            &mut decoded,
+        )
         .unwrap();
-    let links = &decoded.ir.native.0["sldprt"].arenas()["assembly_links"];
+    let links = &decoded.ir.native.namespace_any("sldprt").unwrap().arenas()["assembly_links"];
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].id(), "sldprt:assembly:link#5");
     let fields = links[0].fields().unwrap();

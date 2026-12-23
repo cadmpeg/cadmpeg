@@ -317,3 +317,14 @@ fn loss_clone_preserves_provenance() {
     let copied = original.clone();
     assert_eq!(copied, original);
 }
+
+#[test]
+fn a_loss_writes_its_entity_only_when_it_names_one() {
+    let unnamed = LossNote::new(LossTaxonomy::TopologyNotTransferred, "a solid was reduced");
+    assert!(json::to_value(&unnamed).unwrap().get("entity").is_none());
+
+    let named = unnamed.with_entity("test:model:region#0001");
+    let wire = json::to_value(&named).unwrap();
+    assert_eq!(wire["entity"], "test:model:region#0001");
+    assert_eq!(json::from_value::<LossNote>(wire).unwrap(), named);
+}

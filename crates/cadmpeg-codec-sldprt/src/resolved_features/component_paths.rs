@@ -1,80 +1,51 @@
 //! Component path resolution and selection value encoding.
-use super::feature_sources::{FeatureSources, SourcedFeature};
+use super::feature_sources::{FeatureIndex, Lookup, SourcedFeature};
 use super::operations::feature_inline_operation_fields;
 use super::scalars::FeatureObjectNames;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Role};
+use crate::layout::component_edge_type_signature as signature;
 use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane, FeatureInputName,
 };
 use cadmpeg_core::decode::View;
 use std::collections::{HashMap, HashSet};
 
-enum ComponentProducer<'a> {
-    Missing,
-    Unique(&'a str),
-    Ambiguous,
+/// The object source of the feature that `component` names.
+fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
+    View::u32_le_at(
+        component.type_signature.as_ref(),
+        signature::NATIVE_FEATURE_OBJECT_ID,
+    )
 }
 
-fn component_producers<'feature>(
+pub(super) fn component_path_features(
     components: &[FeatureInputComponentPathEntry],
-    features: impl IntoIterator<Item = impl Into<SourcedFeature<'feature>>>,
-) -> HashMap<u32, ComponentProducer<'feature>> {
-    let mut by_source = HashMap::new();
-    for component in components {
-        let Some(source) = View::u32_le_at(component.type_signature.as_ref(), 4) else {
-            continue;
-        };
-        by_source.insert(source, ComponentProducer::Missing);
-    }
-    if by_source.is_empty() {
-        return by_source;
-    }
-    for feature in features {
-        let feature = feature.into();
-        let Some(source) = feature.source_value() else {
-            continue;
-        };
-        let Some(producer) = by_source.get_mut(&source) else {
-            continue;
-        };
-        *producer = match producer {
-            ComponentProducer::Missing => ComponentProducer::Unique(feature.feature.id.as_str()),
-            ComponentProducer::Unique(_) | ComponentProducer::Ambiguous => {
-                ComponentProducer::Ambiguous
-            }
-        };
-    }
-    by_source
-}
-
-pub(super) fn component_path_features<'a>(
-    components: &[FeatureInputComponentPathEntry],
-    features: impl IntoIterator<Item = impl Into<SourcedFeature<'a>>>,
+    features: &FeatureIndex<'_>,
 ) -> Vec<String> {
-    let by_source = component_producers(components, features);
     let mut result: Vec<String> = Vec::new();
-    for component in components {
-        let Some(source_id) = View::u32_le_at(component.type_signature.as_ref(), 4) else {
-            continue;
-        };
-        let Some(ComponentProducer::Unique(feature)) = by_source.get(&source_id) else {
-            continue;
-        };
-        if !result.iter().any(|existing| existing == feature) {
-            result.push((*feature).to_owned());
+    for producer in components
+        .iter()
+        .filter_map(component_source)
+        .filter_map(|source| features.unique_by_source(source))
+    {
+        if !result.contains(&producer.feature.id) {
+            result.push(producer.feature.id.clone());
         }
     }
     result
 }
 
-pub(super) fn component_path_consumer<'a>(
-    features: &FeatureSources<'a>,
-    consumer_ref: &str,
-) -> Option<SourcedFeature<'a>> {
-    features
+/// The features of the last component of the path that names any.
+pub(super) fn path_terminal<'a>(
+    components: &[FeatureInputComponentPathEntry],
+    features: &FeatureIndex<'a>,
+) -> Option<Lookup<'a>> {
+    components
         .iter()
-        .find(|consumer| consumer.feature.id == consumer_ref)
+        .rev()
+        .filter_map(component_source)
+        .find_map(|source| features.by_source(source))
 }
 
 pub(super) fn component_feature_precedes(
@@ -93,40 +64,39 @@ pub(super) fn component_feature_precedes(
     }
 }
 
+/// The features that `components` name and that precede the consumer, in path
+/// order.
 pub(super) fn component_path_input_features(
     components: &[FeatureInputComponentPathEntry],
-    features: &FeatureSources<'_>,
+    features: &FeatureIndex<'_>,
     consumer_ref: &str,
 ) -> Vec<String> {
-    let mut producers = component_path_features(components, features.iter());
-    if producers.is_empty() {
-        return producers;
-    }
-    let Some(consumer) = component_path_consumer(features, consumer_ref) else {
+    let Some(consumer) = features.first_by_id(consumer_ref) else {
         return Vec::new();
     };
-    let mut retained = 0;
-    for index in 0..producers.len() {
-        let found = features
-            .iter()
-            .find(|feature| feature.feature.id == producers[index]);
-        if let Some(feature) = found {
-            if component_feature_precedes(feature, consumer) {
-                producers.swap(retained, index);
-                retained += 1;
-            }
+    let mut producers: Vec<String> = Vec::new();
+    for component in components {
+        let Some(producer) = component_source(component)
+            .and_then(|source| features.unique_by_source(source))
+            .and_then(|producer| features.first_by_id(producer.feature.id.as_str()))
+        else {
+            continue;
+        };
+        if component_feature_precedes(producer, consumer)
+            && !producers.contains(&producer.feature.id)
+        {
+            producers.push(producer.feature.id.clone());
         }
     }
-    producers.truncate(retained);
     producers
 }
 
 pub(crate) fn surface_selection_producer_features(
     components: &[FeatureInputComponentPathEntry],
     terminal_feature_ref: Option<&str>,
-    features: &FeatureSources<'_>,
+    features: &FeatureIndex<'_>,
 ) -> Vec<String> {
-    let mut producers = component_path_features(components, features.iter());
+    let mut producers = component_path_features(components, features);
     if let Some(terminal) = terminal_feature_ref {
         if !producers.iter().any(|producer| producer == terminal) {
             producers.push(terminal.to_owned());
@@ -135,22 +105,12 @@ pub(crate) fn surface_selection_producer_features(
     producers
 }
 
-pub(crate) fn component_path_terminal_feature<'a>(
+pub(crate) fn component_path_terminal_feature(
     components: &[FeatureInputComponentPathEntry],
-    features: impl IntoIterator<Item = impl Into<SourcedFeature<'a>>>,
+    features: &FeatureIndex<'_>,
 ) -> Option<String> {
-    let by_source = component_producers(components, features);
-    for component in components.iter().rev() {
-        let Some(source_id) = View::u32_le_at(component.type_signature.as_ref(), 4) else {
-            continue;
-        };
-        match by_source.get(&source_id) {
-            Some(ComponentProducer::Unique(feature)) => return Some((*feature).to_owned()),
-            Some(ComponentProducer::Ambiguous) => return None,
-            Some(ComponentProducer::Missing) | None => {}
-        }
-    }
-    None
+    let terminal = path_terminal(components, features)?.unique()?;
+    Some(terminal.feature.id.clone())
 }
 
 /// The record of the profile of each extrusion that every lane places beside
@@ -422,10 +382,14 @@ pub(crate) fn sketch_block_hosts<'a>(
                     })
                     .unwrap_or(objects.len());
                 let blocks = &objects[index + 1..end];
-                if objects
-                    .get(end)
-                    .and_then(|(_, feature)| crate::classification::classify(feature))
-                    != Some(crate::classification::FeatureClass::Extrude)
+                // A profile that lists its block definitions owns them whatever feature follows.
+                let listed =
+                    !blocks.is_empty() && profile.properties.contains_key("DissectableChildren");
+                if !listed
+                    && objects
+                        .get(end)
+                        .and_then(|(_, feature)| crate::classification::classify(feature))
+                        != Some(crate::classification::FeatureClass::Extrude)
                     || objects
                         .get(index + 1)
                         .is_some_and(|next| next.0 == objects[index].0)

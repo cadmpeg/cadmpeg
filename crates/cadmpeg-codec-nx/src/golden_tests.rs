@@ -1040,7 +1040,7 @@ static COVERED_ARENAS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
         let Ok(result) = NxCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) else {
             continue;
         };
-        if let Some(namespace) = result.ir().native.namespace("nx") {
+        if let Some(namespace) = result.ir().native.namespace_any("nx") {
             for (arena, records) in namespace.arenas() {
                 if !records.is_empty() {
                     covered.insert(arena.to_string());

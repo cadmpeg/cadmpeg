@@ -1891,9 +1891,9 @@ fn wide_owned_parameter_accepts_eleven_zero_bytes_after_expression() {
     assert_eq!(parameter.name(), "d1");
     assert_eq!(parameter.evaluated_value().get(), 1.0);
 
-    for extra_at in [expression_end + 9, expression_end + 10] {
+    for refused_at in [expression_end + 7, expression_end + 10] {
         let mut nonzero = frame.clone();
-        nonzero[extra_at] = 1;
+        nonzero[refused_at] = 1;
         assert!(parse_design_parameter_record(&nonzero).is_none());
     }
     let mut longer = frame.clone();

@@ -426,10 +426,13 @@ fn a_compact_sketch_places_its_walked_texts_once() {
     exact.texts.insert(
         lane.id.clone(),
         vec![WalkedText {
+            outline: std::sync::Arc::default(),
+            characters: Vec::new(),
             at: 4,
             content: "Label A".to_owned(),
             position: [0.002, 0.003, 0.0],
             format: Some(WalkedCharFormat {
+                outline: std::sync::Arc::default(),
                 at: 0,
                 font: "Font A".to_owned(),
                 size: TextSize::CapHeight(0.005),

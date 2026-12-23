@@ -52,6 +52,8 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
     check::{Check, Finding},
     Severity as FindingSeverity,
@@ -87,7 +89,7 @@ impl FcstdCodec {
         ctx: &DecodeContext<'_>,
         ir: &CadIr,
     ) -> Result<Vec<serde_json::Value>, CodecError> {
-        let Some(namespace) = ir.native.namespace("fcstd") else {
+        let Some(namespace) = ir.native.own(cadmpeg_ir::codec::Codec::native_token(self)) else {
             return Ok(Vec::new());
         };
         let properties =
@@ -112,7 +114,15 @@ impl FcstdCodec {
         attribute: &str,
         value: impl Into<String>,
     ) -> Result<(), CodecError> {
-        mutation::set_value_attribute(ir, owner, property, value_order, attribute, value.into())
+        mutation::set_value_attribute(
+            cadmpeg_ir::codec::Codec::native_token(self),
+            ir,
+            owner,
+            property,
+            value_order,
+            attribute,
+            value.into(),
+        )
     }
 }
 
@@ -144,8 +154,12 @@ fn object_findings(objects: &[native::ObjectRecord]) -> Vec<Finding> {
     findings
 }
 
-fn validate_native(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.namespace("fcstd") else {
+fn validate_native(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &CadIr,
+) -> Result<Vec<Finding>, CodecError> {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
     macro_rules! arena {
@@ -811,10 +825,11 @@ impl CodecBackend for FcstdCodec {
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         ir: &CadIr,
         _source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<Finding>, CodecError> {
-        crate::validate_native(ctx, ir)
+        crate::validate_native(ctx, token, ir)
     }
 
     fn detect_impl(
@@ -856,7 +871,12 @@ impl CodecBackend for FcstdCodec {
         container::summarize(ctx, scan)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let side = cadmpeg_core::decode::DecodeArena::new();
         let mut scan = container::scan(ctx, root, &side)?;
         let mut admitted_entities = 0_u64;
@@ -918,7 +938,7 @@ impl CodecBackend for FcstdCodec {
         }
         let unreadable_losses_at = scan.losses.len();
         let mut unreadable_drops = std::collections::BTreeMap::new();
-        let keeps_native = ctx.depth() != DecodeDepth::Geometry && ctx.wants_native("fcstd");
+        let keeps_native = native::keeps_native(ctx);
         let mut omitted_history = false;
         let mut omitted_states = false;
         let mut native = cadmpeg_ir::native::NativeNamespace::default();
@@ -1436,7 +1456,8 @@ impl CodecBackend for FcstdCodec {
                 // Joint dimensions, sketch records and evaluations can name
                 // individual properties even when the writer reads no archive.
                 let design = &ir.design;
-                let referenced = design
+                let stubs = ir.native_unknowns("fcstd")?;
+                let mut referenced = design
                     .parameters
                     .iter()
                     .filter_map(|v| v.native_ref.as_ref())
@@ -1464,8 +1485,28 @@ impl CodecBackend for FcstdCodec {
                             .iter()
                             .filter_map(|v| v.native_ref.as_ref()),
                     )
+                    .chain(stubs.iter().flat_map(|stub| &stub.links))
                     .map(cadmpeg_ir::ids::Identity::as_str)
+                    .chain(ir.process.toolpaths.iter().filter_map(
+                        |toolpath| match &toolpath.content {
+                            ToolpathContent::Native(record) => Some(record.as_str()),
+                            ToolpathContent::Motions { .. } => None,
+                        },
+                    ))
                     .collect::<HashSet<_>>();
+                // A selection and a source setting hold the identity of their
+                // property as text.
+                let property_ids = graph
+                    .properties
+                    .iter()
+                    .map(|property| property.id.as_str())
+                    .collect::<HashSet<_>>();
+                for feature in &design.features {
+                    native::collect_named(feature, &property_ids, &mut referenced)?;
+                }
+                for entity in &design.sketch_entities {
+                    native::collect_named(&entity.source_settings, &property_ids, &mut referenced)?;
+                }
                 if !referenced.is_empty() {
                     native.set_arena_from(
                         ctx,
@@ -1517,7 +1558,7 @@ impl CodecBackend for FcstdCodec {
         }
         if keeps_native || !native.arenas().is_empty() {
             ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+                .own_mut(token)
                 .arenas_mut()
                 .append(native.arenas_mut());
         }
@@ -1592,6 +1633,7 @@ impl CodecBackend for FcstdCodec {
     fn record_codec_digests(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
         decoded: &mut Decoded,
     ) -> Result<(), CodecError> {
         if ctx.depth() == DecodeDepth::Design && ctx.wants_native("fcstd") {
@@ -1621,10 +1663,11 @@ impl EncoderBackend for FcstdCodec {
     fn plan_resolved(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::target::plan(ctx, input, &target)
+        writer::target::plan(ctx, token, input, &target)
     }
 }
 

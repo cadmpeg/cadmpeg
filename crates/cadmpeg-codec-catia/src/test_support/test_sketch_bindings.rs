@@ -2,7 +2,8 @@
 //! Source streams for membership and point-value binding controls.
 
 use super::test_object_graph::{
-    catalog_stream, entity_table_record_with_value, object_graph_from_records, object_graph_record,
+    catalog_stream, entity_table_record_with_value, object_graph_record, paired_object_graph,
+    GraphRecord, SeparatorField,
 };
 
 pub(crate) fn finite_pair(first: u64, second: u64) -> Vec<u8> {
@@ -16,7 +17,7 @@ pub(crate) fn finite_pair(first: u64, second: u64) -> Vec<u8> {
 
 pub(crate) fn roster() -> Vec<u8> {
     vec![
-        0x3b, 0x84, 0x81, 0x82, 0x81, 0x82, 0x81, 0x83, 0x81, 0xcd, 0x81, 0x84, 0xfe,
+        0x3b, 0x85, 0x81, 0x83, 0x81, 0x83, 0x81, 0x84, 0x81, 0xce, 0x81, 0x81, 0x85, 0xfe,
     ]
 }
 
@@ -27,43 +28,54 @@ pub(crate) fn sketch_bindings_source(
     compact_points: bool,
     point_class: &str,
 ) -> Vec<u8> {
-    let sketch_head: &[u8] = if compact_sketch {
-        &[0x12, 0x88, 0x84]
-    } else {
-        &[0x54, 1, 0x88, 0x84, 0x83]
+    let compact =
+        |head: &[u8], payload: &[u8]| -> GraphRecord { object_graph_record(head, payload).into() };
+    let plain = |lead: u8, owner: u32, storage: Option<u32>| {
+        SeparatorField::new(lead, 0xa6, owner, 6, storage).with_payload(&[0xfe])
     };
-    let point_head: &[u8] = if compact_points {
-        &[0x12, 0x83, 0x85]
-    } else {
-        &[0x14, 1, 0x83, 0x85]
-    };
-    let objects = [
-        object_graph_record(sketch_head, roster),
-        object_graph_record(&[0x54, 1, 0x85, 0x86, 0x83], &[0xfe]),
-        object_graph_record(&[0x54, 1, 0x85, 0x86, 0x83], &[0xfe]),
-        object_graph_record(point_head, &[0xfe]),
-        object_graph_record(&[0x14, 1, 0x81, 0x86], &[0xfe]),
-        object_graph_record(&[0x14, 1, 0x82, 0x86], &[0xfe]),
-        object_graph_record(point_head, &[0xfe]),
-        object_graph_record(&[0x14, 1, 0x89, 0x86], &[0xfe]),
-    ];
-    let mut source = Vec::new();
-    for identity in 1..=8 {
-        let value = if identity == 3 {
-            coordinate_value
+    let point = || {
+        if compact_points {
+            compact(&[0x12, 0x83, 0x85], &[0xfe])
         } else {
-            &[0xfe]
-        };
-        source.extend(entity_table_record_with_value(identity, value));
-    }
-    source.push(0xde);
-    source.extend(object_graph_from_records(&objects));
+            SeparatorField::new(0x14, 0xa5, 3, 5, None).with_payload(&[0xfe])
+        }
+    };
+    let sketch = if compact_sketch {
+        compact(&[0x12, 0x88, 0x84], roster)
+    } else {
+        SeparatorField::new(0x54, 0xa4, 8, 4, Some(3)).with_payload(roster)
+    };
+    let records = [
+        sketch,
+        plain(0x54, 5, Some(3)),
+        plain(0x54, 5, Some(3)),
+        point(),
+        plain(0x14, 1, None),
+        plain(0x14, 2, None),
+        point(),
+        plain(0x14, 9, None),
+    ];
+    let (entities, objects): (Vec<_>, Vec<_>) = (1..)
+        .zip(&records)
+        .map(|(identity, record)| {
+            let value = if identity == 3 {
+                coordinate_value
+            } else {
+                &[0xfe]
+            };
+            (
+                record.entity_record(identity, value),
+                record.object_record(),
+            )
+        })
+        .unzip();
+    let mut source = paired_object_graph(entities, &objects);
     source.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
         "catalogLinks",
         "",
-        "Sketch",
+        "PRTSketch",
         point_class,
         "Value",
     ]));
@@ -97,36 +109,30 @@ pub(crate) fn placed_sketch_catpart() -> Vec<u8> {
         0xe8, 0xe8, 0xfe,
     ];
     let pair = placed_sketch_pair();
-    let records = [
-        object_graph_record(
-            &[0x04, 0x01, 0x82, 0x84],
-            &[0x3b, 0x82, 0x81, 0x85, 0x81, 0x83, 0xfe],
-        ),
+    let sketch = SeparatorField::new(0x04, 0xa4, 2, 4, None);
+    let entities = [
+        sketch.entity_record(1, &[0xfe]),
+        entity_table_record_with_value(2, &[0xfe]),
+        entity_table_record_with_value(3, &pair),
+        entity_table_record_with_value(4, &[0xfe]),
+        entity_table_record_with_value(5, &frame),
+        entity_table_record_with_value(6, &[0xfe]),
+    ];
+    let objects = [
+        sketch.object_record(&[0x3b, 0x83, 0x81, 0x86, 0x81, 0x84, 0x81, 0xfe]),
         object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
         object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
         object_graph_record(&[0x12, 0x83, 0x86], &[0xfe]),
         object_graph_record(&[0x12, 0x82, 0x85], &[0xfe]),
         object_graph_record(&[0x12, 0x81, 0x85], &[0xfe]),
     ];
-    let mut stream = Vec::new();
-    for (id, value) in [
-        (1, &[0xfe][..]),
-        (2, &[0xfe][..]),
-        (3, pair.as_slice()),
-        (4, &[0xfe][..]),
-        (5, frame.as_slice()),
-        (6, &[0xfe][..]),
-    ] {
-        stream.extend(entity_table_record_with_value(id, value));
-    }
-    stream.push(0xde);
-    stream.extend(object_graph_from_records(&records));
+    let mut stream = paired_object_graph(entities, &objects);
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
         "catalogManager",
         "catalogLinks",
         "",
-        "Sketch",
+        "PRTSketch",
         "Length",
         "2DPoint",
     ]));

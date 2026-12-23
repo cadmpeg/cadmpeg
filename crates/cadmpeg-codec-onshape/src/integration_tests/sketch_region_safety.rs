@@ -55,7 +55,7 @@ fn fillet_edges_outside_the_rollback_state_keep_the_typed_operation() {
     assert_eq!(
         refusals(
             &result,
-            "deterministic edges id unavailable-edge is absent at this feature's rollback index"
+            "deterministic edges id unavailable-edge is absent at this feature's rollback index; no captured state; no input edge identity is proved"
         ),
         1,
         "{:?}",
@@ -85,7 +85,7 @@ fn chamfer_edges_outside_the_rollback_state_keep_the_typed_operation() {
     assert_eq!(
         refusals(
             &result,
-            "deterministic edges id unavailable-edge is absent at this feature's rollback index"
+            "deterministic edges id unavailable-edge is absent at this feature's rollback index; no captured state; no input edge identity is proved"
         ),
         1,
         "{:?}",

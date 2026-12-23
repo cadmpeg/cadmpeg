@@ -309,6 +309,58 @@ fn slotted_prologue_reads_one_sided_and_symmetric_directions_at_shifted_offsets(
 }
 
 #[test]
+fn a_one_sided_distance_at_a_shifted_offset_keeps_an_opaque_target_option_word() {
+    use crate::layout::current_extrude_non_target_extent_pair as pair;
+    const WORD: u32 = 0x1234_abcd;
+    let references = [10u32, 11, 12, 13];
+    let read = |bytes: &[u8]| {
+        super::super::exact_extrude_prologue(bytes, 0, 300, "300", "260", 300, &references)
+    };
+    for operation_offset in [26, 27] {
+        let mut bytes = vec![0; 304];
+        let mut put = |at: usize, value: u32| {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        put(20, 1);
+        put(operation_offset, 4);
+        put(operation_offset + 4, 1);
+        put(operation_offset + 8, 2);
+        let slots = operation_offset + 42;
+        for (slot, reference) in references.into_iter().enumerate() {
+            put(slots + 11 * slot + 1, reference);
+        }
+        let first = slots + 11 * references.len() + 3;
+        put(first, 1);
+        put(first + pair::TARGET_OPTION, WORD);
+        for slot in 0..references.len() {
+            bytes[slots + 11 * slot] = 1;
+        }
+        bytes[operation_offset + 13] = 1;
+        bytes[operation_offset + 34..operation_offset + 42].copy_from_slice(&1.0f64.to_le_bytes());
+
+        let value = read(&bytes).unwrap_or_else(|| panic!("operation at {operation_offset}"));
+        assert_eq!(value.extent(), Some(DesignExtrudeExtent::OneSidedDistance));
+        let word = value.opaque_distance_word().expect("the opaque word");
+        assert_eq!(word.value.get(), WORD);
+        assert_eq!(
+            word.byte_offset,
+            u64::try_from(first + pair::TARGET_OPTION).unwrap()
+        );
+
+        // A symmetric direction, another face extension, and a sheet do not take it.
+        for (at, changed) in [
+            (operation_offset + 4, 3),
+            (operation_offset + 8, 1),
+            (operation_offset + 13, 0),
+        ] {
+            let mut different = bytes.clone();
+            different[at] = changed;
+            assert!(read(&different).is_none(), "byte {at}");
+        }
+    }
+}
+
+#[test]
 fn slotted_prologue_reads_two_face_targets_outside_the_dedicated_shifted_frame() {
     let mut bytes = vec![0; 304];
     bytes[20..24].copy_from_slice(&1u32.to_le_bytes());

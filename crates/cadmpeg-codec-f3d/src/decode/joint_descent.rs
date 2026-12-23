@@ -3,6 +3,9 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::native::NativeToken;
+use std::collections::BTreeMap;
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
@@ -21,16 +24,20 @@ pub(crate) enum JointRebind {
 
 pub(crate) fn bind_standalone_joints(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     joints: &mut Vec<ScopeJoint>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     rebind_joint_descent(
         ctx,
+        token,
         ir,
         joints,
-        &std::collections::BTreeMap::new(),
-        &std::collections::BTreeMap::new(),
+        (
+            &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
+        ),
         JointRebind::CompleteScopes,
         losses,
     )
@@ -38,13 +45,13 @@ pub(crate) fn bind_standalone_joints(
 
 pub(crate) fn rebind_joint_descent(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     joints: &mut Vec<ScopeJoint>,
-    member_roots: &std::collections::BTreeMap<
-        cadmpeg_ir::ids::OccurrenceId,
-        cadmpeg_ir::ids::OccurrenceId,
-    >,
-    linked_assets: &std::collections::BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
+    (member_roots, linked_assets): (
+        &BTreeMap<OccurrenceId, OccurrenceId>,
+        &BTreeMap<OccurrenceId, String>,
+    ),
     mode: JointRebind,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
@@ -53,7 +60,7 @@ pub(crate) fn rebind_joint_descent(
     if joints.is_empty() {
         return Ok(());
     }
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(());
     };
     let carriers = namespace
@@ -319,7 +326,7 @@ pub(crate) fn rebind_joints(
     let mut refused = std::collections::BTreeSet::new();
     for joint in model.joints.iter_mut() {
         let joint_id = joint.id.clone();
-        if complete_scopes.contains(&joint.scope) {
+        if complete_scopes.contains(&joint.scope) && !joint.has_native_connector() {
             if !retain_complete_joint(joint, complete_children, &instances, mode, losses) {
                 refused.insert(joint_id.clone());
             }

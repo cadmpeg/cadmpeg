@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 mod compact_through_all;
+pub(crate) mod side_controls;
 pub(crate) mod through_all;
 pub(crate) mod walls;
 
@@ -369,6 +370,9 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     })
     .or_else(|| exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at))
     .or_else(|| exact_slotted_extrude_prologue(bytes, start, reference_count_at, reference_members))
+    .or_else(|| {
+        exact_opaque_distance_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
 }
 
 pub(super) fn extrude_prologue_loss(
@@ -387,8 +391,12 @@ pub(super) fn extrude_prologue_loss(
             reference_members,
             PrologueForm {
                 legacy_class_415_symmetric_distance: false,
-                typed,
-                any_direction: !typed,
+                spelling: if typed {
+                    PrologueSpelling::Typed
+                } else {
+                    PrologueSpelling::PlainAnyDirection
+                },
+                opaque_distance_word: true,
             },
             &mut failure,
         );
@@ -406,6 +414,16 @@ pub(super) fn extrude_prologue_loss(
 pub(crate) fn extrude_marked_reference_slots(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
+) -> Option<[Option<u32>; 7]> {
+    reference_slots(bytes, prologue, false)
+}
+
+/// The seven nullable reference slots between the profile normal and the
+/// first-side extent of `prologue`, in its plain or its typed spelling.
+fn reference_slots(
+    bytes: &[u8],
+    prologue: DesignExtrudePrologue,
+    typed: bool,
 ) -> Option<[Option<u32>; 7]> {
     let (operation_offset, first_side_extent_offset) = match prologue {
         DesignExtrudePrologue::ReferenceAware {
@@ -436,8 +454,16 @@ pub(crate) fn extrude_marked_reference_slots(
         match bytes.get(cursor)? {
             0 => cursor = cursor.checked_add(1)?,
             1 => {
-                *slot = Some(marked_record_reference(bytes, cursor)?);
-                cursor = cursor.checked_add(11)?;
+                let (record_index, width) = if typed {
+                    (
+                        crate::bytes::typed_local_reference_target(bytes, cursor)?,
+                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                    )
+                } else {
+                    (marked_record_reference(bytes, cursor)?, 11)
+                };
+                *slot = Some(record_index);
+                cursor = cursor.checked_add(width)?;
             }
             _ => return None,
         }
@@ -1210,8 +1236,8 @@ fn exact_current_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance,
-            typed: false,
-            any_direction: false,
+            spelling: PrologueSpelling::Plain,
+            opaque_distance_word: false,
         },
         &mut "prologue layout",
     )
@@ -1232,11 +1258,90 @@ fn exact_slotted_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance: false,
-            typed: false,
-            any_direction: true,
+            spelling: PrologueSpelling::PlainAnyDirection,
+            opaque_distance_word: false,
         },
         &mut "prologue layout",
     )
+}
+
+/// The current Extrude prologue of a solid one-sided distance that holds an
+/// opaque word in its target-option field. Every other form is tried first. An
+/// operation at offset 23 also starts the frame whose side extents are
+/// adjacent, which stores another field there, so that offset takes no word.
+fn exact_opaque_distance_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    [PrologueSpelling::Plain, PrologueSpelling::PlainAnyDirection]
+        .into_iter()
+        .find_map(|spelling| {
+            exact_current_extrude_prologue_with(
+                bytes,
+                start,
+                reference_count_at,
+                reference_members,
+                PrologueForm {
+                    legacy_class_415_symmetric_distance: false,
+                    spelling,
+                    opaque_distance_word: true,
+                },
+                &mut "prologue layout",
+            )
+        })
+}
+
+/// The stored fields that decide whether a distance Extrude can hold an opaque
+/// word, and where.
+#[derive(Clone, Copy)]
+pub(crate) struct OpaqueDistanceWordForm {
+    /// Offset of the operation in its scope.
+    pub(crate) operation: usize,
+    /// Whether the scope spells its references in 51 bytes.
+    pub(crate) typed: bool,
+    pub(crate) direction_face_extend: [u32; 2],
+    pub(crate) side_extents: [u32; 2],
+    pub(crate) solid: bool,
+    pub(crate) start: DesignExtrudeStart,
+    /// Whether the distance tail states a symmetric measurement.
+    pub(crate) measured: bool,
+}
+
+impl OpaqueDistanceWordForm {
+    /// Whether this form can hold `word` at `place` bytes after its first-side
+    /// extent.
+    pub(crate) fn admits(self, word: NonZeroU32, place: usize) -> bool {
+        if place == extrude_extent_pair::TARGET_OPTION {
+            self.admits_target_option(word.get())
+        } else {
+            self.stores_opaque_last_word() && TYPED_LAST_WORDS.contains(&place)
+        }
+    }
+
+    fn admits_target_option(self, word: u32) -> bool {
+        self.operation != offset_23_extrude_prologue::OPERATION
+            && self.solid
+            && self.start == DesignExtrudeStart::ProfilePlane
+            && match (self.direction_face_extend, self.side_extents) {
+                ([1, 2], [1, 0]) => !self.measured,
+                ([2, 2], [1, 1]) => self.typed && word == TYPED_TWO_SIDED_WORD,
+                ([3, 2], [1, 0 | 1]) => self.typed && self.measured,
+                _ => false,
+            }
+    }
+
+    /// Whether this is a two-sided distance of a typed-reference scope.
+    fn typed_two_sided(self) -> bool {
+        self.typed && self.direction_face_extend[0] == 2 && self.side_extents == [1, 1]
+    }
+
+    /// Whether the word that ends the distance tail of this form is opaque.
+    fn stores_opaque_last_word(self) -> bool {
+        self.typed_two_sided()
+            || (self.typed && self.direction_face_extend[0] == 1 && self.side_extents == [1, 0])
+    }
 }
 
 /// The Extrude prologue of a typed-reference scope, which has only the
@@ -1254,19 +1359,32 @@ pub(super) fn exact_typed_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance: false,
-            typed: true,
-            any_direction: false,
+            spelling: PrologueSpelling::Typed,
+            opaque_distance_word: true,
         },
         &mut "prologue layout",
     )
+}
+
+/// How the prologue spells its references, and the travel directions that the
+/// compact and shifted operation offsets take.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrologueSpelling {
+    /// Eleven-byte references, with one direction at those offsets.
+    Plain,
+    /// Eleven-byte references, with any direction at those offsets.
+    PlainAnyDirection,
+    /// 51-byte typed references.
+    Typed,
 }
 
 /// The prologue spelling and admission scope that one parse attempt accepts.
 #[derive(Clone, Copy)]
 struct PrologueForm {
     legacy_class_415_symmetric_distance: bool,
-    typed: bool,
-    any_direction: bool,
+    spelling: PrologueSpelling,
+    /// Whether the forms of `OpaqueDistanceWordForm` are admitted.
+    opaque_distance_word: bool,
 }
 
 /// The current Extrude prologue in one reference spelling. The typed form
@@ -1284,9 +1402,11 @@ fn exact_current_extrude_prologue_with(
 
     let PrologueForm {
         legacy_class_415_symmetric_distance,
-        typed,
-        any_direction,
+        spelling,
+        opaque_distance_word: admits_opaque_word,
     } = form;
+    let typed = spelling == PrologueSpelling::Typed;
+    let any_direction = spelling == PrologueSpelling::PlainAnyDirection;
 
     if legacy_class_415_symmetric_distance
         && (View::u32_le_at(bytes, start.checked_add(class_415::PREFIX_CONSTANT)?)? != 1
@@ -1557,6 +1677,9 @@ fn exact_current_extrude_prologue_with(
     }
     let first_side_target_ordinal = final_slot_reference.and_then(|record_index| {
         let scope_reference_ordinal = View::u32_le_at(bytes, extent_cursor)?;
+        if !side_controls::shape_target_ordinal_admitted(scope_reference_ordinal) {
+            return None;
+        }
         let ordinal = usize::try_from(scope_reference_ordinal).ok()?;
         if reference_members.get(ordinal) != Some(&record_index)
             || bytes.get(extent_cursor.checked_add(extrude_target::ZERO_SEPARATOR)?) != Some(&0)
@@ -1663,12 +1786,13 @@ fn exact_current_extrude_prologue_with(
     } else {
         let second_side_extent_offset =
             first_side_extent_offset.checked_add(extrude_extent_pair::SECOND_SIDE_EXTENT)?;
-        if bytes.get(
-            first_side_extent_offset.checked_add(extrude_extent_pair::ZERO_RUN_5)?
-                ..first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?,
-        )? != [0; 5]
-            && tapered_tail.is_none()
-        {
+        let separator =
+            bytes.get(first_side_extent_offset.checked_add(extrude_extent_pair::SEPARATOR)?)?;
+        let control = View::u32_le_at(
+            bytes,
+            first_side_extent_offset.checked_add(extrude_extent_pair::CONTROL)?,
+        )?;
+        if *separator != 0 || !side_controls::side_control_admitted(first_side_extent, control) {
             return None;
         }
         second_side_extent_offset
@@ -1719,10 +1843,12 @@ fn exact_current_extrude_prologue_with(
             first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?;
         let target_option = View::u32_le_at(bytes, target_option_offset)?;
         let tail = tapered_tail.or_else(|| {
-            (!typed && matches!(direction_face_extend_values[0], 2 | 3))
+            (direction_face_extend_values[0] == 3
+                || (!typed && direction_face_extend_values[0] == 2))
                 .then(|| {
                     extrude_distance_tail(
                         bytes,
+                        typed,
                         (target_option, target_option_offset),
                         second_side_extent_offset,
                         reference_count_at,
@@ -1732,25 +1858,48 @@ fn exact_current_extrude_prologue_with(
                 })
                 .flatten()
         });
-        match (target_option, tail) {
-            (0, tail) => (tail, None),
-            (1, Some(tail)) => (Some(tail), None),
-            (1, None) if mixed_to_face_control.is_some() => (None, None),
-            (word, None)
-                if typed
-                    && operation_offset == start.checked_add(typed_prologue::OPERATION)?
-                    && direction_face_extend_values == [1, 2]
-                    && side_extent_discriminators == [1, 0]
-                    && solid_operation
-                    && start_support == DesignExtrudeStart::ProfilePlane =>
-            {
-                (
-                    None,
-                    Some(DesignExtrudeOpaqueDistanceWord {
-                        value: NonZeroU32::new(word)?,
-                        byte_offset: u64_from_index(target_option_offset),
-                    }),
+        let word_form = OpaqueDistanceWordForm {
+            operation: operation_offset.checked_sub(start)?,
+            typed,
+            direction_face_extend: direction_face_extend_values,
+            side_extents: side_extent_discriminators,
+            solid: solid_operation,
+            start: start_support,
+            measured: tail.is_some(),
+        };
+        let opaque_word = |offset: usize| {
+            let value = NonZeroU32::new(View::u32_le_at(bytes, offset)?)?;
+            let place = offset.checked_sub(first_side_extent_offset)?;
+            word_form
+                .admits(value, place)
+                .then_some(DesignExtrudeOpaqueDistanceWord {
+                    value,
+                    byte_offset: u64_from_index(offset),
+                })
+        };
+        let typed_last_word = word_form
+            .stores_opaque_last_word()
+            .then(|| {
+                measurement_word_offset(
+                    bytes,
+                    typed,
+                    second_side_extent_offset,
+                    reference_count_at,
+                    reference_members,
                 )
+            })
+            .flatten();
+        match (target_option, tail) {
+            (0, tail) => (tail, typed_last_word.and_then(opaque_word)),
+            (1, Some(tail)) if !typed => (Some(tail), None),
+            (1, None) if mixed_to_face_control.is_some() => (None, None),
+            (word, tail)
+                if admits_opaque_word
+                    && (!word_form.typed_two_sided()
+                        || typed_last_word.and_then(|at| View::u32_le_at(bytes, at))
+                            == Some(word)) =>
+            {
+                (tail, Some(opaque_word(target_option_offset)?))
             }
             _ => return None,
         }
@@ -1905,39 +2054,38 @@ pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bo
     )
 }
 
+/// The target option, and the word that ends the distance tail, of a two-sided
+/// distance Extrude with face-extend option `2` in a typed-reference scope.
+const TYPED_TWO_SIDED_WORD: u32 = 2;
+
+/// The places of the word that ends the distance tail of a typed-reference
+/// scope, after its first-side extent: with an absent and with a present
+/// side-two taper slot.
+const TYPED_LAST_WORDS: [usize; 2] = [
+    side_controls::SECOND_FIELDS_END + 2,
+    side_controls::SECOND_FIELDS_END + crate::bytes::TYPED_LOCAL_REFERENCE_LEN + 1,
+];
+
 /// The fields after the second-side value of a two-sided or symmetric
-/// distance first side: six zero bytes, the nullable side-two taper slot, one
-/// zero byte, and the measurement word.
+/// distance first side: the prefix and the control word of the second side,
+/// the nullable side-two taper slot, one zero byte, and the measurement word.
+/// A typed scope stores the taper slot as a typed reference.
 fn extrude_distance_tail(
     bytes: &[u8],
+    typed: bool,
     (target_option, target_option_offset): (u32, usize),
     second_side_extent_offset: usize,
     reference_count_at: usize,
     reference_members: &[u32],
     direction: u32,
 ) -> Option<DesignExtrudeDistanceTail> {
-    let gap = second_side_extent_offset.checked_add(4)?;
-    let mut at = gap.checked_add(6)?;
-    if bytes.get(gap..at)? != [0; 6] {
-        return None;
-    }
-    match bytes.get(at)? {
-        0 => at = at.checked_add(1)?,
-        1 => {
-            if !reference_members.contains(&marked_record_reference(bytes, at)?) {
-                return None;
-            }
-            at = at.checked_add(11)?;
-        }
-        _ => return None,
-    }
-    if bytes.get(at) != Some(&0) {
-        return None;
-    }
-    let measurement_offset = at.checked_add(1)?;
-    if measurement_offset.checked_add(4)? > reference_count_at {
-        return None;
-    }
+    let measurement_offset = measurement_word_offset(
+        bytes,
+        typed,
+        second_side_extent_offset,
+        reference_count_at,
+        reference_members,
+    )?;
     let measurement =
         DesignExtrudeMeasurement::from_raw(View::u32_le_at(bytes, measurement_offset)?)?;
     if (direction == 3) == (measurement == DesignExtrudeMeasurement::Sided) {
@@ -1949,6 +2097,41 @@ fn extrude_distance_tail(
         measurement,
         measurement_offset: u64_from_index(measurement_offset),
     })
+}
+
+/// The offset of the word that ends the distance tail of
+/// `extrude_distance_tail`, before the scope reference count.
+fn measurement_word_offset(
+    bytes: &[u8],
+    typed: bool,
+    second_side_extent_offset: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<usize> {
+    let mut at = side_controls::end_of_second_fields(bytes, second_side_extent_offset)?;
+    match bytes.get(at)? {
+        0 => at = at.checked_add(1)?,
+        1 => {
+            let (record_index, width) = if typed {
+                (
+                    crate::bytes::typed_local_reference_target(bytes, at)?,
+                    crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                )
+            } else {
+                (marked_record_reference(bytes, at)?, 11)
+            };
+            if !reference_members.contains(&record_index) {
+                return None;
+            }
+            at = at.checked_add(width)?;
+        }
+        _ => return None,
+    }
+    if bytes.get(at) != Some(&0) {
+        return None;
+    }
+    let word = at.checked_add(1)?;
+    (word.checked_add(4)? <= reference_count_at).then_some(word)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

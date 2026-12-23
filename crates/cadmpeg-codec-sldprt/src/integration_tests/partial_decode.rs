@@ -34,7 +34,12 @@ fn unreadable(decoded: &EditableDecodeResult) -> Vec<&LossNote> {
 
 /// The committed stub whose id the loss names.
 fn names_a_stub(decoded: &EditableDecodeResult, loss: &LossNote) -> bool {
-    decoded.ir().native.0["sldprt"].arenas()["unknowns"]
+    decoded
+        .ir()
+        .native
+        .namespace_any("sldprt")
+        .unwrap()
+        .arenas()["unknowns"]
         .iter()
         .any(|stub| loss.message.contains(&format!(" record={}: ", stub.id())))
 }

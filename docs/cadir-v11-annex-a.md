@@ -8,6 +8,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
+  "description": "A text of white space only, the empty text included.",
   "type": "string",
   "pattern": "^\\s*$"
 }
@@ -631,6 +632,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
+  "description": "A bounded list of compound-loft scales.",
   "type": "array",
   "items": {
     "$ref": "#/$defs/CompoundLoftScale"
@@ -643,6 +645,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
+  "description": "A bounded list of compound-loft scales.",
   "type": "array",
   "items": {
     "$ref": "#/$defs/CompoundLoftScale"
@@ -1848,6 +1851,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
+  "description": "Finite coordinates.",
   "type": "array",
   "items": {
     "type": "number",
@@ -2307,6 +2311,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
+  "description": "An entity identity with validated namespace and key grammar.",
   "type": "string",
   "pattern": "^[a-z0-9]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+#[^#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+(?![\\s\\S])"
 }
@@ -3988,6 +3993,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
+  "description": "Finite coordinates whose squared norm exceeds machine epsilon.",
   "type": "array",
   "items": {
     "type": "number",
@@ -4445,11 +4451,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "polar_nurbs"
         },
         "degree": {
+          "description": "Polynomial degree.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
         "knots": {
+          "description": "Knots in parameter order, repeated by multiplicity.",
           "type": "array",
           "items": {
             "type": "number",
@@ -4457,9 +4465,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           }
         },
         "poles": {
+          "description": "Poles in parameter order.",
           "$ref": "#/$defs/PolarNurbsPoles"
         },
         "periodic": {
+          "description": "Whether the NURBS parameterization is periodic.",
           "type": "boolean"
         }
       },
@@ -4729,11 +4739,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "const": "nurbs"
         },
         "degree": {
+          "description": "Polynomial degree.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
         "knots": {
+          "description": "Knots in parameter order, repeated by multiplicity.",
           "type": "array",
           "items": {
             "type": "number",
@@ -4741,9 +4753,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           }
         },
         "poles": {
+          "description": "Poles in parameter order.",
           "$ref": "#/$defs/PcurveNurbsPoles"
         },
         "periodic": {
+          "description": "Whether the NURBS parameterization is periodic.",
           "type": "boolean"
         }
       },
@@ -4852,11 +4866,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "type": "object",
   "properties": {
     "degree": {
+      "description": "Polynomial degree.",
       "type": "integer",
       "format": "uint32",
       "minimum": 0
     },
     "knots": {
+      "description": "Knots in parameter order, repeated by multiplicity.",
       "type": "array",
       "items": {
         "type": "number",
@@ -4864,9 +4880,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       }
     },
     "poles": {
+      "description": "Poles in parameter order.",
       "$ref": "#/$defs/PcurveNurbsPoles"
     },
     "periodic": {
+      "description": "Whether the NURBS parameterization is periodic.",
       "type": "boolean"
     }
   },
@@ -5091,12 +5109,14 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "type": "object",
   "properties": {
     "vertices": {
+      "description": "Polygon vertices in source order.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Point3"
       }
     },
     "triangles": {
+      "description": "Vertex indexes of each triangle, in source order.",
       "type": "array",
       "items": {
         "type": "array",

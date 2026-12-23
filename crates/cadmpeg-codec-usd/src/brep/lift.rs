@@ -38,16 +38,14 @@ const CHECK_POINTS: usize = 9;
 /// extent of the surface control net.
 const FIT_AGREEMENT: f64 = 1e-9;
 
-/// The weight of `curve` at `t`.
-fn weight_at(curve: &Nurbs<2>, t: f64) -> Option<f64> {
-    Nurbs::<1> {
+/// The weight of `curve` as a polynomial spline of its parameter.
+fn weight_curve(curve: &Nurbs<2>) -> Nurbs<1> {
+    Nurbs {
         degree: curve.degree,
         knots: curve.knots.clone(),
         points: curve.weights.iter().map(|weight| [*weight]).collect(),
-        weights: curve.weights.iter().map(|_| 1.0).collect(),
+        weights: vec![1.0; curve.weights.len()],
     }
-    .point_at(t)
-    .map(|[weight]| weight)
 }
 
 /// Splits Bernstein coefficients at the middle of their interval.
@@ -233,7 +231,8 @@ fn bezier_point(coefficients: &[[f64; 4]], s: f64) -> Option<[f64; 3]> {
 struct Composition<'a> {
     surface: &'a NurbsSurfaceRecord,
     curve: &'a Nurbs<2>,
-    rational: bool,
+    /// The pcurve weight, or `None` when every weight of both is one.
+    weight: Option<Nurbs<1>>,
 }
 
 impl Composition<'_> {
@@ -242,12 +241,13 @@ impl Composition<'_> {
     fn homogeneous(&self, t: f64, power: i32) -> Option<[f64; 4]> {
         let uv = self.curve.point_at(t)?;
         let mut point = surface_homogeneous(self.surface, uv)?;
-        if !self.rational {
+        let Some(weight) = &self.weight else {
             let weight = point[3];
             return (weight != 0.0)
                 .then(|| [point[0] / weight, point[1] / weight, point[2] / weight, 1.0]);
-        }
-        let factor = weight_at(self.curve, t)?.powi(power);
+        };
+        let [weight] = weight.point_at(t)?;
+        let factor = weight.powi(power);
         for value in &mut point {
             *value *= factor;
         }
@@ -336,7 +336,7 @@ pub(crate) fn lifted(
     let composition = Composition {
         surface,
         curve,
-        rational,
+        weight: rational.then(|| weight_curve(curve)),
     };
     let agreement = FIT_AGREEMENT * extent(surface).max(1.0);
     let breaks = breaks(surface, curve, domain)?;
@@ -377,7 +377,7 @@ pub(crate) fn lifted(
     let (points, weights) = rows
         .iter()
         .map(|row| {
-            if composition.rational {
+            if rational {
                 ([row[0] / row[3], row[1] / row[3], row[2] / row[3]], row[3])
             } else {
                 ([row[0], row[1], row[2]], 1.0)
