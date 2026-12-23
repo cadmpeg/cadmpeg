@@ -1257,7 +1257,9 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
-use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, V};
+use super::super::reader::{
+    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedSweep, V,
+};
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
@@ -4209,6 +4211,35 @@ fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> 
     Ok(None)
 }
 
+/// Notes the features of the `section` and the `path` of the sweep whose feature head is `head`,
+/// where it has a name.
+fn note_sweep(reader: &mut Reader<'_>, head: &V, section: Option<&Ptr>, path: &Ptr) {
+    if let V::Str(name) = head.get("name") {
+        let source = |curve: &Ptr| curve.value().and_then(curve_source);
+        reader.sweeps.push(WalkedSweep {
+            name: name.clone(),
+            section: section.and_then(source),
+            path: source(path),
+        });
+    }
+}
+
+/// The feature number of the profile or the reference curve that a general curve reference holds
+/// at its first place.
+fn curve_source(value: &V) -> Option<u32> {
+    match value {
+        V::Map(_) => value
+            .get("fid")
+            .as_int()
+            .and_then(|fid| u32::try_from(fid).ok())
+            .filter(|fid| *fid != 0)
+            .or_else(|| curve_source(value.get("entry"))),
+        V::List(values) => curve_source(values.first()?),
+        V::Ptr(pointer) => curve_source(pointer.value()?),
+        _ => None,
+    }
+}
+
 /// The extrusion family (`moExtrusion_c`, `moRevolution_c`, `moSweepCut_c`,
 /// `moSMBaseFlange_c`, ...).
 pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
@@ -4306,10 +4337,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         && isclass(reader, reader.p + 2, &["moGeneralCurveRef_w"])?
     {
         reader.skip(2);
-        let path = reader.ptr(None)?;
+        let section = reader.ptr(None)?;
         reader.expect_bytes(&[1, 0], "sweep u16 1")?;
         reader.ptr(Some(&["moWireContact_c"]))?;
-        reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
+        let path = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
+        note_sweep(reader, &count, Some(&section), &path);
         let mark = reader
             .find(&SWEEP_GUIDE_MARK, reader.p, reader.p + SWEEP_GUIDE_REACH)
             .filter(|&mark| {
@@ -4329,7 +4361,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         };
         return Ok(V::map([
             ("n", count),
-            ("path", V::from(path)),
+            ("section", V::from(section)),
             ("guide", V::from(guide)),
         ]));
     }
@@ -4373,11 +4405,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.u32()?;
         reader.u32()?;
         let axis = reader.ptr(None)?;
-        if axis.obj_class() != Some("moRevEndSpec_c")
-            && !isclass(reader, reader.p, &["moRevEndSpec_c"])?
-            && !isclass(reader, reader.p, DISPLAY)?
-        {
-            if !super::endspec::revolve_axis_tail(reader)? {
+        if axis.obj_class() != Some("moRevEndSpec_c") && !isclass(reader, reader.p, DISPLAY)? {
+            // The end specification can follow the axis at once.
+            if !isclass(reader, reader.p, &["moRevEndSpec_c"])?
+                && !super::endspec::revolve_axis_tail(reader)?
+            {
                 revolve_axis_tail(reader)?;
             }
             reader.ptr(Some(&["moRevEndSpec_c"]))?;
@@ -4444,6 +4476,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.skip(2);
         reader.ptr(Some(&["moWireContact_c"]))?;
         let profile = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
+        note_sweep(reader, &count, None, &profile);
         let end = if let Some(mark) =
             reader.find(&SWEEP_GUIDE_MARK, reader.p, reader.p + SWEEP_GUIDE_REACH)
         {

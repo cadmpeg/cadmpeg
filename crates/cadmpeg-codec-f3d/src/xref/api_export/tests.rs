@@ -447,3 +447,23 @@ fn cross_form_properties_keep_reference_and_charge_loss() {
         });
     }
 }
+
+#[test]
+fn manifest_reference_loss_states_the_file_name_of_a_stored_path() {
+    let mut bytes = api_reference_extension(&[(
+        "11111111-2222-4333-8444-555555555555",
+        "Target",
+        "D:/invented-account/Cache/target.f3d",
+    )]);
+    replace_property(&mut bytes, "LineageId", "urn:adsk.wipprod:dm.lineage:Other");
+    crate::test_support::with_decode_context(|ctx| {
+        let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+        assert_eq!(table.identity_losses.len(), 1);
+        let message = &table.identity_losses[0].message;
+        assert!(
+            message.starts_with("reference 0 (target.f3d): LineageId"),
+            "{message}"
+        );
+        assert!(!message.contains("invented-account"), "{message}");
+    });
+}

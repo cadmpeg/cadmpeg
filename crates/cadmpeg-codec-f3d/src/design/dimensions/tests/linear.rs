@@ -1327,6 +1327,8 @@ mod presentation_frames;
 
 mod driven;
 
+mod repeated;
+
 #[test]
 fn diagonal_annotation_point_dimension_takes_its_payload_orientation() {
     use crate::records::dimensions::{
