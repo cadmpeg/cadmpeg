@@ -1555,6 +1555,28 @@ fn push_intern_key(key: &mut String, type_: &str, params: &str) {
     key.push_str(params);
 }
 
+/// Returns true when `value` could be an exact decimal halfway midpoint at
+/// `text`'s final digit, where `zmij` (round-half-to-even) and Rust's
+/// `std::fmt` (round-half-away-from-zero) disagree.
+#[inline]
+fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let Some(&last) = bytes.last() else {
+        return false;
+    };
+    if (last & 1) != 0 {
+        return false;
+    }
+    let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
+        return false;
+    };
+    let bits = value.to_bits();
+    let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
+    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
+    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
+    exp - 52 + tz == -frac - 1
+}
+
 /// Appends the Part 21 real literal of a finite `v` to `out`, or returns
 /// false and appends nothing for a non-finite `v`.
 ///
@@ -1578,15 +1600,18 @@ pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
     }
     if (1.0e-5..1.0e15).contains(&v.abs()) {
         // `zmij` uses plain fixed decimal across `dec_exp` -5..=15 for f64,
-        // matching Rust `Display` except for a trailing `0` after `.` on integers.
+        // matching Rust `Display` except for a trailing `0` after `.` on integers
+        // and halfway tie-breaking (round-half-to-even vs `std::fmt`).
         let mut buf = zmij::Buffer::new();
         let text = buf.format_finite(v);
-        let trimmed = text
-            .strip_suffix('0')
-            .filter(|prefix| prefix.ends_with('.'))
-            .unwrap_or(text);
-        out.push_str(trimmed);
-        return true;
+        let plain = text.strip_suffix(".0").unwrap_or(text);
+        if !maybe_halfway_tie_f64(v, plain) {
+            out.push_str(plain);
+            if !plain.contains('.') {
+                out.push('.');
+            }
+            return true;
+        }
     }
     let start = out.len();
     if write!(out, "{v}").is_err() {
@@ -1700,7 +1725,10 @@ mod part21_real_parity_tests {
             1e15,
             -1e15,
             1e16,
+            662_936_471_232_937.3,
             f64::MIN_POSITIVE,
+            15_422_185.833_007_813,
+            0.000_010_728_836_059_570_313,
             f64::MIN_POSITIVE * 0.5,
             f64::MAX,
             f64::INFINITY,

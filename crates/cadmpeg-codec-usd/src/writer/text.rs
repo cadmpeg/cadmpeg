@@ -1170,6 +1170,52 @@ pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_
     std::fmt::Write::write_fmt(out, arguments).unwrap_or(());
 }
 
+/// `zmij` uses plain fixed decimal across `dec_exp` -6..=12 for f32; cap below
+/// `2^23` so integer halfway ties never enter the fast path.
+const LARGEST_ZMIJ_F32: f64 = 8_388_608.0;
+
+/// Returns true when `value` could be an exact decimal halfway midpoint at
+/// `text`'s final digit, where `zmij` (round-half-to-even) and Rust's
+/// `std::fmt` (round-half-away-from-zero) disagree.
+#[inline]
+fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let Some(&last) = bytes.last() else {
+        return false;
+    };
+    if (last & 1) != 0 {
+        return false;
+    }
+    let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
+        return false;
+    };
+    let bits = value.to_bits();
+    let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
+    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
+    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
+    exp - 52 + tz == -frac - 1
+}
+
+/// Binary32 counterpart to [`maybe_halfway_tie_f64`].
+#[inline]
+fn maybe_halfway_tie_f32(value: f32, text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let Some(&last) = bytes.last() else {
+        return false;
+    };
+    if (last & 1) != 0 {
+        return false;
+    }
+    let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
+        return false;
+    };
+    let bits = value.to_bits();
+    let exp = i32::from(u16::try_from((bits >> 23) & 0xff).unwrap_or(0)) - 127;
+    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
+    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
+    exp - 23 + tz == -frac - 1
+}
+
 /// Appends [`real`] of `value` to `out`.
 pub(super) fn push_real(out: &mut String, value: f64) {
     if !value.is_finite() {
@@ -1190,11 +1236,17 @@ pub(super) fn push_real(out: &mut String, value: f64) {
     }
     let magnitude = value.abs();
     if (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
-        // `zmij` uses plain fixed decimal across dec_exp -5..=15 for f64,
-        // matching Rust's `Display` except for a trailing ".0" on integers.
+        // `zmij` uses plain fixed decimal across `dec_exp` -5..=15 for f64,
+        // matching Rust's `Display` except for a trailing ".0" on integers
+        // and halfway tie-breaking (round-half-to-even vs `std::fmt`).
         let mut buf = zmij::Buffer::new();
         let text = buf.format_finite(value);
-        out.push_str(text.strip_suffix(".0").unwrap_or(text));
+        let plain = text.strip_suffix(".0").unwrap_or(text);
+        if !maybe_halfway_tie_f64(value, plain) {
+            out.push_str(plain);
+            return;
+        }
+        push_formatted(out, format_args!("{value}"));
     } else {
         push_formatted(out, format_args!("{value:e}"));
     }
@@ -1206,9 +1258,6 @@ pub(super) fn real32(value: f32) -> String {
     push_real32(&mut out, value);
     out
 }
-
-/// `zmij` uses plain fixed decimal across `dec_exp` -6..=12 for f32.
-const LARGEST_ZMIJ_F32: f64 = 1e13;
 
 /// Appends [`real32`] of `value` to `out`.
 fn push_real32(out: &mut String, value: f32) {
@@ -1232,7 +1281,12 @@ fn push_real32(out: &mut String, value: f32) {
     if (SMALLEST_PLAIN..LARGEST_ZMIJ_F32).contains(&magnitude) {
         let mut buf = zmij::Buffer::new();
         let text = buf.format_finite(value);
-        out.push_str(text.strip_suffix(".0").unwrap_or(text));
+        let plain = text.strip_suffix(".0").unwrap_or(text);
+        if !maybe_halfway_tie_f32(value, plain) {
+            out.push_str(plain);
+            return;
+        }
+        push_formatted(out, format_args!("{value}"));
     } else if (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
         push_formatted(out, format_args!("{value}"));
     } else {
@@ -1406,6 +1460,9 @@ mod format_parity_tests {
             1e15,
             -1e15,
             1e16,
+            662_936_471_232_937.3,
+            15_422_185.833_007_813,
+            0.000_010_728_836_059_570_313,
             f64::MIN_POSITIVE,
             f64::MIN_POSITIVE * 0.5,
             f64::MAX,
@@ -1458,6 +1515,9 @@ mod format_parity_tests {
             1e15,
             -1e15,
             f32::MIN_POSITIVE,
+            2_616_772.3_f32,
+            7.019_531_3_f32,
+            492_138.13_f32,
             f32::MIN_POSITIVE * 0.5,
             f32::MAX,
             f32::INFINITY,
