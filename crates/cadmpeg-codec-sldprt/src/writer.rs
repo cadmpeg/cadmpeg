@@ -37,6 +37,7 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
+use cadmpeg_ir::design::edit::ExtentIndex;
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::{CadIr, Topology};
@@ -1586,6 +1587,7 @@ pub(crate) fn configuration_partitions(
         .iter()
         .map(|body| &body.id)
         .collect::<HashSet<_>>();
+    let extents = ExtentIndex::new(&ir.geometry).map_err(CodecError::malformed)?;
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1614,7 +1616,7 @@ pub(crate) fn configuration_partitions(
             }
             None if !bodies.is_empty() => {
                 let section = partition(
-                    &partition_document(ir, &bodies)?,
+                    &partition_document(ir, &extents, &bodies)?,
                     index,
                     length_scale,
                     linear_resolution,
@@ -1763,7 +1765,8 @@ fn bodiless_partition(
 
 /// `ir` with the geometry of the `selected` bodies only.
 fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr, CodecError> {
-    let geometry = geometry_subset(&ir.geometry, selected)?;
+    let extents = ExtentIndex::new(&ir.geometry).map_err(CodecError::malformed)?;
+    let geometry = geometry_subset(&ir.geometry, &extents, selected)?;
     let selected = selected.iter().collect::<HashSet<_>>();
     let mut subset = ir.clone();
     subset.geometry = geometry;
@@ -1779,11 +1782,12 @@ fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr
 /// can state.
 fn partition_document(
     ir: &CadIr,
+    extents: &ExtentIndex<'_>,
     selected: &[cadmpeg_ir::ids::BodyId],
 ) -> Result<CadIr, CodecError> {
     let mut document = CadIr::empty();
     document.tolerances = ir.tolerances;
-    document.geometry = geometry_subset(&ir.geometry, selected)?;
+    document.geometry = geometry_subset(&ir.geometry, extents, selected)?;
     let polygonal = document
         .geometry
         .surfaces
@@ -1819,110 +1823,16 @@ fn partition_document(
     Ok(document)
 }
 
-/// The `selected` bodies of `geometry` with the topology and carriers that they
-/// reach. Subdivision surfaces and procedural constructions stay whole.
+/// The records of `extents` that the `selected` bodies reach, and every
+/// subdivision surface.
 fn geometry_subset(
     geometry: &Topology,
+    extents: &ExtentIndex<'_>,
     selected: &[cadmpeg_ir::ids::BodyId],
 ) -> Result<Topology, CodecError> {
-    fn kept<T: Clone>(records: &[T], keep: impl Fn(&T) -> bool) -> Vec<T> {
-        records
-            .iter()
-            .filter(|record| keep(record))
-            .cloned()
-            .collect()
-    }
-
-    let selected = selected.iter().collect::<HashSet<_>>();
-    let body_ids = geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<HashSet<_>>();
-    if let Some(id) = selected.iter().find(|id| !body_ids.contains(*id)) {
-        return Err(CodecError::malformed(format_args!(
-            "configuration references missing body {}",
-            id.as_str()
-        )));
-    }
-    let bodies = kept(&geometry.bodies, |body| selected.contains(&body.id));
-    let regions = kept(&geometry.regions, |region| selected.contains(&region.body));
-    let shell_ids = regions
-        .iter()
-        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-        .collect::<HashSet<_>>();
-    let shells = kept(&geometry.shells, |shell| shell_ids.contains(&shell.id));
-    let faces = kept(&geometry.faces, |face| shell_ids.contains(&face.shell));
-    let loop_ids = faces
-        .iter()
-        .flat_map(|face| face.loops.stated())
-        .collect::<HashSet<_>>();
-    let loops = kept(&geometry.loops, |loop_| loop_ids.contains(&loop_.id));
-    let coedge_ids = loops
-        .iter()
-        .flat_map(cadmpeg_ir::topology::Loop::coedges)
-        .collect::<HashSet<_>>();
-    let coedges = kept(&geometry.coedges, |coedge| coedge_ids.contains(&coedge.id));
-    let mut edge_ids = coedges
-        .iter()
-        .map(|coedge| &coedge.edge)
-        .collect::<HashSet<_>>();
-    edge_ids.extend(
-        shells
-            .iter()
-            .flat_map(cadmpeg_ir::topology::Shell::wire_edges),
-    );
-    let edges = kept(&geometry.edges, |edge| edge_ids.contains(&edge.id));
-    let mut vertex_ids = edges
-        .iter()
-        .flat_map(cadmpeg_ir::topology::Edge::vertices)
-        .collect::<HashSet<_>>();
-    vertex_ids.extend(
-        shells
-            .iter()
-            .flat_map(cadmpeg_ir::topology::Shell::free_vertices),
-    );
-    vertex_ids.extend(loops.iter().flat_map(cadmpeg_ir::topology::Loop::vertices));
-    let vertices = kept(&geometry.vertices, |vertex| vertex_ids.contains(&vertex.id));
-    let point_ids = vertices
-        .iter()
-        .map(|vertex| &vertex.point)
-        .collect::<HashSet<_>>();
-    let points = kept(&geometry.points, |point| point_ids.contains(&point.id));
-    let surface_ids = faces
-        .iter()
-        .map(|face| &face.surface)
-        .collect::<HashSet<_>>();
-    let surfaces = kept(&geometry.surfaces, |surface| {
-        surface_ids.contains(&surface.id)
-    });
-    let curve_ids = edges
-        .iter()
-        .filter_map(|edge| edge.curve())
-        .collect::<HashSet<_>>();
-    let curves = kept(&geometry.curves, |curve| curve_ids.contains(&curve.id));
-    let pcurve_ids = coedges
-        .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| &use_.pcurve))
-        .collect::<HashSet<_>>();
-    let pcurves = kept(&geometry.pcurves, |pcurve| pcurve_ids.contains(&pcurve.id));
-    Ok(Topology {
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        pcurves,
-        subds: geometry.subds.clone(),
-        procedural_surfaces: geometry.procedural_surfaces.clone(),
-        procedural_curves: geometry.procedural_curves.clone(),
-    })
+    let mut subset = extents.records(selected).map_err(CodecError::malformed)?;
+    subset.subds.clone_from(&geometry.subds);
+    Ok(subset)
 }
 
 /// The bytes of each retained source block of `section`, `None` for a block
