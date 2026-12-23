@@ -557,6 +557,7 @@ impl Walk for Thicken {
         let Self {
             faces,
             thickness: _,
+            join: _,
             boolean,
             native_options,
             source_settings,

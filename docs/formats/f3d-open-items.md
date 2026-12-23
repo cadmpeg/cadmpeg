@@ -3260,13 +3260,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-313. Prologue flag byte of the Thicken scope frame
+### DR-313. Corner type of a Thicken without a corner byte
 
-**Question.** Which Thicken setting does the prologue flag byte of the optional-flag prologue of a `Thicken` scope select?
+**Question.** Are the corners of a `Thicken` whose scope has no corner byte sharp or rounded?
 
-**Known.** `f3d.md` §3.1 "A `Thicken` scope primary frame stores nine zero bytes" gives the byte position and the two settled flag bytes. Saves that change the thickness sign, the symmetric direction, and tangent-chain selection store prologue flag byte `0`. The decoder records `feature.thicken-flags-assumed` when the byte is `1` and projects its decoded result, symmetric flag, tangent-chain flag and thickness.
+**Known.** `f3d.md` §3.1 "A `Thicken` scope primary frame stores nine zero bytes" gives the corner byte and its two values. Scopes of type version `0` have no corner byte, and scopes of type version `1` have one. For a scope without the byte, the decoder leaves the corner law of the `Thicken` absent.
 
-**Need.** Saves of one `Thicken` that change one further setting at a time and store prologue flag byte `1`.
+**Need.** A `Thicken` without a corner byte whose selected faces meet at an edge that is convex on the thickened side, with its result body.
 
 **Conflict.** None.
 

@@ -2967,6 +2967,7 @@ impl WireWalk for Thicken {
     fn walk_wire<'a>(&'a self, owner: &'a str, out: &mut WireFound<'a>) {
         let Self {
             thickness: _,
+            join: _,
             source_settings,
             native_options,
             faces,

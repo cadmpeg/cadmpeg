@@ -216,6 +216,7 @@ pub(super) fn thicken(
             },
             None => wall(thickness),
         }),
+        join: None,
         boolean: Some(if controls.is_some_and(|c| c.1 == 1) {
             cadmpeg_ir::design::options::Boolean::NewBody
         } else {

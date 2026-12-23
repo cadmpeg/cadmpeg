@@ -982,6 +982,15 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
     selection
 }
 
+/// The corner law of a stored corner type.
+pub(super) fn offset_join(rounded: bool) -> OffsetJoin {
+    if rounded {
+        OffsetJoin::Round
+    } else {
+        OffsetJoin::Sharp
+    }
+}
+
 /// The result of a solid operation that stores `operation`.
 pub(super) fn output(
     operation: DesignExtrudeOperation,
@@ -1587,13 +1596,7 @@ fn shell(
         removed,
         thickness: Some(thickness),
         faces: Vec::new(),
-        join: slots.map(|slots| {
-            if slots.rounded_corners {
-                OffsetJoin::Round
-            } else {
-                OffsetJoin::Sharp
-            }
-        }),
+        join: slots.map(|slots| offset_join(slots.rounded_corners)),
         face_meeting: None,
         native_options,
         source_settings: NativeOptions::new(),

@@ -325,6 +325,14 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
 
+### Thickened surfaces
+
+Built through the Fusion API in Fusion `2706.1.17`. The four side faces of an open `40 × 30 × 10 mm` surface box are thickened by `2 mm` outward as a new body.
+
+| File | Corner type | Volume of the new body (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `thicken_corner_rounded.f3d` | Rounded | `2925.6637` | 14 |
+
 ### Surface loft
 
 Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of radius `10 mm` on the `XY` plane, and `Sketch2` has a circle of radius `6 mm` on a plane offset `20 mm` from `XY`. `Loft1` is a new-body Loft of the two profiles with `isSolid = false`.

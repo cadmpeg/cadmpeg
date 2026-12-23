@@ -68,6 +68,7 @@ mod fusion_sketch_origins;
 mod fusion_surface_loft;
 mod fusion_surface_revolve;
 mod fusion_tessellate;
+mod fusion_thicken_corner;
 mod fusion_thin_extrude;
 mod fusion_timeline_state;
 mod fusion_two_sided_extrude;

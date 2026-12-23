@@ -134,6 +134,14 @@ pub(crate) struct DesignThickenOperation {
     pub(crate) symmetric: bool,
     /// Whether the selection extends along tangent faces.
     pub(crate) tangent_chain: bool,
+    /// The stored corner type: whether the corners between adjacent walls are
+    /// rounded.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_thicken_rounded_corners"
+    )]
+    pub(crate) rounded_corners: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) group_record_indices: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -156,6 +164,7 @@ cadmpeg_core::named_optional_field!(
     u64,
     "thickness_offset"
 );
+cadmpeg_core::named_optional_field!(deserialize_thicken_rounded_corners, bool, "rounded_corners");
 cadmpeg_core::named_optional_field!(deserialize_thicken_boolean, DesignThickenBoolean, "boolean");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
