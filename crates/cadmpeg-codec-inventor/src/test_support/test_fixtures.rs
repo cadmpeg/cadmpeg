@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use crate::container::InventorContainer;
+use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentDescriptor};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
+use cadmpeg_core::CodecError;
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
-use cadmpeg_test_support::bytes::{put_u16, put_u32};
+pub(crate) use cadmpeg_test_support::bytes::push_lp_utf16 as push_utf16;
+use cadmpeg_test_support::bytes::{push_lp, put_u16, put_u32};
+use cadmpeg_test_support::compound::directory_entry;
 
 const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const FREE_SECTOR: u32 = 0xffff_ffff;
@@ -82,13 +87,6 @@ pub(crate) fn fixture_with_ufrx(ufrx: &[u8]) -> Vec<u8> {
     file
 }
 
-pub(crate) fn push_lp(bytes: &mut Vec<u8>, value: &str) {
-    bytes.extend_from_slice(
-        &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    bytes.extend_from_slice(value.as_bytes());
-}
-
 pub(crate) fn paged_instance(record: &[u8]) -> Vec<u8> {
     const BODY_SIZE: usize = PAGE_SIZE - 8;
     let mut bytes = (u32::try_from(PAGE_SIZE).expect("fixture value fits u32"))
@@ -120,32 +118,20 @@ pub(crate) fn paged_instance(record: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn directory_entry(
-    directory: &mut [u8],
-    index: usize,
-    name: &str,
-    object_type: u8,
-    child: u32,
-    start_sector: u32,
-    size: u64,
-) {
-    let entry = &mut directory[index * 128..(index + 1) * 128];
-    let encoded = name.encode_utf16().collect::<Vec<_>>();
-    for (offset, unit) in encoded.iter().enumerate() {
-        put_u16(entry, offset * 2, *unit);
+/// Renames the fourth directory entry, the `UFRxDoc` stream of
+/// [`fixture_with_ufrx`].
+pub(crate) fn rename_root_stream(bytes: &mut [u8], name: &str) {
+    let entry = 512 + 3 * 128;
+    bytes[entry..entry + 64].fill(0);
+    for (index, unit) in name.encode_utf16().enumerate() {
+        put_u16(bytes, entry + index * 2, unit);
     }
     put_u16(
-        entry,
-        64,
-        u16::try_from((encoded.len() + 1) * 2).expect("fixture value fits u16"),
+        bytes,
+        entry + 64,
+        u16::try_from((name.encode_utf16().count() + 1) * 2)
+            .expect("fixture name fits a directory entry"),
     );
-    entry[66] = object_type;
-    entry[67] = 1;
-    put_u32(entry, 68, NO_STREAM);
-    put_u32(entry, 72, NO_STREAM);
-    put_u32(entry, 76, child);
-    put_u32(entry, 116, start_sector);
-    entry[120..128].copy_from_slice(&size.to_le_bytes());
 }
 
 fn sector_mut(file: &mut [u8], id: usize) -> &mut [u8] {
@@ -186,6 +172,66 @@ impl Default for EnvelopeDeclarations {
             brep_selector: None,
         }
     }
+}
+
+/// Runs `read` over the framed `envelope` after `edit` changes its first segment
+/// and the first record of that segment takes `type_id` and `payload`.
+pub(crate) fn with_first_record<T>(
+    envelope: &[u8],
+    type_id: [u8; 16],
+    payload: &[u8],
+    policy: DecodePolicy,
+    edit: impl FnOnce(&mut SegmentDescriptor<'_>),
+    read: impl for<'a> FnOnce(&DecodeContext<'a>, &RseInventory<'a>) -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
+    let payload = payload.to_vec();
+    let arena = DecodeArena::new();
+    let (setup_ctx, source) =
+        DecodeContext::from_root_bytes(envelope, &arena, &DecodePolicy::service())
+            .expect("envelope view");
+    let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
+    let segment = &mut container.rse.segments[0];
+    edit(segment);
+    let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
+        panic!("framed bulk fixture");
+    };
+    let RecordFrameState::Framed(table) = &mut bulk.records else {
+        panic!("framed record fixture");
+    };
+    table.records[0].type_id = type_id;
+    table.records[0].payload = View::over_retained(&payload);
+    let (ctx, _) = DecodeContext::from_root_bytes(envelope, &arena, &policy).expect("input view");
+    read(&ctx, &container.rse)
+}
+
+/// Asserts that a zero entity limit refuses the record issue at `operation`,
+/// and that the service policy counts it once. `issues` decodes under the policy
+/// and counts the issues.
+#[track_caller]
+pub(crate) fn assert_issue_refused_before_push(
+    operation: &str,
+    issues: impl Fn(DecodePolicy) -> Result<usize, CodecError>,
+) {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 0;
+    assert!(matches!(
+        issues(policy),
+        Err(CodecError::ResourceLimit(limit))
+            if limit.dimension == ResourceDimension::Entities && limit.operation == operation
+    ));
+    assert_eq!(
+        issues(DecodePolicy::service()).expect("build the record inventory"),
+        1
+    );
+}
+
+/// Replaces the major version of the registry entry that `segment` joins.
+pub(crate) fn set_segment_version(segment: &mut SegmentDescriptor<'_>, version: u8) {
+    segment
+        .registry
+        .as_mut()
+        .expect("registry join fixture")
+        .version_major = version;
 }
 
 pub(crate) fn primary_envelope_fixture() -> Vec<u8> {
@@ -891,7 +937,7 @@ fn meta_stream_fixture(
 ) -> Vec<u8> {
     let body = meta_table_body(records, base);
     let mut bytes = Vec::new();
-    push_bytes_vec(&mut bytes, declarations.meta_marker.as_bytes());
+    push_lp(&mut bytes, declarations.meta_marker.as_bytes());
     bytes.extend_from_slice(&declarations.meta_version.to_le_bytes());
     bytes.extend_from_slice(&[1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0]);
     push_utf16(&mut bytes, segment.display_name);
@@ -902,8 +948,8 @@ fn meta_stream_fixture(
             .flat_map(u32::to_le_bytes)
             .collect::<Vec<_>>(),
     );
-    push_bytes_vec(&mut bytes, b"created");
-    push_bytes_vec(&mut bytes, b"modified");
+    push_lp(&mut bytes, b"created");
+    push_lp(&mut bytes, b"modified");
     bytes.push(method);
     bytes.extend_from_slice(&super::rse_compression::encoded(method, &body));
     bytes
@@ -1270,26 +1316,6 @@ fn push_counted_section(bytes: &mut Vec<u8>, values: &[u32], item_size: usize) {
     );
 }
 
-fn push_bytes_vec(bytes: &mut Vec<u8>, value: &[u8]) {
-    push_u32(
-        bytes,
-        u32::try_from(value.len()).expect("fixture value fits u32"),
-    );
-    bytes.extend_from_slice(value);
-}
-
-/// Append a UTF-16LE string: a `u32` code-unit count, then the units.
-pub(crate) fn push_utf16(bytes: &mut Vec<u8>, value: &str) {
-    let units = value.encode_utf16().collect::<Vec<_>>();
-    push_u32(
-        bytes,
-        u32::try_from(units.len()).expect("fixture value fits u32"),
-    );
-    for unit in units {
-        push_u16(bytes, unit);
-    }
-}
-
 /// Append an eight-byte version stamp carrying `major` in its third byte.
 pub(crate) fn push_version(bytes: &mut Vec<u8>, major: u8) {
     bytes.extend_from_slice(&[1, 2, major, 4, 5, 6, 7, 8]);
@@ -1336,10 +1362,35 @@ pub(crate) fn content_at(index: u32, version: u8, stamps: &[i32]) -> Vec<u8> {
     bytes
 }
 
+/// [`content_at`] with the stamps of segment major `version`: none up to 22,
+/// `-1` at 23, then `-1` and `last`.
+pub(crate) fn stamped_content(index: u32, version: u8, last: i32) -> Vec<u8> {
+    let stamps = [-1, last];
+    let stored = match version {
+        15..=22 => 0,
+        23 => 1,
+        _ => 2,
+    };
+    content_at(index, version, &stamps[..stored])
+}
+
 /// Run `parser` over `bytes` in a default-policy decode context.
 pub(crate) fn parse<T>(bytes: &[u8], parser: impl FnOnce(&DecodeContext<'_>, View<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, source) = DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("view");
     parser(&ctx, source)
+}
+
+/// Asserts that `rejects` holds for `bytes` with one byte more and with one
+/// byte less.
+#[track_caller]
+pub(crate) fn assert_rejects_other_lengths(
+    mut bytes: Vec<u8>,
+    rejects: impl Fn(&DecodeContext<'_>, View<'_>) -> bool,
+) {
+    bytes.push(0);
+    assert!(parse(&bytes, &rejects), "one byte more");
+    bytes.truncate(bytes.len() - 2);
+    assert!(parse(&bytes, &rejects), "one byte less");
 }

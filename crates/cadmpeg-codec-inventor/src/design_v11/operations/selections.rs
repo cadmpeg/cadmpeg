@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Input selections for feature operands.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
@@ -14,8 +16,10 @@ use super::Projected;
 use cadmpeg_ir::design::regions;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
+use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::maps::{BodyDecision, BodyOperand, ProfileRead, RegionRead};
 use crate::feature::operation::operands::{EdgeRead, FaceRead};
+use crate::feature::PmDcFeatureProperty;
 use crate::sketch::read::{ReadEntity, ReadSketch};
 
 /// The sketches read from the part and their entities, and the arrangements
@@ -83,10 +87,18 @@ pub(in crate::design_v11) fn named(text: &str, within: Option<NativeOwner>) -> P
 pub(in crate::design_v11) fn selection<O: MemberOrder>(
     items: Vec<Picked>,
 ) -> Projected<Selection<O>> {
-    Ok(Selection {
+    Selection::named(Anchor::Input, items)
+}
+
+/// A selection whose members the decoder does not read, kept by the name of
+/// the feature property that states it.
+pub(in crate::design_v11) fn unread_feature(
+    record: &PmDcFeatureProperty,
+) -> Option<OrderedSelection> {
+    Some(Selection {
         at: Anchor::Input,
-        picks: Picks::Named(Members::new(items)?),
-        native: None,
+        picks: Picks::Unread,
+        native: Some(vec![record.id()].try_into().ok()?),
     })
 }
 
@@ -291,6 +303,38 @@ pub(in crate::design_v11) fn path_read(
             native,
         ),
     }
+}
+
+/// The section selection of a partial loft or sweep: the resolved sketch
+/// profile where the profile joins hold, otherwise the unread selection that
+/// names the record. The flag states whether the read resolved.
+pub(in crate::design_v11) fn profile_selection(
+    record: &PmDcFeatureProperty,
+    selection_reads: &BTreeMap<String, ResolvedSelection>,
+    sketches: SketchData<'_>,
+) -> Option<(OrderedSelection, bool)> {
+    if let Some(ResolvedSelection::Profile(read)) = selection_reads.get(record.id().as_str()) {
+        if let Ok(selection) = state_profile(Some(read), sketches) {
+            return Some((selection, true));
+        }
+    }
+    unread_feature(record).map(|selection| (selection, false))
+}
+
+/// The path, guide, or centre-line selection of a partial loft or sweep: the
+/// resolved sketch curves or stored wire edges where the path join holds,
+/// otherwise the unread selection that names the record. The flag states
+/// whether the read resolved.
+pub(in crate::design_v11) fn path_selection(
+    record: &PmDcFeatureProperty,
+    selection_reads: &BTreeMap<String, ResolvedSelection>,
+) -> Option<(OrderedSelection, bool)> {
+    if let Some(ResolvedSelection::Path(read)) = selection_reads.get(record.id().as_str()) {
+        if let Ok(selection) = path_read(read) {
+            return Some((selection, true));
+        }
+    }
+    unread_feature(record).map(|selection| (selection, false))
 }
 
 fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {

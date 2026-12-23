@@ -1109,7 +1109,7 @@ impl<'a> Cursor<'a> {
             "{first:08x}-{second:04x}-{third:04x}-{:02x}{:02x}-{}",
             tail[0],
             tail[1],
-            hex(&tail[2..])
+            cadmpeg_core::text::lower_hex(&tail[2..])
         ))
     }
 
@@ -1134,16 +1134,12 @@ fn short_digest_key(bytes: &[u8]) -> cadmpeg_ir::ids::IdentityKey {
     cadmpeg_ir::ids::IdentityKey::hex_byte(digest[0]).with_hex_bytes(&digest[1..8])
 }
 
-fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    crate::pmdc::push_hex(&mut text, bytes);
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
     use std::num::NonZeroUsize;
+
+    use cadmpeg_test_support::bytes::push_lp_utf16;
 
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -1159,11 +1155,13 @@ mod tests {
         UnresolvedCause, DEFAULT_STYLE_TYPE, GRAPHICS_FACE_TYPE, GRAPHICS_PRIMARY_COLOR_STYLE_TYPE,
         GRAPHICS_STYLE_COLLECTION_TYPE, RENDERING_STYLE_TYPE,
     };
-    use crate::container::InventorContainer;
     use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
     use crate::test_support::test_fixtures::primary_envelope_fixture;
+    use crate::test_support::test_fixtures::with_first_record;
+    use crate::test_support::truncation::assert_displayed_truncations;
     use crate::test_support::truncation::displayed_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_ir::appearance::Appearance;
@@ -1197,7 +1195,7 @@ mod tests {
     #[test]
     fn presentation_utf16_text_trims_trailing_nul_and_keeps_interior_nul() {
         let mut bytes = Vec::new();
-        utf16(&mut bytes, "ࠀ\0A\0\0");
+        push_lp_utf16(&mut bytes, "ࠀ\0A\0\0");
         crate::test_support::test_fixtures::parse(&bytes, |ctx, root| {
             assert_eq!(
                 Cursor::new(root)
@@ -1340,33 +1338,24 @@ mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<(usize, Vec<crate::record_issue::RecordIssue>), CodecError> {
-        let bytes = primary_envelope_fixture();
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = kind;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        let result = inventory(&ctx, &container.rse)?;
-        Ok((
-            result.default_styles.len()
-                + result.rendering_styles.len()
-                + result.graphics_faces.len()
-                + result.graphics_style_collections.len()
-                + result.graphics_primary_color_styles.len(),
-            result.issues,
-        ))
+        with_first_record(
+            &primary_envelope_fixture(),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = kind,
+            |ctx, rse| {
+                let result = inventory(ctx, rse)?;
+                Ok((
+                    result.default_styles.len()
+                        + result.rendering_styles.len()
+                        + result.graphics_faces.len()
+                        + result.graphics_style_collections.len()
+                        + result.graphics_primary_color_styles.len(),
+                    result.issues,
+                ))
+            },
+        )
     }
 
     #[test]
@@ -1378,11 +1367,11 @@ mod tests {
         rendering.extend_from_slice(&0u16.to_le_bytes());
         rendering.push(0);
         rendering.extend_from_slice(&[0; 2 + 4 + 4 + 4 + 4]);
-        utf16(&mut rendering, "a");
-        utf16(&mut rendering, "b");
+        push_lp_utf16(&mut rendering, "a");
+        push_lp_utf16(&mut rendering, "b");
         rendering.extend_from_slice(&0u16.to_le_bytes());
         for _ in 0..4 {
-            utf16(&mut rendering, "");
+            push_lp_utf16(&mut rendering, "");
         }
         rendering.extend_from_slice(&[0; 4 + 16]);
         let mut collection = Vec::new();
@@ -1430,26 +1419,10 @@ mod tests {
 
     #[test]
     fn presentation_parse_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(SegmentKind::PmApp, DEFAULT_STYLE_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor presentation issue"
-        ));
-        assert_eq!(
-            inventory_with_record(
-                SegmentKind::PmApp,
-                DEFAULT_STYLE_TYPE,
-                &[],
-                DecodePolicy::service()
-            )
-            .expect("build the record inventory")
-            .1
-            .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor presentation issue", |policy| {
+            inventory_with_record(SegmentKind::PmApp, DEFAULT_STYLE_TYPE, &[], policy)
+                .map(|found| found.1.len())
+        });
     }
 
     #[test]
@@ -1985,6 +1958,17 @@ mod tests {
         }
     }
 
+    /// The bindings of `inventory` for the face `inventor:test:face#1`, which
+    /// has the native key 42.
+    fn project_face(inventory: &super::PresentationInventory<'_>) -> super::PresentationProjection {
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        project_bindings(&ctx, inventory, &[], &[], &face_keys).expect("face binding projection")
+    }
+
     #[test]
     fn projects_face_override_through_native_key_and_style_graph() {
         let inventory = face_override_inventory(42, true);
@@ -2043,13 +2027,7 @@ mod tests {
             )
             .expect("paired references");
         });
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
-        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("face binding projection");
+        let projection = project_face(&inventory);
         assert_eq!(projection.bindings.len(), 1);
         assert_eq!(projection.additional_style_bindings, 1);
         assert!(projection.unresolved_face_overrides.is_empty());
@@ -2062,13 +2040,7 @@ mod tests {
             collection.style_references =
                 PmDcPairedReferenceList::new(None, Vec::new()).expect("empty style list");
         });
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
-        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("empty collection projection");
+        let projection = project_face(&inventory);
         assert!(projection.bindings.is_empty());
         assert!(projection.appearances.is_empty());
         assert_eq!(projection.additional_style_bindings, 0);
@@ -2078,13 +2050,7 @@ mod tests {
     #[test]
     fn unstyled_face_has_no_channel_assumption() {
         let inventory = face_override_inventory(42, false);
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
-        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("face binding projection");
+        let projection = project_face(&inventory);
         assert!(projection.bindings.is_empty());
         assert_eq!(projection.additional_style_bindings, 0);
     }
@@ -2096,13 +2062,7 @@ mod tests {
             style.colors[1][0] = cadmpeg_ir::scalar::FiniteBinary32::new(-0.5)
                 .expect("finite synthetic color component");
         });
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
-        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("face binding projection");
+        let projection = project_face(&inventory);
         assert!(projection.bindings.is_empty());
         assert_eq!(projection.additional_style_bindings, 0);
         assert_eq!(
@@ -2386,13 +2346,13 @@ mod tests {
         bytes.extend(1_u32.to_le_bytes());
         bytes.extend(0_u32.to_le_bytes());
         bytes.extend(0x8000_0016_u32.to_le_bytes());
-        utf16(&mut bytes, "Steel");
-        utf16(&mut bytes, "Generic material");
+        push_lp_utf16(&mut bytes, "Steel");
+        push_lp_utf16(&mut bytes, "Generic material");
         bytes.extend(0_u16.to_le_bytes());
-        utf16(&mut bytes, "1:Steel");
-        utf16(&mut bytes, asset_guid);
-        utf16(&mut bytes, "InvGen-066");
-        utf16(&mut bytes, "afefc330-5e61-4e24-814f-ae810148b79d");
+        push_lp_utf16(&mut bytes, "1:Steel");
+        push_lp_utf16(&mut bytes, asset_guid);
+        push_lp_utf16(&mut bytes, "InvGen-066");
+        push_lp_utf16(&mut bytes, "afefc330-5e61-4e24-814f-ae810148b79d");
         bytes.extend(0_u16.to_le_bytes());
         bytes.extend(2_u16.to_le_bytes());
         bytes.extend([
@@ -2436,18 +2396,10 @@ mod tests {
         bytes
     }
 
-    fn utf16(bytes: &mut Vec<u8>, value: &str) {
-        let units = value.encode_utf16().collect::<Vec<_>>();
-        bytes.extend((u32::try_from(units.len()).expect("fixture value fits u32")).to_le_bytes());
-        for unit in units {
-            bytes.extend(unit.to_le_bytes());
-        }
-    }
-
     #[test]
     fn truncated_presentation_reads_name_the_field() {
         let empty = &[];
-        for (field, text) in [
+        assert_displayed_truncations([
             (
                 "graphics primary-color state",
                 displayed_truncation(
@@ -2513,12 +2465,7 @@ mod tests {
                     Cursor::new(View::over_retained(empty)).guid("rendering-style guid"),
                 ),
             ),
-        ] {
-            assert_eq!(
-                text,
-                format!("truncated input during {field} at space 0 offset 0")
-            );
-        }
+        ]);
     }
 
     #[test]

@@ -63,6 +63,17 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         }
     }
 
+    /// Runs `evaluate` over a new scratch and settles its result against the
+    /// refusal the scratch then holds.
+    pub(super) fn evaluate<T, R>(
+        admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+        evaluate: impl FnOnce(&Self) -> Result<T, EvaluationFailure<R>>,
+    ) -> Result<T, EvaluationFailure<R>> {
+        let scratch = Self::new(admission);
+        let result = evaluate(&scratch);
+        scratch.settle(result)
+    }
+
     pub(super) fn admit<T>(&self, result: Result<T, impl Into<EvaluationRefusal>>) -> Option<T> {
         match result {
             Ok(value) => Some(value),
@@ -268,12 +279,10 @@ pub fn curve_point<'ctx, 'arena: 'ctx>(
     geometry: &CurveGeometry,
     parameter: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    let scratch = Scratch::new(admission);
-    let result = geometry
-        .solved()
-        .ok_or(EvaluationFailure::NoValue)
-        .and_then(|geometry| super::curve_point_evaluation(&scratch, geometry, parameter));
-    scratch.settle(result)
+    Scratch::evaluate(admission, |scratch| {
+        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+        super::curve_point_evaluation(scratch, geometry, parameter)
+    })
 }
 
 /// Evaluate a NURBS curve at knot-domain parameter `t` over its admitted
@@ -318,19 +327,10 @@ pub fn curve_tangent<'ctx, 'arena: 'ctx>(
     geometry: &CurveGeometry,
     parameter: f64,
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
-    let scratch = Scratch::new(admission);
-    let result = geometry
-        .solved()
-        .ok_or(EvaluationFailure::NoValue)
-        .and_then(|geometry| {
-            super::curve_derivative_evaluation(
-                &scratch,
-                geometry,
-                parameter,
-                CurveDerivative::First,
-            )
-        });
-    scratch.settle(result)
+    Scratch::evaluate(admission, |scratch| {
+        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+        super::curve_derivative_evaluation(scratch, geometry, parameter, CurveDerivative::First)
+    })
 }
 
 /// Evaluate a surface carrier at `(u, v)` on its own parameterization.
@@ -342,12 +342,10 @@ pub fn surface_point<'ctx, 'arena: 'ctx>(
     u: f64,
     v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    let scratch = Scratch::new(admission);
-    let result = geometry
-        .solved()
-        .ok_or(EvaluationFailure::NoValue)
-        .and_then(|geometry| super::surface_point_evaluation(&scratch, geometry, u, v));
-    scratch.settle(result)
+    Scratch::evaluate(admission, |scratch| {
+        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+        super::surface_point_evaluation(scratch, geometry, u, v)
+    })
 }
 
 /// Evaluate a pcurve carrier at parameter `t`, yielding a surface `(u, v)`.
@@ -378,23 +376,12 @@ pub fn pcurve_uv<'ctx, 'arena: 'ctx>(
     geometry: &PcurveGeometry,
     parameter: f64,
 ) -> Result<FinitePoint2, EvaluationFailure<Point2>> {
-    let scratch = Scratch::new(admission);
-    let result = FiniteReal::new(parameter)
-        .ok_or(EvaluationFailure::NoValue)
-        .and_then(|parameter| {
-            let evaluated = super::pcurve_uv_differential(
-                &scratch,
-                geometry,
-                parameter,
-                super::PcurveOrder::Point,
-            )
-            .ok_or(EvaluationFailure::NoValue)?;
-            if let Some(refusal) = evaluated.refusal {
-                return Err(refusal.into());
-            }
-            evaluated.point.map_err(EvaluationFailure::NonFinite)
-        });
-    scratch.settle(result)
+    Scratch::evaluate(admission, |scratch| {
+        let order = super::PcurveOrder::Point;
+        super::admitted_pcurve_evaluation(scratch, geometry, parameter, order)?
+            .point
+            .map_err(EvaluationFailure::NonFinite)
+    })
 }
 
 /// Reusable point-evaluation storage for repeated parameters on one NURBS curve.
@@ -489,9 +476,9 @@ pub fn curve_point_solved<'ctx, 'arena: 'ctx>(
     geometry: &SolvedCurveGeometry,
     parameter: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    let scratch = Scratch::new(admission);
-    let result = super::curve_point_evaluation(&scratch, geometry, parameter);
-    scratch.settle(result)
+    Scratch::evaluate(admission, |scratch| {
+        super::curve_point_evaluation(scratch, geometry, parameter)
+    })
 }
 
 /// Evaluate a surface carrier at `(u, v)` on its own parameterization: `u` is
@@ -509,9 +496,9 @@ pub fn surface_point_solved<'ctx, 'arena: 'ctx>(
     u: f64,
     v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    let scratch = Scratch::new(admission);
-    let result = super::surface_point_evaluation(&scratch, geometry, u, v);
-    scratch.settle(result)
+    Scratch::evaluate(admission, |scratch| {
+        super::surface_point_evaluation(scratch, geometry, u, v)
+    })
 }
 
 /// Evaluate a tensor-product NURBS surface at `(u, v)`, or report why it has

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{persistent_design_links, persistent_subentity_tags, Brep};
+use super::{body_link_groups, persistent_design_links, persistent_subentity_tags, Brep};
 use crate::records::recipes::CreationTimestamp;
 use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink};
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
@@ -17,12 +17,11 @@ fn with_limits<T>(
     max_retained: u64,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_retained_bytes = max_retained;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test decode context");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &[],
+        |policy| policy.limits.max_retained_bytes = max_retained,
+        run,
+    )
 }
 
 fn with_context<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
@@ -147,6 +146,56 @@ fn generic_tag_payload_binds_legacy_body_design_links() {
         ],
     );
     assert_eq!(persistent_design_links(&attribute).unwrap().len(), 1);
+}
+
+#[test]
+fn a_body_group_links_its_design_id_and_tells_whether_it_states_its_length() {
+    for (version, terminators) in [(2, 1), (3, 2)] {
+        let groups = [
+            (3, "301", 1),
+            (4, "1092", 7),
+            (4, "900", 42),
+            (3, "1096", 5),
+            (5, "12345", 27),
+            (1, "9", 2),
+        ];
+        let attribute = generic_tag_attribute(
+            AttributeTarget::Body(BodyId::mint("f3d:test:body#1").expect("identity grammar")),
+            (version, version),
+            6,
+            groups
+                .into_iter()
+                .flat_map(|(length, id, reference)| {
+                    [
+                        AttributeValue::Integer(length),
+                        AttributeValue::String(id.into()),
+                        AttributeValue::Integer(reference),
+                    ]
+                    .into_iter()
+                    .chain(std::iter::repeat_n(AttributeValue::Integer(0), terminators))
+                })
+                .collect(),
+        );
+        let read = body_link_groups(&attribute).unwrap();
+        assert_eq!(
+            read.iter()
+                .map(|group| (
+                    group.link.ordinal,
+                    group.link.design_id.as_str(),
+                    group.link.design_reference,
+                    group.states_length
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (0, "301", 1, true),
+                (1, "1092", 7, true),
+                (2, "900", 42, false),
+                (3, "1096", 5, false),
+                (4, "12345", 27, true),
+                (5, "9", 2, true)
+            ]
+        );
+    }
 }
 
 #[test]
@@ -448,9 +497,8 @@ fn body_key_retention_preserves_selectorless_neutral_roots() {
     assert!(brep.asm.bodies.iter().any(|body| body.id == projected_body));
 }
 
-#[test]
-fn body_selectors_use_ordinals_only_for_an_all_null_key_lane() {
-    let native_key = |ordinal, key| BodyNativeKey {
+fn native_key(ordinal: u32, key: Option<u64>) -> BodyNativeKey {
+    BodyNativeKey {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
             crate::ids::ID_FORMAT,
         ),
@@ -459,7 +507,11 @@ fn body_selectors_use_ordinals_only_for_an_all_null_key_lane() {
         body_ordinal: ordinal,
         source_brep: Some("BREP.source.smb".into()),
         asm_body_key: key,
-    };
+    }
+}
+
+#[test]
+fn body_selectors_use_ordinals_only_for_an_all_null_key_lane() {
     let mut brep = Brep {
         asm: AsmBrep {
             body_native_keys: vec![native_key(0, None), native_key(1, None)],
@@ -486,19 +538,9 @@ fn body_selectors_use_ordinals_only_for_an_all_null_key_lane() {
 
 #[test]
 fn design_body_selectors_prefer_exact_keys_then_fall_back_to_ordinals() {
-    let native_key = |ordinal, key| BodyNativeKey {
-        source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-            crate::ids::ID_FORMAT,
-        ),
-        body: BodyId::mint(format!("f3d:brep:entity#{ordinal}")).expect("identity grammar"),
-        record_index: ordinal,
-        body_ordinal: ordinal,
-        source_brep: Some("BREP.source.smb".into()),
-        asm_body_key: Some(key),
-    };
     let mut brep = Brep {
         asm: AsmBrep {
-            body_native_keys: vec![native_key(0, 1), native_key(1, 0)],
+            body_native_keys: vec![native_key(0, Some(1)), native_key(1, Some(0))],
             ..AsmBrep::default()
         },
         ..Brep::default()
@@ -512,7 +554,7 @@ fn design_body_selectors_prefer_exact_keys_then_fall_back_to_ordinals() {
         )])
     );
 
-    brep.asm.body_native_keys = vec![native_key(0, 436)];
+    brep.asm.body_native_keys = vec![native_key(0, Some(436))];
     assert_eq!(
         brep.body_selectors_for(&HashSet::from([0]), false).unwrap(),
         HashMap::from([(
@@ -522,22 +564,13 @@ fn design_body_selectors_prefer_exact_keys_then_fall_back_to_ordinals() {
     );
 }
 
-fn keyed(ordinal: u32, key: u64) -> BodyNativeKey {
-    BodyNativeKey {
-        source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-            crate::ids::ID_FORMAT,
-        ),
-        body: BodyId::mint(format!("f3d:brep:entity#{ordinal}")).expect("identity grammar"),
-        record_index: ordinal,
-        body_ordinal: ordinal,
-        source_brep: Some("BREP.source.smb".into()),
-        asm_body_key: Some(key),
-    }
-}
-
 #[test]
 fn a_body_map_reads_ordinals_only_when_keys_name_a_body_twice_and_ordinals_name_each_once() {
-    let keys = [keyed(0, 1), keyed(1, 5), keyed(2, 9)];
+    let keys = [
+        native_key(0, Some(1)),
+        native_key(1, Some(5)),
+        native_key(2, Some(9)),
+    ];
     let reads = |keys: &[BodyNativeKey], selectors: &[u64]| {
         super::body_map_reads_ordinals(
             keys,
@@ -549,20 +582,38 @@ fn a_body_map_reads_ordinals_only_when_keys_name_a_body_twice_and_ordinals_name_
     assert!(!reads(&keys, &[0, 1, 7]));
     assert!(!reads(&keys, &[0, 1]));
     assert!(!reads(&keys, &[0, 2]));
-    assert!(!reads(&[keyed(0, 1), keyed(1, 0), keyed(2, 2)], &[0, 1, 2]));
-    assert!(!reads(&[keyed(1, 2), keyed(2, 5), keyed(3, 9)], &[1, 2, 3]));
+    assert!(!reads(
+        &[
+            native_key(0, Some(1)),
+            native_key(1, Some(0)),
+            native_key(2, Some(2))
+        ],
+        &[0, 1, 2]
+    ));
+    assert!(!reads(
+        &[
+            native_key(1, Some(2)),
+            native_key(2, Some(5)),
+            native_key(3, Some(9))
+        ],
+        &[1, 2, 3]
+    ));
 }
 
 fn keyed_body(body: u32, ordinal: u32, key: u64) -> BodyNativeKey {
     BodyNativeKey {
         body: BodyId::mint(format!("f3d:brep:entity#{body}")).expect("identity grammar"),
-        ..keyed(ordinal, key)
+        ..native_key(ordinal, Some(key))
     }
 }
 
 #[test]
 fn a_body_map_keeps_the_key_reading_when_two_bodies_share_an_ordinal() {
-    let keys = [keyed(0, 1), keyed(1, 5), keyed_body(2, 1, 9)];
+    let keys = [
+        native_key(0, Some(1)),
+        native_key(1, Some(5)),
+        keyed_body(2, 1, 9),
+    ];
     let selectors = [0, 1];
     assert!(!super::body_map_reads_ordinals(
         &keys,
@@ -573,7 +624,11 @@ fn a_body_map_keeps_the_key_reading_when_two_bodies_share_an_ordinal() {
 
 #[test]
 fn a_body_map_keeps_the_key_reading_when_a_selector_matches_two_keys() {
-    let keys = [keyed(0, 1), keyed(1, 1), keyed(2, 0)];
+    let keys = [
+        native_key(0, Some(1)),
+        native_key(1, Some(1)),
+        native_key(2, Some(0)),
+    ];
     let selectors = [0, 1, 2];
     assert!(!super::body_map_reads_ordinals(
         &keys,
@@ -584,7 +639,11 @@ fn a_body_map_keeps_the_key_reading_when_a_selector_matches_two_keys() {
 
 #[test]
 fn a_body_map_keeps_the_key_reading_when_only_a_history_only_selector_names_a_body_twice() {
-    let keys = [keyed(0, 1), keyed(1, 5), keyed(2, 9)];
+    let keys = [
+        native_key(0, Some(1)),
+        native_key(1, Some(5)),
+        native_key(2, Some(9)),
+    ];
     assert!(!super::body_map_reads_ordinals(
         &keys,
         &[1, 2].into_iter().collect(),
@@ -601,9 +660,9 @@ fn a_body_map_keeps_the_key_reading_when_only_a_history_only_selector_names_a_bo
 fn a_body_map_of_partly_keyed_bodies_reads_ordinals_when_its_keys_name_a_body_twice() {
     let unkeyed = |ordinal| BodyNativeKey {
         asm_body_key: None,
-        ..keyed(ordinal, 0)
+        ..native_key(ordinal, Some(0))
     };
-    let keys = [keyed(0, 1), unkeyed(1), unkeyed(2)];
+    let keys = [native_key(0, Some(1)), unkeyed(1), unkeyed(2)];
     let selectors = [0, 1, 2];
     assert!(super::body_map_reads_ordinals(
         &keys,
@@ -614,7 +673,11 @@ fn a_body_map_of_partly_keyed_bodies_reads_ordinals_when_its_keys_name_a_body_tw
 
 #[test]
 fn an_ordinal_selector_that_matches_two_bodies_is_refused() {
-    let keys = [keyed(0, 1), keyed(1, 5), keyed_body(2, 1, 9)];
+    let keys = [
+        native_key(0, Some(1)),
+        native_key(1, Some(5)),
+        keyed_body(2, 1, 9),
+    ];
     let error = super::resolve_map_selector(keys.iter(), 1, true).unwrap_err();
     assert!(
         error.to_string().contains("matches multiple body ordinals"),
@@ -624,7 +687,11 @@ fn an_ordinal_selector_that_matches_two_bodies_is_refused() {
 
 #[test]
 fn an_ordinal_body_map_resolves_each_selector_by_ordinal_alone() {
-    let keys = [keyed(0, 1), keyed(1, 5), keyed(2, 9)];
+    let keys = [
+        native_key(0, Some(1)),
+        native_key(1, Some(5)),
+        native_key(2, Some(9)),
+    ];
     let resolve = |selector, ordinals| {
         super::resolve_map_selector(keys.iter(), selector, ordinals)
             .expect("selector resolves")

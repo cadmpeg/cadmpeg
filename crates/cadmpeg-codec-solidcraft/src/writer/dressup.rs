@@ -149,6 +149,9 @@ fn record(
     if bodies.len() > 1 {
         return Err(refuse("blend edges target different bodies"));
     }
+    if selected.iter().any(|edge| edge.body.is_none()) {
+        lineage.refuse_omitted_candidate()?;
+    }
     let body = if let Some(body) = bodies.first().copied() {
         lineage.require_body(body)?;
         Some(body)
@@ -344,6 +347,7 @@ fn face_record(
         Some(body)
     } else {
         lineage.refuse_untargeted()?;
+        lineage.refuse_omitted_candidate()?;
         lineage.sole_active_body()?
     };
     let mut record = json!({"id":id,"name":name,"suppressed":suppressed,"type":kind,

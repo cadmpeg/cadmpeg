@@ -107,6 +107,12 @@ pub(crate) enum SolidcraftLossCode {
     WriterProductMarkerOmitted,
     /// Occurrence transforms retain only the final captured position.
     WriterPositionHistoryBaked,
+    /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
+    WriterSuppressedOccurrenceOmitted,
+    /// A component that only suppressed occurrences reach is left out with its bodies and features.
+    WriterSuppressedComponentOmitted,
+    /// A `Joint` or `Place` feature that uses an omitted occurrence is left out.
+    WriterSuppressedOccurrenceFeatureOmitted,
 }
 
 impl SolidcraftLossCode {
@@ -154,6 +160,9 @@ impl SolidcraftLossCode {
         Self::WriterAssemblyMarkerOmitted,
         Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
+        Self::WriterSuppressedOccurrenceOmitted,
+        Self::WriterSuppressedComponentOmitted,
+        Self::WriterSuppressedOccurrenceFeatureOmitted,
     ];
 
     #[must_use]
@@ -201,6 +210,11 @@ impl SolidcraftLossCode {
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
+            Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
+            Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
+            Self::WriterSuppressedOccurrenceFeatureOmitted => {
+                "writer.suppressed-occurrence-feature-omitted"
+            }
         }
     }
 
@@ -247,6 +261,9 @@ impl SolidcraftLossCode {
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
             | Self::WriterSelectionPartial
+            | Self::WriterSuppressedOccurrenceOmitted
+            | Self::WriterSuppressedComponentOmitted
+            | Self::WriterSuppressedOccurrenceFeatureOmitted
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -274,7 +291,11 @@ impl SolidcraftLossCode {
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
-            Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
+            Self::AssemblyJointUnresolved
+            | Self::AssemblyOccurrenceUnplaced
+            | Self::WriterSuppressedOccurrenceOmitted
+            | Self::WriterSuppressedComponentOmitted
+            | Self::WriterSuppressedOccurrenceFeatureOmitted => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
             Self::AssemblyLinksUndecoded
@@ -317,8 +338,6 @@ impl SolidcraftLossCode {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::SolidcraftLossCode;
 
     #[test]
@@ -392,24 +411,19 @@ mod tests {
                 "writer.assembly-marker-omitted",
                 "writer.product-marker-omitted",
                 "writer.position-history-baked",
+                "writer.suppressed-occurrence-omitted",
+                "writer.suppressed-component-omitted",
+                "writer.suppressed-occurrence-feature-omitted",
             ]
         );
     }
 
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in SolidcraftLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            SolidcraftLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     #[test]

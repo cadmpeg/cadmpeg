@@ -9,6 +9,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{LoopBoundary, Sense};
 use cadmpeg_ir::CadIr;
 
+use crate::brep::patch::distance;
 use crate::loss::UsdLossCode;
 use crate::test_support::{decode, encode};
 
@@ -57,13 +58,6 @@ fn bezier(points: &[[f64; 3]], s: f64) -> [f64; 3] {
     let mut knots = vec![0.0; degree + 1];
     knots.extend(std::iter::repeat_n(1.0, degree + 1));
     de_boor(degree, &knots, &homogeneous, s)
-}
-
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3)
-        .map(|axis| (a[axis] - b[axis]).powi(2))
-        .sum::<f64>()
-        .sqrt()
 }
 
 /// The points at `FRACTIONS` of the range of each edge.

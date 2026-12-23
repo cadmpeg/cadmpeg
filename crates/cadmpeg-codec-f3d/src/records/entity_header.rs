@@ -4,6 +4,7 @@
 #[cfg(test)]
 use cadmpeg_core::decode::u64_from_index;
 
+use super::feature::scope::DesignScopeTailFlags;
 use super::identity::{DesignEntityId, Located, NativeRecordId, ReferenceRun};
 use super::mesh::DesignRelaxedGuidText;
 use super::references::DesignClassTag;
@@ -125,6 +126,16 @@ pub(crate) struct SegmentTypeData {
     /// Entity ids whose records carry this type, in source `MetaStream` order;
     /// a count rather than a fixed-arity list, so length varies per entry.
     pub(crate) entities: ReferenceRun<u64>,
+}
+
+impl SegmentTypeData {
+    /// Whether this row registers the type GUID, in any letter case, at
+    /// `version` from `module`.
+    pub(crate) fn is_registered_as(&self, (guid, version, module): (&str, u32, &str)) -> bool {
+        self.type_guid.as_str().eq_ignore_ascii_case(guid)
+            && self.version == version
+            && self.module == module
+    }
 }
 
 /// An identified type registration whose native key binds its `MetaStream` offset.
@@ -469,6 +480,18 @@ pub(crate) struct DesignFeatureTimeline {
     pub(crate) source_ordinal: u32,
     /// Same-segment context record referenced before the scope list.
     pub(crate) context_record_index: std::num::NonZeroU64,
+    /// The state of each item whose record holds an item tail and whose
+    /// parameter scope states none, in item order.
+    item_tails: Vec<DesignTimelineItemTail>,
+}
+
+/// The state that the item tail of one timeline item stores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignTimelineItemTail {
+    /// Design record index of the item.
+    pub(crate) record_index: u64,
+    pub(crate) flags: DesignScopeTailFlags,
 }
 
 #[cfg(test)]
@@ -488,6 +511,7 @@ impl Clone for DesignFeatureTimeline {
             record_index: self.record_index,
             source_ordinal: self.source_ordinal,
             context_record_index: self.context_record_index,
+            item_tails: self.item_tails.clone(),
         }
     }
 }
@@ -526,7 +550,39 @@ impl DesignFeatureTimeline {
             record_index,
             source_ordinal,
             context_record_index,
+            item_tails: Vec::new(),
         })
+    }
+
+    /// This timeline with the stored state of some of its items.
+    pub(crate) fn with_item_tails(
+        mut self,
+        item_tails: Vec<DesignTimelineItemTail>,
+    ) -> Result<Self, String> {
+        let mut items = self.frame.items().iter();
+        for tail in &item_tails {
+            if !items.any(|item| item.value == tail.record_index) {
+                return Err(
+                    "timeline.item_tails must name items of the timeline in item order".into(),
+                );
+            }
+        }
+        self.item_tails = item_tails;
+        Ok(self)
+    }
+
+    /// Drop the stored state of each item that `stated` names.
+    pub(crate) fn drop_item_tails(&mut self, stated: impl Fn(u64) -> bool) {
+        self.item_tails.retain(|tail| !stated(tail.record_index));
+    }
+
+    /// The stored state of the item `record`, where its parameter scope
+    /// states none.
+    pub(crate) fn item_tail(&self, record: u64) -> Option<&DesignScopeTailFlags> {
+        self.item_tails
+            .iter()
+            .find(|tail| tail.record_index == record)
+            .map(|tail| &tail.flags)
     }
 }
 
@@ -560,6 +616,8 @@ struct DesignFeatureTimelineWireRef<'a> {
     item_count_offset: u64,
     item_record_indices: TimelineValues<'a>,
     item_record_index_offsets: TimelineOffsets<'a>,
+    #[serde(skip_serializing_if = "<[DesignTimelineItemTail]>::is_empty")]
+    item_tails: &'a [DesignTimelineItemTail],
 }
 
 impl Serialize for DesignFeatureTimeline {
@@ -576,6 +634,7 @@ impl Serialize for DesignFeatureTimeline {
             item_count_offset: self.frame.item_count_offset,
             item_record_indices: TimelineValues(&self.frame.items),
             item_record_index_offsets: TimelineOffsets(&self.frame.items),
+            item_tails: &self.item_tails,
         }
         .serialize(serializer)
     }
@@ -606,6 +665,9 @@ struct DesignFeatureTimelineWire {
     item_record_indices: Vec<u64>,
     /// Byte offsets parallel to `item_record_indices`.
     item_record_index_offsets: Vec<u64>,
+    /// The stored state of items without a parameter scope that states it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    item_tails: Vec<DesignTimelineItemTail>,
 }
 
 impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
@@ -637,7 +699,8 @@ impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
             wire.source_ordinal,
             std::num::NonZeroU64::new(wire.context_record_index)
                 .ok_or("timeline.context_record_index must be nonzero")?,
-        )
+        )?
+        .with_item_tails(wire.item_tails)
     }
 }
 
@@ -653,6 +716,7 @@ impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
         Self {
             item_record_indices,
             item_record_index_offsets,
+            item_tails: value.item_tails,
             id: value.id.into_string(),
             byte_offset: value.frame.byte_offset,
             class_tag: value.class_tag.into(),

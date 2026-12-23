@@ -8,17 +8,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::super::closed_sketch_profiles;
+use super::super::{closed_sketch_profiles, ClosedSketchProfiles};
+use super::line_entity;
 use crate::loss::F3dLossCode;
-
-fn line_entity(sketch: &SketchId, id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(id).expect("fixture edge ID"),
-        sketch.clone(),
-        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
-            .expect("valid line geometry"),
-    )
-}
 
 fn arc_entity(
     sketch: &SketchId,
@@ -39,6 +31,36 @@ fn arc_entity(
         )
         .expect("valid arc geometry"),
     )
+}
+
+fn profiles_of(sketch: &SketchId, entities: &[SketchEntity]) -> ClosedSketchProfiles {
+    crate::test_support::with_decode_context(|decode_ctx| {
+        closed_sketch_profiles(decode_ctx, sketch, entities, 1.0e-6)
+    })
+    .expect("closed sketch profiles")
+}
+
+/// The sketch has one curve outside every profile, and its loss names it.
+#[track_caller]
+fn assert_one_unprofiled(profiles: &ClosedSketchProfiles, id: &str) {
+    assert_eq!(profiles.unprofiled.len(), 1);
+    assert_eq!(profiles.unprofiled[0].0.as_str(), id);
+    assert_eq!(
+        profiles.unprofiled[0].1.code,
+        F3dLossCode::SketchCurveUnprofiled.kind()
+    );
+    assert!(profiles.unprofiled[0].1.message.contains(id));
+}
+
+/// Each of the first two profiles takes one of the two entities.
+#[track_caller]
+fn assert_one_in_each(profiles: &ClosedSketchProfiles, first: &str, second: &str) {
+    let has = |profile: usize, id: &str| {
+        profiles[profile]
+            .iter()
+            .any(|entity_use| entity_use.entity.as_str() == id)
+    };
+    assert!((has(0, first) && has(1, second)) || (has(0, second) && has(1, first)));
 }
 
 #[test]
@@ -84,10 +106,7 @@ fn branched_arc_loop() {
         ),
     ];
 
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
+    let profiles = profiles_of(&sketch, &entities);
 
     assert_eq!(profiles.len(), 2);
     assert!(profiles.iter().all(|profile| profile.len() == 3));
@@ -153,29 +172,16 @@ fn duplicate_shared_wall_yielding_two_profiles() {
         ),
     ];
 
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
+    let profiles = profiles_of(&sketch, &entities);
 
     assert_eq!(profiles.len(), 2);
     assert_eq!(profiles[0].len(), 4);
     assert_eq!(profiles[1].len(), 4);
 
-    let has_wall_1 = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        profile
-            .iter()
-            .any(|u| u.entity.as_str() == "synthetic:test:id#shared-wall-1")
-    };
-    let has_wall_2 = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        profile
-            .iter()
-            .any(|u| u.entity.as_str() == "synthetic:test:id#shared-wall-2")
-    };
-
-    assert!(
-        (has_wall_1(&profiles[0]) && has_wall_2(&profiles[1]))
-            || (has_wall_2(&profiles[0]) && has_wall_1(&profiles[1]))
+    assert_one_in_each(
+        &profiles,
+        "synthetic:test:id#shared-wall-1",
+        "synthetic:test:id#shared-wall-2",
     );
 }
 
@@ -211,10 +217,7 @@ fn dangling_spur_pruned_to_one_loop() {
         ),
     ];
 
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
+    let profiles = profiles_of(&sketch, &entities);
 
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].len(), 3);
@@ -222,19 +225,7 @@ fn dangling_spur_pruned_to_one_loop() {
         .iter()
         .any(|u| u.entity.as_str() == "synthetic:test:id#dangling-spur"));
 
-    assert_eq!(profiles.unprofiled.len(), 1);
-    assert_eq!(
-        profiles.unprofiled[0].0.as_str(),
-        "synthetic:test:id#dangling-spur"
-    );
-    assert_eq!(
-        profiles.unprofiled[0].1.code,
-        F3dLossCode::SketchCurveUnprofiled.kind()
-    );
-    assert!(profiles.unprofiled[0]
-        .1
-        .message
-        .contains("synthetic:test:id#dangling-spur"));
+    assert_one_unprofiled(&profiles, "synthetic:test:id#dangling-spur");
 }
 
 #[test]
@@ -280,10 +271,7 @@ fn bridge_input_producing_only_closed_loops() {
         line_entity(&sketch, "synthetic:test:id#t2-left", (3.0, 1.0), (3.0, 0.0)),
     ];
 
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
+    let profiles = profiles_of(&sketch, &entities);
 
     assert_eq!(profiles.len(), 2);
     assert_eq!(profiles[0].len(), 3);
@@ -292,19 +280,7 @@ fn bridge_input_producing_only_closed_loops() {
         .iter()
         .any(|u| u.entity.as_str() == "synthetic:test:id#bridge-edge")));
 
-    assert_eq!(profiles.unprofiled.len(), 1);
-    assert_eq!(
-        profiles.unprofiled[0].0.as_str(),
-        "synthetic:test:id#bridge-edge"
-    );
-    assert_eq!(
-        profiles.unprofiled[0].1.code,
-        F3dLossCode::SketchCurveUnprofiled.kind()
-    );
-    assert!(profiles.unprofiled[0]
-        .1
-        .message
-        .contains("synthetic:test:id#bridge-edge"));
+    assert_one_unprofiled(&profiles, "synthetic:test:id#bridge-edge");
 }
 
 #[test]
@@ -338,29 +314,16 @@ fn complementary_half_arcs_not_deduplicated() {
         ),
     ];
 
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, &sketch, &entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
+    let profiles = profiles_of(&sketch, &entities);
 
     assert_eq!(profiles.len(), 2);
     assert_eq!(profiles[0].len(), 2);
     assert_eq!(profiles[1].len(), 2);
 
-    let has_upper = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        profile
-            .iter()
-            .any(|u| u.entity.as_str() == "synthetic:test:id#upper-arc")
-    };
-    let has_lower = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        profile
-            .iter()
-            .any(|u| u.entity.as_str() == "synthetic:test:id#lower-arc")
-    };
-
-    assert!(
-        (has_upper(&profiles[0]) && has_lower(&profiles[1]))
-            || (has_lower(&profiles[0]) && has_upper(&profiles[1]))
+    assert_one_in_each(
+        &profiles,
+        "synthetic:test:id#upper-arc",
+        "synthetic:test:id#lower-arc",
     );
 }
 
@@ -368,11 +331,7 @@ fn profile_entity_sets(
     sketch: &SketchId,
     entities: &[SketchEntity],
 ) -> Vec<std::collections::BTreeSet<String>> {
-    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
-        closed_sketch_profiles(decode_ctx, sketch, entities, 1.0e-6)
-    })
-    .expect("closed sketch profiles");
-    let mut sets: Vec<_> = profiles
+    let mut sets: Vec<_> = profiles_of(sketch, entities)
         .iter()
         .map(|profile| {
             profile
@@ -895,10 +854,7 @@ fn inward_bridge_preserves_each_closed_loop() {
             (1.0, 1.0),
         ),
     ];
-    let profiles = crate::test_support::with_decode_context(|ctx| {
-        closed_sketch_profiles(ctx, &sketch, &entities, 1.0e-6)
-    })
-    .unwrap();
+    let profiles = profiles_of(&sketch, &entities);
     assert_eq!(profiles.len(), 2);
     let ids = |profile: &[crate::design::sketches::SketchEntityUse]| {
         profile

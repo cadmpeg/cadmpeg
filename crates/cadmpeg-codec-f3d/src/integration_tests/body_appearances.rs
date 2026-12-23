@@ -10,7 +10,7 @@ use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBR
 use crate::test_support::appearance_fixture::{
     f3d_with_appearance_record, f3d_with_appearance_record_and_assets, f3d_with_body_libraries,
     f3d_with_body_visual, f3d_with_body_visual_and_assets, f3d_with_material_appearance,
-    f3d_with_painted_face, MaterialAppearance, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
+    f3d_with_painted_face, FaceEntry, MaterialAppearance, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
     FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
@@ -46,18 +46,22 @@ fn body_visuals(bytes: Vec<u8>) -> Vec<String> {
 
 #[test]
 fn a_painted_face_leaves_the_appearance_of_its_body() {
-    // The appearance of the body is settled for versions 15, 16, 18, and 19,
-    // and the default colour of the face entry for 18 and 19.
+    // The appearance of the body and the default colour of the face entry are
+    // settled for versions 15, 16, 18, and 19.
     for (version, assumed) in [
         (13, 2),
-        (15, 1),
-        (16, 1),
+        (15, 0),
+        (16, 0),
         (17, 2),
         (18, 0),
         (19, 0),
         (20, 2),
     ] {
-        let bytes = f3d_with_painted_face(&synthetic_geometry_smbh(), OTHER_VISUAL, version);
+        let bytes = f3d_with_painted_face(
+            &synthetic_geometry_smbh(),
+            &FaceEntry::new(OTHER_VISUAL),
+            version,
+        );
         let result = decode(bytes.clone());
         assert_eq!(count_losses(&result, ASSUMED), assumed, "version {version}");
         assert_eq!(body_visuals(bytes), [BODY_VISUAL], "version {version}");

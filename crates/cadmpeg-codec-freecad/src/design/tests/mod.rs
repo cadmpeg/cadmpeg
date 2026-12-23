@@ -4,6 +4,7 @@
 pub(crate) mod booleans_patterns;
 pub(crate) mod conic_angles;
 pub(crate) mod construction;
+mod construction_flags;
 mod first_feature;
 mod history;
 pub(crate) mod holes_extrude;

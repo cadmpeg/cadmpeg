@@ -404,7 +404,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#159",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#128"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -2122,7 +2125,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "87b4e6feca958b5ae27c666118d40cf33d5fb4ce837c4bdb4a08951418dfef08",
+    "content_digest": "7fd2c664e1bb1a5df8d01df7595b1ea0314c0e9b4f62b5cf2130ad42a0b940e6",
     "decode_digest": "f89c07eb29466302d8aa7994905573b3dcb5261b44e5304f0cba2ba0b5e843bf",
     "file_digests": {},
     "retained_records": {},

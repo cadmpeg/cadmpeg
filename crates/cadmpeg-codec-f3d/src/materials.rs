@@ -37,7 +37,9 @@ use cadmpeg_protein::{
 };
 
 use crate::bytes::zero_fill_to;
-use crate::bytes::{is_guid_prefix, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8};
+use crate::bytes::{
+    is_guid_prefix, local_reference_target, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8,
+};
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
 use crate::records::presentation::{
@@ -47,9 +49,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 pub(crate) mod appearance_index;
+pub(crate) mod face_choice;
+mod face_entries;
 pub(crate) mod occurrences;
 
 use appearance_index::{AppearanceIndex, BodySelections, Selection};
+use face_entries::{face_entries, FaceEntries};
 
 /// The `AssetLibID` [`encode_protein`] writes for an appearance that names no
 /// library. A stored library identifier is a library GUID or a library path;
@@ -62,7 +67,11 @@ const SETTLED_BODY_APPEARANCE_VERSIONS: [u32; 4] = [15, 16, 18, 19];
 
 /// The type versions of a body-presentation record for which Fusion shows the
 /// colour of the appearance on a face whose entry stores the default colour.
-const SETTLED_DEFAULT_FACE_COLOR_VERSIONS: [u32; 2] = [18, 19];
+const SETTLED_DEFAULT_FACE_COLOR_VERSIONS: [u32; 4] = [15, 16, 18, 19];
+
+/// The largest difference between a component of a face entry, stored as f32,
+/// and the equal component of its appearance.
+const FACE_COLOR_TOLERANCE: f64 = 1.0e-6;
 
 /// The library identifier an `InstanceProperties` record stores, when it names
 /// a library.
@@ -745,6 +754,8 @@ pub(crate) struct DecodedMaterials {
     pub(crate) bindings: Vec<AppearanceBinding>,
     /// Per-face appearance assignments awaiting the BREP face-attribute join.
     pub(crate) face_assignments: Vec<FaceAppearanceAssignment>,
+    /// The GUIDs of the faces with an appearance entry that is not read.
+    pub(crate) unread_faces: BTreeSet<String>,
     /// Whether the document serializes any body or face appearance assignment.
     ///
     /// Protein assets form a document-local appearance catalog and need not be
@@ -800,9 +811,7 @@ pub(crate) struct DecodedMaterialAssets {
     untyped_distance_properties: usize,
     given_up: Vec<GivenUpPart>,
     act_channels: std::collections::HashMap<u64, BTreeMap<String, String>>,
-    face_assignments: Vec<FaceAppearanceAssignment>,
-    /// The face entries whose default colour is assumed to state no colour.
-    assumed_face_colors: usize,
+    face_appearances: FaceAppearances,
     bulkstreams: Vec<ScannedDesignBulkStream>,
 }
 
@@ -977,7 +986,7 @@ pub(crate) fn decode_assets<'a>(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
         .collect::<Vec<_>>();
     let workers = cadmpeg_core::parallelism();
-    let (((act_channels, face_assignments), bulkstreams), decoded_entries) = crate::scoped::join(
+    let (((act_channels, face_appearances), bulkstreams), decoded_entries) = crate::scoped::join(
         workers > 1,
         || {
             crate::scoped::join(
@@ -1014,7 +1023,7 @@ pub(crate) fn decode_assets<'a>(
     );
     let decoded_entries = decoded_entries?;
     let act_channels = act_channels?;
-    let (face_assignments, assumed_face_colors) = face_assignments?;
+    let mut face_appearances = face_appearances?;
     let bulkstreams = bulkstreams?;
     let mut out = Vec::new();
     let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
@@ -1043,14 +1052,14 @@ pub(crate) fn decode_assets<'a>(
         )));
     }
     out.dedup_by(|a, b| a.id == b.id);
+    face_appearances.refuse_other_colors(&out);
     Ok(DecodedMaterialAssets {
         appearances: out,
         phys_defs,
         untyped_distance_properties,
         given_up,
         act_channels,
-        face_assignments,
-        assumed_face_colors,
+        face_appearances,
         bulkstreams,
     })
 }
@@ -1070,10 +1079,17 @@ pub(crate) fn bind_with_body_bindings<'a>(
         untyped_distance_properties,
         given_up,
         act_channels,
-        face_assignments,
-        assumed_face_colors,
+        face_appearances,
         bulkstreams,
     } = assets;
+    let FaceAppearances {
+        settled: mut face_assignments,
+        assumed: assumed_faces,
+        assumed_default_colors,
+        unread: unread_faces,
+    } = face_appearances;
+    let assumed_face_entries = assumed_faces.len();
+    face_assignments.extend(assumed_faces);
     let mut index = AppearanceIndex::new(&appearances);
     let mut shared_presets = 0_usize;
     for assignment in assignments {
@@ -1141,6 +1157,22 @@ pub(crate) fn bind_with_body_bindings<'a>(
         .iter()
         .map(|stream| index_body_map(&stream.body_map))
         .collect::<Vec<_>>();
+    for face in &mut face_assignments {
+        let EntryOwner::Record { stream, entity } = &face.owner else {
+            continue;
+        };
+        let body = bulkstreams
+            .iter()
+            .zip(&body_maps)
+            .find(|(scanned, _)| scanned.stream == *stream)
+            .filter(|(_, body_map)| matches!(body_map.get(entity), Some(BodyMapEntry::Unique(_))))
+            .and_then(|(scanned, body_map)| {
+                appearance_body(scanned, body_map, &body_index, *entity)
+                    .ok()
+                    .flatten()
+            });
+        face.owner = body.map_or(EntryOwner::Unknown, EntryOwner::Body);
+    }
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
     let mut losses = Vec::new();
@@ -1327,9 +1359,14 @@ pub(crate) fn bind_with_body_bindings<'a>(
             "{owners} body or bodies take their appearance from the body-presentation record of another body, whose browser-node GUID names them; that they show it is assumed (DR-4237)."
         )));
     }
-    if assumed_face_colors != 0 {
+    if assumed_face_entries != 0 {
         losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
-            "{assumed_face_colors} face entry or entries of body-presentation records store the default colour in a type version for which it is assumed to state no colour (DR-4237A)."
+            "{assumed_face_entries} face entry or entries of body-presentation records have an inline type GUID, or a shader family and no stored colour, in a combination for which that they set the appearance of the face is assumed (DR-4320)."
+        )));
+    }
+    if assumed_default_colors != 0 {
+        losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
+            "{assumed_default_colors} face entry or entries of body-presentation records store the default colour in a type version for which it is assumed to state no colour (DR-4237A)."
         )));
     }
     if !stored_appearances.is_empty() {
@@ -1346,6 +1383,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
         appearances,
         bindings,
         face_assignments,
+        unread_faces,
         has_topology_assignments,
         untyped_distance_properties,
         given_up,
@@ -1744,9 +1782,6 @@ fn appearance_body(
     )
 }
 
-/// The most code units of the visual token of a face entry that is read.
-const FACE_VISUAL_TOKEN_UNITS: usize = 256;
-
 /// One per-face appearance assignment from a Design `BulkStream`.
 ///
 /// The face GUID joins the BREP face that carries the same GUID in its
@@ -1760,21 +1795,89 @@ pub(crate) struct FaceAppearanceAssignment {
     pub(crate) visual_guid: DesignVisualToken,
     /// Face-local neutral color carried by a legacy assignment entry.
     pub(crate) color: Option<Color>,
+    pub(crate) owner: EntryOwner,
+    /// The entry has no inline type GUID, the selector name of its form, and a
+    /// visual token of the common length.
+    pub(crate) common_form: bool,
 }
 
-/// Decode per-face appearance assignments from every Design `BulkStream`, with
-/// the number of those whose default colour is assumed to state no colour.
+/// The most code units of a visual token of the common length.
+const COMMON_VISUAL_TOKEN_UNITS: usize = 256;
+
+/// Whether `token`, which is ASCII, has the common length.
+fn is_common_visual_token(token: &DesignVisualToken) -> bool {
+    token.len() <= COMMON_VISUAL_TOKEN_UNITS
+}
+
+/// The body whose record stores a face entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EntryOwner {
+    /// No body-presentation record stores the entry, or no body joins it.
+    Unknown,
+    /// The Design stream and the entity suffix of a body-presentation record.
+    Record {
+        stream: String,
+        entity: u64,
+    },
+    Body(BodyId),
+}
+
+/// The per-face appearance assignments of a design.
+#[derive(Default)]
+struct FaceAppearances {
+    settled: Vec<FaceAppearanceAssignment>,
+    /// The assignments of entries whose reading is assumed.
+    assumed: Vec<FaceAppearanceAssignment>,
+    /// The settled entries whose default colour is assumed to state no colour.
+    assumed_default_colors: usize,
+    /// The face GUIDs of the entries that are not read.
+    unread: BTreeSet<String>,
+}
+
+impl FaceAppearances {
+    /// Refuse each assumed entry whose stored colour differs from that of the
+    /// appearance that it names.
+    fn refuse_other_colors(&mut self, appearances: &[Appearance]) {
+        if self.assumed.is_empty() {
+            return;
+        }
+        let index = AppearanceIndex::new(appearances);
+        for assignment in std::mem::take(&mut self.assumed) {
+            let shown = index
+                .token(appearances, &assignment.visual_guid)
+                .appearance()
+                .and_then(|appearance| appearance.base_color);
+            let differs = assignment
+                .color
+                .zip(shown)
+                .is_some_and(|(stored, shown)| !same_face_color(stored, shown));
+            if differs {
+                self.unread.insert(assignment.face_guid);
+            } else {
+                self.assumed.push(assignment);
+            }
+        }
+    }
+}
+
+fn same_face_color(left: Color, right: Color) -> bool {
+    [
+        (left.r(), right.r()),
+        (left.g(), right.g()),
+        (left.b(), right.b()),
+    ]
+    .iter()
+    .all(|(left, right)| (left - right).abs() <= FACE_COLOR_TOLERANCE)
+}
+
+/// Decode per-face appearance assignments from every Design `BulkStream`.
 ///
-/// A legacy face assignment ends with the `BA5EE55E-…` marker GUID. A current
-/// assignment ends with the paired-library tail decoded by
-/// [`modern_face_appearance_assignments`]. Both forms stay inside one exact
-/// primary-index frame
+/// [`face_entries`] decodes the counted entries of a record, and
+/// [`modern_face_appearance_assignments`] the paired-library form. Both forms
+/// stay inside one exact primary-index frame
 /// ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
-fn decode_face_appearance_assignments(
-    scan: &ContainerScan,
-) -> Result<(Vec<FaceAppearanceAssignment>, usize), CodecError> {
-    let mut out = Vec::new();
-    let mut assumed_colors = 0;
+fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppearances, CodecError> {
+    let mut out = FaceAppearances::default();
     for entry in scan
         .entries
         .iter()
@@ -1788,138 +1891,60 @@ fn decode_face_appearance_assignments(
         };
         let versions = body_presentation_versions(&metadata);
         for frame in crate::metastream::primary_record_frames(&metadata, bytes.len())? {
-            let (mut legacy, mut modern) =
-                face_appearance_assignments_in_frame(&bytes[frame.start..frame.end]);
-            for faces in [&mut legacy, &mut modern] {
-                faces.retain(|face| face.visual_guid.len() <= FACE_VISUAL_TOKEN_UNITS);
+            let version = versions.get(&frame.entity_id).copied();
+            let record = &bytes[frame.start..frame.end];
+            let (mut entries, mut paired) = record_face_appearances(record, version);
+            if version.is_some() {
+                for face in entries
+                    .settled
+                    .iter_mut()
+                    .chain(&mut entries.assumed)
+                    .chain(&mut paired)
+                {
+                    face.owner = EntryOwner::Record {
+                        stream: entry.name.clone(),
+                        entity: frame.entity_id,
+                    };
+                }
+                out.unread.extend(entries.unread);
+                out.assumed.extend(entries.assumed);
             }
-            if versions
-                .get(&frame.entity_id)
-                .is_some_and(|version| !SETTLED_DEFAULT_FACE_COLOR_VERSIONS.contains(version))
+            if version
+                .is_some_and(|version| !SETTLED_DEFAULT_FACE_COLOR_VERSIONS.contains(&version))
             {
-                assumed_colors += legacy.iter().filter(|face| face.color.is_none()).count();
+                out.assumed_default_colors += entries
+                    .settled
+                    .iter()
+                    .filter(|face| face.color.is_none())
+                    .count();
             }
-            out.extend(legacy);
-            out.extend(modern);
+            out.settled.extend(entries.settled);
+            out.settled.extend(paired);
         }
     }
-    Ok((out, assumed_colors))
+    Ok(out)
+}
+
+/// Decode the entries and the paired-library assignments of one Design
+/// primary-index frame. The paired-library form starts as an entry does, and
+/// is no unread entry.
+fn record_face_appearances(
+    record: &[u8],
+    version: Option<u32>,
+) -> (FaceEntries, Vec<FaceAppearanceAssignment>) {
+    let mut entries = face_entries(record, version);
+    let paired = modern_face_appearance_assignments(record, &lp_utf16_strings(record));
+    entries
+        .unread
+        .retain(|guid| paired.iter().all(|face| face.face_guid != *guid));
+    (entries, paired)
 }
 
 /// Decode a synthetic test slice as one Design primary-index frame.
 #[cfg(test)]
 fn face_appearance_assignments(bytes: &[u8]) -> Vec<FaceAppearanceAssignment> {
-    let (mut out, modern) = face_appearance_assignments_in_frame(bytes);
-    out.extend(modern);
-    out
-}
-
-/// Decode the legacy and the paired-library face assignments from one exact
-/// Design primary-index frame.
-fn face_appearance_assignments_in_frame(
-    bytes: &[u8],
-) -> (Vec<FaceAppearanceAssignment>, Vec<FaceAppearanceAssignment>) {
-    let strings = lp_utf16_strings(bytes);
-    (
-        legacy_face_appearance_assignments(bytes, &strings),
-        modern_face_appearance_assignments(bytes, &strings),
-    )
-}
-
-/// Decode the variable-width legacy face-assignment envelope.
-///
-/// Every accepted member is adjacent to the next one. This excludes other
-/// body-presentation records that share the appearance-library marker.
-fn legacy_face_appearance_assignments(
-    bytes: &[u8],
-    strings: &[(usize, String)],
-) -> Vec<FaceAppearanceAssignment> {
-    const LP_GUID_BYTES: usize = 4 + GUID_LEN * 2;
-    const COLOR_BYTES: usize = 4 * size_of::<f32>();
-    const CARRIER_BYTES: usize = 12;
-
-    let mut out = Vec::new();
-    for (index, (marker_at, marker)) in strings.iter().enumerate() {
-        if marker != APPEARANCE_LIBRARY_ID {
-            continue;
-        }
-        let Some((visual_at, visual)) = index.checked_sub(1).and_then(|at| strings.get(at)) else {
-            continue;
-        };
-        let Some((_, visual_len)) = lp_utf16_string_at(bytes, *visual_at) else {
-            continue;
-        };
-        if visual_at.checked_add(visual_len) != Some(*marker_at) {
-            continue;
-        }
-
-        let visual_text = visual.to_owned();
-        let Ok(visual) = DesignVisualToken::try_from(visual_text) else {
-            continue;
-        };
-        let Some(face_at) = visual_at.checked_sub(LP_GUID_BYTES + COLOR_BYTES + CARRIER_BYTES)
-        else {
-            continue;
-        };
-        let Some((face_guid, face_len)) = lp_utf16_string_at(bytes, face_at) else {
-            continue;
-        };
-        if face_len != LP_GUID_BYTES || !is_lowercase_guid(&face_guid) {
-            continue;
-        }
-        let color_at = face_at + face_len;
-        let Some(color) = normalized_legacy_face_color(bytes, color_at) else {
-            continue;
-        };
-        let carrier_at = color_at + COLOR_BYTES;
-        let Some(selector_kind) =
-            legacy_face_selector_kind(bytes.get(carrier_at..carrier_at + CARRIER_BYTES))
-        else {
-            continue;
-        };
-        if carrier_at + CARRIER_BYTES != *visual_at {
-            continue;
-        }
-
-        let Some((_, marker_len)) = lp_utf16_string_at(bytes, *marker_at) else {
-            continue;
-        };
-        let mut cursor = marker_at + marker_len;
-        let Some(optional_name_count) = View::u32_le_at(bytes, cursor) else {
-            continue;
-        };
-        if optional_name_count == 0 {
-            cursor += 4;
-        } else {
-            let Some((display_name, display_name_end)) = lp_utf16_bounded(bytes, cursor, 1..=256)
-            else {
-                continue;
-            };
-            if display_name.chars().any(char::is_control) {
-                continue;
-            }
-            cursor = display_name_end;
-        }
-        let Some((selector, selector_len)) = lp_utf16_string_at(bytes, cursor) else {
-            continue;
-        };
-        if !legacy_face_selector_is_valid(selector_kind, &selector) {
-            continue;
-        }
-        cursor += selector_len;
-        if bytes.get(cursor..cursor + 4) != Some(&0_f32.to_le_bytes())
-            || bytes.get(cursor + 4..cursor + 8) != Some(&1_f32.to_le_bytes())
-        {
-            continue;
-        }
-
-        out.push(FaceAppearanceAssignment {
-            face_guid,
-            visual_guid: visual,
-            color: stated_face_color(color),
-        });
-    }
-    out
+    let (entries, paired) = record_face_appearances(bytes, None);
+    entries.settled.into_iter().chain(paired).collect()
 }
 
 /// The colour that a face entry states. An entry whose components are the
@@ -1927,42 +1952,6 @@ fn legacy_face_appearance_assignments(
 /// appearance.
 fn stated_face_color(color: Color) -> Option<Color> {
     ([color.r(), color.g(), color.b()] != [0.0; 3]).then_some(color)
-}
-
-/// Decode the normalized RGBA carrier of a legacy face assignment.
-fn normalized_legacy_face_color(bytes: &[u8], offset: usize) -> Option<Color> {
-    let raw = bytes.get(offset..offset + 4 * size_of::<f32>())?;
-    let component = |at: usize| View::f32_le_at(raw, at);
-    let color = Color::new(
-        f64::from(component(0)?),
-        f64::from(component(4)?),
-        f64::from(component(8)?),
-        f64::from(component(12)?),
-    )?;
-    (color.a() == 1.0).then_some(color)
-}
-
-/// Decode the selector-name form flag in the legacy twelve-byte carrier.
-fn legacy_face_selector_kind(carrier: Option<&[u8]>) -> Option<u8> {
-    let carrier = carrier?;
-    (carrier.len() == 12
-        && carrier.get(0..2) == Some(&[1, 1])
-        && carrier.get(2..11) == Some(&[0; 9])
-        && matches!(carrier[11], 0 | 1))
-    .then(|| carrier[11])
-}
-
-/// Validate the selector family selected by the legacy carrier flag.
-fn legacy_face_selector_is_valid(kind: u8, selector: &str) -> bool {
-    match kind {
-        0 => selector.strip_prefix("Prism-").is_some_and(|suffix| {
-            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
-        }),
-        1 => selector.strip_prefix("Prism").is_some_and(|suffix| {
-            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        }),
-        _ => false,
-    }
 }
 
 /// Decode a face-scoped appearance assignment from the paired-library marker
@@ -2049,8 +2038,10 @@ fn modern_face_appearance_assignments(
         }
         out.push(FaceAppearanceAssignment {
             face_guid,
+            common_form: is_common_visual_token(&visual),
             visual_guid: visual,
             color: None,
+            owner: EntryOwner::Unknown,
         });
     }
     out
@@ -2076,8 +2067,8 @@ fn is_face_to_visual_gap(gap: Option<&[u8]>) -> bool {
         gap.len() == 28
             && gap.get(0..12) == Some(&[0; 12])
             && gap.get(12..16) == Some(&1_f32.to_le_bytes())
-            && gap.get(16..18) == Some(&[1, 1])
-            && gap.get(18..28) == Some(&[0; 10])
+            && local_reference_target(gap, 16, false).is_some_and(|target| target != 0)
+            && gap.get(27) == Some(&0)
     })
 }
 

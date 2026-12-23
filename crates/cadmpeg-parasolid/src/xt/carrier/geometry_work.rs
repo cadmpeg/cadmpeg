@@ -84,8 +84,8 @@ pub(crate) fn lane_geometry_work_limit(floor: usize, records: usize, charts: usi
         .map_or(record_limit, |work| work.max(record_limit))
 }
 
-/// Local geometry work slice plus the cache of successful blend-geometry
-/// certificates earned within the same slice.
+/// Local geometry work slice plus the cache of the blend-geometry certificates
+/// and surface fits that the same slice paid for.
 pub struct GeometryWorkBudget<'a> {
     work: WorkBudget,
     limit: usize,
@@ -122,55 +122,53 @@ impl<'a> GeometryWorkBudget<'a> {
     /// A phase budget of `limit` work under the context and the blend-frame
     /// cache of this budget. Its work does not reach this budget.
     pub(crate) fn phase(&self, limit: usize) -> GeometryWorkBudget<'a> {
-        GeometryWorkBudget {
-            work: WorkBudget::new(limit),
-            limit,
-            ctx: self.ctx,
-            blend_frame_cache: Rc::clone(&self.blend_frame_cache),
-        }
+        self.over(WorkBudget::new(limit), Rc::clone(&self.blend_frame_cache))
     }
 
-    pub(super) fn child_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
-        let work = self.work.child_slice(limit);
+    /// A budget of `work` under the context of this budget.
+    fn over(
+        &self,
+        work: WorkBudget,
+        blend_frame_cache: Rc<RefCell<super::blend::BlendSurfaceFrameCache>>,
+    ) -> GeometryWorkBudget<'a> {
         GeometryWorkBudget {
             limit: work.remaining(),
             work,
             ctx: self.ctx,
-            blend_frame_cache: Rc::clone(&self.blend_frame_cache),
+            blend_frame_cache,
         }
+    }
+
+    pub(super) fn child_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
+        self.over(
+            self.work.child_slice(limit),
+            Rc::clone(&self.blend_frame_cache),
+        )
     }
 
     /// A slice of at most `limit` work whose every charge also reaches this
     /// budget, under the context and the blend-frame cache of this budget.
     /// Exhausting the slice leaves this budget usable.
     pub(super) fn charging_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
-        let work = self.work.charging_slice(limit);
-        GeometryWorkBudget {
-            limit: work.remaining(),
-            work,
-            ctx: self.ctx,
-            blend_frame_cache: Rc::clone(&self.blend_frame_cache),
-        }
+        self.over(
+            self.work.charging_slice(limit),
+            Rc::clone(&self.blend_frame_cache),
+        )
     }
 
     /// A slice of at most `limit` work under the context of this budget, with
     /// a blend-frame cache of its own. The work of the slice reaches this
     /// budget through [`WorkBudget::consume_child`].
-    pub(super) fn isolated_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
-        let work = self.work.child_slice(limit);
-        GeometryWorkBudget {
-            limit: work.remaining(),
-            work,
-            ctx: self.ctx,
-            blend_frame_cache: Rc::new(RefCell::new(
-                super::blend::BlendSurfaceFrameCache::default(),
-            )),
-        }
+    pub(crate) fn isolated_slice(&self, limit: usize) -> GeometryWorkBudget<'_> {
+        self.over(
+            self.work.child_slice(limit),
+            Rc::new(RefCell::new(super::blend::BlendSurfaceFrameCache::default())),
+        )
     }
 
     /// Record the rail orders that `slice` read, from sections or by
     /// assumption.
-    pub(super) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) {
+    pub(crate) fn absorb_section_orders_assumed(&self, slice: &GeometryWorkBudget<'_>) {
         let assumed = slice.take_blend_section_orders_assumed();
         let read = slice.take_blend_section_orders_read();
         let mut cache = self.blend_frame_cache.borrow_mut();

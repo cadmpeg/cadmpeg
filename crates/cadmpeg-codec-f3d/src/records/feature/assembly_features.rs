@@ -7,6 +7,7 @@ use crate::records::identity::{Located, IDENTITY_MATRIX};
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::ids::OccurrenceId;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
@@ -22,6 +23,226 @@ pub(crate) fn legacy_identity_insert_class(class_tag: &str) -> bool {
 
 /// Frame length of the typed-reference `Component Insert` scope.
 pub(crate) const TYPED_COMPONENT_INSERT_FRAME_LENGTH: u64 = 584;
+
+/// The scope tail of the typed `Component Insert` frame.
+const TYPED_INSERT_SCOPE_TAIL: u64 = 196;
+
+/// The bytes of a `Component Insert` prologue before the occurrence identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InsertPrologueHead {
+    /// Ten zero bytes.
+    TenZero,
+    /// Nine zero bytes and `01 00 00 00 00`.
+    Marked,
+    /// Nine zero bytes, `01 00 00 00 00` and four zero bytes.
+    MarkedShifted,
+}
+
+/// The fields of a `Component Insert` prologue that select its frames: the
+/// head, the plain or typed relation reference, and the matrix or identity
+/// placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InsertPrologueForm {
+    pub(crate) head: InsertPrologueHead,
+    pub(crate) typed: bool,
+    pub(crate) matrix: bool,
+}
+
+impl InsertPrologueForm {
+    const fn new(head: InsertPrologueHead, typed: bool, matrix: bool) -> Self {
+        Self {
+            head,
+            typed,
+            matrix,
+        }
+    }
+
+    /// The byte length from the primary header through the null GUID.
+    pub(crate) fn length(self) -> u64 {
+        use crate::layout::component_insert_identity_scope_272_prefix as fourteen_byte_head_identity;
+        use crate::layout::component_insert_identity_scope_276_prefix as shifted_identity;
+        use crate::layout::component_insert_identity_scope_shifted_prefix as ten_zero_identity;
+        use crate::layout::component_insert_matrix_scope_400_prefix as fourteen_byte_head_matrix;
+        use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
+        use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
+        use InsertPrologueHead::{Marked, MarkedShifted, TenZero};
+        let plain = match (self.head, self.matrix) {
+            (TenZero, false) => ten_zero_identity::LEN,
+            (TenZero, true) => ten_zero_matrix::ZERO_AFTER_NULL_GUID,
+            (Marked, false) => fourteen_byte_head_identity::LEN,
+            (Marked, true) => fourteen_byte_head_matrix::LEN,
+            (MarkedShifted, false) => shifted_identity::LEN,
+            (MarkedShifted, true) => shifted_matrix::LEN,
+        };
+        let typed_extra = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_LOCAL_REFERENCE_LEN;
+        u64_from_index(if self.typed {
+            plain + typed_extra
+        } else {
+            plain
+        })
+    }
+}
+
+/// The bytes by which the marked head moves the fields after it, against
+/// the ten-zero head.
+pub(crate) const MARKED_HEAD_SHIFT: usize =
+    crate::layout::component_insert_identity_scope_compact::OCCURRENCE_IDENTITY
+        - crate::layout::component_insert_identity_scope_shifted_prefix::OCCURRENCE_IDENTITY;
+
+/// The byte length of a plain marked reference: `01`, u32 target, six zero
+/// bytes.
+pub(crate) const PLAIN_LOCAL_REFERENCE_LEN: usize =
+    crate::layout::component_insert_identity_scope_272_prefix::IDENTITY_MARKERS
+        - crate::layout::component_insert_identity_scope_272_prefix::RELATION_REFERENCE;
+
+/// A `Component Insert` frame outside the generation map that the decoder
+/// reads as the frame of the map `read_as`: its stored frame length, its
+/// scope tail and its prologue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InsertTailForm {
+    pub(crate) frame_length: u64,
+    pub(crate) tail: u64,
+    pub(crate) prologue: InsertPrologueForm,
+    pub(crate) read_as: u64,
+    /// The offset of the scope transform in a matrix prologue.
+    pub(crate) transform: Option<usize>,
+}
+
+impl InsertTailForm {
+    /// Whether a construction of `scope` fits the frame of the map that this
+    /// form reads it as: the scope matrix at its offset and the carrier
+    /// placement on that frame's side of the role.
+    pub(crate) fn admits(
+        &self,
+        scope: &super::scope::DesignParameterScope,
+        construction: &DesignComponentInsertConstruction,
+    ) -> bool {
+        let role = construction.neutron_role_offset;
+        match (self.transform, construction.placement.as_ref()) {
+            (None, None) => true,
+            (Some(transform), Some(matrix)) => {
+                scope.byte_offset().checked_add(u64_from_index(transform))
+                    == Some(matrix.scope.offset)
+                    && match self.read_as {
+                        393 | 404 => matrix.carrier_offset.is_some_and(|offset| offset < role),
+                        395 => matrix.carrier_offset.is_some_and(|offset| role < offset),
+                        TYPED_COMPONENT_INSERT_FRAME_LENGTH => {
+                            matrix.carrier_offset.is_none_or(|offset| role < offset)
+                        }
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The `Component Insert` frames outside the generation map that the decoder
+/// reads as a frame of the map.
+pub(crate) const INSERT_TAIL_FORMS: [InsertTailForm; 7] = {
+    use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
+    use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
+    use crate::layout::component_insert_typed_matrix_scope_584_prefix as typed_matrix;
+    use InsertPrologueHead::{Marked, MarkedShifted, TenZero};
+    const fn form(
+        frame_length: u64,
+        tail: u64,
+        prologue: InsertPrologueForm,
+        read_as: u64,
+        transform: Option<usize>,
+    ) -> InsertTailForm {
+        InsertTailForm {
+            frame_length,
+            tail,
+            prologue,
+            read_as,
+            transform,
+        }
+    }
+    [
+        form(
+            403,
+            87,
+            InsertPrologueForm::new(MarkedShifted, false, true),
+            393,
+            Some(shifted_matrix::TRANSFORM),
+        ),
+        form(
+            394,
+            78,
+            InsertPrologueForm::new(MarkedShifted, false, true),
+            404,
+            Some(shifted_matrix::TRANSFORM),
+        ),
+        form(
+            384,
+            76,
+            InsertPrologueForm::new(TenZero, false, true),
+            395,
+            Some(ten_zero_matrix::TRANSFORM),
+        ),
+        form(
+            266,
+            78,
+            InsertPrologueForm::new(MarkedShifted, false, false),
+            276,
+            None,
+        ),
+        form(
+            588,
+            TYPED_INSERT_SCOPE_TAIL,
+            InsertPrologueForm::new(Marked, true, true),
+            TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+            Some(typed_matrix::TRANSFORM + MARKED_HEAD_SHIFT),
+        ),
+        form(
+            456,
+            TYPED_INSERT_SCOPE_TAIL,
+            InsertPrologueForm::new(TenZero, true, false),
+            TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+            None,
+        ),
+        form(
+            460,
+            TYPED_INSERT_SCOPE_TAIL,
+            InsertPrologueForm::new(Marked, true, false),
+            TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+            None,
+        ),
+    ]
+};
+
+/// The entry of [`INSERT_TAIL_FORMS`] that an unlabeled one-reference scope
+/// matches by its stored frame length, scope tail and prologue length.
+pub(crate) fn component_insert_tail_form(
+    scope: &super::scope::DesignParameterScope,
+) -> Option<&'static InsertTailForm> {
+    if scope.label.is_some() || scope.reference_members().len() != 1 {
+        return None;
+    }
+    let frame_length = scope.canonical_name_frame_length()?;
+    let tail = scope
+        .paired_byte_offset()
+        .checked_sub(scope.feature_ordinal_offset())?;
+    let prologue_length = component_insert_prologue_length(scope)?;
+    INSERT_TAIL_FORMS.iter().find(|form| {
+        form.frame_length == frame_length
+            && form.tail == tail
+            && form.prologue.length() == prologue_length
+    })
+}
+
+/// The prologue length of a `Component Insert` scope: its reference table
+/// stands three zero bytes after the null GUID.
+fn component_insert_prologue_length(scope: &super::scope::DesignParameterScope) -> Option<u64> {
+    use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
+    scope
+        .reference_count_offset()
+        .checked_sub(scope.byte_offset())?
+        .checked_sub(u64_from_index(
+            ten_zero_matrix::REFERENCE_COUNT - ten_zero_matrix::ZERO_AFTER_NULL_GUID,
+        ))
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct DesignComponentInsertScope {
@@ -356,6 +577,11 @@ pub(crate) struct DesignDerivedInstanceConstruction {
 }
 
 impl DesignDerivedInstanceConstruction {
+    /// Whether the source placement run is empty.
+    pub(crate) fn places_no_source(&self) -> bool {
+        self.placements.is_empty()
+    }
+
     pub(crate) fn placement_for(&self, target: u64) -> Option<DesignDerivedInstancePlacement> {
         let mut placements = self
             .placements
@@ -1003,6 +1229,25 @@ impl DesignComponentOccurrence {
             == Some(cadmpeg_core::decode::u64_from_index(
                 crate::layout::local_component_occurrence_unmarked_prefix::CARRIER_GUID + 4,
             )))
+    }
+
+    /// Whether the occurrence is grounded to its parent: the first byte of the
+    /// two-byte ordinal prefix. `None` in a frame with another prefix.
+    pub(crate) fn grounded_to_parent(&self) -> Option<bool> {
+        let prefix = match &self.frame {
+            DesignComponentOccurrenceFrame::Attributed(frame)
+                if frame.ordinal_prefix_bytes == 2 =>
+            {
+                frame.ordinal_prefix
+            }
+            DesignComponentOccurrenceFrame::LeadingFlag(frame) => frame.ordinal_prefix,
+            _ => return None,
+        };
+        match prefix.to_le_bytes()[0] {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
     }
 
     /// Whether the stored frame has the one-byte ordinal prefix value `1`,

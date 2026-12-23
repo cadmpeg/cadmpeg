@@ -15,6 +15,9 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::test_support::round_trip::{
+    assert_linear_curve, decode_smbh, into_source_less, set_line, write_and_decode,
+};
 use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_compound_curve_smbh,
     synthetic_geometry_with_consistent_exact_curve_smbh,
@@ -402,12 +405,10 @@ fn generated_scaled_compound_loft_decodes_full_direct_branch() {
     };
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_scaled_compound_loft_smbh(true))),
-            &DecodeOptions::default(),
-        )
-        .expect("scaled compound-loft decode");
+    let decoded = decode_smbh(
+        &synthetic_scaled_compound_loft_smbh(true),
+        "scaled compound-loft decode",
+    );
     let ProceduralSurfaceDefinition::ScaledCompoundLoft(definition_payload) =
         &decoded.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -437,15 +438,7 @@ fn generated_scaled_compound_loft_decodes_full_direct_branch() {
     assert_eq!(construction.tail_kind, 2);
     assert_eq!(construction.tail_singularity, 12);
 
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let source_less = into_source_less(decoded);
     let mut missing_tolerance = source_less.clone();
     missing_tolerance.geometry.procedural_surfaces[0]
         .set_cache_fit_tolerance(None)
@@ -458,14 +451,11 @@ fn generated_scaled_compound_loft_decodes_full_direct_branch() {
             .to_string(),
         "full shape requires a native cache-fit tolerance",
     );
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less scaled compound-loft encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less scaled compound-loft round trip");
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less scaled compound-loft encode",
+        "source-less scaled compound-loft round trip",
+    );
     assert!(matches!(
         round_trip.ir().geometry.procedural_surfaces[0].definition(),
         ProceduralSurfaceDefinition::ScaledCompoundLoft(..)
@@ -598,12 +588,10 @@ fn generated_scaled_compound_loft_none_shape_round_trips_as_procedural_face() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::SurfaceGeometry;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_scaled_compound_loft_smbh(false))),
-            &DecodeOptions::default(),
-        )
-        .expect("scaled compound-loft none-shape decode");
+    let decoded = decode_smbh(
+        &synthetic_scaled_compound_loft_smbh(false),
+        "scaled compound-loft none-shape decode",
+    );
     let ProceduralSurfaceDefinition::ScaledCompoundLoft(definition_payload) =
         &decoded.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -636,15 +624,7 @@ fn generated_scaled_compound_loft_none_shape_round_trips_as_procedural_face() {
         SurfaceGeometry::Procedural { ref construction, .. }
             if *construction == decoded.ir().geometry.procedural_surfaces[0].id
     ));
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let source_less = into_source_less(decoded);
     let mut unexpected_tolerance = source_less.clone();
     unexpected_tolerance.geometry.procedural_surfaces[0]
         .set_cache_fit_tolerance(Some(0.04))
@@ -657,14 +637,11 @@ fn generated_scaled_compound_loft_none_shape_round_trips_as_procedural_face() {
             .to_string(),
         "none shape cannot carry a cache-fit tolerance",
     );
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less scaled compound-loft none-shape encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less scaled compound-loft none-shape round trip");
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less scaled compound-loft none-shape encode",
+        "source-less scaled compound-loft none-shape round trip",
+    );
     assert!(matches!(
         round_trip.ir().geometry.procedural_surfaces[0].definition(),
         ProceduralSurfaceDefinition::ScaledCompoundLoft(..)
@@ -1013,12 +990,10 @@ fn generated_skin_surface_round_trips_structural_law_nodes() {
     use cadmpeg_ir::geometry::laws::LawExpression;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_skin_spl_sur_smbh(1, false))),
-            &DecodeOptions::default(),
-        )
-        .expect("skin structural-law decode");
+    let decoded = decode_smbh(
+        &synthetic_skin_spl_sur_smbh(1, false),
+        "skin structural-law decode",
+    );
     let ProceduralSurfaceDefinition::Skin(definition_payload) =
         &decoded.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -1045,38 +1020,19 @@ fn generated_skin_surface_round_trips_structural_law_nodes() {
     };
     let law_edge = curve.id.clone();
 
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    source_less
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == law_edge)
-        .expect("law edge curve")
-        .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            cadmpeg_ir::math::Point3::new(1.0, -2.0, 3.0),
-            cadmpeg_ir::math::Vector3::new(4.0, 2.0, -1.0)
-                .unit()
-                .unwrap(),
-        )
-        .unwrap(),
-    ));
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less structural-law encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less structural-law round trip");
+    let mut source_less = into_source_less(decoded);
+    set_line(
+        &mut source_less,
+        &law_edge,
+        [1.0, -2.0, 3.0],
+        [4.0, 2.0, -1.0],
+        "law edge curve",
+    );
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less structural-law encode",
+        "source-less structural-law round trip",
+    );
     let ProceduralSurfaceDefinition::Skin(definition_payload) =
         &round_trip.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -1088,18 +1044,7 @@ fn generated_skin_surface_round_trips_structural_law_nodes() {
     let LawExpression::Edge { curve, .. } = &construction.formula.variables()[2] else {
         panic!("expected round-trip edge law")
     };
-    assert!(matches!(
-        round_trip
-            .ir()
-            .geometry
-            .curves
-            .iter()
-            .find(|candidate| candidate.id == curve.id)
-            .map(|curve| &curve.geometry),
-        Some(cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-            if curve.degree() == 1
-                && curve.knots().as_slice() == [-0.25, -0.25, 1.25, 1.25]
-    ));
+    assert_linear_curve(round_trip.ir(), &curve.id, [-0.25, 1.25]);
 }
 
 #[test]
@@ -1107,12 +1052,10 @@ fn generated_skin_surface_round_trips_expanded_profiles() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::skin_surfaces::SkinSurfaceLayout;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_skin_spl_sur_smbh(0, true))),
-            &DecodeOptions::default(),
-        )
-        .expect("expanded skin decode");
+    let decoded = decode_smbh(
+        &synthetic_skin_spl_sur_smbh(0, true),
+        "expanded skin decode",
+    );
     let ProceduralSurfaceDefinition::Skin(definition_payload) =
         &decoded.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -1131,38 +1074,19 @@ fn generated_skin_surface_round_trips_expanded_profiles() {
     assert_eq!(*tail, [-1, 7]);
     let profile_curve = profiles[0].curve.clone();
 
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    source_less
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|curve| curve.id == profile_curve)
-        .expect("skin profile curve")
-        .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            cadmpeg_ir::math::Point3::new(2.0, -1.0, 3.0),
-            cadmpeg_ir::math::Vector3::new(4.0, 2.0, -3.0)
-                .unit()
-                .unwrap(),
-        )
-        .unwrap(),
-    ));
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less expanded skin encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less expanded skin round trip");
+    let mut source_less = into_source_less(decoded);
+    set_line(
+        &mut source_less,
+        &profile_curve,
+        [2.0, -1.0, 3.0],
+        [4.0, 2.0, -3.0],
+        "skin profile curve",
+    );
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less expanded skin encode",
+        "source-less expanded skin round trip",
+    );
     let ProceduralSurfaceDefinition::Skin(definition_payload) =
         &round_trip.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -1178,17 +1102,7 @@ fn generated_skin_surface_round_trips_expanded_profiles() {
     let SkinSurfaceLayout::Profiles { profiles, .. } = &construction.layout else {
         panic!("unexpected branch")
     };
-    assert!(matches!(
-        round_trip
-            .ir()
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == profiles[0].curve)
-            .map(|curve| &curve.geometry),
-        Some(cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-            if curve.degree() == 1 && curve.knots().as_slice() == [0.0, 0.0, 1.0, 1.0]
-    ));
+    assert_linear_curve(round_trip.ir(), &profiles[0].curve, [0.0, 1.0]);
 }
 
 #[test]

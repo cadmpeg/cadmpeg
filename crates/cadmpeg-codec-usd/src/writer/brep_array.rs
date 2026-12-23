@@ -349,7 +349,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
     }
 }
 
-impl<'ir> Writer<'ir> {
+impl<'ir> Writer<'ir, '_> {
     /// Batch whole bodies up to and including the one that reaches the face target.
     pub(super) fn mesh_ahead(&mut self, bodies: &[QueuedBody<'ir>], target: usize) -> usize {
         self.mesh_ahead_with_workers(bodies, target, cadmpeg_core::parallelism::parallelism())
@@ -493,8 +493,10 @@ impl<'ir> Writer<'ir> {
             Ok(properties) => self.out.append(properties),
             Err(packed) => brep_properties(&mut self.out, &packed),
         }
+        self.drain_stream();
         self.face_subsets(&brep.faces);
         self.out.close();
+        self.drain_stream();
     }
 }
 
@@ -708,7 +710,7 @@ fn brep_properties(out: &mut super::Emitter, packed: &Packed) {
         curves(out, "brep:curveUv:nurb", trims, "double2");
     }
 }
-impl Writer<'_> {
+impl Writer<'_, '_> {
     /// Writes a `GeomSubset` of the faces of each material that an
     /// appearance binding binds to faces (spec §17.4).
     fn face_subsets(&mut self, faces: &[cadmpeg_ir::ids::FaceId]) {

@@ -163,21 +163,11 @@ pub(crate) fn cache_first(curve: &cadmpeg_ir::geometry::ProceduralCurve) -> bool
 /// Pushes to `notes` each support side of `curve` that keeps its native
 /// support fields without a neutral surface chart.
 pub(crate) fn support_notes(curve: &cadmpeg_ir::geometry::ProceduralCurve, notes: &mut Vec<Note>) {
-    let context = match curve.definition() {
-        ProceduralCurveDefinition::Intersection { context, .. } => context,
-        ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
-        ProceduralCurveDefinition::SurfaceOffset(offset) => offset.context(),
-        ProceduralCurveDefinition::Deformable(deformable) => deformable.context(),
-        ProceduralCurveDefinition::Spring(spring) => spring.support_context(),
-        _ => return,
-    };
-    for (side, support) in context.sides().iter().enumerate() {
-        if support.surface.is_none() && support.pcurve.is_some() {
-            notes.push(Note::SupportChart {
-                curve: curve.id.as_str().to_owned(),
-                side,
-            });
-        }
+    for side in curve.unmapped_support_sides() {
+        notes.push(Note::SupportChart {
+            curve: curve.id.as_str().to_owned(),
+            side,
+        });
     }
 }
 

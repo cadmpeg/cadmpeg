@@ -293,7 +293,10 @@ use super::super::reader::{
     WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
-use super::feature::{before_named_string, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION};
+use super::feature::ref_plane::bare_face_context_at;
+use super::feature::{
+    before_named_string, class_name_at, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION,
+};
 use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO_HANDLE_RUN, UCS};
 use super::refs::refblock;
 use crate::layout::block_definition_identity as block_identity;
@@ -1458,16 +1461,8 @@ fn okat(r: &Reader<'_>, q: usize) -> Res<bool> {
 
 /// `isdim` (inside `sketch`).
 fn isdim(r: &Reader<'_>, q: usize) -> Res<bool> {
-    let w = r.pu16(q)?;
-    let nm: String = if w == 0xffff {
-        let l = usize::from(r.pu16(q + 4)?);
-        r.slice(q + 6, l).iter().map(|&b| char::from(b)).collect()
-    } else if let Some(class) = r.tagged_class_at(q) {
-        class.to_string()
-    } else {
-        return Ok(false);
-    };
-    Ok(nm.starts_with("sg") && (nm.ends_with("Dist") || nm.ends_with("Dim")))
+    Ok(class_name_at(r, q)?
+        .is_some_and(|nm| nm.starts_with("sg") && (nm.ends_with("Dist") || nm.ends_with("Dim"))))
 }
 
 /// `ishandle` (inside `sketch`).
@@ -3857,7 +3852,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.st.mate
         && me == "moCylinderRef_w"
         && entry.obj_class() == Some("moCompFace_c")
-        && in_context_at(reader, at)
+        && bare_face_context_at(reader, at)
     {
         // The in-context form of a cylinder: u16 `0`, u16 `1`, a context component, twelve zero
         // bytes, i32 `-1`, the box and the cylinder (eleven f64), seven zero bytes and u16 `3`.
@@ -3879,7 +3874,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.st.mate
         && me == "moSingleFaceRef_w"
         && entry.obj_class() == Some("moCompFace_c")
-        && in_context_at(reader, at)
+        && bare_face_context_at(reader, at)
     {
         // The in-context form: u16 `0`, u16 `1` and a context component (with the component
         // transforms and the face's handle block).
@@ -3913,11 +3908,11 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     let solid = reader.ptr(None)?;
                     super::feature::body_selector(reader)?;
                     super::endspec::up_to_body_handle(reader)?;
-                    let context_lead = if in_context_at(reader, reader.p) {
+                    let context_lead = if bare_face_context_at(reader, reader.p) {
                         Some(4)
                     } else {
                         // The handle block can end with the form's u16 `0`.
-                        (reader.p >= 2 && in_context_at(reader, reader.p - 2)).then_some(2)
+                        (reader.p >= 2 && bare_face_context_at(reader, reader.p - 2)).then_some(2)
                     };
                     if let Some(lead) = context_lead {
                         // The body's own in-context form: its context component, zero bytes, u32 `1`
@@ -5176,14 +5171,6 @@ const EDGE_TWO_HANDLE_REACH: usize = 160;
 /// The most zero bytes between that block and the entity's name.
 const EDGE_TWO_HANDLE_NAME_LEAD: usize = 48;
 
-/// Whether a reference's in-context form starts at `at`: u16 `0`, u16 `1` and a context component.
-fn in_context_at(r: &Reader<'_>, at: usize) -> bool {
-    r.zeros(at, 2)
-        && r.eq(at + 2, &[1, 0])
-        && r.tagged_class_at(at + 4)
-            .is_some_and(|c| &**c == "moContextChainComponent_c")
-}
-
 /// The zero bytes before the i32 `-1` that can stand in an in-context body's lead.
 const IN_CONTEXT_BODY_FFS_AT: usize = 12;
 /// The zero bytes after that `-1`, before the body's u32 `1`.
@@ -5883,6 +5870,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
+    if handle.class() == Some("sgPointHandle") {
+        r.note_sketch_point(id);
+    }
     if r.st.sk.handle_units() {
         // An entry of a dimension handle's entity list ends with a u32.
         let word = r.u32()?;
@@ -5919,17 +5909,21 @@ pub(crate) fn splinepolygon(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("point", V::from(point)), ("slot", V::from(slot))]))
 }
 
-/// `moSplineTangencyControl_c`: the spline point it controls (a reference,
-/// u16, i32 `-1` and u32 `0`), a u16 index, i32 `-1`, u32 `0` and six f64.
-pub(crate) fn splinetangency(r: &mut Reader<'_>) -> Res<V> {
+/// A spline control: its point, its slot, its index and `values` values.
+fn spline_control(
+    r: &mut Reader<'_>,
+    values: usize,
+    head: &'static str,
+    index_head: &'static str,
+) -> Res<V> {
     let point = super::feature::short_or_long_ref(r)?;
     let slot = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "tangency control -1")?;
+    r.expect_bytes(&[0xff; 4], head)?;
     r.u32()?;
     let index = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "tangency control index -1")?;
+    r.expect_bytes(&[0xff; 4], index_head)?;
     r.u32()?;
-    let values = f64s(r, 6)?;
+    let values = f64s(r, values)?;
     Ok(V::map([
         ("point", V::from(point)),
         ("slot", V::from(slot)),
@@ -5938,26 +5932,24 @@ pub(crate) fn splinetangency(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// `moSplineTangencyControl_c`: the spline point it controls (a reference,
+/// u16, i32 `-1` and u32 `0`), a u16 index, i32 `-1`, u32 `0` and six f64.
+pub(crate) fn splinetangency(r: &mut Reader<'_>) -> Res<V> {
+    spline_control(r, 6, "tangency control -1", "tangency control index -1")
+}
+
 /// The f64 values of a spline curvature control.
 const SPLINE_CURVATURE_VALUES: usize = 10;
 
 /// `moSplineCurvatureControl_c`: the spline point it controls and an index, as a tangency
 /// control writes them, then ten f64.
 pub(crate) fn splinecurvature(r: &mut Reader<'_>) -> Res<V> {
-    let point = super::feature::short_or_long_ref(r)?;
-    let slot = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "curvature control -1")?;
-    r.u32()?;
-    let index = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "curvature control index -1")?;
-    r.u32()?;
-    let values = f64s(r, SPLINE_CURVATURE_VALUES)?;
-    Ok(V::map([
-        ("point", V::from(point)),
-        ("slot", V::from(slot)),
-        ("index", V::from(index)),
-        ("values", values),
-    ]))
+    spline_control(
+        r,
+        SPLINE_CURVATURE_VALUES,
+        "curvature control -1",
+        "curvature control index -1",
+    )
 }
 
 /// `mo3DPlaneBackedUpData_c`: the plane's origin, normal and x direction

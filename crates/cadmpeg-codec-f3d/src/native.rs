@@ -3,6 +3,7 @@
 
 #![deny(clippy::disallowed_methods)]
 
+use cadmpeg_core::text::hex_value;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -428,22 +429,9 @@ fn push_hex_bytes(out: &mut String, raw: &[u8]) {
     }
 }
 
+/// Take a canonical JSON integer of `T` from the head of `input`.
 #[inline]
-fn take_json_u64(input: &str) -> Option<(u64, &str)> {
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == 0 || (i > 1 && bytes[0] == b'0') {
-        return None;
-    }
-    let val = input[..i].parse::<u64>().ok()?;
-    Some((val, &input[i..]))
-}
-
-#[inline]
-fn take_json_i64(input: &str) -> Option<(i64, &str)> {
+fn take_json_integer<T: std::str::FromStr>(input: &str) -> Option<(T, &str)> {
     let bytes = input.as_bytes();
     let mut i = 0;
     if bytes.first() == Some(&b'-') {
@@ -457,7 +445,7 @@ fn take_json_i64(input: &str) -> Option<(i64, &str)> {
     if digit_len == 0 || (digit_len > 1 && bytes[digits_start] == b'0') {
         return None;
     }
-    let val = input[..i].parse::<i64>().ok()?;
+    let val = input[..i].parse::<T>().ok()?;
     Some((val, &input[i..]))
 }
 
@@ -470,25 +458,25 @@ fn try_parse_canonical_asm_entity_change(
     let rest = json.strip_prefix("{\"id\":\"")?;
     let (id, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"byte_offset\":")?;
-    let (byte_offset, rest) = take_json_u64(rest)?;
+    let (byte_offset, rest) = take_json_integer::<u64>(rest)?;
     let rest = rest.strip_prefix(",\"kind\":\"")?;
     let (kind, rest) = if let Some(rest) = rest.strip_prefix("insert\",\"new_ref\":") {
-        let (new, rest) = take_json_i64(rest)?;
+        let (new, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Insert { new },
             rest,
         )
     } else if let Some(rest) = rest.strip_prefix("delete\",\"old_ref\":") {
-        let (old, rest) = take_json_i64(rest)?;
+        let (old, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Delete { old },
             rest,
         )
     } else {
         let rest = rest.strip_prefix("update\",\"new_ref\":")?;
-        let (new, rest) = take_json_i64(rest)?;
+        let (new, rest) = take_json_integer::<i64>(rest)?;
         let rest = rest.strip_prefix(",\"old_ref\":")?;
-        let (old, rest) = take_json_i64(rest)?;
+        let (old, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Update { old, new },
             rest,
@@ -507,16 +495,6 @@ fn try_parse_canonical_asm_entity_change(
     })
 }
 
-#[inline]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Fast canonical parser for framed `asm_history_records` records emitted by
 /// `emit_asm_history_records`. Returns `None` on opaque records or any
 /// non-canonical form so `NativeRecord::to_typed_fast` falls back to `serde_json`.
@@ -526,14 +504,14 @@ fn try_parse_canonical_asm_history_record(
     let rest = json.strip_prefix("{\"id\":\"")?;
     let (id, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"byte_offset\":")?;
-    let (byte_offset, mut rest) = take_json_u64(rest)?;
+    let (byte_offset, mut rest) = take_json_integer::<u64>(rest)?;
     let mut entity_references = Vec::new();
     if let Some(mut arr) = rest.strip_prefix(",\"entity_references\":[") {
         if let Some(after) = arr.strip_prefix(']') {
             rest = after;
         } else {
             loop {
-                let (val, after) = take_json_i64(arr)?;
+                let (val, after) = take_json_integer::<i64>(arr)?;
                 entity_references.push(val);
                 if let Some(next) = after.strip_prefix(',') {
                     arr = next;
@@ -545,7 +523,7 @@ fn try_parse_canonical_asm_history_record(
         }
     }
     let rest = rest.strip_prefix(",\"index\":")?;
-    let (index, rest) = take_json_u64(rest)?;
+    let (index, rest) = take_json_integer::<u64>(rest)?;
     let rest = rest.strip_prefix(",\"name\":\"")?;
     let (name, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"parent\":\"")?;
@@ -558,10 +536,10 @@ fn try_parse_canonical_asm_history_record(
     }
     let mut raw_bytes = Vec::new();
     for pair in hex_bytes.chunks_exact(2) {
-        raw_bytes.push((hex_nibble(pair[0])? << 4) | hex_nibble(pair[1])?);
+        raw_bytes.push((hex_value(pair[0])? << 4) | hex_value(pair[1])?);
     }
     let revision_id = if let Some(after) = rest.strip_prefix(",\"revision_id\":") {
-        let (rev, after) = take_json_i64(after)?;
+        let (rev, after) = take_json_integer::<i64>(after)?;
         rest = after;
         Some(rev)
     } else {
@@ -2432,6 +2410,7 @@ impl F3dNative {
             namespace,
             None,
             Self::is_namespace_compacted(namespace),
+            false,
         )
     }
 
@@ -2444,7 +2423,46 @@ impl F3dNative {
         namespace: &cadmpeg_ir::NativeNamespace,
         skip_pipe_admit: bool,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        Self::load_impl(ctx, namespace, None, skip_pipe_admit)
+        Self::load_impl(ctx, namespace, None, skip_pipe_admit, false)
+    }
+
+    /// Arenas read by surviving validation groups when a compacted namespace is
+    /// validated with an inline retained source image.
+    pub(crate) fn is_compacted_validation_arena(name: &str) -> bool {
+        matches!(
+            name,
+            "asm_histories"
+                | "construction_recipes"
+                | "design_configurations"
+                | "design_dimension_locus_groups"
+                | "design_dimension_locus_pairs"
+                | "design_dimension_null_locus_pairs"
+                | "design_entity_headers"
+                | "design_face_source_groups"
+                | "design_intent_failures"
+                | "design_parameter_companions"
+                | "design_parameter_owners"
+                | "design_parameter_scopes"
+                | "design_parameters"
+                | "design_record_headers"
+                | "design_sketch_placements"
+                | "design_types"
+                | "persistent_design_links"
+                | "persistent_subentity_tags"
+                | "sketch_curve_identities"
+                | "sketch_points"
+                | "sketch_relations"
+                | "sketch_surfaces"
+        )
+    }
+
+    /// Load only the arenas read by surviving validation groups on a
+    /// source-image-compacted namespace.
+    pub(crate) fn load_for_compacted_validation(
+        ctx: &DecodeContext<'_>,
+        namespace: &cadmpeg_ir::NativeNamespace,
+    ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
+        Self::load_impl(ctx, namespace, None, true, true)
     }
 
     pub(crate) fn load_fragment(
@@ -2457,6 +2475,7 @@ impl F3dNative {
             namespace,
             Some(&mut skipped),
             Self::is_namespace_compacted(namespace),
+            false,
         )?;
         Ok((native, skipped))
     }
@@ -2486,98 +2505,115 @@ impl F3dNative {
         namespace: &cadmpeg_ir::NativeNamespace,
         mut skipped: Option<&mut Vec<String>>,
         skip_pipe_admit: bool,
+        compacted_only: bool,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
-        let mut native = Self::load_non_history_arenas(ctx, namespace, skipped.as_deref_mut())?;
+        let mut native =
+            Self::load_non_history_arenas(ctx, namespace, skipped.as_deref_mut(), compacted_only)?;
         let states: Vec<crate::history_records::AsmDeltaState> =
             Self::read_arena(ctx, namespace, "asm_delta_states", skipped.as_deref_mut())?;
-        let boards: Vec<crate::history_records::AsmBulletinBoard> = Self::read_arena(
-            ctx,
-            namespace,
-            "asm_bulletin_boards",
-            skipped.as_deref_mut(),
-        )?;
-        let changes: Vec<crate::history_records::AsmEntityChange> = {
-            let mut records = Vec::new();
-            for record in namespace.arena_iter_as_for_decode_fast(
-                ctx,
-                "asm_entity_changes",
-                try_parse_canonical_asm_entity_change,
-            ) {
-                match record {
-                    Ok(record) => records.push(record),
-                    Err(error) if ctx.resource_refusal().is_some() => return Err(error),
-                    Err(error) => match skipped.as_deref_mut() {
-                        Some(skipped) => skipped.push(format!("asm_entity_changes: {error}")),
-                        None => return Err(error),
-                    },
-                }
-            }
-            records
+        let has_arena = |target: &str| {
+            namespace
+                .arenas()
+                .iter()
+                .any(|(name, records)| name.as_str() == target && !records.is_empty())
         };
-        let records: Vec<crate::history_records::AsmHistoryRecord> = {
-            let mut records = Vec::new();
-            for record in namespace.arena_iter_as_for_decode_fast(
+        let load_history_children = !compacted_only
+            || has_arena("asm_bulletin_boards")
+            || has_arena("asm_entity_changes")
+            || has_arena("asm_history_records");
+        let attached_states = if load_history_children {
+            let boards: Vec<crate::history_records::AsmBulletinBoard> = Self::read_arena(
                 ctx,
-                "asm_history_records",
-                try_parse_canonical_asm_history_record,
-            ) {
-                match record {
-                    Ok(record) => records.push(record),
-                    Err(error) if ctx.resource_refusal().is_some() => return Err(error),
-                    Err(error) => match skipped.as_deref_mut() {
-                        Some(skipped) => skipped.push(format!("asm_history_records: {error}")),
-                        None => return Err(error),
-                    },
+                namespace,
+                "asm_bulletin_boards",
+                skipped.as_deref_mut(),
+            )?;
+            let changes: Vec<crate::history_records::AsmEntityChange> = {
+                let mut records = Vec::new();
+                for record in namespace.arena_iter_as_for_decode_fast(
+                    ctx,
+                    "asm_entity_changes",
+                    try_parse_canonical_asm_entity_change,
+                ) {
+                    match record {
+                        Ok(record) => records.push(record),
+                        Err(error) if ctx.resource_refusal().is_some() => return Err(error),
+                        Err(error) => match skipped.as_deref_mut() {
+                            Some(skipped) => skipped.push(format!("asm_entity_changes: {error}")),
+                            None => return Err(error),
+                        },
+                    }
                 }
+                records
+            };
+            let records: Vec<crate::history_records::AsmHistoryRecord> = {
+                let mut records = Vec::new();
+                for record in namespace.arena_iter_as_for_decode_fast(
+                    ctx,
+                    "asm_history_records",
+                    try_parse_canonical_asm_history_record,
+                ) {
+                    match record {
+                        Ok(record) => records.push(record),
+                        Err(error) if ctx.resource_refusal().is_some() => return Err(error),
+                        Err(error) => match skipped.as_deref_mut() {
+                            Some(skipped) => skipped.push(format!("asm_history_records: {error}")),
+                            None => return Err(error),
+                        },
+                    }
+                }
+                records
+            };
+            let board_indices = owner_indices(boards.iter().map(|board| board.id.as_str()));
+            let changes_by_board = group_by_owner_map(
+                changes,
+                &board_indices,
+                boards.len(),
+                |change| &change.id,
+                |change| &change.parent,
+                skipped.as_deref_mut(),
+            )?;
+            let mut attached_boards = Vec::new();
+            for (mut board, mut changes) in boards.into_iter().zip(changes_by_board) {
+                // Grouping matched each parent to this board's id; share its text.
+                for change in &mut changes {
+                    change.parent = board.id.clone();
+                }
+                board.changes = changes;
+                attached_boards.push(board);
             }
-            records
+            let boards = attached_boards;
+            let state_indices = owner_indices(states.iter().map(|state| state.id.as_str()));
+            let boards_by_state = group_by_owner_map(
+                boards,
+                &state_indices,
+                states.len(),
+                |board| &board.id,
+                |board| &board.parent,
+                skipped.as_deref_mut(),
+            )?;
+            let records_by_state = group_by_owner_map(
+                records,
+                &state_indices,
+                states.len(),
+                |record| &record.id,
+                |record| &record.parent,
+                skipped.as_deref_mut(),
+            )?;
+            let mut attached_states = Vec::new();
+            for ((mut state, bulletin_boards), records) in states
+                .into_iter()
+                .zip(boards_by_state)
+                .zip(records_by_state)
+            {
+                state.bulletin_boards = bulletin_boards;
+                state.records = records;
+                attached_states.push(state);
+            }
+            attached_states
+        } else {
+            states
         };
-        let board_indices = owner_indices(boards.iter().map(|board| board.id.as_str()));
-        let changes_by_board = group_by_owner_map(
-            changes,
-            &board_indices,
-            boards.len(),
-            |change| &change.id,
-            |change| &change.parent,
-            skipped.as_deref_mut(),
-        )?;
-        let mut attached_boards = Vec::new();
-        for (mut board, mut changes) in boards.into_iter().zip(changes_by_board) {
-            // Grouping matched each parent to this board's id; share its text.
-            for change in &mut changes {
-                change.parent = board.id.clone();
-            }
-            board.changes = changes;
-            attached_boards.push(board);
-        }
-        let boards = attached_boards;
-        let state_indices = owner_indices(states.iter().map(|state| state.id.as_str()));
-        let boards_by_state = group_by_owner_map(
-            boards,
-            &state_indices,
-            states.len(),
-            |board| &board.id,
-            |board| &board.parent,
-            skipped.as_deref_mut(),
-        )?;
-        let records_by_state = group_by_owner_map(
-            records,
-            &state_indices,
-            states.len(),
-            |record| &record.id,
-            |record| &record.parent,
-            skipped.as_deref_mut(),
-        )?;
-        let mut attached_states = Vec::new();
-        for ((mut state, bulletin_boards), records) in states
-            .into_iter()
-            .zip(boards_by_state)
-            .zip(records_by_state)
-        {
-            state.bulletin_boards = bulletin_boards;
-            state.records = records;
-            attached_states.push(state);
-        }
         let states = attached_states;
         let history_indices = owner_indices(
             native
@@ -2617,6 +2653,7 @@ impl F3dNative {
         ctx: &DecodeContext<'_>,
         namespace: &cadmpeg_ir::NativeNamespace,
         mut skipped: Option<&mut Vec<String>>,
+        compacted_only: bool,
     ) -> Result<Self, cadmpeg_ir::NativeConvertError> {
         type Assign = Box<dyn FnOnce(&mut F3dNative) + Send>;
         type Reader = fn(
@@ -2654,16 +2691,24 @@ impl F3dNative {
         };
         macro_rules! fields {
             ($($field:ident),+ $(,)?) => {{
-                let readers: &[Reader] = &[$(
-                    |ctx, namespace, skipped| {
-                        let rows = Self::read_arena(ctx, namespace, stringify!($field), skipped)?;
-                        Ok(Box::new(move |native| native.$field = rows))
-                    }
+                let entries: &[(&str, Reader)] = &[$(
+                    (
+                        stringify!($field),
+                        |ctx, namespace, skipped| {
+                            let rows = Self::read_arena(ctx, namespace, stringify!($field), skipped)?;
+                            Ok(Box::new(move |native| native.$field = rows))
+                        },
+                    )
                 ),+];
+                let readers: Vec<Reader> = entries
+                    .iter()
+                    .filter(|(name, _)| !compacted_only || Self::is_compacted_validation_arena(name))
+                    .map(|(_, read)| *read)
+                    .collect();
                 let workers = cadmpeg_core::parallelism();
                 let mut done = 0;
-                if skipped.is_none() && workers > 1 {
-                    let results = ctx.fork_each(workers, readers, |local, read| {
+                if skipped.is_none() && workers > 1 && readers.len() > 1 {
+                    let results = ctx.fork_each(workers, &readers, |local, read| {
                         read(local, namespace, None).ok()
                     });
                     for result in results {

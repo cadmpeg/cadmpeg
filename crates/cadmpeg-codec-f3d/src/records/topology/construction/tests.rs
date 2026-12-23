@@ -8,6 +8,8 @@ use super::{
 };
 use crate::records::identity::Located;
 use crate::records::topology::test_support::rejects_changed_fields;
+use crate::test_support::assert_wire_preserved;
+use crate::test_support::assert_wire_refused;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::refusal::{refusal, states_the_key};
@@ -42,21 +44,12 @@ fn construction_transform_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn construction_transform_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a DesignConstructionOperandTransform,
-    }
     let transform = frame_wire().trailing_transforms.into_iter().next().unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:construction-transform#0",
-        value: &transform,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:construction-transform#0",
+        &transform,
         "design_parameter_scopes",
-        || super::CONSTRUCTION_TRANSFORM_CLONE_COUNT.with(|count| count.set(0)),
-        || super::CONSTRUCTION_TRANSFORM_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::CONSTRUCTION_TRANSFORM_CLONE_COUNT,
     );
 }
 
@@ -142,21 +135,12 @@ fn construction_frame_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn construction_frame_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a DesignConstructionOperandGroupFrame,
-    }
     let frame = DesignConstructionOperandGroupFrame::try_from(frame_wire()).unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:construction-frame#0",
-        value: &frame,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:construction-frame#0",
+        &frame,
         "design_construction_operand_groups",
-        || super::CONSTRUCTION_FRAME_CLONE_COUNT.with(|count| count.set(0)),
-        || super::CONSTRUCTION_FRAME_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::CONSTRUCTION_FRAME_CLONE_COUNT,
     );
 }
 
@@ -223,8 +207,7 @@ fn construction_group_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &group,
         "design_construction_operand_groups",
-        || super::CONSTRUCTION_GROUP_CLONE_COUNT.with(|count| count.set(0)),
-        || super::CONSTRUCTION_GROUP_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::CONSTRUCTION_GROUP_CLONE_COUNT,
     );
 }
 
@@ -271,8 +254,7 @@ fn tracking_identities_preserve_wire_and_reject_partial_locations() {
     for fields in ["", ",\"first_related_identity\":113,\"first_related_identity_offset\":110,\"second_related_identity\":119,\"second_related_identity_offset\":122"] {
         let suffix = if fields.is_empty() { suffix.replace("130", "114") } else { suffix.to_owned() };
         let wire = format!("{prefix}{fields}{suffix}");
-        let value: super::DesignConstructionTrackingPath = serde_json::from_str(&wire).expect("tracking path");
-        assert_eq!(json::to_string(&value).expect("tracking wire"), wire);
+        assert_wire_preserved::<super::DesignConstructionTrackingPath>(&wire);
     }
     for field in [
         "first_related_identity",
@@ -304,22 +286,13 @@ fn construction_tracking_path_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn construction_tracking_path_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a DesignConstructionTrackingPath,
-    }
     let wire = r#"{"wrapper_record_index":300,"wrapper_byte_offset":0,"wrapper_class_tag":"361","carrier_record_index":301,"carrier_byte_offset":33,"carrier_class_tag":"362","primary_identity":268,"primary_identity_offset":70,"selector":1,"selector_offset":90,"kind":3,"kind_offset":94,"following_record_index":302,"following_byte_offset":114,"following_class_tag":"363"}"#;
     let path: DesignConstructionTrackingPath = serde_json::from_str(wire).unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:tracking-path#0",
-        value: &path,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:tracking-path#0",
+        &path,
         "design_parameter_scopes",
-        || super::CONSTRUCTION_TRACKING_PATH_CLONE_COUNT.with(|count| count.set(0)),
-        || super::CONSTRUCTION_TRACKING_PATH_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::CONSTRUCTION_TRACKING_PATH_CLONE_COUNT,
     );
 }
 
@@ -382,23 +355,14 @@ fn construction_path_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn construction_path_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignConstructionOperandPath,
-    }
     let path: super::DesignConstructionOperandPath = serde_json::from_str(
         r#"{"record_index":100,"byte_offset":0,"class_tag":"304","entity_ref":174,"entity_ref_offset":22,"compact_variant":false,"scope_record_index":90,"scope_record_index_offset":35,"nested_record_index":102,"nested_record_index_offset":46,"following_record_index":101,"following_byte_offset":62,"following_class_tag":"390"}"#
     ).unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:construction-path#0",
-        value: &path,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:construction-path#0",
+        &path,
         "design_construction_operand_identities",
-        || super::CONSTRUCTION_PATH_CLONE_COUNT.with(|count| count.set(0)),
-        || super::CONSTRUCTION_PATH_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::CONSTRUCTION_PATH_CLONE_COUNT,
     );
 }
 
@@ -414,18 +378,17 @@ fn identity_wrapper_rows_preserve_wire_and_reject_unequal_arrays() {
                 let wire = format!(
                     r#"{{"id":"identity#0","group_record_index":200,"wrapper_record_indices":{indices},"wrapper_byte_offsets":{offsets_wire},"wrapper_class_tags":{tags_wire},"following_record_index":310,"following_byte_offset":{following_byte_offset},"following_class_tag":"304"}}"#
                 );
-                let parsed =
-                    serde_json::from_str::<super::DesignConstructionOperandIdentity>(&wire);
                 if count == offsets && count == tags {
-                    assert_eq!(
-                        json::to_string(&parsed.expect("complete rows")).expect("identity wire"),
-                        wire
-                    );
+                    assert_wire_preserved::<super::DesignConstructionOperandIdentity>(&wire);
                 } else {
-                    let error = parsed.expect_err("unequal wrapper arrays").to_string();
-                    assert!(error.contains("wrapper_record_indices"));
-                    assert!(error.contains("wrapper_byte_offsets"));
-                    assert!(error.contains("wrapper_class_tags"));
+                    assert_wire_refused::<super::DesignConstructionOperandIdentity>(
+                        &wire,
+                        &[
+                            "wrapper_record_indices",
+                            "wrapper_byte_offsets",
+                            "wrapper_class_tags",
+                        ],
+                    );
                 }
             }
         }
@@ -460,9 +423,15 @@ fn construction_identity_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &identity,
         "design_construction_operand_identities",
-        || super::CONSTRUCTION_IDENTITY_CLONE_COUNT.with(|count| count.set(0)),
-        || super::CONSTRUCTION_IDENTITY_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::CONSTRUCTION_IDENTITY_CLONE_COUNT,
     );
+}
+
+/// An operand-group frame that holds `fields` after its member count offset.
+fn operand_group_frame_wire(fields: &str) -> String {
+    format!(
+        r#"{{"member_count_offset":20{fields},"opaque_index":1,"opaque_index_offset":80,"opaque_scalar":0.0,"opaque_scalar_offset":84,"variant":false}}"#
+    )
 }
 
 #[test]
@@ -471,26 +440,19 @@ fn construction_auxiliary_rows_preserve_wire_and_reject_unequal_offsets() {
         "",
         r#","auxiliary_record_indices":[103,106],"auxiliary_record_offsets":[37,48]"#,
     ] {
-        let wire = format!(
-            r#"{{"member_count_offset":20{fields},"opaque_index":1,"opaque_index_offset":80,"opaque_scalar":0.0,"opaque_scalar_offset":84,"variant":false}}"#
+        crate::test_support::assert_wire_preserved::<super::DesignConstructionOperandGroupFrame>(
+            &operand_group_frame_wire(fields),
         );
-        let frame: super::DesignConstructionOperandGroupFrame =
-            serde_json::from_str(&wire).expect("construction frame");
-        assert_eq!(json::to_string(&frame).expect("construction wire"), wire);
     }
     for fields in [
         r#", "auxiliary_record_indices":[103]"#,
         r#", "auxiliary_record_offsets":[37]"#,
         r#", "auxiliary_record_indices":[103,106],"auxiliary_record_offsets":[37]"#,
     ] {
-        let wire = format!(
-            r#"{{"member_count_offset":20{fields},"opaque_index":1,"opaque_index_offset":80,"opaque_scalar":0.0,"opaque_scalar_offset":84,"variant":false}}"#
+        crate::test_support::assert_wire_refused::<super::DesignConstructionOperandGroupFrame>(
+            &operand_group_frame_wire(fields),
+            &["auxiliary_record_indices", "auxiliary_record_offsets"],
         );
-        let error = serde_json::from_str::<super::DesignConstructionOperandGroupFrame>(&wire)
-            .expect_err("unequal auxiliary arrays")
-            .to_string();
-        assert!(error.contains("auxiliary_record_indices"));
-        assert!(error.contains("auxiliary_record_offsets"));
     }
 }
 
@@ -500,26 +462,19 @@ fn construction_trailing_rows_preserve_wire_and_reject_unequal_offsets() {
         "",
         r#","trailing_record_indices":[300],"trailing_record_offsets":[1044]"#,
     ] {
-        let wire = format!(
-            r#"{{"member_count_offset":20{fields},"opaque_index":1,"opaque_index_offset":80,"opaque_scalar":0.0,"opaque_scalar_offset":84,"variant":false}}"#
+        crate::test_support::assert_wire_preserved::<super::DesignConstructionOperandGroupFrame>(
+            &operand_group_frame_wire(fields),
         );
-        let frame: super::DesignConstructionOperandGroupFrame =
-            serde_json::from_str(&wire).expect("construction frame");
-        assert_eq!(json::to_string(&frame).expect("construction wire"), wire);
     }
     for fields in [
         r#","trailing_record_indices":[300]"#,
         r#","trailing_record_offsets":[1044]"#,
         r#","trailing_record_indices":[300,301],"trailing_record_offsets":[1044]"#,
     ] {
-        let wire = format!(
-            r#"{{"member_count_offset":20{fields},"opaque_index":1,"opaque_index_offset":80,"opaque_scalar":0.0,"opaque_scalar_offset":84,"variant":false}}"#
+        crate::test_support::assert_wire_refused::<super::DesignConstructionOperandGroupFrame>(
+            &operand_group_frame_wire(fields),
+            &["trailing_record_indices", "trailing_record_offsets"],
         );
-        let error = serde_json::from_str::<super::DesignConstructionOperandGroupFrame>(&wire)
-            .expect_err("unequal trailing arrays")
-            .to_string();
-        assert!(error.contains("trailing_record_indices"));
-        assert!(error.contains("trailing_record_offsets"));
     }
 }
 
@@ -529,18 +484,15 @@ fn construction_member_rows_preserve_wire_and_reject_unequal_offsets() {
         let wire = format!(
             r#"{{"id":"group","scope_record_index":7,"scope_reference_ordinal":0,"record_index":9,"byte_offset":0,"class_tag":"277","members":{members},"member_offsets":{offsets},"frame":{{"member_count_offset":21,"opaque_index":1,"opaque_index_offset":78,"opaque_scalar":0.0,"opaque_scalar_offset":82,"variant":false}},"role":0,"role_offset":60,"paired_class_tag":"278","paired_byte_offset":100}}"#
         );
-        let group: super::DesignConstructionOperandGroup =
-            serde_json::from_str(&wire).expect("construction group");
-        assert_eq!(json::to_string(&group).expect("construction wire"), wire);
+        assert_wire_preserved::<super::DesignConstructionOperandGroup>(&wire);
         let invalid = wire.replace(
             &format!("\"member_offsets\":{offsets}"),
             "\"member_offsets\":[1,2,3]",
         );
-        let error = serde_json::from_str::<super::DesignConstructionOperandGroup>(&invalid)
-            .expect_err("unequal member arrays")
-            .to_string();
-        assert!(error.contains("members"));
-        assert!(error.contains("member_offsets"));
+        assert_wire_refused::<super::DesignConstructionOperandGroup>(
+            &invalid,
+            &["members", "member_offsets"],
+        );
         for (roles, valid) in [
             (r#""extrude_role":"bodies","#, true),
             (
@@ -729,11 +681,6 @@ fn persistent_identity_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn persistent_identity_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a DesignConstructionPersistentIdentity,
-    }
     let value: DesignConstructionPersistentIdentity = json::from_value(json!({
         "local_id": 1, "local_id_offset": 21,
         "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "asset_id_offset": 33,
@@ -742,15 +689,11 @@ fn persistent_identity_native_retained_limit_refuses_before_clone() {
         "next_record_index": 0, "next_byte_offset": 190
     }))
     .unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:persistent-identity#0",
-        value: &value,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:persistent-identity#0",
+        &value,
         "design_parameter_scopes",
-        || super::PERSISTENT_IDENTITY_CLONE_COUNT.with(|count| count.set(0)),
-        || super::PERSISTENT_IDENTITY_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::PERSISTENT_IDENTITY_CLONE_COUNT,
     );
 }
 

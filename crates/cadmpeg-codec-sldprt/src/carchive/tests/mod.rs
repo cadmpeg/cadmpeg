@@ -40,20 +40,3 @@ pub(super) fn walk_with_known(
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     super::walk(&ctx, known, bytes, Some(version), &[]).expect("the stream holds a count")
 }
-
-/// A `CString` holding `text`.
-pub(super) fn cstring(text: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).unwrap()];
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
-}
-
-pub(super) fn put_cstring(bytes: &mut Vec<u8>, text: &str) {
-    bytes.extend_from_slice(&[0xff, 0xfe, 0xff]);
-    bytes.push(u8::try_from(text.len()).expect("short text"));
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-}

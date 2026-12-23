@@ -820,31 +820,13 @@ pub(super) fn segment_body_bindings(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_bytes::zlib_compress_at_level;
+    use cadmpeg_core::bytes::find;
     #[test]
     fn segment_alias_lineage_admits_bindings_without_history() {
-        let bindings = [super::SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 10,
-            body_alias_object_index: 11,
-            stream_role: 19,
-            source_offset: 0,
-        }];
-        let admitted = {
-            super::segment_body_lineage_statuses(&super::BodyLineageInputs {
-                labels: &[],
-                references: &[],
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[],
-            })
-        }
-        .expect("admitted segment alias lineage");
+        let bindings = [binding(0, 10, 11)];
+        let admitted = super::segment_body_lineage_statuses(&lineage_inputs(&[], &bindings))
+            .expect("admitted segment alias lineage");
         assert_eq!(admitted.len(), 1);
     }
 
@@ -855,29 +837,280 @@ mod tests {
     use crate::test_support::test_om::segment_om_payload;
     use crate::test_support::test_om::segment_stream_payload;
     use crate::test_support::test_om::size_framed_om_section;
-    use crate::test_support::test_prt::prt_with_named_payloads;
-    use std::io::Cursor;
+    use crate::test_support::test_prt::ug_part_prt;
+    use crate::test_support::{decode_prt, nx_arena};
+    use cadmpeg_core::decode::test_support::with_decode_context_over;
+    use cadmpeg_core::decode::{DecodeContext, ResourceDimension};
 
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use crate::native::features::{
+        FeatureBodyReference, FeatureBooleanKind, FeatureBooleanOperation,
+        FeatureOperationBodyOperand, FeatureOperationLabel,
+    };
+    use crate::native::om::{DataBlock, DataBlockRole, OmSchemaRole};
 
-    use crate::NxCodec;
+    /// Scan `file` and give the route the context that admitted it.
+    fn with_scanned_part<T>(
+        file: &[u8],
+        f: impl FnOnce(&DecodeContext<'_>, crate::decode::Scan<'_>) -> T,
+    ) -> T {
+        with_decode_context_over(
+            file,
+            |_| {},
+            |ctx| {
+                let root = cadmpeg_core::decode::View::over_retained(file);
+                let scan = crate::decode::scan(ctx, root).expect("valid segment container");
+                f(ctx, scan)
+            },
+        )
+    }
 
-    use crate::native::om::OmSchemaRole;
+    #[track_caller]
+    fn assert_entity_refusal(
+        max_entities: u64,
+        operation: &str,
+        route: impl FnOnce(&DecodeContext<'_>) -> Result<(), cadmpeg_core::CodecError>,
+    ) {
+        let error = with_decode_context_over(
+            &[],
+            |policy| {
+                policy.limits.max_entities = max_entities;
+            },
+            route,
+        )
+        .expect_err("the native rows exceed the entity limit");
+        assert!(
+            matches!(
+                &error,
+                cadmpeg_core::CodecError::ResourceLimit(limit)
+                    if limit.dimension == ResourceDimension::Entities
+                        && limit.operation == operation
+            ),
+            "{error:?}"
+        );
+    }
+
+    /// Decode one `UG_PART` segment index whose only OM section is `section`.
+    #[track_caller]
+    fn decode_indexed_om_role(section: &[u8]) -> OmSchemaRole {
+        let mut payload = Vec::new();
+        for word in [32u32, 9, 11, 1, 1, 24] {
+            payload.extend_from_slice(&word.to_le_bytes());
+        }
+        payload.resize(32, 0);
+        payload.extend_from_slice(section);
+        let result = decode_prt(ug_part_prt(payload));
+        let links = nx_arena::<super::SegmentOmLink>(result.ir(), "segment_om_links");
+        assert_eq!(links.len(), 1);
+        links[0].schema_role
+    }
+
+    fn field_declaration_position(section: &[u8]) -> usize {
+        find(section, b"m_target").expect("field declaration")
+    }
+
+    /// Splice one class declaration into `section` and restate its length.
+    fn declare_class(section: &mut Vec<u8>, insertion: usize, name: &[u8]) {
+        let mut declaration = Vec::with_capacity(name.len() + 2);
+        declaration.push(u8::try_from(name.len() + 1).expect("fixture value fits u8"));
+        declaration.extend_from_slice(name);
+        declaration.push(0xa1);
+        section.splice(insertion..insertion, declaration);
+        let payload_len = u32::try_from(section.len() - 16).expect("synthetic OM section length");
+        section[8..12].copy_from_slice(&payload_len.to_be_bytes());
+    }
+
+    /// Decode a part with one cached body stream of `kind` and check its binding.
+    #[track_caller]
+    fn decode_cached_body_binding(kind: &str) -> super::SegmentBodyBinding {
+        let result = decode_prt(ug_part_prt(segment_body_binding_payload(kind)));
+        let mut bindings =
+            nx_arena::<super::SegmentBodyBinding>(result.ir(), "segment_body_bindings");
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].stream_ordinal, 0);
+        assert_eq!(bindings[0].stream_kind.label(), kind);
+        assert_eq!(bindings[0].body_object_index, 94);
+        assert_eq!(bindings[0].body_alias_object_index, 150);
+        assert_eq!(bindings[0].stream_role, 19);
+        bindings.remove(0)
+    }
+
+    fn operation_label(id: &str, value: &str) -> FeatureOperationLabel {
+        FeatureOperationLabel {
+            id: id.to_string(),
+            section_link: "history#0".to_string(),
+            ordinal: 0,
+            value: value.to_string(),
+            objects: crate::om::header_references::HeaderReferences([None; 4]),
+            stable_identity: None,
+            source_offset: 0,
+        }
+    }
+
+    fn numbered_label(ordinal: u32, value: &str, source_offset: u64) -> FeatureOperationLabel {
+        FeatureOperationLabel {
+            ordinal,
+            source_offset,
+            ..operation_label(&format!("operation#{ordinal}"), value)
+        }
+    }
+
+    fn body_reference(operation: &str, body: u32, source_offset: u64) -> FeatureBodyReference {
+        FeatureBodyReference {
+            ordinal: None,
+            id: format!("reference#{body}"),
+            operation_label: operation.to_string(),
+            body: crate::om::reference_index::FeatureReferenceToken::from_wire(
+                body,
+                &[u8::try_from(body).expect("fixture value fits u8")],
+            )
+            .unwrap(),
+            source_offset,
+        }
+    }
+
+    /// The writer of body 10 by operation `ordinal`.
+    fn numbered_body_10_reference(ordinal: u32) -> FeatureBodyReference {
+        FeatureBodyReference {
+            id: format!("reference#{ordinal}"),
+            ..body_reference(&format!("operation#{ordinal}"), 10, u64::from(ordinal))
+        }
+    }
+
+    fn binding(ordinal: u32, body: u32, alias: u32) -> super::SegmentBodyBinding {
+        super::SegmentBodyBinding {
+            id: format!("binding#{ordinal}"),
+            stream_link: format!("stream#{ordinal}"),
+            stream_ordinal: ordinal,
+            stream_kind: crate::parasolid::StreamKind::Partition,
+            body_object_index: body,
+            body_alias_object_index: alias,
+            stream_role: 19,
+            source_offset: u64::from(ordinal),
+        }
+    }
+
+    fn unite(id: &str, operation: &str, target: u32, tools: &[u32]) -> FeatureBooleanOperation {
+        FeatureBooleanOperation {
+            id: id.to_string(),
+            operation_label: operation.to_string(),
+            kind: FeatureBooleanKind::Unite,
+            target: crate::test_support::native_references::boolean_reference(target, 0),
+            tools: tools
+                .iter()
+                .map(|&tool| crate::test_support::native_references::boolean_reference(tool, 0))
+                .collect(),
+            source_offset: 0,
+        }
+    }
+
+    /// A unite whose target and record sit at the offset of its operation.
+    fn numbered_unite(ordinal: u32, target: u32, tools: &[u32]) -> FeatureBooleanOperation {
+        FeatureBooleanOperation {
+            target: crate::test_support::native_references::boolean_reference(
+                target,
+                u64::from(ordinal),
+            ),
+            source_offset: u64::from(ordinal),
+            ..unite(
+                &format!("boolean#{ordinal}"),
+                &format!("operation#{ordinal}"),
+                target,
+                tools,
+            )
+        }
+    }
+
+    fn offset_store_block(id: &str, block_ordinal: u32) -> DataBlock {
+        DataBlock {
+            id: id.to_string(),
+            section_ordinal: 3,
+            block_ordinal,
+            role: DataBlockRole::Column,
+            section_offset: 0,
+            byte_len: 0,
+            sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
+            stable_identity: None,
+            source_entry: String::new(),
+            source_offset: 0,
+        }
+    }
+
+    /// Operand 30 of body 10 in `operation#0`.
+    fn body_operand(
+        operand_data_block: Option<&str>,
+        segment_body_bindings: &[&str],
+    ) -> FeatureOperationBodyOperand {
+        FeatureOperationBodyOperand {
+            id: "operand#0".to_string(),
+            operation_label: "operation#0".to_string(),
+            body_object_index: 10,
+            body_reference_ordinal: 0,
+            ordinal: 0,
+            operand: crate::om::compact::LocatedCompactIndex {
+                atom: crate::om::compact::CompactIndexAtom::from_wire(30, &[30]).unwrap(),
+                offset: 0,
+            },
+            operand_data_block: operand_data_block.map(str::to_string),
+            segment_body_bindings: segment_body_bindings
+                .iter()
+                .map(|&binding| binding.to_string())
+                .collect(),
+        }
+    }
+
+    fn lineage_inputs<'a>(
+        labels: &'a [FeatureOperationLabel],
+        bindings: &'a [super::SegmentBodyBinding],
+    ) -> super::BodyLineageInputs<'a> {
+        super::BodyLineageInputs {
+            labels,
+            references: &[],
+            data_block_uses: &[],
+            data_blocks: &[],
+            booleans: &[],
+            operands: &[],
+            bindings,
+            inputs: &[],
+        }
+    }
+
+    #[track_caller]
+    fn assert_terminal_bodies(inputs: &super::BodyLineageInputs<'_>, expected: &[u32]) {
+        assert_eq!(
+            super::terminal_feature_body_indices(inputs),
+            Some(expected.iter().copied().collect())
+        );
+    }
+
+    #[track_caller]
+    fn admitted_statuses(
+        inputs: &super::BodyLineageInputs<'_>,
+    ) -> Vec<super::SegmentBodyLineageStatus> {
+        super::segment_body_lineage_statuses(inputs).expect("admitted segment lineage statuses")
+    }
+
+    /// A boolean over blocks of the offset store consumes no segment body.
+    #[track_caller]
+    fn assert_offset_store_boolean_is_ignored(boolean_id: &str, blocks: &[DataBlock]) {
+        let operation_id = "nx:feature-history:operation-label#section-boolean";
+        let labels = [operation_label(operation_id, "UNITE")];
+        let booleans = [unite(boolean_id, operation_id, 11, &[21])];
+        let bindings = [binding(0, 10, 11), binding(1, 20, 21)];
+
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
+                data_blocks: blocks,
+                booleans: &booleans,
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[10, 11, 20, 21],
+        );
+    }
 
     #[test]
     fn decode_retains_ordered_ug_part_segment_index_rows() {
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_index_payload())]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("required invariant");
-        let namespace = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("NX namespace");
-        let rows = namespace
-            .arena_as::<super::SegmentIndexRow>("segment_index_rows")
-            .expect("required invariant");
+        let result = decode_prt(ug_part_prt(segment_index_payload()));
+        let rows = nx_arena::<super::SegmentIndexRow>(result.ir(), "segment_index_rows");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].ordinal, 0);
         assert_eq!(rows[1].value, 28);
@@ -887,42 +1120,18 @@ mod tests {
 
     #[test]
     fn segment_index_rows_refuse_entity_limit_before_record_allocation() {
-        use cadmpeg_core::decode::ResourceDimension;
-
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_index_payload())]);
+        let file = ug_part_prt(segment_index_payload());
         let container = crate::container::scan_bytes(file).expect("valid segment-index container");
 
-        crate::test_support::with_decode_context_over(
-            &[],
-            |policy| {
-                policy.limits.max_entities = 1;
-            },
-            |ctx| {
-                let error = super::segment_index_rows(ctx, &container)
-                    .expect_err("two native rows exceed one entity");
-                assert!(matches!(
-                    error,
-                    cadmpeg_core::CodecError::ResourceLimit(limit)
-                        if limit.dimension == ResourceDimension::Entities
-                            && limit.operation == "nx segment index rows"
-                ));
-            },
-        );
+        assert_entity_refusal(1, "nx segment index rows", |ctx| {
+            super::segment_index_rows(ctx, &container).map(drop)
+        });
     }
 
     #[test]
     fn decode_links_segment_index_word_to_validated_stream_wrapper() {
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_stream_payload())]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("required invariant");
-        let links = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("required invariant")
-            .arena_as::<super::SegmentStreamLink>("segment_stream_links")
-            .expect("required invariant");
+        let result = decode_prt(ug_part_prt(segment_stream_payload()));
+        let links = nx_arena::<super::SegmentStreamLink>(result.ir(), "segment_stream_links");
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].row, 0);
         assert_eq!(links[0].slot, super::SegmentIndexSlot::TypeCode);
@@ -933,13 +1142,8 @@ mod tests {
 
     #[test]
     fn unresolved_wrapper_does_not_link_a_nearby_structural_member() {
-        use std::io::Write;
-
         let expanded = crate::test_support::test_streams::primary_point_stream();
-        let mut encoder =
-            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        encoder.write_all(&expanded).unwrap();
-        let member = encoder.finish().unwrap();
+        let member = zlib_compress_at_level(&expanded, 6);
         for (fixed_len, code, version) in [(33, 37_u32, 4_u16), (45, 45, 5), (57, 61, 4)] {
             let mut payload = vec![0; 32 + fixed_len + 4];
             for (at, word) in [(0, 32_u32), (4, 9), (8, 11), (12, 1), (16, 1), (20, 24)] {
@@ -954,172 +1158,68 @@ mod tests {
                 payload[46..50].copy_from_slice(&length);
             }
             payload.extend_from_slice(&member);
-            let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-            crate::test_support::with_decode_context_over(
-                &file,
-                |_| {},
-                |ctx| {
-                    let root = cadmpeg_core::decode::View::over_retained(&file);
-                    let scan = crate::decode::scan(ctx, root).unwrap();
-                    let wrapper = scan.container.segment_stream_wrappers().next().unwrap();
-                    assert_eq!(scan.streams.len(), 1);
-                    assert_eq!(scan.streams[0].file_offset, wrapper.zlib_offset + 4);
-                    assert_eq!(scan.streams[0].inflated, expanded);
-                    assert!(
-                        super::segment_stream_links(ctx, &scan.container, &scan.streams)
-                            .unwrap()
-                            .is_empty()
-                    );
-                },
-            );
-        }
-    }
-
-    #[test]
-    fn segment_stream_links_require_the_wrapper_member_extent() {
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_stream_payload())]);
-        crate::test_support::with_decode_context_over(
-            &file,
-            |_| {},
-            |ctx| {
-                let root = cadmpeg_core::decode::View::over_retained(&file);
-                let mut scan = crate::decode::scan(ctx, root).unwrap();
-                assert_eq!(
-                    super::segment_stream_links(ctx, &scan.container, &scan.streams)
-                        .unwrap()
-                        .len(),
-                    1
-                );
-                scan.streams[0].consumed += 1;
+            with_scanned_part(&ug_part_prt(payload), |ctx, scan| {
+                let wrapper = scan.container.segment_stream_wrappers().next().unwrap();
+                assert_eq!(scan.streams.len(), 1);
+                assert_eq!(scan.streams[0].file_offset, wrapper.zlib_offset + 4);
+                assert_eq!(scan.streams[0].inflated, expanded);
                 assert!(
                     super::segment_stream_links(ctx, &scan.container, &scan.streams)
                         .unwrap()
                         .is_empty()
                 );
-            },
-        );
+            });
+        }
+    }
+
+    #[test]
+    fn segment_stream_links_require_the_wrapper_member_extent() {
+        let file = ug_part_prt(segment_stream_payload());
+        with_scanned_part(&file, |ctx, mut scan| {
+            assert_eq!(
+                super::segment_stream_links(ctx, &scan.container, &scan.streams)
+                    .unwrap()
+                    .len(),
+                1
+            );
+            scan.streams[0].consumed += 1;
+            assert!(
+                super::segment_stream_links(ctx, &scan.container, &scan.streams)
+                    .unwrap()
+                    .is_empty()
+            );
+        });
     }
 
     #[test]
     fn segment_stream_links_refuse_entity_limit() {
-        use cadmpeg_core::decode::ResourceDimension;
-
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_stream_payload())]);
-
-        crate::test_support::with_decode_context_over(
-            &file,
-            |_| {},
-            |scan_ctx| {
-                let root = cadmpeg_core::decode::View::over_retained(&file);
-
-                let scan = crate::decode::scan(scan_ctx, root).expect("valid stream wrapper");
-
-                crate::test_support::with_decode_context_over(
-                    &[],
-                    |policy| {
-                        policy.limits.max_entities = 0;
-                    },
-                    |ctx| {
-                        let error =
-                            super::segment_stream_links(ctx, &scan.container, &scan.streams)
-                                .expect_err("one stream link exceeds zero entities");
-                        assert!(matches!(
-                            error,
-                            cadmpeg_core::CodecError::ResourceLimit(limit)
-                                if limit.dimension == ResourceDimension::Entities
-                                    && limit.operation == "nx segment stream links"
-                        ));
-                    },
-                );
-            },
-        );
+        let file = ug_part_prt(segment_stream_payload());
+        with_scanned_part(&file, |_, scan| {
+            assert_entity_refusal(0, "nx segment stream links", |ctx| {
+                super::segment_stream_links(ctx, &scan.container, &scan.streams).map(drop)
+            });
+        });
     }
 
     #[test]
     fn decode_binds_segment_body_object_index_to_partition_stream() {
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            segment_body_binding_payload("partition"),
-        )]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("required invariant");
-        let bindings = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("required invariant")
-            .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
-            .expect("required invariant");
-        assert_eq!(bindings.len(), 1);
-        assert_eq!(bindings[0].stream_ordinal, 0);
-        assert_eq!(bindings[0].stream_kind.label(), "partition");
-        assert_eq!(bindings[0].body_object_index, 94);
-        assert_eq!(bindings[0].body_alias_object_index, 150);
-        assert_eq!(bindings[0].stream_role, 19);
-        assert_eq!(bindings[0].source_offset, 108);
+        let binding = decode_cached_body_binding("partition");
+        assert_eq!(binding.source_offset, 108);
     }
 
     #[test]
     fn segment_body_bindings_refuse_entity_limit_before_record_allocation() {
-        use cadmpeg_core::decode::ResourceDimension;
-
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            segment_body_binding_payload("partition"),
-        )]);
-
-        crate::test_support::with_decode_context_over(
-            &file,
-            |_| {},
-            |scan_ctx| {
-                let root = cadmpeg_core::decode::View::over_retained(&file);
-
-                let scan = crate::decode::scan(scan_ctx, root).expect("valid partition stream");
-
-                crate::test_support::with_decode_context_over(
-                    &[],
-                    |policy| {
-                        policy.limits.max_entities = 0;
-                    },
-                    |ctx| {
-                        let error =
-                            super::segment_body_bindings(ctx, &scan.container, &scan.streams)
-                                .expect_err("one binding exceeds zero entities");
-                        assert!(matches!(
-                            error,
-                            cadmpeg_core::CodecError::ResourceLimit(limit)
-                                if limit.dimension == ResourceDimension::Entities
-                                    && limit.operation == "nx segment body bindings"
-                        ));
-                    },
-                );
-            },
-        );
+        let file = ug_part_prt(segment_body_binding_payload("partition"));
+        with_scanned_part(&file, |_, scan| {
+            assert_entity_refusal(0, "nx segment body bindings", |ctx| {
+                super::segment_body_bindings(ctx, &scan.container, &scan.streams).map(drop)
+            });
+        });
     }
 
     #[test]
     fn decode_binds_segment_body_object_index_to_plain_cached_body_stream() {
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            segment_body_binding_payload("plain"),
-        )]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("required invariant");
-        let bindings = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("required invariant")
-            .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
-            .expect("required invariant");
-        assert_eq!(bindings.len(), 1);
-        assert_eq!(bindings[0].stream_ordinal, 0);
-        assert_eq!(bindings[0].stream_kind.label(), "plain");
-        assert_eq!(bindings[0].body_object_index, 94);
-        assert_eq!(bindings[0].body_alias_object_index, 150);
-        assert_eq!(bindings[0].stream_role, 19);
+        decode_cached_body_binding("plain");
     }
 
     #[test]
@@ -1131,17 +1231,9 @@ mod tests {
         payload.extend_from_slice(&4_u16.to_le_bytes());
         payload.resize(64 + 57, 0);
         payload.extend_from_slice(&compressed);
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .unwrap();
-        let namespace = result.ir().native.namespace_any("nx").unwrap();
-        let links = namespace
-            .arena_as::<super::SegmentStreamLink>("segment_stream_links")
-            .unwrap();
-        let bindings = namespace
-            .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
-            .unwrap();
+        let result = decode_prt(ug_part_prt(payload));
+        let links = nx_arena::<super::SegmentStreamLink>(result.ir(), "segment_stream_links");
+        let bindings = nx_arena::<super::SegmentBodyBinding>(result.ir(), "segment_body_bindings");
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].wrapper_byte_len, 57);
         assert_eq!(bindings.len(), 1);
@@ -1152,26 +1244,11 @@ mod tests {
 
     #[test]
     fn decode_assigns_distinct_binding_ids_to_repeated_stream_links() {
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            segment_body_binding_repeated_link_payload(),
-        )]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("required invariant");
-        let namespace = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("NX namespace");
-        let links = namespace
-            .arena_as::<super::SegmentStreamLink>("segment_stream_links")
-            .expect("required invariant");
+        let result = decode_prt(ug_part_prt(segment_body_binding_repeated_link_payload()));
+        let links = nx_arena::<super::SegmentStreamLink>(result.ir(), "segment_stream_links");
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].stream_ordinal, links[1].stream_ordinal);
-        let bindings = namespace
-            .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
-            .expect("required invariant");
+        let bindings = nx_arena::<super::SegmentBodyBinding>(result.ir(), "segment_body_bindings");
         assert_eq!(bindings.len(), 2);
         assert_eq!(bindings[0].id, "nx:segment-body-bindings:binding#0");
         assert_eq!(bindings[1].id, "nx:segment-body-bindings:binding#1");
@@ -1181,26 +1258,11 @@ mod tests {
 
     #[test]
     fn decode_links_extended_partition_wrapper_and_body_identity() {
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            segment_extended_wrapper_payload(),
-        )]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("required invariant");
-        let namespace = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("required invariant");
-        let links = namespace
-            .arena_as::<super::SegmentStreamLink>("segment_stream_links")
-            .expect("required invariant");
+        let result = decode_prt(ug_part_prt(segment_extended_wrapper_payload()));
+        let links = nx_arena::<super::SegmentStreamLink>(result.ir(), "segment_stream_links");
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].wrapper_byte_len, 38);
-        let bindings = namespace
-            .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
-            .expect("required invariant");
+        let bindings = nx_arena::<super::SegmentBodyBinding>(result.ir(), "segment_body_bindings");
         assert_eq!(bindings.len(), 1);
         assert_eq!(bindings[0].body_object_index, 94);
         assert_eq!(bindings[0].body_alias_object_index, 150);
@@ -1210,27 +1272,12 @@ mod tests {
     #[test]
     fn decode_links_segment_index_words_to_direct_and_separated_om_sections() {
         for (separated, expected_separator) in [(false, 0), (true, 4)] {
-            let file = prt_with_named_payloads(&[(
-                "/Root/UG_PART/UG_PART",
-                segment_om_payload(separated),
-            )]);
-            let result = NxCodec
-                .decode(&mut Cursor::new(file), &DecodeOptions::default())
-                .expect("required invariant");
-            let links = result
-                .ir()
-                .native
-                .namespace_any("nx")
-                .expect("required invariant")
-                .arena_as::<super::SegmentOmLink>("segment_om_links")
-                .expect("required invariant");
+            let result = decode_prt(ug_part_prt(segment_om_payload(separated)));
+            let links = nx_arena::<super::SegmentOmLink>(result.ir(), "segment_om_links");
             assert_eq!(links.len(), 1);
             assert_eq!(links[0].row, "nx:segment-index:row#0");
             assert_eq!(links[0].slot, super::SegmentIndexSlot::TypeCode);
-            assert_eq!(
-                links[0].schema_role,
-                crate::native::om::OmSchemaRole::FeatureHistory
-            );
+            assert_eq!(links[0].schema_role, OmSchemaRole::FeatureHistory);
             assert_eq!(links[0].location.separator_byte_len(), expected_separator);
             assert_eq!(
                 links[0].location.section_offset(),
@@ -1242,75 +1289,20 @@ mod tests {
     #[test]
     fn decode_marks_multi_role_om_registry_ambiguous() {
         let mut section = size_framed_om_section();
-        let insertion = section
-            .windows(b"m_target".len())
-            .position(|window| window == b"m_target")
-            .expect("field declaration");
-        let role = b"UGS::EXP_expression";
-        let mut declaration = Vec::with_capacity(role.len() + 2);
-        declaration.push(u8::try_from(role.len() + 1).expect("fixture value fits u8"));
-        declaration.extend_from_slice(role);
-        declaration.push(0xa1);
-        section.splice(insertion..insertion, declaration);
-        let payload_len = u32::try_from(section.len() - 16).expect("synthetic OM section length");
-        section[8..12].copy_from_slice(&payload_len.to_be_bytes());
-
-        let mut payload = Vec::new();
-        for word in [32u32, 9, 11, 1, 1, 24] {
-            payload.extend_from_slice(&word.to_le_bytes());
-        }
-        payload.resize(32, 0);
-        payload.extend_from_slice(&section);
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("required invariant");
-        let links = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("NX namespace")
-            .arena_as::<super::SegmentOmLink>("segment_om_links")
-            .expect("required invariant");
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0].schema_role, OmSchemaRole::Ambiguous);
+        let insertion = field_declaration_position(&section);
+        declare_class(&mut section, insertion, b"UGS::EXP_expression");
+        assert_eq!(decode_indexed_om_role(&section), OmSchemaRole::Ambiguous);
     }
 
     #[test]
     fn decode_uses_specialized_role_when_registry_also_declares_audit_class() {
         let mut section = size_framed_om_section();
-        let insertion = section
-            .windows(b"m_target".len())
-            .position(|window| window == b"m_target")
-            .expect("field declaration");
-        let audit = b"UGS::OM::SaveAuditTrail";
-        let mut declaration = Vec::with_capacity(audit.len() + 2);
-        declaration.push(u8::try_from(audit.len() + 1).expect("fixture value fits u8"));
-        declaration.extend_from_slice(audit);
-        declaration.push(0xa1);
-        section.splice(insertion..insertion, declaration);
-        let payload_len = u32::try_from(section.len() - 16).expect("synthetic OM section length");
-        section[8..12].copy_from_slice(&payload_len.to_be_bytes());
-
-        let mut payload = Vec::new();
-        for word in [32u32, 9, 11, 1, 1, 24] {
-            payload.extend_from_slice(&word.to_le_bytes());
-        }
-        payload.resize(32, 0);
-        payload.extend_from_slice(&section);
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("required invariant");
-        let links = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .expect("NX namespace")
-            .arena_as::<super::SegmentOmLink>("segment_om_links")
-            .expect("required invariant");
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0].schema_role, OmSchemaRole::FeatureHistory);
+        let insertion = field_declaration_position(&section);
+        declare_class(&mut section, insertion, b"UGS::OM::SaveAuditTrail");
+        assert_eq!(
+            decode_indexed_om_role(&section),
+            OmSchemaRole::FeatureHistory
+        );
     }
 
     #[test]
@@ -1318,430 +1310,119 @@ mod tests {
         let mut section = size_framed_om_section();
         let old = b"UGS::FEATURE_RECORD";
         let instance = b"UGS::OCC_instance";
-        let start = section
-            .windows(old.len())
-            .position(|window| window == old)
-            .unwrap();
+        let start = find(&section, old).unwrap();
         section[start - 1] = u8::try_from(instance.len() + 1).unwrap();
         section.splice(start..start + old.len(), instance.iter().copied());
-        let insertion = section
-            .windows(b"m_target".len())
-            .position(|w| w == b"m_target")
-            .unwrap()
-            - 1;
-        let audit = b"UGS::OM::SaveAuditTrail";
-        let mut declaration = vec![u8::try_from(audit.len() + 1).unwrap()];
-        declaration.extend_from_slice(audit);
-        declaration.push(0xa1);
-        section.splice(insertion..insertion, declaration);
-        let payload_len = u32::try_from(section.len() - 16).unwrap();
-        section[8..12].copy_from_slice(&payload_len.to_be_bytes());
+        let insertion = field_declaration_position(&section) - 1;
+        declare_class(&mut section, insertion, b"UGS::OM::SaveAuditTrail");
         let sections = crate::om::sections(&section).unwrap();
         for name in ["UGS::OCC_instance", "UGS::OM::SaveAuditTrail"] {
             assert!(sections[0].types.iter().any(|class| class.name == name));
         }
-
-        let mut payload = Vec::new();
-        for word in [32u32, 9, 11, 1, 1, 24] {
-            payload.extend_from_slice(&word.to_le_bytes());
-        }
-        payload.resize(32, 0);
-        payload.extend(section);
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-        let result = NxCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .unwrap();
-        let links = result
-            .ir()
-            .native
-            .namespace_any("nx")
-            .unwrap()
-            .arena_as::<super::SegmentOmLink>("segment_om_links")
-            .unwrap();
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0].schema_role, OmSchemaRole::Assembly);
+        assert_eq!(decode_indexed_om_role(&section), OmSchemaRole::Assembly);
     }
 
     #[test]
     fn feature_body_lineage_excludes_tools_consumed_after_their_latest_writer() {
-        use crate::native::features::{
-            FeatureBodyReference, FeatureBooleanKind, FeatureBooleanOperation,
-            FeatureOperationLabel,
-        };
-
-        let label = |ordinal: u32, value: &str| FeatureOperationLabel {
-            id: format!("operation#{ordinal}"),
-            section_link: "history#0".to_string(),
-            ordinal,
-            value: value.to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 2 - u64::from(ordinal),
-        };
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, 2 - u64::from(ordinal));
         let labels = [label(2, "UNITE"), label(1, "EXTRUDE"), label(0, "EXTRUDE")];
-        let reference = |operation: &str, body_object_index| FeatureBodyReference {
-            ordinal: None,
-            id: format!("reference#{body_object_index}"),
-            operation_label: operation.to_string(),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(
-                body_object_index,
-                &[u8::try_from(body_object_index).expect("fixture value fits u8")],
-            )
-            .unwrap(),
-            source_offset: 0,
-        };
-        let references = [reference("operation#0", 10), reference("operation#1", 20)];
-        let booleans = [FeatureBooleanOperation {
-            id: "boolean#0".to_string(),
-            operation_label: "operation#2".to_string(),
-            kind: FeatureBooleanKind::Unite,
-            target: crate::test_support::native_references::boolean_reference(10, 0),
-            tools: vec![crate::test_support::native_references::boolean_reference(
-                20, 0,
-            )],
-            source_offset: 0,
-        }];
+        let references = [
+            body_reference("operation#0", 10, 0),
+            body_reference("operation#1", 20, 0),
+        ];
+        let booleans = [unite("boolean#0", "operation#2", 10, &[20])];
 
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
                 booleans: &booleans,
-                operands: &[],
-                bindings: &[],
-                inputs: &[]
-            },),
-            Some([10].into_iter().collect())
+                ..lineage_inputs(&labels, &[])
+            },
+            &[10],
         );
     }
 
     #[test]
     fn later_boolean_target_write_supersedes_earlier_consumption() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{
-            FeatureBooleanKind, FeatureBooleanOperation, FeatureOperationLabel,
-        };
-
-        let label = |ordinal: u32| FeatureOperationLabel {
-            id: format!("operation#{ordinal}"),
-            section_link: "history#0".to_string(),
-            ordinal,
-            value: "UNITE".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 1 - u64::from(ordinal),
-        };
+        let label = |ordinal: u32| numbered_label(ordinal, "UNITE", 1 - u64::from(ordinal));
         let labels = [label(1), label(0)];
-        let boolean = |ordinal: usize, target: u32, tools: Vec<u32>| FeatureBooleanOperation {
-            id: format!("boolean#{ordinal}"),
-            operation_label: format!("operation#{ordinal}"),
-            kind: FeatureBooleanKind::Unite,
-            target: crate::test_support::native_references::boolean_reference(
-                target,
-                cadmpeg_core::decode::u64_from_index(ordinal),
-            ),
-            tools: tools
-                .into_iter()
-                .map(|value| crate::test_support::native_references::boolean_reference(value, 0))
-                .collect(),
-            source_offset: cadmpeg_core::decode::u64_from_index(ordinal),
-        };
-        let booleans = [boolean(0, 20, vec![10]), boolean(1, 10, vec![20])];
-        let bindings = [
-            SegmentBodyBinding {
-                id: "binding#0".to_string(),
-                stream_link: "stream#0".to_string(),
-                stream_ordinal: 0,
-                stream_kind: crate::parasolid::StreamKind::Partition,
-                body_object_index: 10,
-                body_alias_object_index: 11,
-                stream_role: 19,
-                source_offset: 0,
-            },
-            SegmentBodyBinding {
-                id: "binding#1".to_string(),
-                stream_link: "stream#1".to_string(),
-                stream_ordinal: 1,
-                stream_kind: crate::parasolid::StreamKind::Partition,
-                body_object_index: 20,
-                body_alias_object_index: 21,
-                stream_role: 19,
-                source_offset: 1,
-            },
-        ];
+        let booleans = [numbered_unite(0, 20, &[10]), numbered_unite(1, 10, &[20])];
+        let bindings = [binding(0, 10, 11), binding(1, 20, 21)];
 
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &[],
-                data_block_uses: &[],
-                data_blocks: &[],
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 booleans: &booleans,
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some([10, 11].into_iter().collect())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[10, 11],
         );
     }
 
     #[test]
     fn latest_writer_is_selected_across_primary_and_boolean_sources() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{
-            FeatureBodyReference, FeatureBooleanKind, FeatureBooleanOperation,
-            FeatureOperationLabel,
-        };
-
-        let label = |ordinal: u32, value: &str| FeatureOperationLabel {
-            id: format!("operation#{ordinal}"),
-            section_link: "history#0".to_string(),
-            ordinal,
-            value: value.to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: u64::from(ordinal),
-        };
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
         let labels = [label(2, "EXTRUDE"), label(1, "UNITE"), label(0, "UNITE")];
-        let references = [FeatureBodyReference {
-            ordinal: None,
-            id: "reference#10".to_string(),
-            operation_label: "operation#2".to_string(),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(10, &[10]).unwrap(),
-            source_offset: 2,
-        }];
-        let boolean = |ordinal: usize, target: u32, tools: Vec<u32>| FeatureBooleanOperation {
-            id: format!("boolean#{ordinal}"),
-            operation_label: format!("operation#{ordinal}"),
-            kind: FeatureBooleanKind::Unite,
-            target: crate::test_support::native_references::boolean_reference(
-                target,
-                cadmpeg_core::decode::u64_from_index(ordinal),
-            ),
-            tools: tools
-                .into_iter()
-                .map(|value| crate::test_support::native_references::boolean_reference(value, 0))
-                .collect(),
-            source_offset: cadmpeg_core::decode::u64_from_index(ordinal),
-        };
-        let booleans = [boolean(0, 10, Vec::new()), boolean(1, 20, vec![10])];
-        let bindings = [
-            SegmentBodyBinding {
-                id: "binding#0".to_string(),
-                stream_link: "stream#0".to_string(),
-                stream_ordinal: 0,
-                stream_kind: crate::parasolid::StreamKind::Partition,
-                body_object_index: 10,
-                body_alias_object_index: 11,
-                stream_role: 19,
-                source_offset: 0,
-            },
-            SegmentBodyBinding {
-                id: "binding#1".to_string(),
-                stream_link: "stream#1".to_string(),
-                stream_ordinal: 1,
-                stream_kind: crate::parasolid::StreamKind::Partition,
-                body_object_index: 20,
-                body_alias_object_index: 21,
-                stream_role: 19,
-                source_offset: 1,
-            },
-        ];
+        let references = [body_reference("operation#2", 10, 2)];
+        let booleans = [numbered_unite(0, 10, &[]), numbered_unite(1, 20, &[10])];
+        let bindings = [binding(0, 10, 11), binding(1, 20, 21)];
 
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
                 booleans: &booleans,
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some([10, 11, 20, 21].into_iter().collect())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[10, 11, 20, 21],
         );
     }
 
     #[test]
     fn feature_body_lineage_consumes_delete_body_references() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{FeatureBodyReference, FeatureOperationLabel};
+        let labels = [operation_label("operation#delete", "DELETE")];
+        let references = [body_reference("operation#delete", 10, 0)];
+        let bindings = [binding(0, 10, 11)];
 
-        let labels = [FeatureOperationLabel {
-            id: "operation#delete".to_string(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "DELETE".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
-        let references = [FeatureBodyReference {
-            ordinal: None,
-            id: "reference#10".to_string(),
-            operation_label: "operation#delete".to_string(),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(10, &[10]).unwrap(),
-            source_offset: 0,
-        }];
-        let bindings = [SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 10,
-            body_alias_object_index: 11,
-            stream_role: 19,
-            source_offset: 0,
-        }];
-
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some(std::collections::BTreeSet::new())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[],
         );
     }
 
     #[test]
     fn feature_body_lineage_ignores_ambiguous_primary_body_fields() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{FeatureBodyReference, FeatureOperationLabel};
-
-        let labels = [FeatureOperationLabel {
-            id: "operation#delete".to_string(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "DELETE".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
+        let labels = [operation_label("operation#delete", "DELETE")];
         let references = [
-            FeatureBodyReference {
-                ordinal: None,
-                id: "reference#10".to_string(),
-                operation_label: labels[0].id.clone(),
-                body: crate::om::reference_index::FeatureReferenceToken::from_wire(10, &[10])
-                    .unwrap(),
-                source_offset: 0,
-            },
-            FeatureBodyReference {
-                ordinal: None,
-                id: "reference#20".to_string(),
-                operation_label: labels[0].id.clone(),
-                body: crate::om::reference_index::FeatureReferenceToken::from_wire(20, &[20])
-                    .unwrap(),
-                source_offset: 1,
-            },
+            body_reference(&labels[0].id, 10, 0),
+            body_reference(&labels[0].id, 20, 1),
         ];
-        let bindings = [
-            SegmentBodyBinding {
-                id: "binding#0".to_string(),
-                stream_link: "stream#0".to_string(),
-                stream_ordinal: 0,
-                stream_kind: crate::parasolid::StreamKind::Partition,
-                body_object_index: 10,
-                body_alias_object_index: 11,
-                stream_role: 19,
-                source_offset: 0,
-            },
-            SegmentBodyBinding {
-                id: "binding#1".to_string(),
-                stream_link: "stream#1".to_string(),
-                stream_ordinal: 1,
-                stream_kind: crate::parasolid::StreamKind::Partition,
-                body_object_index: 20,
-                body_alias_object_index: 21,
-                stream_role: 19,
-                source_offset: 1,
-            },
-        ];
+        let bindings = [binding(0, 10, 11), binding(1, 20, 21)];
 
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some([10, 11, 20, 21].into_iter().collect())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[10, 11, 20, 21],
         );
     }
 
     #[test]
     fn delete_only_history_distinguishes_consumed_and_terminal_images() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{FeatureBodyReference, FeatureOperationLabel};
-
-        let labels = [FeatureOperationLabel {
-            id: "operation#delete".to_string(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "DELETE".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
-        let references = [FeatureBodyReference {
-            ordinal: None,
-            id: "reference#10".to_string(),
-            operation_label: labels[0].id.clone(),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(10, &[10]).unwrap(),
-            source_offset: 0,
-        }];
-        let binding = |ordinal, body_object_index, body_alias_object_index| SegmentBodyBinding {
-            id: format!("binding#{ordinal}"),
-            stream_link: format!("stream#{ordinal}"),
-            stream_ordinal: ordinal,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index,
-            body_alias_object_index,
-            stream_role: 19,
-            source_offset: u64::from(ordinal),
-        };
+        let labels = [operation_label("operation#delete", "DELETE")];
+        let references = [body_reference(&labels[0].id, 10, 0)];
         let bindings = [binding(0, 10, 11), binding(1, 20, 21)];
 
         assert!(
-            super::segment_body_lineage_statuses(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &[],
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[],
-            })
-            .is_none()
+            super::segment_body_lineage_statuses(&lineage_inputs(&labels, &bindings)).is_none()
         );
 
-        let statuses = {
-            super::segment_body_lineage_statuses(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[],
-            })
-        }
-        .expect("admitted segment lineage statuses");
+        let statuses = admitted_statuses(&super::BodyLineageInputs {
+            references: &references,
+            ..lineage_inputs(&labels, &bindings)
+        });
         assert_eq!(statuses.len(), 2);
         assert!(!statuses[0].terminal);
         assert!(statuses[1].terminal);
@@ -1749,84 +1430,32 @@ mod tests {
 
     #[test]
     fn feature_body_lineage_excludes_offset_store_reference_collisions() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{
-            FeatureBodyDataBlockUse, FeatureBodyReference, FeatureOperationLabel,
-        };
+        use crate::native::features::FeatureBodyDataBlockUse;
 
-        let labels = [FeatureOperationLabel {
-            id: "operation#delete".to_string(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "DELETE".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
-        let references = [FeatureBodyReference {
-            ordinal: None,
-            id: "reference#11".to_string(),
-            operation_label: "operation#delete".to_string(),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(11, &[11]).unwrap(),
-            source_offset: 0,
-        }];
+        let labels = [operation_label("operation#delete", "DELETE")];
+        let references = [body_reference("operation#delete", 11, 0)];
         let data_block_uses = [FeatureBodyDataBlockUse {
             id: "data-block-use#11".to_string(),
             feature_body_reference: references[0].id.clone(),
             data_block: "block#11".to_string(),
         }];
-        let bindings = [SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 10,
-            body_alias_object_index: 11,
-            stream_role: 19,
-            source_offset: 0,
-        }];
+        let bindings = [binding(0, 10, 11)];
 
-        let statuses = {
-            super::segment_body_lineage_statuses(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &references,
-                data_block_uses: &data_block_uses,
-                data_blocks: &[],
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[],
-            })
-        }
-        .expect("admitted segment lineage statuses");
+        let statuses = admitted_statuses(&super::BodyLineageInputs {
+            references: &references,
+            data_block_uses: &data_block_uses,
+            ..lineage_inputs(&labels, &bindings)
+        });
         assert_eq!(statuses.len(), 1);
         assert!(statuses[0].terminal);
     }
 
     #[test]
     fn feature_body_lineage_excludes_missing_offset_store_ordinal_collisions() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{
-            FeatureBodyReference, FeatureInputBlock, FeatureOperationLabel,
-        };
-        use crate::native::om::{DataBlock, DataBlockRole};
+        use crate::native::features::FeatureInputBlock;
 
-        let labels = [FeatureOperationLabel {
-            id: "operation#delete".to_string(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "DELETE".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
-        let references = [FeatureBodyReference {
-            ordinal: None,
-            id: "reference#11".to_string(),
-            operation_label: "operation#delete".to_string(),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(11, &[11]).unwrap(),
-            source_offset: 0,
-        }];
+        let labels = [operation_label("operation#delete", "DELETE")];
+        let references = [body_reference("operation#delete", 11, 0)];
         let inputs = [FeatureInputBlock {
             id: "input#3".to_string(),
             operation_label: "operation#delete".to_string(),
@@ -1835,353 +1464,102 @@ mod tests {
             data_block: "block#3".to_string(),
             source_offset: 0,
         }];
-        let blocks = [DataBlock {
-            id: "block#3".to_string(),
-            section_ordinal: 3,
-            block_ordinal: 3,
-            role: DataBlockRole::Column,
-            section_offset: 0,
-            byte_len: 0,
-            sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
-            stable_identity: None,
-            source_entry: String::new(),
-            source_offset: 0,
-        }];
-        let bindings = [SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 10,
-            body_alias_object_index: 11,
-            stream_role: 19,
-            source_offset: 0,
-        }];
+        let blocks = [offset_store_block("block#3", 3)];
+        let bindings = [binding(0, 10, 11)];
 
-        let statuses = {
-            super::segment_body_lineage_statuses(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &references,
-                data_block_uses: &[],
-                data_blocks: &blocks,
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &inputs,
-            })
-        }
-        .expect("admitted segment lineage statuses");
+        let statuses = admitted_statuses(&super::BodyLineageInputs {
+            references: &references,
+            data_blocks: &blocks,
+            inputs: &inputs,
+            ..lineage_inputs(&labels, &bindings)
+        });
         assert_eq!(statuses.len(), 1);
         assert!(statuses[0].terminal);
     }
 
     #[test]
     fn feature_body_lineage_ignores_complete_offset_store_boolean_collisions() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{
-            FeatureBooleanKind, FeatureBooleanOperation, FeatureOperationLabel,
-        };
-        use crate::native::om::{DataBlock, DataBlockRole};
-
-        let operation_label = "nx:feature-history:operation-label#section-boolean".to_string();
-        let labels = [FeatureOperationLabel {
-            id: operation_label.clone(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "UNITE".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
-        let booleans = [FeatureBooleanOperation {
-            id: "boolean#offset-store".to_string(),
-            operation_label,
-            kind: FeatureBooleanKind::Unite,
-            target: crate::test_support::native_references::boolean_reference(11, 0),
-            tools: vec![crate::test_support::native_references::boolean_reference(
-                21, 0,
-            )],
-            source_offset: 0,
-        }];
-        let block = |ordinal| DataBlock {
-            id: format!("nx:om-data-blocks-3:block#{ordinal}"),
-            section_ordinal: 3,
-            block_ordinal: ordinal,
-            role: DataBlockRole::Column,
-            section_offset: 0,
-            byte_len: 0,
-            sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
-            stable_identity: None,
-            source_entry: String::new(),
-            source_offset: 0,
-        };
-        let blocks = [block(11), block(21)];
-        let binding = |ordinal, body, alias| SegmentBodyBinding {
-            id: format!("binding#{ordinal}"),
-            stream_link: format!("stream#{ordinal}"),
-            stream_ordinal: ordinal,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: body,
-            body_alias_object_index: alias,
-            stream_role: 19,
-            source_offset: u64::from(ordinal),
-        };
-        let bindings = [binding(0, 10, 11), binding(1, 20, 21)];
-
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &[],
-                data_block_uses: &[],
-                data_blocks: &blocks,
-                booleans: &booleans,
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some([10, 11, 20, 21].into_iter().collect())
-        );
+        let block =
+            |ordinal| offset_store_block(&format!("nx:om-data-blocks-3:block#{ordinal}"), ordinal);
+        assert_offset_store_boolean_is_ignored("boolean#offset-store", &[block(11), block(21)]);
     }
 
     #[test]
     fn feature_body_lineage_ignores_unresolved_offset_store_boolean_collisions() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{
-            FeatureBooleanKind, FeatureBooleanOperation, FeatureOperationLabel,
-        };
-        use crate::native::om::{DataBlock, DataBlockRole};
-
-        let operation_label = "nx:feature-history:operation-label#section-boolean".to_string();
-        let labels = [FeatureOperationLabel {
-            id: operation_label.clone(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "UNITE".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
-        let booleans = [FeatureBooleanOperation {
-            id: "boolean#unresolved-offset-store".to_string(),
-            operation_label,
-            kind: FeatureBooleanKind::Unite,
-            target: crate::test_support::native_references::boolean_reference(11, 0),
-            tools: vec![crate::test_support::native_references::boolean_reference(
-                21, 0,
-            )],
-            source_offset: 0,
-        }];
-        let blocks = [DataBlock {
-            id: "nx:om-data-blocks-3:block#11".to_string(),
-            section_ordinal: 3,
-            block_ordinal: 11,
-            role: DataBlockRole::Column,
-            section_offset: 0,
-            byte_len: 0,
-            sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
-            stable_identity: None,
-            source_entry: String::new(),
-            source_offset: 0,
-        }];
-        let binding = |ordinal, body, alias| SegmentBodyBinding {
-            id: format!("binding#{ordinal}"),
-            stream_link: format!("stream#{ordinal}"),
-            stream_ordinal: ordinal,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: body,
-            body_alias_object_index: alias,
-            stream_role: 19,
-            source_offset: u64::from(ordinal),
-        };
-        let bindings = [binding(0, 10, 11), binding(1, 20, 21)];
-
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &[],
-                data_block_uses: &[],
-                data_blocks: &blocks,
-                booleans: &booleans,
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some([10, 11, 20, 21].into_iter().collect())
+        assert_offset_store_boolean_is_ignored(
+            "boolean#unresolved-offset-store",
+            &[offset_store_block("nx:om-data-blocks-3:block#11", 11)],
         );
     }
 
     #[test]
     fn feature_body_lineage_allows_a_writer_after_delete() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{FeatureBodyReference, FeatureOperationLabel};
-
-        let label = |ordinal: u32, value: &str| FeatureOperationLabel {
-            id: format!("operation#{ordinal}"),
-            section_link: "history#0".to_string(),
-            ordinal,
-            value: value.to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: u64::from(ordinal),
-        };
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
         // Feature-history labels are newest-first within one section. The raw
         // order places the later writer before the earlier delete.
         let labels = [label(0, "EXTRUDE"), label(1, "DELETE")];
-        let reference = |ordinal: u32| FeatureBodyReference {
-            ordinal: None,
-            id: format!("reference#{ordinal}"),
-            operation_label: format!("operation#{ordinal}"),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(10, &[10]).unwrap(),
-            source_offset: u64::from(ordinal),
-        };
-        let references = [reference(0), reference(1)];
-        let bindings = [SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 10,
-            body_alias_object_index: 11,
-            stream_role: 19,
-            source_offset: 0,
-        }];
+        let references = [numbered_body_10_reference(0), numbered_body_10_reference(1)];
+        let bindings = [binding(0, 10, 11)];
 
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some([10, 11].into_iter().collect())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[10, 11],
         );
     }
 
     #[test]
     fn feature_body_lineage_consumes_a_writer_before_a_delete_in_raw_order() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{FeatureBodyReference, FeatureOperationLabel};
-
-        let label = |ordinal: u32, value: &str| FeatureOperationLabel {
-            id: format!("operation#{ordinal}"),
-            section_link: "history#0".to_string(),
-            ordinal,
-            value: value.to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: u64::from(ordinal),
-        };
-        let reference = |ordinal: u32| FeatureBodyReference {
-            ordinal: None,
-            id: format!("reference#{ordinal}"),
-            operation_label: format!("operation#{ordinal}"),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(10, &[10]).unwrap(),
-            source_offset: u64::from(ordinal),
-        };
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, u64::from(ordinal));
         // The raw order is newest-first, so this encodes a writer followed by
         // a delete in chronological history.
         let labels = [label(0, "DELETE"), label(1, "EXTRUDE")];
-        let references = [reference(0), reference(1)];
-        let bindings = [SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 10,
-            body_alias_object_index: 11,
-            stream_role: 19,
-            source_offset: 0,
-        }];
+        let references = [numbered_body_10_reference(0), numbered_body_10_reference(1)];
+        let bindings = [binding(0, 10, 11)];
 
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some(std::collections::BTreeSet::new())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[],
         );
     }
 
     #[test]
     fn feature_body_lineage_continues_across_ordered_history_sections() {
-        use crate::native::features::{
-            FeatureBodyReference, FeatureBooleanKind, FeatureBooleanOperation,
-            FeatureOperationLabel,
-        };
-
-        let label = |id: &str, section_link: &str, ordinal, value: &str| FeatureOperationLabel {
-            id: id.to_string(),
-            section_link: section_link.to_string(),
-            ordinal,
-            value: value.to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: u64::from(ordinal),
-        };
         let labels = [
-            label("operation#early", "history#0", 0, "EXTRUDE"),
-            label("operation#late", "history#1", 0, "UNITE"),
+            operation_label("operation#early", "EXTRUDE"),
+            FeatureOperationLabel {
+                section_link: "history#1".to_string(),
+                ..operation_label("operation#late", "UNITE")
+            },
         ];
-        let references = [FeatureBodyReference {
-            ordinal: None,
-            id: "reference#20".to_string(),
-            operation_label: "operation#early".to_string(),
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(20, &[20]).unwrap(),
-            source_offset: 0,
-        }];
+        let references = [body_reference("operation#early", 20, 0)];
         let booleans = [FeatureBooleanOperation {
-            id: "boolean#0".to_string(),
-            operation_label: "operation#late".to_string(),
-            kind: FeatureBooleanKind::Unite,
             target: crate::test_support::native_references::boolean_reference(10, 1),
             tools: vec![crate::test_support::native_references::boolean_reference(
                 20, 1,
             )],
             source_offset: 1,
+            ..unite("boolean#0", "operation#late", 10, &[20])
         }];
 
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
                 booleans: &booleans,
-                operands: &[],
-                bindings: &[],
-                inputs: &[]
-            },),
-            Some(std::collections::BTreeSet::new())
+                ..lineage_inputs(&labels, &[])
+            },
+            &[],
         );
     }
 
     #[test]
     fn feature_body_lineage_treats_segment_tuple_indices_as_one_identity() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{
-            FeatureBodyReference, FeatureBooleanKind, FeatureBooleanOperation,
-            FeatureOperationLabel,
-        };
-
-        let label = |ordinal: u32, value: &str| FeatureOperationLabel {
-            id: format!("operation#{ordinal}"),
-            section_link: "history#0".to_string(),
-            ordinal,
-            value: value.to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 1 - u64::from(ordinal),
-        };
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, 1 - u64::from(ordinal));
         let labels = [label(1, "UNITE"), label(0, "EXTRUDE")];
         let references = [FeatureBodyReference {
             ordinal: None,
@@ -2191,141 +1569,50 @@ mod tests {
                 .unwrap(),
             source_offset: 0,
         }];
-        let booleans = [FeatureBooleanOperation {
-            id: "boolean#0".to_string(),
-            operation_label: "operation#1".to_string(),
-            kind: FeatureBooleanKind::Unite,
-            target: crate::test_support::native_references::boolean_reference(10, 0),
-            tools: vec![crate::test_support::native_references::boolean_reference(
-                94, 0,
-            )],
-            source_offset: 0,
-        }];
-        let bindings = [SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 94,
-            body_alias_object_index: 150,
-            stream_role: 19,
-            source_offset: 0,
-        }];
+        let booleans = [unite("boolean#0", "operation#1", 10, &[94])];
+        let bindings = [binding(0, 94, 150)];
 
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 references: &references,
-                data_block_uses: &[],
-                data_blocks: &[],
                 booleans: &booleans,
-                operands: &[],
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some(std::collections::BTreeSet::new())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[],
         );
     }
 
     #[test]
     fn feature_body_lineage_consumes_segment_bound_sew_operands() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{FeatureOperationBodyOperand, FeatureOperationLabel};
-        let labels = [FeatureOperationLabel {
-            id: "operation#0".to_string(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "SEW".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
-        let bindings = [SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 20,
-            body_alias_object_index: 30,
+        let labels = [operation_label("operation#0", "SEW")];
+        let bindings = [super::SegmentBodyBinding {
             stream_role: 0,
-            source_offset: 0,
+            ..binding(0, 20, 30)
         }];
-        let operands = [FeatureOperationBodyOperand {
-            id: "operand#0".to_string(),
-            operation_label: "operation#0".to_string(),
-            body_object_index: 10,
-            body_reference_ordinal: 0,
-            ordinal: 0,
-            operand: crate::om::compact::LocatedCompactIndex {
-                atom: crate::om::compact::CompactIndexAtom::from_wire(30, &[30]).unwrap(),
-                offset: 0,
-            },
-            operand_data_block: None,
-            segment_body_bindings: vec!["binding#0".to_string()],
-        }];
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &[],
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
+        let operands = [body_operand(None, &["binding#0"])];
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 operands: &operands,
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some(std::collections::BTreeSet::new())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[],
         );
     }
 
     #[test]
     fn feature_body_lineage_ignores_offset_store_operands() {
-        use super::SegmentBodyBinding;
-        use crate::native::features::{FeatureOperationBodyOperand, FeatureOperationLabel};
-        let labels = [FeatureOperationLabel {
-            id: "operation#0".to_string(),
-            section_link: "history#0".to_string(),
-            ordinal: 0,
-            value: "TRIM BODY".to_string(),
-            objects: crate::om::header_references::HeaderReferences([None; 4]),
-            stable_identity: None,
-            source_offset: 0,
-        }];
-        let bindings = [SegmentBodyBinding {
-            id: "binding#0".to_string(),
-            stream_link: "stream#0".to_string(),
-            stream_ordinal: 0,
-            stream_kind: crate::parasolid::StreamKind::Partition,
-            body_object_index: 20,
-            body_alias_object_index: 30,
+        let labels = [operation_label("operation#0", "TRIM BODY")];
+        let bindings = [super::SegmentBodyBinding {
             stream_role: 0,
-            source_offset: 0,
+            ..binding(0, 20, 30)
         }];
-        let operands = [FeatureOperationBodyOperand {
-            id: "operand#0".to_string(),
-            operation_label: "operation#0".to_string(),
-            body_object_index: 10,
-            body_reference_ordinal: 0,
-            ordinal: 0,
-            operand: crate::om::compact::LocatedCompactIndex {
-                atom: crate::om::compact::CompactIndexAtom::from_wire(30, &[30]).unwrap(),
-                offset: 0,
-            },
-            operand_data_block: Some("data-block#0".to_string()),
-            segment_body_bindings: Vec::new(),
-        }];
-        assert_eq!(
-            super::terminal_feature_body_indices(&super::BodyLineageInputs {
-                labels: &labels,
-                references: &[],
-                data_block_uses: &[],
-                data_blocks: &[],
-                booleans: &[],
+        let operands = [body_operand(Some("data-block#0"), &[])];
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
                 operands: &operands,
-                bindings: &bindings,
-                inputs: &[]
-            },),
-            Some([20, 30].into_iter().collect())
+                ..lineage_inputs(&labels, &bindings)
+            },
+            &[20, 30],
         );
     }
 }

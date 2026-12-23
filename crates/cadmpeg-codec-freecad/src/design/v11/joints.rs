@@ -763,6 +763,9 @@ impl<'a> Products<'a> {
                 }
             }
         }
+        // A joint that names an array names its own occurrence, not a copy
+        // its definition places.
+        let mut copies = BTreeSet::new();
         for d in &ir.model.product_definitions {
             definitions.entry(&d.id).or_insert(d);
             if let Some(id) = &d.native_ref {
@@ -772,10 +775,16 @@ impl<'a> Products<'a> {
                 parents.entry(id).or_insert(d);
                 if let Some(&o) = occurrences.get(id) {
                     if let Some(key) = &o.native_ref {
+                        if d.native_ref.as_ref() == Some(key) {
+                            copies.insert(id);
+                        }
                         children.entry((&d.id, key.as_str())).or_default().push(o);
                     }
                 }
             }
+        }
+        for occurrences in primary.values_mut() {
+            occurrences.retain(|occurrence| !copies.contains(&occurrence.id));
         }
         Self {
             definitions,
@@ -1021,7 +1030,7 @@ impl<'a> Products<'a> {
 
 /// The pick of element `element` in the occurrence at `path`, which picks the
 /// whole occurrence where `element` is empty.
-fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
+pub(super) fn pick(path: Vec<OccurrenceId>, element: String) -> Picked {
     let context = (!path.is_empty()).then(|| {
         PickContext::Occurrence(OccurrencePath(
             path.into_iter()

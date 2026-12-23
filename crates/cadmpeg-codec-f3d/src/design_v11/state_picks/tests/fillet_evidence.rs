@@ -700,17 +700,16 @@ fn changed_reference_pick_by_reference(
     picks.as_slice()[0].clone()
 }
 
-#[test]
-fn changed_reference_pick_reports_two_input_edges() {
+#[track_caller]
+fn assert_multiple_edge_candidates(pick: &cadmpeg_ir::design::selection::Picked, slots: [i64; 2]) {
     use cadmpeg_ir::design::selection::{PickResolution, UnresolvedPick, UnresolvedPickReason};
-    let pick = changed_reference_pick(&[21, 99, 20, 21, 22], &[20, 21, 99], None);
     assert!(pick.resolved.is_none());
     assert_eq!(
         pick.resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
             reason: UnresolvedPickReason::MultipleCandidates,
             candidates: Some(
-                [20, 21]
+                slots
                     .map(|slot| EntityRef::Edge(
                         EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap()
                     ))
@@ -721,23 +720,15 @@ fn changed_reference_pick_reports_two_input_edges() {
 }
 
 #[test]
+fn changed_reference_pick_reports_two_input_edges() {
+    let pick = changed_reference_pick(&[21, 99, 20, 21, 22], &[20, 21, 99], None);
+    assert_multiple_edge_candidates(&pick, [20, 21]);
+}
+
+#[test]
 fn changed_reference_pick_reports_edges_shared_by_any_two_of_three_references() {
-    use cadmpeg_ir::design::selection::{PickResolution, UnresolvedPick, UnresolvedPickReason};
     let pick = changed_reference_pick_by_reference(&[&[20, 21], &[20], &[21]], &[20, 21], None);
-    assert!(pick.resolved.is_none());
-    assert_eq!(
-        pick.resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
-            candidates: Some(
-                [20, 21]
-                    .map(|slot| EntityRef::Edge(
-                        EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap()
-                    ))
-                    .to_vec()
-            ),
-        }))
-    );
+    assert_multiple_edge_candidates(&pick, [20, 21]);
 }
 
 #[test]

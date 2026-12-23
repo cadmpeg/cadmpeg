@@ -58,7 +58,9 @@ pub(crate) struct SelectionHops<'c> {
 /// The classes of a hop that wraps the hop of a face it copies or offsets: the class, its code
 /// in a `FACE_ID_2001` list (§5), and its own words, which stand before the wrapped hop there and
 /// after it in a lane. A word that the lane leaves out is `0`.
-const WRAPPING_CLASSES: [(&str, u32, usize); 7] = [
+const WRAPPING_CLASSES: [(&str, u32, usize); 9] = [
+    ("moDerivedSurfIdRep_c", code::DERIVED, 1),
+    ("moPLineSurfIdRep_c", code::SPLIT_LINE, 1),
     ("moMirPatternSurfIdRep_c", code::MIRROR_PATTERN, 0),
     ("moIndirectSurfIdRep_c", code::INDIRECT, 0),
     ("moLPatternSurfIdRep_c", code::LINEAR_PATTERN, 2),
@@ -72,9 +74,11 @@ const WRAPPING_CLASSES: [(&str, u32, usize); 7] = [
 pub(crate) mod code {
     pub(crate) const CIRCULAR_PATTERN: u32 = 52;
     pub(crate) const COPY: u32 = 53;
+    pub(crate) const DERIVED: u32 = 55;
     pub(crate) const INDIRECT: u32 = 56;
     pub(crate) const LINEAR_PATTERN: u32 = 57;
     pub(crate) const MIRROR_PATTERN: u32 = 59;
+    pub(crate) const SPLIT_LINE: u32 = 62;
     pub(crate) const SHELL: u32 = 65;
     pub(crate) const CIRCULAR_PATTERN_2: u32 = 124;
 }

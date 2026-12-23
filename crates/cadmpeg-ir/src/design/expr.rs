@@ -25,7 +25,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use self::parse::parse;
-pub use self::print::{format_number, print};
+pub use self::print::{format_number, format_unit, print};
 use super::construction::FrameAxis;
 use super::dimension::ParameterRef;
 use super::selection::OrderedSelection;

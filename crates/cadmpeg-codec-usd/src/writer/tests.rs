@@ -22,6 +22,13 @@ fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::N
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
 }
 
+/// Two root meshes, `A` and `B`.
+fn decode_two_meshes() -> cadmpeg_ir::codec::DecodeResult {
+    decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
+    ))
+}
+
 #[test]
 fn the_layer_states_metres_and_one_root() {
     let source = decode(&format!(
@@ -37,9 +44,7 @@ fn the_layer_states_metres_and_one_root() {
 
 #[test]
 fn each_root_occurrence_is_a_root_prim() {
-    let source = decode(&format!(
-        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
-    ));
+    let source = decode_two_meshes();
     let (text, _) = encode(source.ir());
     assert!(text.contains("defaultPrim = \"A\""), "{text}");
     assert!(text.contains("\ndef Mesh \"A\"\n"), "{text}");
@@ -51,9 +56,7 @@ fn each_root_occurrence_is_a_root_prim() {
 
 #[test]
 fn suppressed_occurrence_is_an_inactive_prim() {
-    let source = decode(&format!(
-        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
-    ));
+    let source = decode_two_meshes();
     let mut ir = source.ir().clone();
     ir.model.occurrences[0].suppressed = Some(true);
     ir.model.occurrences[1].suppressed = Some(false);
@@ -76,9 +79,7 @@ fn suppressed_occurrence_is_an_inactive_prim() {
 
 #[test]
 fn an_instance_of_an_inactive_definition_is_an_inactive_prim() {
-    let source = decode(&format!(
-        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
-    ));
+    let source = decode_two_meshes();
     let mut ir = source.ir().clone();
     let prototype = ir.model.occurrences[0].prototype.clone();
     ir.model
@@ -856,4 +857,119 @@ fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
         );
         assert_eq!(text.contains("prepend references = @"), !charged, "{text}");
     }
+}
+
+#[derive(Debug, Default)]
+struct TestSpool {
+    bytes: std::cell::RefCell<Vec<u8>>,
+    restarts: std::cell::Cell<usize>,
+}
+
+impl cadmpeg_core::decode::Spool for TestSpool {
+    fn restart(&self) {
+        self.bytes.borrow_mut().clear();
+        self.restarts.set(self.restarts.get() + 1);
+    }
+
+    fn append(&self, bytes: &[u8]) {
+        self.bytes.borrow_mut().extend_from_slice(bytes);
+    }
+}
+
+#[test]
+fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::hash::digest::Sha256Digest;
+
+    let check = |ir: &cadmpeg_ir::CadIr, expect_restart: bool| {
+        let mem_plan = crate::UsdCodec
+            .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
+            .expect("memory plan");
+        let mut mem_bytes = Vec::new();
+        let mem_report = mem_plan.write_to(&mut mem_bytes).expect("memory write");
+
+        let spool = TestSpool::default();
+        let spool_plan = crate::UsdCodec
+            .plan(
+                EncodeInput::new(ir, None)
+                    .with_target(TargetRequest::Explicit("usda-1.0"))
+                    .with_spool(&spool, None),
+            )
+            .expect("spool plan");
+        let spooled_digest = spool_plan.spooled().expect("spooled digest").clone();
+        let got = spool.bytes.borrow().clone();
+        assert_eq!(got, mem_bytes);
+        assert_eq!(spooled_digest, Sha256Digest::digest(&mem_bytes));
+        assert_eq!(spool_plan.report().losses, mem_report.losses);
+        if expect_restart {
+            assert!(
+                spool.restarts.get() >= 2,
+                "expected fallback rewrite restart, got {}",
+                spool.restarts.get()
+            );
+        }
+    };
+
+    // Normal scene streams in one pass.
+    let normal = decode(&format!(
+        "#usda 1.0\ndef Xform \"Root\"\n{{\n    def Mesh \"Part\"\n    {{\n        {MESH}\n    }}\n}}\n"
+    ));
+    check(normal.ir(), false);
+
+    // A prim with a past-range point triggers the buffered rewrite fallback.
+    let mut past_range = decode(
+        "#usda 1.0\ndef Xform \"Root\"\n{\n    def Mesh \"Good\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n    def Mesh \"Bad\"\n    {\n        int[] faceVertexCounts = [3]\n        int[] faceVertexIndices = [0, 1, 2]\n        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n        uniform token subdivisionScheme = \"none\"\n    }\n}\n",
+    )
+    .ir()
+    .clone();
+    past_range.model.tessellations[1]
+        .edit_vertices(|point| {
+            point.x = 1e300;
+            Ok(())
+        })
+        .expect("edit vertices");
+    check(&past_range, true);
+
+    // A document with a PhysX target placeholder skips live streaming and resolves identically.
+    let mut physx_ir = normal.ir().clone();
+    let occ = physx_ir.model.occurrences[0].id.clone();
+    let settings = cadmpeg_ir::physics::solver::SolverSettings {
+        id: cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#0").unwrap(),
+        solver: "physx".to_owned(),
+        schema: "PhysxRigidBodyAPI".to_owned(),
+        target: cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
+            occurrence: occ.clone(),
+        }
+        .into(),
+        values: std::collections::BTreeMap::from([(
+            "physxRigidBody:sleepThreshold".to_owned(),
+            cadmpeg_ir::physics::solver::SolverValue::Real {
+                value: cadmpeg_ir::scalar::FiniteReal::new(0.01).expect("finite"),
+                dimension: cadmpeg_ir::design::units::Quantity::of(2, 0, 0, -2),
+            },
+        )]),
+    };
+    physx_ir.model.solver_settings.push(settings);
+    check(&physx_ir, false);
+
+    // A document with a relationship target placeholder verifies `has_placeholders()` path.
+    let mut rel_ir = normal.ir().clone();
+    let rel_occ = rel_ir.model.occurrences[0].id.clone();
+    let target_occ = cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
+        occurrence: rel_occ.clone(),
+    };
+    let rel_settings = cadmpeg_ir::physics::solver::SolverSettings {
+        id: cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#1").unwrap(),
+        solver: "newton".to_owned(),
+        schema: "NewtonMimicAPI".to_owned(),
+        target: target_occ.clone().into(),
+        values: std::collections::BTreeMap::from([(
+            "newton:mimicJoint".to_owned(),
+            cadmpeg_ir::physics::solver::SolverValue::Targets {
+                targets: vec![target_occ.into()],
+            },
+        )]),
+    };
+    rel_ir.model.solver_settings.push(rel_settings);
+    check(&rel_ir, false);
 }

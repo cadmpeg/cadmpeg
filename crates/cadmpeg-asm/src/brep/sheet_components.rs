@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Connected face components of sheet shells.
 
+use cadmpeg_ir::disjoint_set;
 use std::collections::HashSet;
 
 use cadmpeg_ir::ids::{FaceId, ShellId};
@@ -8,14 +9,6 @@ use cadmpeg_ir::topology::{BodyKind, LoopBoundary, Shell};
 
 use super::{AsmBrep, FastMap};
 use crate::ids::{brep_id, IdFormat};
-
-fn root(parents: &mut [usize], mut node: usize) -> usize {
-    while parents[node] != node {
-        parents[node] = parents[parents[node]];
-        node = parents[node];
-    }
-    node
-}
 
 pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
     let sheets: HashSet<_> = out
@@ -85,19 +78,19 @@ pub(super) fn split_sheet_shells(out: &mut AsmBrep, format: IdFormat) {
         for (i, (_, face)) in faces.iter().enumerate() {
             for incidence in incidences.get(&face.id).into_iter().flatten() {
                 let other = *first.entry(*incidence).or_insert(i);
-                let a = root(&mut parents, other);
-                let b = root(&mut parents, i);
-                parents[b] = a;
+                disjoint_set::union(&mut parents, other, i);
             }
         }
         let mut components: Vec<Vec<usize>> = Vec::new();
         let mut groups = FastMap::default();
         for (i, (face_index, _)) in faces.iter().enumerate() {
             let next = components.len();
-            let group = *groups.entry(root(&mut parents, i)).or_insert_with(|| {
-                components.push(Vec::new());
-                next
-            });
+            let group = *groups
+                .entry(disjoint_set::root(&mut parents, i))
+                .or_insert_with(|| {
+                    components.push(Vec::new());
+                    next
+                });
             components[group].push(*face_index);
         }
         if components.len() > 1 {

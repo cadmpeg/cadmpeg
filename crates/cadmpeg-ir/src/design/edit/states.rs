@@ -26,6 +26,7 @@ use crate::CadIr;
 mod strings;
 
 /// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
+#[macro_export]
 macro_rules! topology_arenas {
     ($apply:ident) => {
         $apply! {
@@ -35,18 +36,6 @@ macro_rules! topology_arenas {
             procedural_surfaces ProceduralSurface, procedural_curves ProceduralCurve
         }
     };
-}
-
-pub(super) use topology_arenas;
-
-/// The id a record reference names.
-pub(crate) fn record_ref_id(record: &RecordRef) -> &str {
-    macro_rules! arms {
-        ($($field:ident $arm:ident),*) => {
-            match record { $(RecordRef::$arm(id) => id.as_str(),)* }
-        };
-    }
-    topology_arenas!(arms)
 }
 
 /// A reference to each record of a topology.
@@ -846,17 +835,7 @@ impl<'t> Reach<'t> {
             return self.ids.clone();
         }
         let mut out = Vec::new();
-        for (word_idx, &word) in self.visited.iter().enumerate() {
-            let mut bits = word;
-            while bits != 0 {
-                let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
-                let idx = (word_idx << 6) + tz;
-                if let Some(&id) = self.ids.get(idx) {
-                    out.push(id);
-                }
-                bits &= bits - 1;
-            }
-        }
+        self.each_visited_id(|id| out.push(id));
         out
     }
 
@@ -872,18 +851,25 @@ impl<'t> Reach<'t> {
             }
             return held;
         }
+        self.each_visited_id(|id| {
+            held.insert(id);
+        });
+        held
+    }
+
+    /// Visits the id of each visited slot, in slot order.
+    fn each_visited_id(&self, mut visit: impl FnMut(&'t str)) {
         for (word_idx, &word) in self.visited.iter().enumerate() {
             let mut bits = word;
             while bits != 0 {
                 let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
                 let idx = (word_idx << 6) + tz;
                 if let Some(&id) = self.ids.get(idx) {
-                    held.insert(id);
+                    visit(id);
                 }
                 bits &= bits - 1;
             }
         }
-        held
     }
 }
 
@@ -954,7 +940,7 @@ pub(super) fn compose(
     let second_removed: BTreeSet<String> = second
         .removed
         .iter()
-        .map(|record| record_ref_id(record).to_owned())
+        .map(|record| record.id().to_owned())
         .collect();
     remove(&mut records, &second_removed);
     upsert(&mut records, second.records.clone());
@@ -962,7 +948,7 @@ pub(super) fn compose(
     let mut removed = Vec::new();
     let mut seen = BTreeSet::new();
     for record in first.removed.iter().chain(&second.removed) {
-        let id = record_ref_id(record);
+        let id = record.id();
         if base_ids.contains(id) && !inserted.contains(id) && seen.insert(id.to_owned()) {
             removed.push(record.clone());
         }

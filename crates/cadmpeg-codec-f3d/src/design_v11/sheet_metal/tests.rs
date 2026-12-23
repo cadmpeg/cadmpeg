@@ -22,6 +22,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 mod bend;
+mod bend_radius;
 mod contour;
 mod fold;
 

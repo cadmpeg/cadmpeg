@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::write_with_moved_point;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
@@ -15,13 +16,11 @@ use crate::test_support::history::sldprt_with_nested_nurbs_sketches;
 use crate::test_support::history::sldprt_with_nested_sketch_profile;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::native::update_sldprt_native;
-use crate::test_support::parasolid::entity51;
-use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
 use crate::test_support::parasolid::owned_triangle;
+use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::test_support::tessellation::display_list_payload;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
@@ -45,7 +44,6 @@ use crate::SldprtCodec;
 #[test]
 fn decode_reads_planar_and_spatial_sketch_space() {
     use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -349,7 +347,6 @@ fn semantic_writer_applies_ellipse_sketch_edits() {
 #[test]
 fn semantic_writer_applies_bounded_arc_sketch_edits() {
     use cadmpeg_ir::scalar::Angle;
-
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
@@ -493,23 +490,9 @@ fn semantic_writer_preserves_opaque_auxiliary_blocks() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    let moved = decoded.ir_mut().geometry.points[0].position().get();
-    decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x,
-            moved.y,
-            moved.z + 1.0,
-        ))
-        .expect("a finite position is a point"),
-    );
-
-    let mut encoded = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        decoded.ir(),
-        decoded.source_fidelity(),
-        &mut encoded,
-    )
-    .unwrap();
+    let encoded = write_with_moved_point(&mut decoded, |point| {
+        cadmpeg_ir::math::Point3::new(point.x, point.y, point.z + 1.0)
+    });
     let regenerated = EditableDecodeResult::from(
         SldprtCodec
             .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
@@ -538,13 +521,7 @@ fn semantic_writer_round_trips_all_supported_lanes_together() {
     let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut body_nodes);
 
-    body_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[10, 0, 0, 0, 0, 900],
-    ));
-    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut body_nodes, 700, 10, 900, [0.25, 0.5, 0.75]);
 
     let body = body_nodes.stream_body();
     let mut source = sldprt_with_body_and_material(&body, "Steel", [32, 64, 128]);

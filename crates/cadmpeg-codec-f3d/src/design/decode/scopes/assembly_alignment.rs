@@ -151,10 +151,30 @@ pub(super) fn exact_assembly_alignment_with_types(
     }
     let existing =
         legacy_assembly_alignment(bytes, records, scope, parameter_owners, stream_types)?;
-    if existing.is_some() {
+    let skips_index = super::assembly_v3::registered(scope, stream_types)
+        && existing
+            .as_ref()
+            .and_then(DesignAssemblyAlignment::operand_path_refs)
+            .is_some_and(|paths| {
+                paths.into_iter().any(|path| {
+                    crate::design::assembly::path_has_wrapper_gap(scope, path, stream_types)
+                })
+            });
+    if existing.is_some() && !skips_index {
         return Ok(existing);
     }
-    super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)
+    // The registered grammar reads the facing and the joint reference, which a
+    // joint with such a path needs.
+    let registered =
+        super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)?;
+    Ok(registered.or_else(|| {
+        existing.map(|mut alignment| {
+            alignment.form = alignment
+                .operand_frames()
+                .map(|frames| assembly::DesignAssemblyAlignmentForm::Frames { frames });
+            alignment
+        })
+    }))
 }
 
 fn legacy_assembly_alignment(

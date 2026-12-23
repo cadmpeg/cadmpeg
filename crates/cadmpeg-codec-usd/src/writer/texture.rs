@@ -100,7 +100,7 @@ fn address(repeat: bool) -> &'static str {
     }
 }
 
-impl<'ir> Writer<'ir> {
+impl<'ir> Writer<'ir, '_> {
     /// The textures of `appearance` to write, each slot once, in slot
     /// order.
     pub(super) fn planned_textures(&mut self, appearance: &'ir Appearance) -> Vec<Planned<'ir>> {

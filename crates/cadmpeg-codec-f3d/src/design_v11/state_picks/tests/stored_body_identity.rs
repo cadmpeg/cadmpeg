@@ -4,7 +4,20 @@ use super::*;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::records::feature::combine::DesignCombineBodyNode;
 
-fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
+/// The body-map pair of the target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetPair {
+    /// The pair names a current body.
+    Current,
+    /// The pair is history-only, and the read history head holds its body.
+    Consumed,
+    /// The pair is history-only, and no history head is read.
+    Unread,
+    /// As `Unread`, and the only read history is of another blob.
+    OtherBlob,
+}
+
+fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNote>, FeatureId) {
     let creator = tail_bodies::with_states(
         scope_at(DesignFeatureKind::Extrude, tail_bodies::CREATOR),
         1,
@@ -53,10 +66,18 @@ fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
     let (mut ir, definition) = base_ir(features, Some((&consumer_id, topology)));
     let mut records = Records {
         design_parameter_scopes: vec![creator, consumer],
-        design_body_bindings: vec![tail_bodies::pair(0, 7, Some(target), false)],
+        design_body_bindings: vec![tail_bodies::pair(
+            0,
+            7,
+            (pair == TargetPair::Current).then_some(target),
+            pair != TargetPair::Current,
+        )],
         histories: vec![tail_bodies::history(&[9], &[6, 9])],
         ..Records::default()
     };
+    if pair == TargetPair::OtherBlob {
+        records.histories[0].id = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#1".into();
+    }
     let tails = [TailBodyNodes {
         tail_id: format!("{STREAM}:design-body-reference-tail#40"),
         tail_record_index: 101,
@@ -75,11 +96,15 @@ fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
     if bound {
         scope_histories.insert(
             records.design_parameter_scopes[0].id.clone(),
-            tail_bodies::HISTORY.into(),
+            records.histories[0].id.clone(),
         );
     }
+    let mut head_consumed = BTreeMap::new();
+    if pair == TargetPair::Consumed {
+        head_consumed.insert(("BREP.a.smbh".to_owned(), 9), BodyId::mint(target).unwrap());
+    }
     let mut losses = Vec::new();
-    resolve(
+    resolve_with_head_consumed(
         &mut ir,
         &records,
         &definition,
@@ -88,6 +113,7 @@ fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
             body_tails: &tails,
             bound_move_faces: &BTreeSet::new(),
         },
+        &head_consumed,
         &mut Vec::new(),
         &mut losses,
     )
@@ -114,31 +140,53 @@ fn target(ir: &CadIr) -> &cadmpeg_ir::design::selection::Picked {
 
 #[test]
 fn an_uncached_body_target_names_its_single_body_creator() {
-    let (ir, losses, creator_id) = fixture(false, false);
-    let pick = target(&ir);
-    assert_eq!(
-        pick.target,
-        cadmpeg_ir::design::selection::PickTarget::Entity(
-            cadmpeg_ir::design::names::TopoName::Generated {
-                kind: cadmpeg_ir::design::names::NameKind::Body,
-                feature: creator_id,
-                role: None,
-                generator: None,
-                index: None,
-            }
-        )
-    );
-    assert!(pick.resolved.is_none());
-    assert!(pick.native.is_some());
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
-    assert!(unstored::pick_errors(&ir).is_empty());
+    for pair in [
+        TargetPair::Current,
+        TargetPair::Consumed,
+        TargetPair::Unread,
+    ] {
+        let (ir, losses, creator_id) = fixture(false, false, pair);
+        let pick = target(&ir);
+        assert_eq!(
+            pick.target,
+            cadmpeg_ir::design::selection::PickTarget::Entity(
+                cadmpeg_ir::design::names::TopoName::Generated {
+                    kind: cadmpeg_ir::design::names::NameKind::Body,
+                    feature: creator_id,
+                    role: None,
+                    generator: None,
+                    index: None,
+                }
+            )
+        );
+        assert!(pick.resolved.is_none());
+        assert!(pick.native.is_some());
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
+        assert!(unstored::pick_errors(&ir).is_empty());
+    }
+}
+
+#[test]
+fn a_history_of_another_blob_names_no_creator_of_an_unread_body() {
+    for bound in [false, true] {
+        let (ir, losses, _) = fixture(false, bound, TargetPair::OtherBlob);
+        let pick = target(&ir);
+        assert_eq!(
+            pick.target,
+            cadmpeg_ir::design::selection::PickTarget::Native { within: None }
+        );
+        assert!(pick.resolved.is_none());
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
+    }
 }
 
 #[test]
 fn shared_numeric_states_without_a_bound_history_keep_the_target_native() {
-    let (ir, losses, _) = fixture(true, false);
+    let (ir, losses, _) = fixture(true, false, TargetPair::Current);
     let pick = target(&ir);
     assert_eq!(
         pick.target,
@@ -154,7 +202,7 @@ fn shared_numeric_states_without_a_bound_history_keep_the_target_native() {
 
 #[test]
 fn a_bound_creator_history_disambiguates_shared_numeric_states() {
-    let (ir, _, creator) = fixture(true, true);
+    let (ir, _, creator) = fixture(true, true, TargetPair::Current);
     assert!(matches!(&target(&ir).target,
         cadmpeg_ir::design::selection::PickTarget::Entity(cadmpeg_ir::design::names::TopoName::Generated { feature, .. }) if *feature == creator));
     assert!(target(&ir).resolved.is_none());
