@@ -760,8 +760,12 @@ fn patch_sketch_nurbs(
     knots: &[f64],
     poles: &crate::records::sketch_geometry::SketchNurbsPoles,
 ) -> Result<(), CodecError> {
-    let fit_at = start + 94;
-    let knots_at = start + 114;
+    let members = [true, false].into_iter().find_map(|state_word| {
+        crate::design::decode::sketch::sketch_nurbs_members(bytes, start, state_word)
+    });
+    let (fit_at, knots_at) = members.map_or((start + 94, start + 114), |members| {
+        (members.fit_tolerance, members.knots + 12)
+    });
     let weights_header = knots_at + knots.len() * 8;
     let weights_at = weights_header + 12;
     let points_header = weights_at + poles.weights().len() * 8;

@@ -23,6 +23,7 @@ fn tested_decode_sketch_curve_geometry(
         geometry_shift,
         record_index,
         class,
+        None,
         record_at,
     )
 }
@@ -597,6 +598,54 @@ fn typed_line_accepts_the_referenced_compact_planar_form() {
         .expect("typed referenced compact line");
     assert_eq!(parsed.geometry_offset, 144);
     assert!(matches!(parsed.geometry, SketchCurveGeometry::Line { .. }));
+}
+
+#[test]
+fn an_analytic_curve_reads_its_values_after_an_inline_typed_reference() {
+    let line = vec![0.5, 0.875, 0.0, 0.0, -1.75, 0.0, 0.0, -1.0, 0.0];
+    let full_line = [&line[..], &[0.0, 0.0, 1.0]].concat();
+    let arc = vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 0.0, 1.0];
+    for (class, values) in [
+        (SketchCurveClass::Line, line),
+        (SketchCurveClass::Line, full_line),
+        (SketchCurveClass::Circular, arc),
+    ] {
+        let mut payload = vec![0; 133];
+        push_typed_reference(&mut payload, 42);
+        for value in &values {
+            payload.extend_from_slice(&f64::to_le_bytes(*value));
+        }
+        push_typed_reference(&mut payload, 37);
+        let parsed = tested_decode_sketch_curve_geometry(&payload, 0, 41, class, 0)
+            .expect("curve admission")
+            .expect("curve after a typed reference");
+        assert_eq!(parsed.geometry_offset, 133 + 51);
+        assert_eq!(
+            parsed.slots.expect("point slots").at,
+            133 + 51 + values.len() * 8
+        );
+        assert_eq!(
+            crate::design::decode::sketch::unread_geometry_offset(&payload, 0, Some(class)),
+            133 + 51
+        );
+
+        // A null reference is no wrapper.
+        payload[133] = 0;
+        assert!(
+            tested_decode_sketch_curve_geometry(&payload, 0, 41, class, 0)
+                .expect("curve admission")
+                .is_none()
+        );
+    }
+}
+
+fn push_typed_reference(payload: &mut Vec<u8>, target: u64) {
+    let guid = b"C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
+    payload.push(1);
+    payload.extend_from_slice(&target.to_le_bytes());
+    payload.extend_from_slice(&36u32.to_le_bytes());
+    payload.extend_from_slice(guid);
+    payload.extend_from_slice(&[0; 2]);
 }
 
 #[test]

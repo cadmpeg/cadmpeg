@@ -676,7 +676,15 @@ fn tested_decode_legacy_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
-    crate::design::decode::sketch::decode_legacy_sketch_nurbs(payload, record_at)
+    tested_decode_carried_sketch_nurbs(payload, Some(4), record_at)
+}
+
+fn tested_decode_carried_sketch_nurbs(
+    payload: &[u8],
+    carrier_version: Option<u32>,
+    record_at: usize,
+) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
+    crate::design::decode::sketch::decode_carried_sketch_nurbs(payload, carrier_version, record_at)
 }
 
 fn modern_sketch_nurbs_payload() -> Vec<u8> {
@@ -887,16 +895,201 @@ fn typed_reference_run_sketch_nurbs_decodes_its_counted_arrays() {
     invalid_flag[133 + 94] = 2;
     assert!(tested_decode_legacy_sketch_nurbs(&invalid_flag, 0).is_none());
 
-    // The four-byte word after the fit tolerance may be `0` or `5`, never `1`.
-    let mut word_five = bytes.clone();
-    word_five[133 + 90..133 + 94].copy_from_slice(&5u32.to_le_bytes());
-    assert!(tested_decode_legacy_sketch_nurbs(&word_five, 0)
-        .transpose()
-        .expect("valid source scaling")
-        .is_some());
-    let mut invalid_word = bytes;
-    invalid_word[133 + 90..133 + 94].copy_from_slice(&1u32.to_le_bytes());
-    assert!(tested_decode_legacy_sketch_nurbs(&invalid_word, 0).is_none());
+    // The value of the u32 after the fit tolerance does not select the layout.
+    for state in [0u32, 1, 3, 5] {
+        let mut stated = bytes.clone();
+        stated[133 + 90..133 + 94].copy_from_slice(&state.to_le_bytes());
+        assert!(
+            tested_decode_legacy_sketch_nurbs(&stated, 0)
+                .transpose()
+                .expect("valid source scaling")
+                .is_some(),
+            "{state}"
+        );
+    }
+}
+
+/// `payload` in the layout of carrier version 3, which stores no u32 after the
+/// fit tolerance at `fit_tolerance_at`.
+fn carrier_version_three(mut payload: Vec<u8>, fit_tolerance_at: usize) -> Vec<u8> {
+    payload.drain(fit_tolerance_at + 8..fit_tolerance_at + 12);
+    payload
+}
+
+#[test]
+fn the_carrier_version_selects_the_layout_of_a_sketch_nurbs() {
+    let plain = (legacy_sketch_nurbs_payload(), 133 + 42);
+    let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82);
+    for (later, fit_tolerance_at) in [plain, typed] {
+        let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
+        for (payload, version, reads) in [
+            (&earlier, Some(3), true),
+            (&earlier, Some(4), false),
+            (&earlier, None, false),
+            (&later, Some(3), false),
+            (&later, Some(4), true),
+            (&later, None, true),
+        ] {
+            let decoded = tested_decode_carried_sketch_nurbs(payload, version, 0)
+                .transpose()
+                .expect("valid source scaling");
+            assert_eq!(decoded.is_some(), reads, "{version:?}");
+            let Some((SketchCurveGeometry::Nurbs { geometry, .. }, end)) = decoded else {
+                continue;
+            };
+            assert_eq!(end, payload.len());
+            assert_eq!(geometry.knots(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            assert!((geometry.fit_tolerance().get() - 0.000_1).abs() <= f64::EPSILON);
+        }
+    }
+}
+
+#[test]
+fn a_sketch_nurbs_reads_each_of_its_last_three_references_as_null() {
+    let payload = legacy_sketch_nurbs_payload();
+    let references = 133 + 55;
+    for null in 0..3 {
+        let mut payload = payload.clone();
+        let at = references + null * 11;
+        payload.splice(at..at + 11, [0]);
+        assert!(
+            tested_decode_carried_sketch_nurbs(&payload, Some(4), 0)
+                .transpose()
+                .expect("valid source scaling")
+                .is_some(),
+            "{null}"
+        );
+    }
+    let mut payload = payload;
+    payload.splice(133 + 27..133 + 38, [0]);
+    assert!(tested_decode_carried_sketch_nurbs(&payload, Some(4), 0).is_none());
+}
+
+#[test]
+fn a_sketch_nurbs_edit_writes_at_the_offsets_of_its_carrier_layout() {
+    let plain = (legacy_sketch_nurbs_payload(), 133 + 42);
+    let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82);
+    for (later, fit_tolerance_at) in [plain, typed] {
+        let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
+        for (payload, version) in [(earlier, Some(3)), (later, Some(4))] {
+            let read = |bytes: &[u8]| {
+                tested_decode_carried_sketch_nurbs(bytes, version, 0)
+                    .transpose()
+                    .expect("valid source scaling")
+                    .expect("carried NURBS")
+                    .0
+            };
+            let SketchCurveGeometry::Nurbs {
+                carrier_reference,
+                subtype_class_tag,
+                subtype_record_index,
+                geometry,
+            } = read(&payload)
+            else {
+                panic!("expected NURBS");
+            };
+            let mut points = geometry.poles().points().copied().collect::<Vec<_>>();
+            points[1].x += 20.0;
+            let poles = crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+                points,
+                geometry.poles().weights().collect(),
+            )
+            .expect("edited poles");
+            let edited = SketchCurveGeometry::nurbs_from_parts(
+                carrier_reference,
+                subtype_class_tag,
+                subtype_record_index,
+                crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
+                    geometry.degree(),
+                    0.25,
+                    8,
+                    geometry.knots().to_vec(),
+                    poles,
+                )
+                .expect("edited NURBS"),
+            );
+            let mut bytes = payload.clone();
+            crate::writer::patch::records::patch_sketch_curves(
+                &mut bytes,
+                &[crate::writer::patch::edits::SketchCurveEdit {
+                    offset: 0,
+                    geometry_offset: 133,
+                    geometry: edited.clone(),
+                }],
+            )
+            .expect("spline edit");
+            assert_eq!(read(&bytes), edited, "{version:?}");
+            assert_eq!(bytes.len(), payload.len());
+        }
+    }
+}
+
+#[test]
+fn a_sketch_nurbs_record_takes_its_layout_from_the_segment_type_table() {
+    let later = typed_reference_run_sketch_nurbs_payload();
+    let earlier = carrier_version_three(later.clone(), 133 + 82);
+    let segment_type = |type_guid: &str, version, module: &str, entity_ids: Vec<u64>| {
+        crate::records::entity_header::SegmentTypeData {
+            byte_offset: 0,
+            type_guid: type_guid.to_owned().try_into().expect("type GUID"),
+            type_guid_offset: 0,
+            base_type_guid: crate::records::entity_header::BaseTypeGuid::Absent,
+            version,
+            version_offset: 0,
+            module: module.into(),
+            entities: crate::records::identity::ReferenceRun::located(
+                entity_ids
+                    .into_iter()
+                    .map(|value| crate::records::identity::Located { value, offset: 0 })
+                    .collect(),
+            ),
+        }
+    };
+    for (payload, version, reads) in [
+        (&earlier, 3, true),
+        (&earlier, 4, false),
+        (&later, 3, false),
+        (&later, 4, true),
+    ] {
+        let mut types = (0..175)
+            .map(|_| segment_type("00000000-0000-0000-0000-000000000001", 0, "MSketch", vec![]))
+            .collect::<Vec<_>>();
+        types.push(segment_type(
+            "D82E012F-6DDD-4AED-BDE1-C0F7F9100B9B",
+            3,
+            "MSketch",
+            vec![1200],
+        ));
+        types.push(segment_type(
+            "EE518F9E-9CC3-4424-9CAB-2B92426E5312",
+            version,
+            "Geometry",
+            vec![],
+        ));
+        let meta = crate::metastream::MetaStream {
+            types,
+            records: vec![crate::metastream::RecordIndexEntry {
+                entity_id: 1200,
+                bulk_offset: 0,
+            }],
+            secondary_records: vec![crate::metastream::RecordIndexEntry {
+                entity_id: 1200,
+                bulk_offset: 141,
+            }],
+        };
+        let curves = crate::design::decode::sketch::decode_sketch_curve_identities_from_stream(
+            payload,
+            &meta,
+            "Design/BulkStream.dat",
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("NURBS frame");
+        let [curve] = curves.as_slice() else {
+            panic!("one indexed NURBS curve");
+        };
+        assert_eq!(curve.geometry.is_some(), reads, "{version}");
+    }
 }
 
 #[test]
