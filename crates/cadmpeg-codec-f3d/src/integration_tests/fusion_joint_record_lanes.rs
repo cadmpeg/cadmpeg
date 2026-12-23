@@ -48,14 +48,8 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
         .iter()
         .map(|(motion, _)| motion.clone())
         .collect::<Vec<_>>();
-    let native = |codes: &str| {
-        JointMotion::Native(
-            cadmpeg_core::text::NonBlankString::new(format!("f3d:freedom:{codes}")).unwrap(),
-        )
-    };
     // Timeline order: rigid, revolute, slider, cylindrical, pin-slot, planar,
-    // ball, limited revolute, limited slider. The decoder does not read codes
-    // `6` and `7` (DR-82), so the pin-slot and planar motions stay native.
+    // ball, limited revolute, limited slider.
     assert_eq!(
         motions,
         [
@@ -63,8 +57,11 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
             JointMotion::Revolute { axis: FrameAxis::Z },
             JointMotion::Slider { axis: FrameAxis::Z },
             JointMotion::Cylindrical { axis: FrameAxis::Z },
-            native("2,6"),
-            native("2,6,7"),
+            JointMotion::PinSlot {
+                axis: FrameAxis::Z,
+                slide: FrameAxis::X
+            },
+            JointMotion::Planar { axis: FrameAxis::Z },
             JointMotion::Ball,
             JointMotion::Revolute { axis: FrameAxis::Z },
             JointMotion::Slider { axis: FrameAxis::Z },

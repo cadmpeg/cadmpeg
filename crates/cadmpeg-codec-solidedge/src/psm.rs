@@ -248,6 +248,10 @@ impl TypeTable {
         self.finite_relations
     }
 
+    pub(crate) fn has_legacy_feature_storage(&self) -> bool {
+        self.names.iter().any(|name| name == "PartObject")
+    }
+
     pub(crate) fn has_class(&self, name: &str) -> bool {
         (0..self.links.len().max(self.names.len()))
             .map_while(|i| u16::try_from(i).ok())
@@ -257,6 +261,24 @@ impl TypeTable {
     /// The class name of an object of form `form` whose space-map item has
     /// flags `flags` (§3.3).
     pub(crate) fn class_name(&self, form: u16, flags: u16) -> Option<&str> {
+        let name = self.declared_name(form, flags)?;
+        Some(assumed_layout(name).unwrap_or(match name {
+            "PartObject" => "CLSID_JMPart",
+            "GrouFeatureObject" => "CLSID_JMGroup",
+            "JMPartOwner" => "CLSID_JMPartOwner",
+            "JMPartReference Object" => "CLSID_JMPartReference",
+            other => other,
+        }))
+    }
+
+    /// The class whose layout the decoder assumes for an object of form `form`
+    /// with flags `flags`, when the document declares it under an older name
+    /// (§4.2).
+    pub(crate) fn assumed_class(&self, form: u16, flags: u16) -> Option<&'static str> {
+        assumed_layout(self.declared_name(form, flags)?)
+    }
+
+    fn declared_name(&self, form: u16, flags: u16) -> Option<&str> {
         let index = usize::from(form);
         let declaration = match self.links.get(index) {
             Some(&link) if flags & DECLARATION_FLAG == 0 && link != NO_DECLARATION => {
@@ -266,6 +288,26 @@ impl TypeTable {
         };
         self.names.get(declaration).map(String::as_str)
     }
+}
+
+/// The class whose layout an older operand class name takes by assumption (§4.2).
+fn assumed_layout(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Profile Object" => "CLSID_JProfile",
+        "Pattern Profile Object" => "CLSID_JPatternProfile",
+        "Profile2d Object" => "CLSID_JProfile2d",
+        "Line Object" => "CLSID_JLine2d",
+        "Circle Object" => "CLSID_JCircle2d",
+        "Arc Object" => "CLSID_JArc2d",
+        "Hole2d Object" => "CLSID_JHole2d",
+        "ReferenceAxisObject" => "CLSID_JMRefAxis",
+        "Rectangular Pattern Object" => "CLSID_JPattern2d",
+        "JDim Object" => "CLSID_JDim",
+        "Hole Data Holder" => "CLSID_JMHolePropData",
+        "TopologyProxyObject" => "CLSID_JMTopologyProxy",
+        "Construction object" => "CLSID_JMConstruction",
+        _ => return None,
+    })
 }
 
 /// The record count of the section header at `at`, when its two counts are

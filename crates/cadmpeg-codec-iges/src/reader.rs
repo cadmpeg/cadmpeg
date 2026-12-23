@@ -10,6 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{
     decode::{TransferLedger, TransferOutcome, TransferRecord},
     loss::LossNote,
@@ -273,6 +274,7 @@ fn record_retained_transfer(
 /// The first ledger entry whose target names no record of the IGES native
 /// namespace, which holds every directory record and given-up part.
 fn unresolved_transfer_target<'a>(
+    token: NativeToken,
     ledger: &'a TransferLedger,
     ir: &CadIr,
 ) -> Option<&'a TransferRecord> {
@@ -284,7 +286,7 @@ fn unresolved_transfer_target<'a>(
     );
     let records = ir
         .native
-        .namespace("iges")
+        .own(token)
         .into_iter()
         .flat_map(|namespace| namespace.arenas().values().flatten());
     for record in records {
@@ -560,6 +562,7 @@ pub(crate) fn decode(
     source_bytes: &[u8],
     representation: Representation,
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
 ) -> Result<Decoded, CodecError> {
     let output = native::MAX_PRODUCT_OCCURRENCES;
     let depth = usize::try_from(ctx.policy().limits.max_recursion_depth)
@@ -576,6 +579,7 @@ pub(crate) fn decode(
             projection: entities::geometry::ProjectionLimits::DEFAULT,
         },
         ctx,
+        token,
     )
 }
 
@@ -606,6 +610,7 @@ fn decode_with_limits(
     representation: Representation,
     limits: DecodeLimits,
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
 ) -> Result<Decoded, CodecError> {
     let mut parse = PhysicalParse::run(parse_bytes, ctx)?;
     let image = entities::CardImage::new(parse_bytes, representation);
@@ -671,9 +676,10 @@ fn decode_with_limits(
             global,
             limits.occurrences,
             ctx,
+            token,
         )?,
         global::GlobalRecord::Unfinished => {
-            native::store_physical_cards(&mut ir, &parse.scan, ctx)?
+            native::store_physical_cards(&mut ir, &parse.scan, ctx, token)?
         }
     };
     ir.state_root_definition(
@@ -972,7 +978,7 @@ fn decode_with_limits(
             "quarantined parameter data given up; its part keeps the cards",
         );
     }
-    if let Some(entry) = unresolved_transfer_target(&transfer_ledger, &ir) {
+    if let Some(entry) = unresolved_transfer_target(token, &transfer_ledger, &ir) {
         return Err(CodecError::malformed(format_args!(
             "IGES transfer ledger is inconsistent: transfer source {:?} targets unresolved identity {:?}",
             entry.source,
@@ -1054,6 +1060,7 @@ pub(crate) fn decode_with_test_limits(
         fn decode_impl(
             &self,
             ctx: &DecodeContext<'_>,
+            _token: cadmpeg_ir::native::NativeToken,
             root: cadmpeg_core::decode::View<'_>,
         ) -> Result<Decoded, CodecError> {
             decode_with_limits(
@@ -1062,6 +1069,7 @@ pub(crate) fn decode_with_test_limits(
                 Representation::FixedAscii,
                 self.0,
                 ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
             )
         }
     }

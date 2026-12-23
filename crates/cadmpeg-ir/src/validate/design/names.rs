@@ -6,7 +6,7 @@
 //! evaluation's state. The rules on what an `Instance` name or a hole role
 //! names apply to every name, those of picks included.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -123,18 +123,23 @@ pub(super) fn check<'a>(
         .iter()
         .map(|extent| index.state_features(StateAt::Position(&extent.state.at)))
         .collect();
-    let instance_features: Vec<(&HashSet<&str>, Vec<&str>)> = states
+    let instance_features: Vec<HashSet<&str>> = states
         .instances
         .iter()
         .map(|instance| {
-            let placed = index
+            index
                 .path_prototypes(instance.path)
                 .into_iter()
                 .flat_map(|definition| index.scope_features(definition))
-                .collect();
-            (&instance.records, placed)
+                .collect()
         })
         .collect();
+    let mut holders: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, instance) in states.instances.iter().enumerate() {
+        for &record in &instance.records {
+            holders.entry(record).or_default().push(at);
+        }
+    }
     for (entity, entry) in ir.design.names.entries() {
         let holds = states.geometry_holds(entity);
         check_entry(
@@ -145,21 +150,17 @@ pub(super) fn check<'a>(
             entity.id(),
             findings,
         );
-        let placed: Vec<&str> = instance_features
-            .iter()
-            .filter(|(records, _)| records.contains(entity.id()))
-            .flat_map(|(_, placed)| placed.iter().copied())
-            .collect();
+        let placed = holders.get(entity.id()).map_or(&[][..], Vec::as_slice);
         for (extent, features) in states.extents.iter().zip(&extent_features) {
             if extent.records.contains(entity.id()) {
                 if let Some(features) = features {
-                    if placed.is_empty() {
-                        check_order(entry, features, entity.id(), findings);
-                    } else {
-                        let mut features = (**features).clone();
-                        features.extend(placed.iter().copied());
-                        check_order(entry, &features, entity.id(), findings);
-                    }
+                    let depends = |feature: &str| {
+                        features.contains(feature)
+                            || placed
+                                .iter()
+                                .any(|&at| instance_features[at].contains(feature))
+                    };
+                    check_order(entry, depends, entity.id(), findings);
                 }
             }
         }
@@ -178,7 +179,7 @@ pub(super) fn check<'a>(
                 check_entry(entity, entry, holds, "its resolved state", id, findings);
             }
             if let Some(features) = &features {
-                check_order(entry, features, id, findings);
+                check_order(entry, |feature| features.contains(feature), id, findings);
             }
         }
     }
@@ -309,12 +310,17 @@ fn check_entry(
     }
 }
 
-fn check_order(entry: &NameEntry, features: &HashSet<&str>, at: &str, findings: &mut Vec<Finding>) {
+fn check_order(
+    entry: &NameEntry,
+    depends: impl Fn(&str) -> bool,
+    at: &str,
+    findings: &mut Vec<Finding>,
+) {
     let Some(name) = &entry.name else {
         return;
     };
     for feature in mentioned_features(name) {
-        if !features.contains(feature.as_str()) {
+        if !depends(feature.as_str()) {
             super::error(
                 findings,
                 at,

@@ -25,7 +25,7 @@ const LAYOUT: LegacyEdgeFlangeLayout = LegacyEdgeFlangeLayout {
     height_datum_offset: layout::HEIGHT_DATUM,
     angle_owner_offset: layout::ANGLE_OWNER_REFERENCE,
     height_owner_offset: layout::HEIGHT_OWNER_REFERENCE,
-    bend_radius_offset: layout::INSIDE_BEND_RADIUS,
+    thickness_copy_offset: layout::THICKNESS_COPY,
     result_count_offset: layout::RESULT_COUNT,
     result_reference_start: layout::RESULT_ONE_REFERENCE,
     result_trailer_start: layout::RESULT_ONE_TRAILER,
@@ -98,8 +98,8 @@ pub(crate) fn operation_holds(
         DesignSheetMetalHeightDatum,
     };
     frame_length == u64_from_index(layout::LEN)
-        && start.checked_add(u64_from_index(layout::INSIDE_BEND_RADIUS))
-            == Some(operation.bend_radius_offset)
+        && start.checked_add(u64_from_index(layout::THICKNESS_COPY))
+            == Some(operation.thickness_copy_offset)
         && operation.bend_position == DesignBendPosition::Inside
         && operation.height_datum == DesignSheetMetalHeightDatum::OuterFaces
         && matches!(operation.selection.shape(), DesignEdgeFlangeShape::FullEdge { edges, height: DesignEdgeFlangeHeightExtent::Distance } if u32::try_from(edges.len()).ok() == Some(layout::EDGE_COUNT_VALUE))

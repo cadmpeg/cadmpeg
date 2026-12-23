@@ -34,15 +34,12 @@ pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
             return false;
         };
         r.slice(at + 6, usize::from(count))
-            .iter()
-            .map(|&byte| char::from(byte))
-            .collect::<String>()
     } else if let Some(class) = r.tagged_class_at(at) {
-        class.to_string()
+        class.as_bytes()
     } else {
         return false;
     };
-    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
+    class.ends_with(b"IdRep_c") || class.ends_with(b"IdRep2_c")
 }
 
 /// Whether a back-reference (a u16 index) to an earlier identity object stands at `at`.
@@ -162,11 +159,22 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     } else {
         false
     };
+    let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c") && r.eq(h + 20, &MARKER);
+    let [from, _] = r.hop_marks();
     let result = ref_inner(r);
+    if edge && result.is_ok() {
+        let entries = r.pu32(h + 8)?;
+        r.note_edge_ref(h + 20, entries, from);
+    }
     if pushed {
         r.end_face_ref(result.is_ok());
     }
     result
+}
+
+/// Whether the body of a face, edge, loop or silhouette reference at `body` holds its marker.
+pub(crate) fn marker_at(r: &Reader<'_>, body: usize) -> bool {
+    r.eq(body + 20, &MARKER)
 }
 
 fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
@@ -367,6 +375,7 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..cnt {
         r.ptr(None)?;
     }
+    let mut own_hops = None;
     loop {
         let skip = if r.eq(r.p, &VERTEX_HOP_SEPARATOR)
             && hop_at(r, r.p + VERTEX_HOP_SEPARATOR.len())
@@ -384,6 +393,7 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
             break;
         };
         r.skip(skip);
+        own_hops.get_or_insert_with(|| r.snapshot());
         while hop_at(r, r.p) {
             r.ptr(None)?;
         }
@@ -393,6 +403,14 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     }
     if !vertex_trailer_at(r, r.p) {
         return Err(bad(format!("vertex ref trailer at +{}", r.p)));
+    }
+    if let Some(end) =
+        own_hops.filter(|_| super::feature::isclass(r, r.p + 8, &["moEdgeRef_c"]).unwrap_or(false))
+    {
+        // The next edge follows the trailer, so the trailer and the further hops are the owning
+        // edge's: the vertex ends after its counted hops, with no coordinate list.
+        r.restore(end);
+        return Ok(V::from(cnt));
     }
     r.skip(8);
     let nv = r.pu32(r.p)?;
@@ -576,6 +594,9 @@ const SELECTOR_WORD_IDS: u32 = 4096;
 /// next object.
 const SELECTOR_WORDS_REACH: usize = 200;
 
+/// The u16 that opens a long class tag.
+const LONG_TAG: u16 = 0x7fff;
+
 /// The next object after a body selector at the reader's position and the words that follow it:
 /// a u32 count, that many u32 identifiers, three u32, then words without `ff` bytes.
 pub(crate) fn selector_words_end(r: &Reader<'_>) -> Option<usize> {
@@ -591,6 +612,12 @@ pub(crate) fn selector_words_end(r: &Reader<'_>) -> Option<usize> {
         return None;
     }
     let words = r.p + 4 + 4 * ids + 12;
+    if (r.p..words)
+        .any(|q| r.pu16(q).is_ok_and(|word| word == LONG_TAG) && r.tagged_class_at(q).is_some())
+    {
+        // A long class tag opens an object among these bytes: they are no selector.
+        return None;
+    }
     (words..words + SELECTOR_WORDS_REACH)
         .find(|&q| objat(r, q))
         .filter(|&q| {

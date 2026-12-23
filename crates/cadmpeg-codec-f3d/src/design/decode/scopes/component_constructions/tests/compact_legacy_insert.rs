@@ -6,60 +6,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use crate::records::feature::scope::DesignParameterScope;
 
-const ROLE: &str = "b2231f72-46dc-40fa-b8e8-10cd208d7df8";
-const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-const TRANSFORM: [[f64; 4]; 4] = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 2.5],
-    [0.0, 0.0, 0.0, 1.0],
-];
-
-fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&class_tag);
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-}
-
-fn legacy_target(bytes: &mut Vec<u8>) {
-    bytes.push(1);
-    bytes.extend_from_slice(&159_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&0x0102_0304_0506_0708_u64.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(b"E03784ED-5E19-4E14-B9F2-3B07017018CD");
-    bytes.push(0);
-}
-
-/// A compact legacy typed placement with identity flag `0`.
-fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    header(&mut bytes, *b"298", 10);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    legacy_target(&mut bytes);
-    bytes.extend_from_slice(&11_u32.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&ordinal.to_le_bytes());
-    for guid in [
-        "11111111-2222-3333-4444-555555555555",
-        "66666666-7777-8888-9999-aaaaaaaaaaaa",
-    ] {
-        bytes.extend(crate::bytes::lp_utf16_bytes(guid).unwrap());
-    }
-    bytes.push(0);
-    legacy_target(&mut bytes);
-    bytes.push(0);
-    for value in matrix.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend(crate::bytes::lp_utf16_bytes(ROLE).unwrap());
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    bytes
-}
+use super::{compact_carrier, header, NULL_GUID, ROLE, TRANSFORM};
 
 /// The carrier, its 57-byte relation, and one scope frame of `frame_length`
 /// bytes with the 404-byte (393) or 400-byte (399) prefix.

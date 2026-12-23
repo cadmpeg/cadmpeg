@@ -589,6 +589,12 @@ pub(super) fn project(
                 exactness,
             };
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
+            for record in read.design_or_body_operands(scope) {
+                source.assume(
+                    F3dLossCode::FeatureSelectionSketchOrBodyAssumed,
+                    format!("the one number of the selection at record {record} names a design object and an edge or a face of the state before the feature; it is read as the design object (DR-4274)"),
+                );
+            }
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
                 native.insert(feature.id.clone());
@@ -722,6 +728,11 @@ fn operation(
         DesignScopePayload::Native(_) if scope.kind_name() == "CutPaste" => {
             super::place::place(source)
         }
+        DesignScopePayload::Native(_) if scope.mesh_operation.is_some() => scope
+            .mesh_operation
+            .as_ref()
+            .and_then(|stored| super::mesh::mesh(stored, source)),
+        DesignScopePayload::Native(_) if scope.stores_inline_mesh() => stored::inline_mesh(source),
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),
@@ -767,7 +778,7 @@ fn operation(
         DesignScopePayload::PathPattern(stored) => {
             super::pattern_layouts::path(stored.as_ref(), source)
         }
-        DesignScopePayload::JointOrigin(stored) => {
+        DesignScopePayload::JointOrigin(stored) | DesignScopePayload::CoordinateSystem(stored) => {
             super::datum::joint_origin(stored.as_ref(), source, losses)
         }
         DesignScopePayload::SurfacePatch(_) => Some(super::patch::patch(ctx, source)?),
@@ -841,7 +852,7 @@ fn operation(
         }
         DesignScopePayload::Unfold(stored) => Some(sheet_metal::unfold(stored.as_ref(), source)),
         DesignScopePayload::Refold(stored) => Some(sheet_metal::refold(stored.as_ref(), source)),
-        DesignScopePayload::Bend => Some(sheet_metal::bend(source)),
+        DesignScopePayload::Bend(_) => Some(sheet_metal::bend(source)),
         DesignScopePayload::ConvertToSheetMetal => Some(sheet_metal::convert(source)),
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,

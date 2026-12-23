@@ -148,6 +148,21 @@ pub(super) fn project(
             )),
         );
     }
+    let assumed = timeline
+        .iter()
+        .filter(
+            |record| matches!(&record.operation, Operation::Hole(hole) if hole.direction_from_axis),
+        )
+        .map(|record| record.id.to_string())
+        .collect::<Vec<_>>();
+    for ids in assumed.chunks(crate::loss::NAMED_INSTANCES_PER_NOTE) {
+        losses.push(
+            crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.note(format!(
+                "The stored axis sign of each hole is read as its drilling direction; no record that confirms the sense is read: {}",
+                ids.join(", ")
+            )),
+        );
+    }
     for record in timeline
         .iter()
         .filter(|record| matches!(record.operation, Operation::Shell { side: Some(_), .. }))
@@ -159,9 +174,25 @@ pub(super) fn project(
             )),
         );
     }
+    for record in timeline.iter().filter(|record| {
+        matches!(
+            record.operation,
+            Operation::Shell {
+                removed_from_reference: true,
+                ..
+            }
+        )
+    }) {
+        losses.push(
+            crate::loss::CreoLossCode::FeatureShellRemovedFaceAssumed.note(format!(
+                "The removed face is the one the shell's entity table references without an offset; no affected-geometry roster states it: {}",
+                record.id
+            )),
+        );
+    }
     for record in timeline.iter().filter(|record| matches!(
         &record.operation,
-        Operation::Shell { removed, thickness, side }
+        Operation::Shell { removed, thickness, side, .. }
             if matches!(removed, crate::decode::operation::Faces::Unread | crate::decode::operation::Faces::Native(_))
                 || thickness.is_none() || side.is_none()
     )) {
@@ -309,10 +340,15 @@ fn project_scope(
     };
     let bodies = definition_bodies(ir, definition);
     let stated = operations::Stated::new(&ir.design.sketches, owners, names);
+    let active = active_features(ir, &bodies, timeline, names);
     let mut features = Vec::new();
     for record in timeline {
         ctx.charge_entities(1, "project Creo v11 feature")?;
-        features.push(project_feature(record, &stated)?);
+        let mut projected = project_feature(record, &stated)?;
+        projected.suppressed = active
+            .contains(&record.id)
+            .then_some(cadmpeg_ir::design::dimension::Dimension::Literal(false));
+        features.push(projected);
     }
     if timeline.is_empty() {
         scope.unproduced.extend(bodies);
@@ -366,8 +402,35 @@ fn project_scope(
     Ok(())
 }
 
-/// The decoder does not read Creo's suppression state, so `suppressed` is
-/// unstated.
+fn active_features(
+    ir: &CadIr,
+    bodies: &[BodyId],
+    timeline: &[&FeatureRecord],
+    names: &names::Names,
+) -> BTreeSet<FeatureId> {
+    use crate::decode::uniqueness::exactly_one;
+    use cadmpeg_ir::design::names::NameKind;
+
+    ir.geometry
+        .faces
+        .iter()
+        .filter_map(|face| {
+            let shell = exactly_one(ir.geometry.shells.iter().filter(|s| s.id == face.shell))?;
+            let region = exactly_one(ir.geometry.regions.iter().filter(|r| r.id == shell.region))?;
+            if !bodies.contains(&region.body) {
+                return None;
+            }
+            exactly_one(ir.geometry.bodies.iter().filter(|b| b.id == region.body))?;
+            let surface =
+                crate::identity::numbered_identity(face.surface.as_str(), names::SURFACE)?;
+            let producer = names.producer(NameKind::Surface, surface)?;
+            exactly_one(timeline.iter().filter(|record| record.id == producer))?;
+            Some(producer)
+        })
+        .collect()
+}
+
+/// Constructs a feature whose suppression state is unstated.
 fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String>) -> Feature {
     Feature {
         unstated: None,

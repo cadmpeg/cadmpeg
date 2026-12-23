@@ -78,7 +78,7 @@ fn damaged_late_optional_frame_validates_in_identity_sorted_native_arenas() {
     let physical = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::ArchiveSpan>("physical_ledger")
         .unwrap();
@@ -89,8 +89,8 @@ fn damaged_late_optional_frame_validates_in_identity_sorted_native_arenas() {
     assert_eq!(retained.data(), Some(&changed[start..end]));
 }
 
-#[test]
-fn unreadable_optional_payload_retains_stored_bytes_and_checked_geometry() {
+/// A document whose `Thumbnail.png` payload breaks its stored checksum.
+fn unreadable_thumbnail_archive() -> Vec<u8> {
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
     let original = archive_entries(&[
         ("Document.xml", document.as_bytes()),
@@ -104,11 +104,48 @@ fn unreadable_optional_payload_retains_stored_bytes_and_checked_geometry() {
     let payload = usize::try_from(file.data_start.expect("readable frame")).expect("offset");
     let mut changed = original.clone();
     changed[payload] ^= 1;
+    changed
+}
+
+#[test]
+fn a_given_up_entry_names_only_a_stored_record() {
+    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, NativeDemand};
+    let changed = unreadable_thumbnail_archive();
+    for (demand, container) in [
+        (DecodeDemand::everything(), "fcstd:native:archive-span#"),
+        (
+            DecodeDemand::everything().with_native(NativeDemand::None),
+            "fcstd:native:document#0",
+        ),
+        (DecodeDepth::Geometry.into(), "fcstd:native:document#0"),
+    ] {
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(&changed),
+                &DecodeOptions {
+                    demand,
+                    ..DecodeOptions::default()
+                },
+            )
+            .expect("independent document");
+        crate::test_support::test_archive::assert_valid_document(decoded.ir());
+        let [(stub, _)] = given_up_entries(decoded).try_into().unwrap();
+        let [link] = stub.links.as_slice() else {
+            panic!("one containing record: {:?}", stub.links);
+        };
+        assert!(link.as_str().starts_with(container), "{demand:?}: {link}");
+    }
+}
+
+#[test]
+fn unreadable_optional_payload_retains_stored_bytes_and_checked_geometry() {
+    let changed = unreadable_thumbnail_archive();
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(&changed), &DecodeOptions::default())
         .expect("independent document");
     assert!(crate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
         decoded.ir()
     )
     .expect("native validation")
@@ -119,7 +156,7 @@ fn unreadable_optional_payload_retains_stored_bytes_and_checked_geometry() {
     let admitted = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native graph")
         .arena_as::<crate::native::EntryRecord>("entries")
         .expect("admitted entries");
@@ -210,6 +247,7 @@ fn missing_attachments_and_shape_sidecars_recover_with_a_named_loss() {
                 .code));
         assert!(crate::validate_native(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
             decoded.ir()
         )
         .expect("validation")
@@ -243,10 +281,14 @@ fn large_property_population_preserves_the_complete_checked_model() {
     crate::test_support::test_archive::assert_valid_document(result.ir());
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &options.policy).unwrap();
-    assert!(crate::validate_native(&ctx, result.ir())
-        .unwrap()
-        .is_empty());
-    let properties = result.ir().native.namespace("fcstd").unwrap().arenas();
+    assert!(crate::validate_native(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
+        result.ir()
+    )
+    .unwrap()
+    .is_empty());
+    let properties = result.ir().native.namespace_any("fcstd").unwrap().arenas();
     assert!(properties["properties"].len() >= 256);
 }
 
@@ -338,7 +380,7 @@ fn source_only_properties_repack_without_inventing_values_or_attachments() {
         let properties = roundtrip
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<PropertyRecord>("properties")
             .unwrap();
@@ -348,6 +390,7 @@ fn source_only_properties_repack_without_inventing_values_or_attachments() {
         assert!(properties[0].side_entries().is_empty());
         assert!(crate::validate_native(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
             roundtrip.ir()
         )
         .unwrap()

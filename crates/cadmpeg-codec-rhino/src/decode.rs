@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::Meshed;
@@ -355,6 +356,7 @@ mod object_presentation;
 
 /// Mutable decode state shared by metadata and geometry phases.
 pub(crate) struct DecodeContext<'a> {
+    token: NativeToken,
     scan: &'a Scan<'a>,
     expand: crate::mesh::MeshExpand<'a>,
     session: cadmpeg_ir::draft::CommitSession<'a, CadIr>,
@@ -401,6 +403,7 @@ struct MeshBody {
 impl<'a> DecodeContext<'a> {
     /// Starts a transaction from a completed Rhino scan.
     pub(crate) fn new(
+        token: NativeToken,
         scan: &'a Scan<'a>,
         expand: crate::mesh::MeshExpand<'a>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
@@ -425,6 +428,7 @@ impl<'a> DecodeContext<'a> {
         let views = crate::views::read(session, scan)?;
         let layouts = Layouts::read(&views, scan.metadata.settings.page_scale())?;
         let mut context = Self {
+            token,
             scan,
             expand,
             session: cadmpeg_ir::draft::CommitSession::new(ir, session, Some("rhino"))?,
@@ -2331,14 +2335,18 @@ impl<'a> DecodeContext<'a> {
             self.report.phase_losses.push(loss.clone());
         }
         let mut given_up = self.state_annotations()?;
-        let document_data =
-            crate::document_data::install(ctx, self.scan, self.session.document_mut()?)?;
+        let document_data = crate::document_data::install(
+            ctx,
+            self.token,
+            self.scan,
+            self.session.document_mut()?,
+        )?;
         self.report.typed_losses.extend(document_data.losses);
         for source in document_data.opaque_records {
             self.retain_opaque_record(&source)?;
         }
         let presentation =
-            crate::presentation::install(ctx, self.scan, self.session.document_mut()?)?;
+            crate::presentation::install(ctx, self.token, self.scan, self.session.document_mut()?)?;
         self.report.typed_losses.extend(presentation.losses);
         given_up.extend(presentation.given_up);
         for source in presentation.opaque_records {
@@ -2346,6 +2354,7 @@ impl<'a> DecodeContext<'a> {
         }
         given_up.extend(crate::product::install(
             ctx,
+            self.token,
             self.scan,
             self.session.document_mut()?,
         )?);
@@ -6129,16 +6138,21 @@ fn loss_provenance(
 
 /// Builds the metadata-only Rhino decode transaction.
 pub(crate) fn decode(
+    token: NativeToken,
     scan: &Scan<'_>,
     expand: crate::mesh::MeshExpand<'_>,
 ) -> Result<Decoded, cadmpeg_core::CodecError> {
-    let mut context = DecodeContext::new(scan, expand)?;
+    let mut context = DecodeContext::new(token, scan, expand)?;
     context.decode_geometry()?;
     context.state_layouts()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
-    let dependencies =
-        crate::history::project(expand.ctx(), &scan.history, context.session.document_mut()?);
+    let dependencies = crate::history::project(
+        expand.ctx(),
+        token,
+        &scan.history,
+        context.session.document_mut()?,
+    );
     match dependencies {
         Ok(dropped) => {
             context.history = &scan.history;
@@ -6184,7 +6198,12 @@ pub(crate) fn with_expand<R>(
 pub(crate) fn decode_for_test(scan: &Scan<'_>) -> cadmpeg_ir::codec::DecodeResult {
     with_expand(scan, |expand| {
         seal_for_test(
-            decode(scan, expand).expect("decode install invariants"),
+            decode(
+                cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+                scan,
+                expand,
+            )
+            .expect("decode install invariants"),
             false,
         )
     })
@@ -6222,6 +6241,7 @@ pub(crate) fn seal_for_test(
         fn decode_impl(
             &self,
             _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+            _token: cadmpeg_ir::native::NativeToken,
             _root: cadmpeg_core::decode::View<'_>,
         ) -> Result<Decoded, cadmpeg_core::CodecError> {
             Ok(self.0.clone())

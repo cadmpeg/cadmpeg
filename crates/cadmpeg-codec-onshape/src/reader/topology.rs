@@ -134,6 +134,7 @@ pub(crate) struct State {
     /// Faces of bodies that no composite consumes.
     live_faces: BTreeSet<String>,
     edges: BTreeMap<String, Value>,
+    absent_edges: BTreeMap<String, String>,
     complete_vertices: bool,
     vertices: BTreeSet<String>,
 }
@@ -436,7 +437,7 @@ impl<'a> Inputs<'a> {
             .sampling_report
             .try_borrow_mut()
             .map_err(|_| "edge sampling report is already in use")?;
-        let state = load(
+        let mut state = load(
             self.bundle,
             self.prefix,
             ordinal,
@@ -444,6 +445,66 @@ impl<'a> Inputs<'a> {
             feature,
             &mut report,
         )?;
+        for parameter in optional_rows(feature, "parameters").unwrap_or_default() {
+            for query in optional_rows(parameter, "queries").unwrap_or_default() {
+                for native in optional_rows(query, "deterministicIds").unwrap_or_default() {
+                    let Some(native) = native.as_str() else {
+                        continue;
+                    };
+                    if state.edges.contains_key(native) {
+                        continue;
+                    }
+                    let mut found = Vec::new();
+                    for &at in &self.indices {
+                        let Ok(response) = self
+                            .bundle
+                            .json(&format!("{}/bodydetails/{at}.json", self.prefix))
+                        else {
+                            continue;
+                        };
+                        if super::microversion(response, "microversionId", self.mid).is_err() {
+                            continue;
+                        }
+                        if optional_rows(response, "bodies")
+                            .unwrap_or_default()
+                            .iter()
+                            .any(|body| {
+                                body.get("edges")
+                                    .and_then(Value::as_array)
+                                    .is_some_and(|edges| {
+                                        edges.iter().any(|edge| {
+                                            edge.get("id").and_then(Value::as_str) == Some(native)
+                                        })
+                                    })
+                            })
+                        {
+                            found.push(at);
+                        }
+                    }
+                    let sketch = self
+                        .features
+                        .iter()
+                        .filter(|feature| {
+                            feature.get("featureType").and_then(Value::as_str) == Some("newSketch")
+                        })
+                        .any(|feature| {
+                            feature
+                                .get("entities")
+                                .and_then(Value::as_array)
+                                .is_some_and(|entities| {
+                                    entities.iter().any(|entity| {
+                                        entity.get("entityId").and_then(Value::as_str)
+                                            == Some(native)
+                                    })
+                                })
+                        });
+                    state.absent_edges.insert(
+                        native.to_owned(),
+                        absent_edge_case(ordinal, &found, sketch).to_owned(),
+                    );
+                }
+            }
+        }
         if matches!(
             feature.get("featureType").and_then(Value::as_str),
             Some("fillet" | "chamfer")
@@ -627,6 +688,58 @@ impl<'a> Inputs<'a> {
         Ok(parts)
     }
 
+    /// Whether the state after the new body of `ordinal` has exactly two planes
+    /// parallel to the sketch plane, `depth` apart. Two planes with another
+    /// distance contradict the reading.
+    pub(super) fn symmetric_caps(
+        &self,
+        ordinal: usize,
+        normal: Option<[f64; 3]>,
+        depth: f64,
+    ) -> Mapping<bool> {
+        let Some(normal) = normal else {
+            return Ok(false);
+        };
+        let normal = unit(normal)?;
+        let path = format!("{}/bodydetails/{}.json", self.prefix, ordinal + 1);
+        let Ok(response) = self.bundle.json(&path) else {
+            return Ok(false);
+        };
+        let mut offsets = Vec::new();
+        for body in rows(response, "bodies")? {
+            for face in rows(body, "faces")? {
+                if face["surface"]["type"].as_str() != Some("PLANE") {
+                    continue;
+                }
+                let Some(frame) = face_sample("", face) else {
+                    continue;
+                };
+                if cross(unit(frame.direction)?, normal)
+                    .iter()
+                    .all(|v| v.abs() <= PROFILE_NORMAL_PARALLEL_TOLERANCE)
+                {
+                    offsets.push(
+                        frame
+                            .origin
+                            .into_iter()
+                            .zip(normal)
+                            .map(|(a, b)| a * b)
+                            .sum::<f64>(),
+                    );
+                }
+            }
+        }
+        offsets.sort_by(f64::total_cmp);
+        offsets.dedup_by(|a, b| (*a - *b).abs() <= PROFILE_PLANE_OFFSET_TOLERANCE_MM);
+        if offsets.len() != 2 {
+            return Ok(false);
+        }
+        if (offsets[1] - offsets[0] - depth).abs() > PROFILE_PLANE_OFFSET_TOLERANCE_MM {
+            return Err("SYMMETRIC endBound stored caps contradict depth as the total distance between caps parallel to the sketch plane".into());
+        }
+        Ok(true)
+    }
+
     /// The solid parts before and after the feature at `ordinal`. A body that is not a
     /// free solid is accounted for by its id, and the feature leaves each of them as it
     /// was; a sheet or composite body that the feature does not touch does not withhold
@@ -708,6 +821,7 @@ const F64_EXACT_INTEGER_LIMIT: u64 = 9_007_199_254_740_992;
 /// Relative distance below which the stored start and end points of an ellipse edge coincide, so the
 /// edge is closed and states no traversal.
 const ELLIPSE_CLOSED_RELATIVE: f64 = 1e-9;
+const ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE: f64 = 1e-9;
 
 fn stored_equal(first: &Value, second: &Value) -> bool {
     if std::ptr::eq(first, second) {
@@ -872,6 +986,20 @@ fn operands(response: &Value) -> Mapping<Operands<'_>> {
     Ok(result)
 }
 
+fn absent_edge_case(ordinal: usize, states: &[usize], sketch: bool) -> &'static str {
+    if states.contains(&(ordinal + 1)) {
+        "feature own result"
+    } else if states.iter().any(|&at| at > ordinal) {
+        "later state"
+    } else if states.iter().any(|&at| at < ordinal) {
+        "earlier state only"
+    } else if sketch {
+        "sketch edge"
+    } else {
+        "no captured state"
+    }
+}
+
 fn load(
     bundle: &Bundle,
     prefix: &str,
@@ -959,7 +1087,7 @@ fn load_response(
         }
     }
     for (edge_id, edge) in &edges {
-        match sample(edge) {
+        match sample_with_faces(edge, &faces) {
             Ok(sample) => samples.push(sample),
             Err(reason) => report.push_coded(
                 edge_id,
@@ -1004,6 +1132,7 @@ fn load_response(
         faces,
         live_faces,
         edges,
+        absent_edges: BTreeMap::new(),
         complete_vertices,
         vertices,
     })
@@ -1024,6 +1153,66 @@ fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
         origin,
         direction: unit(vector(direction, 1.0).ok()?).ok()?,
     })
+}
+
+fn sample_with_faces(edge: &Value, faces: &BTreeMap<String, Value>) -> Mapping<EdgeSample> {
+    sample(edge).or_else(|reason| intersection_sample(edge, faces).ok_or(reason))
+}
+
+fn intersection_sample(edge: &Value, faces: &BTreeMap<String, Value>) -> Option<EdgeSample> {
+    if edge.pointer("/curve/type")?.as_str()? != "ICURVE" {
+        return None;
+    }
+    let edge_id = text(edge, "id").ok()?;
+    let adjacent: Vec<_> = faces
+        .values()
+        .filter(|face| {
+            face.get("loops")
+                .and_then(Value::as_array)
+                .is_some_and(|loops| {
+                    loops.iter().any(|lp| {
+                        lp.get("coedges")
+                            .and_then(Value::as_array)
+                            .is_some_and(|coedges| {
+                                coedges.iter().any(|coedge| {
+                                    coedge.get("edgeId").and_then(Value::as_str) == Some(edge_id)
+                                })
+                            })
+                    })
+                })
+        })
+        .collect();
+    let [first, second] = adjacent.as_slice() else {
+        return None;
+    };
+    let normal = |face: &Value, point: [f64; 3]| -> Option<[f64; 3]> {
+        let surface = face.get("surface")?;
+        match text(surface, "type").ok()? {
+            "PLANE" => unit(vector(surface.get("normal")?, 1.0).ok()?).ok(),
+            "CYLINDER" => {
+                let axis = unit(vector(surface.get("axis")?, 1.0).ok()?).ok()?;
+                let offset = sub(point, vector(surface.get("origin")?, 1000.0).ok()?);
+                let along = (0..3).map(|i| offset[i] * axis[i]).sum::<f64>();
+                unit([0, 1, 2].map(|i| offset[i] - along * axis[i])).ok()
+            }
+            _ => None,
+        }
+    };
+    let geometry = edge.get("geometry")?;
+    let start = vector(geometry.get("startPoint")?, 1000.0).ok()?;
+    let mid = vector(geometry.get("midPoint")?, 1000.0).ok()?;
+    let start_tangent = unit(cross(normal(first, start)?, normal(second, start)?)).ok()?;
+    let stated = unit(vector(geometry.get("startVector")?, 1.0).ok()?).ok()?;
+    let alignment = (0..3).map(|i| stated[i] * start_tangent[i]).sum::<f64>();
+    if alignment.abs() < 1.0 - PROFILE_NORMAL_PARALLEL_TOLERANCE {
+        return None;
+    }
+    let tangent = unit(cross(normal(first, mid)?, normal(second, mid)?)).ok()?;
+    let mut line = edge.clone();
+    line["curve"] = json!({"type":"LINE","direction":point(tangent)});
+    let mut result = sample(&line).ok()?;
+    result.tangent = tangent.map(|v| if alignment < 0.0 { -v } else { v });
+    Some(result)
 }
 
 fn sample(edge: &Value) -> Mapping<EdgeSample> {
@@ -1099,14 +1288,27 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 .map(|n| n.abs())
                 .fold(1.0_f64, f64::max);
             let gap = sub(end, start);
-            if dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale {
-                return Err("a closed ellipse edge does not state its traversal direction".into());
-            }
+            let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
             let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
             let turn = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
             let (from, to) = (angle(local(start)), angle(local(end)));
             let (x, y) = local(mid);
-            let forward = turn(from, angle((x, y))) < turn(from, to);
+            let forward = if closed {
+                let stated = geometry
+                    .get("startVector")
+                    .ok_or("a closed ellipse edge does not state its traversal direction")?;
+                let stated = unit(vector(stated, 1.0)?)?;
+                let (sx, sy) = local(start);
+                let derivative =
+                    unit([0, 1, 2].map(|i| -a * sy / b * major[i] + b * sx / a * minor[i]))?;
+                let alignment = dot(stated, derivative);
+                if alignment.abs() < 1.0 - ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE {
+                    return Err("closed ellipse startVector is not tangent to its carrier".into());
+                }
+                alignment > 0.0
+            } else {
+                turn(from, angle((x, y))) < turn(from, to)
+            };
             let sense = if forward { 1.0 } else { -1.0 };
             let (along_major, along_minor) = (-sense * a * y / b, sense * b * x / a);
             unit([0, 1, 2].map(|i| along_major * major[i] + along_minor * minor[i]))?
@@ -1118,7 +1320,7 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 .unwrap_or_default();
             stored.sort_unstable();
             return Err(format!(
-                "{other} input edges have no tangent rule; the stored curve fields are [{}]",
+                "{other} input edges have no tangent rule; the stored curve fields are [{}]; the exporter must store an analytic carrier or spline degree, knots, control points and weights; sample points alone do not define the curve",
                 stored.join(", ")
             ));
         }
@@ -1198,7 +1400,15 @@ impl State {
                     .as_str()
                     .ok_or_else(|| refuse("a deterministic id is not a string".into()))?;
                 if !stored.contains_key(native) {
-                    return Err(refuse(format!("deterministic {kind} id {native} is absent at this feature's rollback index")));
+                    let case = if kind == "edges" {
+                        self.absent_edges.get(native).map(String::as_str)
+                    } else {
+                        None
+                    };
+                    let detail = case
+                        .map(|case| format!("; {case}; no input edge identity is proved"))
+                        .unwrap_or_default();
+                    return Err(refuse(format!("deterministic {kind} id {native} is absent at this feature's rollback index{detail}")));
                 }
                 if !selected.insert(native) {
                     return Err(refuse("a deterministic selection repeats an id".into()));
@@ -1270,7 +1480,10 @@ impl State {
 
     pub(in crate::reader) fn require_edges(&self, selection: &Picked) -> Mapping<()> {
         for edge_id in &selection.ids {
-            sample(self.edges.get(edge_id).ok_or("input edge is missing")?)?;
+            sample_with_faces(
+                self.edges.get(edge_id).ok_or("input edge is missing")?,
+                &self.faces,
+            )?;
         }
         Ok(())
     }
@@ -1348,10 +1561,11 @@ impl State {
         }
         for lp in loops {
             for coedge in rows(lp, "coedges")? {
-                sample(
+                sample_with_faces(
                     self.edges
                         .get(text(coedge, "edgeId")?)
                         .ok_or("face boundary edge is missing")?,
+                    &self.faces,
                 )?;
             }
         }
@@ -1543,6 +1757,7 @@ impl State {
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
+            absent_edges: BTreeMap::new(),
             complete_vertices: true,
             vertices: BTreeSet::new(),
             edges: edges

@@ -22,11 +22,17 @@ fn charged(rows: &[serde_json::Value]) -> Vec<LossNote> {
     with_decode_context(|ctx| {
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(ctx, "parasolid_deltas_metadata", rows)
             .unwrap();
         let mut losses = Vec::new();
-        charge(ctx, &ir, &mut losses).unwrap();
+        charge(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &ir,
+            &mut losses,
+        )
+        .unwrap();
         losses
     })
 }

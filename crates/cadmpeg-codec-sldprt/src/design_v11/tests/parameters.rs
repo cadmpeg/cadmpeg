@@ -300,7 +300,7 @@ fn parameters_with_scalars_and_records(
 ) {
     let ir = part_with_history(keywords, &[]);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -354,6 +354,7 @@ fn parameters_with_scalars_and_records(
             .collect(),
         stated: stated.iter().copied().collect(),
         named: std::collections::HashMap::new(),
+        numbered: std::collections::HashSet::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {

@@ -5,9 +5,13 @@ use crate::brep::{ShapePayload, ShapePayloadRecord, TextTShapes};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
@@ -163,4 +167,87 @@ fn located_surfaces_copy_only_their_own_construction_and_reuse_placements() {
         .geometry
         .procedural_construction()
         .is_none());
+}
+
+#[test]
+fn a_located_curve_without_solved_geometry_is_a_replica_of_its_base() {
+    let payload = ShapePayloadRecord {
+        id: "fcstd:native:shape#synthetic".into(),
+        property: "fcstd:native:property#synthetic".into(),
+        entry: "fcstd:native:entry#synthetic".into(),
+        payload: ShapePayload::Empty,
+    };
+    let tshapes = TextTShapes::default();
+    let tables = Tables {
+        locations: &[],
+        curve2ds: &[],
+        curves: &[],
+        surfaces: &[],
+        polygons3d: &[],
+        polygons_on_triangulations: &[],
+        tshapes: &tshapes,
+        triangulations: &[],
+        roots: &[],
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut positions = ArenaPositions::default();
+    let mut builder = Builder::new(
+        &ctx,
+        &payload,
+        tables,
+        cadmpeg_core::text::NonBlankString::new("synthetic").unwrap(),
+        &mut positions,
+    )
+    .unwrap();
+    let mut ir = CadIr::empty();
+    let base = CurveId::mint(crate::native::model_id("curve", &payload.id, "1")).unwrap();
+    let construction = ProceduralCurveId::mint("fcstd:model:curve#synthetic:construction").unwrap();
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: base.clone(),
+        geometry: CurveGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+        source_object: None,
+    });
+    ir.geometry
+        .add_procedural_curves(vec![(
+            base.clone(),
+            ProceduralCurve::new(
+                construction,
+                ProceduralCurveDefinition::Replica {
+                    source: base.clone(),
+                    transform: Transform::identity(),
+                },
+            ),
+        )])
+        .unwrap()
+        .unwrap();
+    let transform = Transform::affine([
+        [1.0, 0.0, 0.0, 5.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+
+    let located = builder.located_curve(&mut ir, 1, transform).unwrap();
+    assert_eq!(
+        builder.located_curve(&mut ir, 1, transform).unwrap(),
+        located
+    );
+    assert_eq!(ir.geometry.curves.len(), 2);
+    assert_eq!(ir.geometry.procedural_curves.len(), 2);
+    let replica = &ir.geometry.procedural_curves[1];
+    assert_eq!(
+        ir.geometry.curves[1].geometry.procedural_construction(),
+        Some(&replica.id)
+    );
+    assert!(
+        matches!(replica.definition(), ProceduralCurveDefinition::Replica {
+        source, transform: placement,
+    } if source == &base && *placement == transform)
+    );
 }

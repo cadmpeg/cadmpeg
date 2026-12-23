@@ -52,6 +52,7 @@ mod gaps_and_stops;
 mod held_states;
 mod helix_axes;
 mod hidden_bodies;
+mod independent_stops;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
@@ -295,9 +296,9 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let mut losses = Vec::new();
     let carried = project(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut design.ir,
-        &super::super::records::Records::default(),
-        &walk,
+        (&super::super::records::Records::default(), &walk),
         &design.scope,
         tails,
         &mut losses,
@@ -496,7 +497,8 @@ fn walk_deleting<'d>(
                     .feature_definition_in(feature, None)
                     .expect("a definition")
                     .operation,
-            );
+            )
+            .settled(!matches!(kind, Kind::NoState | Kind::Tailless));
             Entry {
                 feature,
                 stream,
@@ -599,7 +601,8 @@ fn walks(
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
     let records = Current::new(current.records());
-    let native = std::sync::OnceLock::new();
+    let shared_ids =
+        super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
     let mut reach = Reach::default();
     let mut out = Vec::new();
     for (at, read) in reads.iter().enumerate() {
@@ -618,7 +621,7 @@ fn walks(
                     ctx: stopping.ctx,
                     ir: stopping.ir,
                     fidelity: stopping.fidelity,
-                    native: &native,
+                    shared_ids: &shared_ids,
                     carried: std::collections::HashMap::new(),
                     digests: super::DigestCache::default(),
                 }));
@@ -805,6 +808,9 @@ fn run_stopping(
     let mut carried = Vec::new();
     let mut stops = Vec::new();
     let mut marks = Marks::new();
+    let mut head_consumed = BTreeMap::new();
+    let shared_ids =
+        super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
     let mut reader = Reader {
         workers: 1,
         projected_ends: 0,
@@ -816,7 +822,10 @@ fn run_stopping(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        shared_ids: &shared_ids,
+        digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
+        head_consumed: &mut head_consumed,
     };
     stops.extend(
         reader
@@ -1482,6 +1491,9 @@ fn a_grounding_and_a_rigid_group_change_no_state() {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);
+    let frame = role(&native("CoordinateSystem"));
+    assert_eq!(frame.settled(false), Role::Inert);
+    assert_eq!(frame.settled(true), Role::Geometry);
     assert_eq!(role(&native("NewComponent")), Role::Assembly);
     assert_eq!(role(&operation("joint")), Role::Assembly);
     assert_eq!(role(&operation("move")), Role::Move);

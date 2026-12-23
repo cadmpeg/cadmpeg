@@ -12,6 +12,7 @@ fn pair(peers: &[&str], definition: Option<&ProductDefinitionId>) -> HistoryPair
     HistoryPairOwner {
         peers: peers.iter().map(|name| body(name, None).id).collect(),
         definition: definition.cloned(),
+        container_owner: None,
     }
 }
 
@@ -226,4 +227,86 @@ fn a_head_reads_its_keys_as_ordinals_when_one_pair_of_its_blob_does() {
     consumed.pair(3, "f3d:c".into(), false);
     assert!(consumed.ordinal_keys);
     assert_eq!(consumed.pairs.len(), 3);
+}
+
+#[test]
+fn a_consumed_body_prefers_its_proven_container_owner_without_a_fallback_loss() {
+    let mut design = design(
+        &["a", "combine", "c"],
+        "c",
+        vec![body("1", None), body("2", None)],
+    );
+    let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
+    let other =
+        ProductDefinitionId::mint("test:design:definition#other").expect("identity grammar");
+    let mut definition = ProductDefinition::new(part.clone(), Storage::Embedded);
+    definition.bodies = vec![body("2", None).id];
+    design.ir.model.product_definitions.push(definition);
+    let mut other_def = ProductDefinition::new(other.clone(), Storage::Embedded);
+    other_def.bodies = vec![body("1", None).id];
+    design.ir.model.product_definitions.push(other_def);
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("the current state");
+    let mut consumed = Consumed {
+        placed: BTreeMap::from([(77, Some(1))]),
+        ..Consumed::default()
+    };
+    consumed.own(
+        &BTreeMap::from([(
+            77,
+            HistoryPairOwner {
+                peers: vec![body("2", None).id].into_iter().collect(),
+                definition: Some(part.clone()),
+                container_owner: Some(other.clone()),
+            },
+        )]),
+        &BTreeSet::from([&part, &other]),
+        None,
+        &current,
+    );
+    assert_eq!(
+        consumed.owners,
+        BTreeMap::from([(77, (other.clone(), Rule::Container))])
+    );
+    let head = Topology {
+        bodies: vec![body("1", None), body("2", None)],
+        ..Topology::default()
+    };
+    let mut stored = read(
+        3,
+        head.clone(),
+        vec![
+            (want(2, &[]), Ok(records(head.clone()))),
+            (
+                want(1, &[77]),
+                Ok(records(Topology {
+                    bodies: vec![body("1", None), body("2", None), body("tool", None)],
+                    ..Topology::default()
+                })),
+            ),
+        ],
+    );
+    stored.read.head_consumed = BTreeMap::from([(77, body("tool", None).id)]);
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2)),
+        ],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2, 3],
+        }],
+        &[Ok(stored)],
+        &[consumed],
+        &no_fidelity(),
+    );
+    assert!(
+        outcome.losses.is_empty(),
+        "unexpected losses: {:?}",
+        outcome.losses
+    );
 }

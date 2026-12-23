@@ -221,14 +221,14 @@ mod tests {
             let mut document = cadmpeg_ir::CadIr::empty();
             document
                 .native
-                .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+                .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
                 .set_arena(&ctx, "namespace_probe", &[typed])
                 .unwrap();
             let document: cadmpeg_ir::CadIr =
                 json::from_value(json::to_value(document).unwrap()).unwrap();
             let admitted: Vec<T> = document
                 .native
-                .namespace("f3d")
+                .namespace_any("f3d")
                 .unwrap()
                 .arena_as("namespace_probe")
                 .unwrap();
