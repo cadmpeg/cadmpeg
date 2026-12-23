@@ -1,16 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 //! b2/b3-family synthetic stream and CATPart builders.
 
+use super::rename_main_data_stream;
 use crate::test_support::test_a5a8::{a5_pcurve_stream, a5_pcurve_stream_with_jets};
 use crate::test_support::test_bytes::{compact_uint_bytes, le_f64};
 use crate::test_support::test_container::{object_main_catpart, standard_catpart_from_streams};
 
+/// A `B2 03` frame of `class` with header token `token`.
+pub(crate) fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![
+        0xb2,
+        0x03,
+        class,
+        u8::try_from(payload.len()).expect("a compact payload"),
+        token,
+    ];
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+/// Appends a `B2 03` frame of `class` that advances the allocation address by one.
+pub(crate) fn append_b2_frame(bytes: &mut Vec<u8>, class: u8, payload: &[u8]) {
+    bytes.extend(b2_frame_advancing(class, 1, payload));
+}
+
+/// A `B2 03` frame whose header token advances the allocation address by `increment`.
+pub(crate) fn b2_frame_advancing(class: u8, increment: u8, payload: &[u8]) -> Vec<u8> {
+    b2_frame(class, increment * 4 + 1, payload)
+}
+
 pub(crate) fn b2_pcurve_stream() -> Vec<u8> {
     let narrow = a5_pcurve_stream();
     let payload = &narrow[8..];
-    let mut record = vec![0xb2, 0x03, 0x20, u8::try_from(payload.len()).unwrap(), 0x05];
-    record.extend_from_slice(payload);
-    record
+    b2_frame(0x20, 5, payload)
 }
 
 pub(crate) fn b2_plane_carrier_stream() -> Vec<u8> {
@@ -743,25 +765,30 @@ pub(crate) fn b2_circle_stream() -> Vec<u8> {
     record
 }
 
+/// A `B2 03 28` cylinder record: `origin`, the axis `control` byte, `scalars`,
+/// then `tail`.
+fn b2_cylinder_record(origin: [f64; 3], control: u8, scalars: &[f64], tail: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    for value in origin {
+        payload.extend_from_slice(&le_f64(value));
+    }
+    payload.push(control);
+    for value in scalars {
+        payload.extend_from_slice(&le_f64(*value));
+    }
+    payload.extend_from_slice(tail);
+    b2_frame(0x28, 5, &payload)
+}
+
 pub(crate) fn b2_cylinder_stream() -> Vec<u8> {
     let radius = 2.0;
-    let mut record = vec![0xb2, 0x03, 0x28, 0x5a, 0x05];
-    record.resize(95, 0);
-    let p = 5;
-    for (index, value) in [1.0f64, 2.0, 3.0].into_iter().enumerate() {
-        record[p + 8 * index..p + 8 * index + 8].copy_from_slice(&le_f64(value));
-    }
-    record[p + 24] = 0x19;
-    record[p + 25..p + 33].copy_from_slice(&le_f64(1.0));
-    record[p + 33..p + 41].copy_from_slice(&le_f64(0.0));
-    record[p + 41..p + 49].copy_from_slice(&le_f64(1.0));
-    record[p + 49..p + 57].copy_from_slice(&le_f64(radius));
-    record[p + 57..p + 65].copy_from_slice(&le_f64(0.0));
-    record[p + 65..p + 73].copy_from_slice(&le_f64(2.0 * std::f64::consts::PI * radius));
-    record[p + 73..p + 81].copy_from_slice(&le_f64(-4.0));
-    record[p + 81..p + 89].copy_from_slice(&le_f64(5.0));
-    record[p + 89] = 0x07;
-    record
+    let circumference = 2.0 * std::f64::consts::PI * radius;
+    b2_cylinder_record(
+        [1.0, 2.0, 3.0],
+        0x19,
+        &[1.0, 0.0, 1.0, radius, 0.0, circumference, -4.0, 5.0],
+        &[0x07],
+    )
 }
 
 pub(crate) fn b3_cylinder_stream() -> Vec<u8> {
@@ -773,38 +800,25 @@ pub(crate) fn b3_cylinder_stream() -> Vec<u8> {
 
 pub(crate) fn b2_implicit_axis_cylinder_stream() -> Vec<u8> {
     let radius = 2.0;
-    let mut record = vec![0xb2, 0x03, 0x28, 0x52, 0x05];
-    record.resize(87, 0);
-    let p = 5;
-    record[p + 24] = 0x1d;
-    record[p + 25..p + 33].copy_from_slice(&le_f64(1.0));
-    record[p + 33..p + 41].copy_from_slice(&le_f64(1.0));
-    record[p + 41..p + 49].copy_from_slice(&le_f64(radius));
-    record[p + 49..p + 57].copy_from_slice(&le_f64(0.0));
-    record[p + 57..p + 65].copy_from_slice(&le_f64(2.0 * std::f64::consts::PI * radius));
-    record[p + 65..p + 73].copy_from_slice(&le_f64(-1.0));
-    record[p + 73..p + 81].copy_from_slice(&le_f64(3.0));
-    record[p + 81] = 0x07;
-    record
+    let circumference = 2.0 * std::f64::consts::PI * radius;
+    b2_cylinder_record(
+        [0.0; 3],
+        0x1d,
+        &[1.0, 1.0, radius, 0.0, circumference, -1.0, 3.0],
+        &[0x07],
+    )
 }
 
 pub(crate) fn b2_range_origin_cylinder_stream() -> Vec<u8> {
-    let mut record = vec![0xb2, 0x03, 0x28, 0x62, 0x05];
-    record.resize(103, 0);
-    let p = 5;
-    record[p + 24] = 0x0e;
-    record[p + 25..p + 33].copy_from_slice(&le_f64(0.0));
-    record[p + 33..p + 41].copy_from_slice(&le_f64(1.0));
-    record[p + 41..p + 49].copy_from_slice(&le_f64(1.0));
-    record[p + 49..p + 57].copy_from_slice(&le_f64(4.0));
-    record[p + 57..p + 65].copy_from_slice(&le_f64(0.0));
-    record[p + 65..p + 73].copy_from_slice(&le_f64(8.0));
-    record[p + 73..p + 81].copy_from_slice(&le_f64(-2.0));
-    record[p + 81..p + 89].copy_from_slice(&le_f64(2.0));
-    record[p + 89] = 0x03;
-    let range_origin = (0.0 + 8.0) * 0.5 - std::f64::consts::PI * 4.0;
-    record[p + 90..p + 98].copy_from_slice(&le_f64(range_origin));
-    record
+    let range_origin: f64 = (0.0 + 8.0) * 0.5 - std::f64::consts::PI * 4.0;
+    let mut tail = vec![0x03];
+    tail.extend_from_slice(&le_f64(range_origin));
+    b2_cylinder_record(
+        [0.0; 3],
+        0x0e,
+        &[0.0, 1.0, 1.0, 4.0, 0.0, 8.0, -2.0, 2.0],
+        &tail,
+    )
 }
 
 pub(crate) fn b2_cone_stream() -> Vec<u8> {
@@ -874,11 +888,16 @@ pub(crate) fn b2_wide_cylinder_stream_with_operand(operand: u16) -> Vec<u8> {
 
 pub(crate) fn inner_no_directory_b2_catpart() -> Vec<u8> {
     let mut file = object_main_catpart(&b2_cylinder_stream());
-    let name = b"M\x00a\x00i\x00n\x00D\x00a\x00t\x00a\x00S\x00t\x00r\x00e\x00a\x00m\x00";
-    let pos = file
-        .windows(name.len())
-        .position(|bytes| bytes == name)
-        .expect("main stream name");
-    file[pos] = b'X';
+    rename_main_data_stream(&mut file);
     file
+}
+
+/// A pcurve payload over `support_ref`: the line from (0, 0) to (1, 0) in the
+/// parameters of the support.
+pub(crate) fn uv_line_payload(support_ref: u8) -> Vec<u8> {
+    let mut out = vec![support_ref, 0x00, 0x00];
+    for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
 }

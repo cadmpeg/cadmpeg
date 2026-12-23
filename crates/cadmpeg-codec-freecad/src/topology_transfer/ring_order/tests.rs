@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::traversal_order;
-use crate::test_support::test_archive::archive_entries;
-use crate::FcstdCodec;
+use crate::test_support::test_archive::decode_entries;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{LoopBoundary, Sense};
-use cadmpeg_ir::{Codec, DecodeOptions};
-use std::io::Cursor;
 
 #[test]
 fn a_continuous_serialized_order_is_the_traversal() {
@@ -97,13 +94,11 @@ fn a_face_ring_runs_in_traversal_order_whatever_the_wire_serialization() {
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
 </Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Shape.brp", REVERSED_SQUARE_WIRE),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("square face");
+    ])
+    .expect("square face");
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.faces.len(), 1);
     assert_eq!(geometry.faces[0].sense, Sense::Forward);

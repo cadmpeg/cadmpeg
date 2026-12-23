@@ -421,17 +421,7 @@ fn validate_value(value: &FcstdPropertyValue) -> Result<(), CodecError> {
 }
 
 fn valid_identifier(value: &str, role: &str) -> Result<(), CodecError> {
-    let mut characters = value.chars();
-    let valid = characters
-        .next()
-        .is_some_and(|character| character == '_' || character.is_ascii_alphabetic())
-        && characters.all(|character| {
-            character == '_'
-                || character == '-'
-                || character == '.'
-                || character.is_ascii_alphanumeric()
-        });
-    if !valid {
+    if !crate::is_identifier(value) {
         return Err(CodecError::malformed(format_args!(
             "invalid FCStd {role} identifier {value:?}"
         )));

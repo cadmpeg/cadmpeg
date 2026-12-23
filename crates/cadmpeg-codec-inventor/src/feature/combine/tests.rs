@@ -4,20 +4,8 @@ use super::*;
 use crate::feature::maps::BodyForm;
 use crate::feature::operation::{CombineOp, Operation};
 use crate::feature::tests::{reference, test_feature, test_projection_index, test_property};
+use crate::test_support::reference_list::packed_list;
 use crate::test_support::test_fixtures::parse;
-
-fn packed_reference_list(values: &[u32]) -> crate::pmdc::PmDcReferenceList {
-    crate::pmdc::PmDcReferenceList::new(
-        2,
-        (!values.is_empty()).then_some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
-        values
-            .iter()
-            .copied()
-            .map(crate::pmdc::PmDcReference::from_packed)
-            .collect(),
-    )
-    .expect("synthetic packed reference list")
-}
 
 fn properties(
     targets: &[u32],
@@ -30,14 +18,14 @@ fn properties(
             1,
             PmDcFeaturePropertyKind::References {
                 family: PmDcFeatureReferenceFamily::BodySelection,
-                items: packed_reference_list(targets),
+                items: packed_list(1, targets),
             },
         ),
         test_property(
             2,
             PmDcFeaturePropertyKind::References {
                 family: PmDcFeatureReferenceFamily::ObjectCollection,
-                items: packed_reference_list(tools),
+                items: packed_list(1, tools),
             },
         ),
         test_property(

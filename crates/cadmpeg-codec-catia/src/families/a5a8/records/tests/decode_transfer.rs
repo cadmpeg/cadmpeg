@@ -36,33 +36,18 @@ fn decode_geometry_fallback_transfers_an_inline_a8_pole_grid() {
 #[test]
 fn decode_float_packed_stream_transfers_an_inline_a8_surface_with_native_topology() {
     let stream = a8_inline_surface_stream_with_native_vertex_chain();
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &stream, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("generated A8 topology");
+    let graph = crate::test_support::test_b5::parsed_graph(&stream);
     assert!(graph.complete);
     assert_eq!(graph.faces.len(), 1);
     assert_eq!(graph.loops.len(), 1);
     assert_eq!(graph.pcurves.len(), 3);
     assert_eq!(graph.edges.len(), 3);
-    assert_eq!(
+    crate::test_support::test_b5::assert_native_vertex_chain(
         graph
             .vertices
             .logical_vertices()
             .iter()
-            .map(|vertex| vertex.object_id)
-            .collect::<Vec<_>>(),
-        [600, 601, 602]
-    );
-    assert_eq!(
-        graph
-            .vertices
-            .logical_vertices()
-            .iter()
-            .map(|vertex| crate::test_support::test_b5::coordinates(vertex.point))
-            .collect::<Vec<_>>(),
-        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+            .map(|vertex| (vertex.object_id, vertex.point)),
     );
 
     let result = CatiaCodec
@@ -86,16 +71,8 @@ fn decode_float_packed_stream_transfers_an_inline_a8_surface_with_native_topolog
     assert_eq!(result.ir().geometry.vertices.len(), 3);
     assert_eq!(result.ir().geometry.edges.len(), 3);
     assert_eq!(result.ir().geometry.pcurves.len(), 3);
-    assert!(result.report().losses.iter().all(|loss| {
-        !matches!(
-            loss.code.category(),
-            cadmpeg_ir::report::loss::LossCategory::Geometry
-                | cadmpeg_ir::report::loss::LossCategory::Topology
-        ) || loss.severity != cadmpeg_ir::report::Severity::Blocking
-    }));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
+    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 #[test]
@@ -111,20 +88,10 @@ fn decode_object_stream_does_not_promote_unbound_a8_pcurve() {
 #[test]
 fn decode_object_stream_transfers_a8_rolling_ball_jet() {
     let file = object_main_catpart(&a8_freeform_curve_stream());
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
-            ctx,
-            file.clone()
-        ))
-        .expect("scan the container")
-        .variant,
-        Variant::FloatPackedInnerNoFbb
-    );
-    let decoded = EditableDecodeResult::from(
-        CatiaCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .expect("decode rolling-ball object stream"),
-    );
+    let decoded = EditableDecodeResult::from(crate::test_support::decode_catpart_as(
+        file,
+        Variant::FloatPackedInnerNoFbb,
+    ));
     let [procedural] = decoded.ir().geometry.procedural_surfaces.as_slice() else {
         panic!("one rolling-ball construction");
     };

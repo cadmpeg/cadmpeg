@@ -7,6 +7,7 @@ use crate::design_read::sketches::{
     Sketch, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
 };
 use crate::records::{SketchInputEntity, SketchInputKind};
+use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -18,12 +19,7 @@ const EPS_ARC_CONNECT: f64 = 1.0e-9;
 fn indexed_arc_uses_its_consecutive_middle_point_as_center() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, offset: u64, position| {
-        crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-        )
-        .with_native_ref(Some(format!("native:{offset}")))
+        point_entity(id, &sketch, position).with_native_ref(Some(format!("native:{offset}")))
     };
     let mut entities = vec![
         point("synthetic:test:id#start", 100, Point2::new(1.0, 0.0)),
@@ -138,12 +134,8 @@ fn slot_cycle_fixture() -> (
     ];
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, position| {
-        crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#model:{id}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-        )
-        .with_native_ref(Some(id.into()))
+        point_entity(format!("synthetic:test:id#model:{id}"), &sketch, position)
+            .with_native_ref(Some(id.into()))
     };
     let curve = |id: &str, geometry, endpoint_refs: &[&str]| {
         crate::design_read::sketches::SketchEntity::new(

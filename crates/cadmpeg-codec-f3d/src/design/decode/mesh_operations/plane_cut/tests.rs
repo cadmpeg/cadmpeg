@@ -1,11 +1,6 @@
+use super::super::MeshReference as PlaneCutReference;
 use super::*;
-
-fn reference(target: u32) -> [u8; 11] {
-    let mut bytes = [0; 11];
-    bytes[0] = 1;
-    bytes[1..5].copy_from_slice(&target.to_le_bytes());
-    bytes
-}
+use crate::test_support::mesh_feature::reference;
 
 fn scope(flagged: bool) -> Vec<u8> {
     let mut bytes = vec![0; 21];
@@ -118,18 +113,18 @@ fn null_typed_and_other_references_keep_their_envelopes_and_tail() {
     bytes.extend_from_slice(&36u32.to_le_bytes());
     bytes.extend_from_slice(b"22975A91-16AD-4CC9-A5E4-B4F8B4C27881");
     bytes.extend_from_slice(&[0, 0]);
-    let mut cursor = Cursor(View::over_retained(&bytes));
+    let mut cursor = View::over_retained(&bytes);
     assert_eq!(
-        cursor.reference().unwrap(),
+        read_reference_slot(&mut cursor, "plane cut reference").unwrap(),
         PlaneCutReference::TypedLocal {
             target: 91,
             inline_type: "22975A91-16AD-4CC9-A5E4-B4F8B4C27881"
         }
     );
     let bytes = reference(0);
-    let mut cursor = Cursor(View::over_retained(&bytes));
+    let mut cursor = View::over_retained(&bytes);
     assert_eq!(
-        cursor.reference().unwrap(),
+        read_reference_slot(&mut cursor, "plane cut reference").unwrap(),
         PlaneCutReference::Other(&bytes)
     );
     let mut bytes = scope(false);

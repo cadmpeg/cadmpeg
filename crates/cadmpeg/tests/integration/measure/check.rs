@@ -15,22 +15,17 @@ use serde_json::Value;
 #[cfg(any(feature = "fcstd", feature = "iges"))]
 use tempfile::tempdir;
 
+use crate::binary_support::success_json;
+
 /// Run `check PATH --json ARGS`, require exit 0 and return the report.
 fn check_json(path: &Path, args: &[&str]) -> Value {
-    let output = super::cadmpeg()
-        .arg("check")
-        .arg(path)
-        .arg("--json")
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    json::from_slice(&output.stdout).unwrap()
+    success_json(
+        super::cadmpeg()
+            .arg("check")
+            .arg(path)
+            .arg("--json")
+            .args(args),
+    )
 }
 
 /// The findings of one check, each a warning.

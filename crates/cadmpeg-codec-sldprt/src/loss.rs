@@ -13,7 +13,7 @@
 //! leaves only the per-instance message to the caller.
 //!
 use cadmpeg_ir::report::{
-    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
+    loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
 };
 
@@ -426,6 +426,10 @@ pub(crate) enum SldprtLossCode {
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
     FeatureChamferDistanceOrderAssumed,
+    /// A chamfer of several edges states the reference face of one edge, and
+    /// the other edges take theirs on the same side of the face they share;
+    /// or the reference face rests on the flag byte of the edge alone.
+    FeatureChamferReferenceAssumed,
     /// A chamfer whose one edge vector outside its mark records repeats a
     /// reference of the records takes the edge references of the records as
     /// its edges; those references also name edges that it does not blend
@@ -816,6 +820,8 @@ pub(crate) enum SldprtLossCode {
     DesignSheetConvertUnread,
     /// A sheet-metal feature states its source kind, as no stored file settles its operands.
     DesignSheetKindNative,
+    /// A break corner retains native operands because its corners, size or shape are unproven.
+    DesignSheetBreakCornerUnproven,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -1310,6 +1316,7 @@ impl SldprtLossCode {
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureComponentSourceFormAssumed => "feature.component-source-form-assumed",
             Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
+            Self::FeatureChamferReferenceAssumed => "feature.chamfer-reference-assumed",
             Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
             Self::FeatureChamferStoppedOperandsKept => "feature.chamfer-stopped-operands-kept",
             Self::FeatureChamferSurfaceIdentityAssumed => {
@@ -1491,6 +1498,7 @@ impl SldprtLossCode {
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignSheetKindNative => "design.sheet-kind-native",
+            Self::DesignSheetBreakCornerUnproven => "design.sheet-break-corner-unproven",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1772,6 +1780,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureComponentSourceFormAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferReferenceAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureChamferStoppedOperandsKept
             | Self::FeatureChamferSurfaceIdentityAssumed
@@ -1969,6 +1978,7 @@ impl SldprtLossCode {
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetKindNative
+            | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -2098,6 +2108,7 @@ impl SldprtLossCode {
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetKindNative
+            | Self::DesignSheetBreakCornerUnproven
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -2360,6 +2371,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureComponentSourceFormAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferReferenceAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureChamferStoppedOperandsKept
             | Self::FeatureChamferSurfaceIdentityAssumed
@@ -2383,12 +2395,7 @@ impl SldprtLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
-            const {
-                match LossNamespace::new("sldprt") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("sldprt"),
             self.code(),
             self.shared_taxonomy(),
         )
@@ -2498,7 +2505,6 @@ mod tests {
     use crate::test_support::ir::strict_options;
 
     use super::SldprtLossCode;
-    use std::collections::BTreeSet;
 
     #[test]
     fn named_count_names_the_first_instances_and_counts_the_rest() {
@@ -2681,6 +2687,7 @@ mod tests {
                 "feature.loft-section-order-assumed",
                 "feature.component-source-form-assumed",
                 "feature.chamfer-distance-order-assumed",
+                "feature.chamfer-reference-assumed",
                 "feature.chamfer-record-edges-assumed",
                 "feature.chamfer-stopped-operands-kept",
                 "feature.chamfer-surface-identity-assumed",
@@ -2828,6 +2835,7 @@ mod tests {
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.sheet-kind-native",
+                "design.sheet-break-corner-unproven",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
@@ -2925,18 +2933,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in SldprtLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            SldprtLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     #[test]

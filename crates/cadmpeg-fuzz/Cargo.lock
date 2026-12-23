@@ -300,6 +300,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "zmij",
 ]
 
 [[package]]
@@ -312,6 +313,7 @@ dependencies = [
  "cadmpeg-tessellate",
  "crc32fast",
  "unicode-ident",
+ "zmij",
 ]
 
 [[package]]

@@ -3,6 +3,9 @@
 use super::{removed_faces, wall_side};
 use crate::decode::operation::Faces;
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::test_support::feature_entity_table;
+use crate::test_support::model_surface;
+use crate::test_support::plane_geometry;
 use crate::test_support::{build_prt, push_generated_plane_row};
 use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::document::CadIr;
@@ -15,22 +18,14 @@ struct Fixture {
 }
 
 fn surface(id: u8, z: f64, chart_sign: f64) -> cadmpeg_ir::geometry::Surface {
-    use cadmpeg_ir::geometry::analytic::PlaneSurface;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::ids::SurfaceId;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("surface identity"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, chart_sign),
-                Vector3::new(chart_sign, 0.0, 0.0),
-            )
-            .expect("plane"),
-        )),
-        source_object: None,
-    }
+    model_surface(
+        u32::from(id),
+        plane_geometry(
+            [0.0, 0.0, z],
+            [0.0, 0.0, chart_sign],
+            [chart_sign, 0.0, 0.0],
+        ),
+    )
 }
 
 fn scan(offset: f64) -> Fixture {
@@ -85,15 +80,13 @@ fn scan_with_chart(pairs: &[(u8, u8, f64)], unplaced_source: bool, chart_sign: f
         };
     }
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             17,
             80,
             pairs
                 .iter()
                 .map(|&(source, output, _)| entry(source, output))
                 .collect(),
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids(pairs.iter().map(|(_, output, _)| u32::from(*output))),
     );

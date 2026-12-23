@@ -398,6 +398,10 @@ pub(crate) enum Operation {
     BendWithUnreadLine {
         native: String,
         inside_radius: NonNegativeLength,
+        /// The plate of the wall that the bend joins to the sheet.
+        plate: Option<operands::UnattachedPlate>,
+        /// The bend's own relief and transition.
+        controls: Option<operands::BendControls>,
     },
     /// A flat sheet-metal plate that attaches to edges of the existing sheet.
     AttachedPlate {

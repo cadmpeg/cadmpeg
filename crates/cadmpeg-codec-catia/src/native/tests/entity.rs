@@ -12,8 +12,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::test_bytes::be32;
-use crate::test_support::test_container::standard_catpart;
+use crate::test_support::test_container::standard_catpart_with_outer_body;
 use crate::test_support::test_formula::{
     standard_catpart_with_definition_chain_value, standard_catpart_with_definition_value,
     standard_catpart_with_formula_relation, standard_catpart_with_parameter_value,
@@ -392,10 +391,7 @@ fn native_namespace_retains_and_validates_complete_entity_reference_signatures()
         ]
     );
 
-    let mut file = standard_catpart();
-    file.splice(16..16, bytes.clone());
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(bytes.clone());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode reference-signature incidences");
@@ -785,14 +781,7 @@ fn native_namespace_binds_two_definition_value_chains() {
         ),
         0
     );
-    let mut native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("namespace"),
-    )
-    .expect("load definition-chain evaluation");
+    let mut native = crate::test_support::load_native(&decoded);
     assert_eq!(
         native.entity_records[0].definition_chain_value(),
         Some(&CatiaDefinitionChainValue {
@@ -883,10 +872,7 @@ fn native_namespace_binds_two_definition_value_chains() {
         ),
         0
     );
-    let atom_native = crate::native::CatiaNative::load(
-        atom.ir().native.namespace_any("catia").expect("namespace"),
-    )
-    .expect("load definition-chain atom");
+    let atom_native = crate::test_support::load_native(&atom);
     assert_eq!(
         atom_native.entity_records[0]
             .definition_chain_value()
@@ -930,14 +916,7 @@ fn native_namespace_binds_two_definition_value_chains() {
         ),
         1
     );
-    let nested_native = crate::native::CatiaNative::load(
-        nested
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("namespace"),
-    )
-    .expect("load nested definition-chain selector");
+    let nested_native = crate::test_support::load_native(&nested);
     assert_eq!(
         nested_native.entity_records[0]
             .definition_chain_value()
@@ -1096,14 +1075,7 @@ fn literal_owner_slots_remain_unassigned() {
         1
     );
 
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("namespace"),
-    )
-    .expect("load literal owner slot");
+    let native = crate::test_support::load_native(&decoded);
     let record = &native.object_graphs[0].records[0];
     assert_eq!(
         record.owner,
@@ -1167,14 +1139,7 @@ fn native_namespace_binds_and_validates_definition_values() {
         ),
         0
     );
-    let mut native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("namespace"),
-    )
-    .expect("load definition-bound value");
+    let mut native = crate::test_support::load_native(&decoded);
     assert_eq!(
         native.entity_records[0].definition_value(),
         Some(&CatiaDefinitionValue {

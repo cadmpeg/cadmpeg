@@ -41,7 +41,9 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputRelationBinding,
 };
-use std::collections::BTreeMap;
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::history;
+use crate::test_support::records::{history_feature, input_name};
 
 mod compound_dimensions;
 mod dynamic_relations;
@@ -348,48 +350,17 @@ fn circle_scalar(
 
 fn lane(classes: Vec<FeatureInputClass>, scalars: Vec<FeatureInputScalar>) -> FeatureInputLane {
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
         classes,
-        names: Vec::new(),
         scalars,
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 
 fn sketch_history() -> Vec<FeatureHistory> {
-    vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "sketch".into(),
-            parent: "history".into(),
-            xml_tag: "Sketch".into(),
-            tree_parent: None,
-            source_id: None,
-            ordinal: 0,
-            name: "Sketch".into(),
-            kind: "Sketch".into(),
-            input_class: None,
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }]
+    vec![history(vec![Feature {
+        xml_tag: "Sketch".into(),
+        ..history_feature("sketch", "Sketch", "Sketch", None)
+    }])]
 }
 
 #[test]
@@ -872,14 +843,8 @@ fn declaration_reaches_compatible_scalar_after_auxiliary_records() {
     let relation_class = class(10, "sgPntPntHorDist");
     let driving = scalar(200, FeatureInputScalarRole::Driving);
     let mut lane = lane(vec![relation_class], vec![driving.clone()]);
-    lane.names.push(FeatureInputName {
-        id: "name-sketch".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 0,
-        object_id: None,
-        value: "Sketch".into(),
-    });
+    lane.names
+        .push(input_name("name-sketch", "lane", 0, "Sketch"));
 
     let instances = relation_instances(&sketch_history(), &lane, linear())
         .unwrap()
@@ -900,14 +865,8 @@ fn declaration_stops_before_the_next_relation_class() {
     let second = class(100, "sgPntPntVertDist");
     let driving = scalar(200, FeatureInputScalarRole::Driving);
     let mut lane = lane(vec![first, second.clone()], vec![driving]);
-    lane.names.push(FeatureInputName {
-        id: "name-sketch".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 0,
-        object_id: None,
-        value: "Sketch".into(),
-    });
+    lane.names
+        .push(input_name("name-sketch", "lane", 0, "Sketch"));
 
     let instances = relation_instances(&sketch_history(), &lane, linear())
         .unwrap()
@@ -1004,14 +963,7 @@ fn ambiguous_relation_declarations_leave_scalar_unbound() {
 /// is the interval's end, not the span.
 #[test]
 fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
-    let mut history = sketch_history();
-    history[0].features[0].id = "first".into();
-    history[0].features[0].name = "First".into();
-    let mut second = history[0].features[0].clone();
-    second.id = "second".into();
-    second.name = "Second".into();
-    second.ordinal = 1;
-    history[0].features.push(second);
+    let history = first_and_second_sketch_history();
 
     let mut relation_scalar = scalar(150, FeatureInputScalarRole::Driving);
     relation_scalar.feature_ref = Some("first".into());
@@ -1020,21 +972,10 @@ fn a_class_inside_an_interval_takes_the_interval_end_not_the_unknown_span() {
         vec![relation_scalar.clone()],
     );
     lane.names = vec![
+        input_name("name-first", "lane", 0, "First"),
         FeatureInputName {
-            id: "name-first".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            object_id: None,
-            value: "First".into(),
-        },
-        FeatureInputName {
-            id: "name-second".into(),
-            parent: "lane".into(),
             ordinal: 1,
-            offset: 200,
-            object_id: None,
-            value: "Second".into(),
+            ..input_name("name-second", "lane", 200, "Second")
         },
     ];
 
@@ -1083,8 +1024,9 @@ fn a_class_in_the_open_last_interval_reaches_the_highest_scalar_offset() {
     assert_eq!(intervals, vec![(0, None, "sketch".to_owned())]);
 }
 
-#[test]
-fn relation_declarations_do_not_cross_feature_intervals() {
+/// The sketch history with the features `first` and `second`, at ordinals `0`
+/// and `1`.
+fn first_and_second_sketch_history() -> Vec<FeatureHistory> {
     let mut history = sketch_history();
     history[0].features[0].id = "first".into();
     history[0].features[0].name = "First".into();
@@ -1093,26 +1035,21 @@ fn relation_declarations_do_not_cross_feature_intervals() {
     second.name = "Second".into();
     second.ordinal = 1;
     history[0].features.push(second);
+    history
+}
+
+#[test]
+fn relation_declarations_do_not_cross_feature_intervals() {
+    let history = first_and_second_sketch_history();
 
     let mut relation_scalar = scalar(120, FeatureInputScalarRole::Driving);
     relation_scalar.feature_ref = Some("second".into());
     let mut lane = lane(vec![class(10, "sgPntPntDist")], vec![relation_scalar]);
     lane.names = vec![
+        input_name("name-first", "lane", 0, "First"),
         FeatureInputName {
-            id: "name-first".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            object_id: None,
-            value: "First".into(),
-        },
-        FeatureInputName {
-            id: "name-second".into(),
-            parent: "lane".into(),
             ordinal: 1,
-            offset: 100,
-            object_id: None,
-            value: "Second".into(),
+            ..input_name("name-second", "lane", 100, "Second")
         },
     ];
 
@@ -1139,21 +1076,10 @@ fn metadata_records_do_not_split_relation_feature_intervals() {
     relation_scalar.feature_ref = Some("sketch".into());
     let mut lane = lane(vec![class(110, "sgPntPntDist")], vec![relation_scalar]);
     lane.names = vec![
+        input_name("name-sketch", "lane", 0, "Sketch"),
         FeatureInputName {
-            id: "name-sketch".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            object_id: None,
-            value: "Sketch".into(),
-        },
-        FeatureInputName {
-            id: "name-attribute".into(),
-            parent: "lane".into(),
             ordinal: 1,
-            offset: 100,
-            object_id: None,
-            value: "Attribute-Definition".into(),
+            ..input_name("name-attribute", "lane", 100, "Attribute-Definition")
         },
     ];
 
@@ -1249,21 +1175,10 @@ fn circle_dimension_binds_driver_inside_declared_entity_handle() {
         vec![first.clone(), nested_display.clone(), nested_driver.clone()],
     );
     lane.names = vec![
+        input_name("name-first", "lane", 20, "D1"),
         FeatureInputName {
-            id: "name-first".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 20,
-            object_id: None,
-            value: "D1".into(),
-        },
-        FeatureInputName {
-            id: "name-nested".into(),
-            parent: "lane".into(),
             ordinal: 1,
-            offset: 40,
-            object_id: None,
-            value: "D4".into(),
+            ..input_name("name-nested", "lane", 40, "D4")
         },
     ];
 
@@ -1573,21 +1488,10 @@ fn circle_dimension_groups_repeated_display_scalars_by_name_and_entity() {
         vec![first.clone(), second, third, different_name],
     );
     lane.names = vec![
+        input_name("name-d1", "lane", 20, "D1"),
         FeatureInputName {
-            id: "name-d1".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 20,
-            object_id: None,
-            value: "D1".into(),
-        },
-        FeatureInputName {
-            id: "name-d2".into(),
-            parent: "lane".into(),
             ordinal: 1,
-            offset: 50,
-            object_id: None,
-            value: "D2".into(),
+            ..input_name("name-d2", "lane", 50, "D2")
         },
     ];
 

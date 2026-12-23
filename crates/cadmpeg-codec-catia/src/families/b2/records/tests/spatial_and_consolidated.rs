@@ -8,12 +8,8 @@ use crate::test_support::test_b2::{
     b2_edge_node_stream, b2_wide_cylinder_stream, inner_no_directory_b2_catpart,
 };
 use crate::variant::Variant;
-use crate::CatiaCodec;
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
-use std::io::Cursor;
 
 #[test]
 fn b2_spatial_circle_parser_reads_the_model_space_frame_and_range() {
@@ -92,19 +88,10 @@ fn b2_cylinder_parser_reads_independent_repeated_frames() {
 
 #[test]
 fn decode_inner_no_directory_transfers_b2_cylinder() {
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
-            ctx,
-            inner_no_directory_b2_catpart()
-        ))
-        .expect("scan the container")
-        .variant,
-        Variant::InnerNoDirectory
+    let result = crate::test_support::decode_catpart_as(
+        inner_no_directory_b2_catpart(),
+        Variant::InnerNoDirectory,
     );
-    let mut cur = Cursor::new(inner_no_directory_b2_catpart());
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
     assert!(matches!(
         result.ir().geometry.surfaces[0].geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))

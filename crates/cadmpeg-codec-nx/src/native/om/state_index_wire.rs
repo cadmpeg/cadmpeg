@@ -7,7 +7,6 @@ use super::{OmAuditTrailRow, OmOperationStateCounter};
 use crate::om::roll_forward::OperationStateGroupRow;
 use crate::om::state_index::StateIndexToken;
 use crate::om::state_slots::StateSlots;
-use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -266,12 +265,10 @@ impl<'a> OmOperationStateSlotRef<'a> {
 
 impl Serialize for StateSlots<Option<StateIndexToken>> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.len()))?;
-        for (ordinal, slot) in self.iter() {
-            sequence
-                .serialize_element(&OmOperationStateSlotRef::from_slot(ordinal, slot.as_ref()))?;
-        }
-        sequence.end()
+        serializer.collect_seq(
+            self.iter()
+                .map(|(ordinal, slot)| OmOperationStateSlotRef::from_slot(ordinal, slot.as_ref())),
+        )
     }
 }
 
@@ -394,12 +391,15 @@ mod tests {
     };
     use crate::native::om::state_status::OmOperationStateStatus;
     use crate::om::state_status::StateStatusPayload;
+    use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::assert_extent_bounds;
+    use crate::test_support::test_wire::with_member;
+    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
     use serde::Serialize;
 
     fn preserves_wire<T: Serialize + serde::de::DeserializeOwned>(json: &str) {
-        let value: T = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_string(&value).unwrap(), json);
+        assert_canonical_wire::<T>(json);
     }
 
     fn preserves_row_wire(json: &str) {
@@ -423,43 +423,25 @@ mod tests {
     #[test]
     fn audit_borrowed_wire_preserves_owned_bytes() {
         let json = r#"{"id":"nx:om:audit#0","section_link":"section","ordinal":2,"raw_ordinal":"02","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"040213e000000000a00000","source_entry":"om","source_offset":0,"end_offset":11}"#;
-        let record: OmAuditTrailRow = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&OmAuditTrailRowWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_wire::<OmAuditTrailRow, OmAuditTrailRowWire>(json);
     }
 
     #[test]
     fn audit_retained_limit_refuses_before_raw_frame_allocation() {
         let json = r#"{"id":"nx:om:audit#0","section_link":"section","ordinal":2,"raw_ordinal":"02","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"040213e000000000a00000","source_entry":"om","source_offset":0,"end_offset":11}"#;
-        let record: OmAuditTrailRow = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<OmAuditTrailRow>(json);
     }
 
     #[test]
     fn counter_borrowed_wire_preserves_owned_bytes() {
         let json = r#"{"id":"nx:om:counter#0","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"900000","introduced_state":1,"modified_state":2,"object_index_source_offset":102,"source_entry":"om","source_offset":100}"#;
-        let record: OmOperationStateCounter = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&OmOperationStateCounterWire::from(record.clone())).unwrap()
-        );
+        assert_borrowed_wire::<OmOperationStateCounter, OmOperationStateCounterWire>(json);
     }
 
     #[test]
     fn counter_retained_limit_refuses_before_token_clone() {
         let json = r#"{"id":"nx:om:counter#0","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"900000","introduced_state":1,"modified_state":2,"object_index_source_offset":102,"source_entry":"om","source_offset":100}"#;
-        let record: OmOperationStateCounter = serde_json::from_str(json).unwrap();
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
-        );
+        assert_wire_native_limit::<OmOperationStateCounter>(json);
     }
 
     #[test]
@@ -471,12 +453,12 @@ mod tests {
             ("end_offset", cadmpeg_core::json!(12)),
             ("source_offset", cadmpeg_core::json!(u64::MAX)),
         ] {
-            let mut invalid = wire.clone();
-            invalid[field] = replacement;
-            assert!(json::from_value::<OmAuditTrailRow>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert!(
+                json::from_value::<OmAuditTrailRow>(with_member(&wire, field, replacement))
+                    .unwrap_err()
+                    .to_string()
+                    .contains(field)
+            );
         }
         let mut boundary = wire;
         boundary["source_offset"] = (u64::MAX - 11).into();
@@ -489,24 +471,18 @@ mod tests {
     fn counter_rows_derive_index_position_and_bound_full_extent() {
         let json = r#"{"id":"counter","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"900000","introduced_state":1,"modified_state":2,"object_index_source_offset":102,"source_entry":"om","source_offset":100}"#;
         preserves_wire::<OmOperationStateCounter>(json);
-        let wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        let mut mismatch = wire.clone();
-        mismatch["object_index_source_offset"] = 103.into();
-        assert!(json::from_value::<OmOperationStateCounter>(mismatch)
-            .unwrap_err()
-            .to_string()
-            .contains("object_index_source_offset"));
-        let mut boundary = wire.clone();
-        boundary["source_offset"] = (u64::MAX - 8).into();
-        boundary["object_index_source_offset"] = (u64::MAX - 6).into();
-        assert!(json::from_value::<OmOperationStateCounter>(boundary).is_ok());
-        let mut overflow = wire;
-        overflow["source_offset"] = (u64::MAX - 7).into();
-        overflow["object_index_source_offset"] = (u64::MAX - 5).into();
-        assert!(json::from_value::<OmOperationStateCounter>(overflow)
-            .unwrap_err()
-            .to_string()
-            .contains("source_offset"));
+        assert_extent_bounds::<OmOperationStateCounter>(
+            json,
+            ("object_index_source_offset", 103),
+            &[
+                ("source_offset", u64::MAX - 8),
+                ("object_index_source_offset", u64::MAX - 6),
+            ],
+            &[
+                ("source_offset", u64::MAX - 7),
+                ("object_index_source_offset", u64::MAX - 5),
+            ],
+        );
     }
 
     #[test]

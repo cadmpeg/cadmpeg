@@ -884,18 +884,48 @@ pub(crate) fn corner_relief(reader: &mut Reader<'_>) -> Res<V> {
     corner_feature(reader, "moCornerRelief_c", "corner relief", RELIEF_WINDOW)
 }
 
-/// `moBreakCornerFeat_c`: the feature, whose block has no children, the 126 bytes of a corner relief's tail, the size's
-/// display objects and, up to the next named object, the break corner's own objects (parameter objects, `moCompEdge_c`
-/// objects with their edge references, and objects that class declarations open), whose fields are open (DR-1190). The
-/// next named object frames them, and the bytes between give their class declarations and objects their map indices.
+/// The break corner's stored word, dimensions and edge components. Shape
+/// semantics remain open until the stored solid establishes them.
 pub(crate) fn break_corner(reader: &mut Reader<'_>) -> Res<V> {
-    corner_feature(
-        reader,
-        "moBreakCornerFeat_c",
-        "break corner",
-        BREAK_CORNER_WINDOW,
-    )
+    let mut head = feature(reader, "moBreakCornerFeat_c")?;
+    let word = reader.pu32(reader.p + relief_tail::WORD)?;
+    corner_feature_tail(reader, "break corner")?;
+    let mut dims = Vec::new();
+    displays(reader, &mut dims)?;
+    let end = named_object_within(reader, reader.p, BREAK_CORNER_WINDOW, true)?
+        .ok_or_else(|| bad("break corner: no next object"))?;
+    let mut objects = Vec::new();
+    while reader.p < end && isclass(reader, reader.p, BREAK_CORNER_CLASSES)? {
+        let snapshot = reader.snapshot();
+        match reader.ptr(Some(BREAK_CORNER_CLASSES)) {
+            Ok(object) if reader.p <= end => objects.push(object),
+            Err(error @ (Stop::Refused(_) | Stop::DepthLimit)) => return Err(error),
+            _ => {
+                reader.restore(snapshot);
+                break;
+            }
+        }
+    }
+    let complete = reader.p == end;
+    reader.jump(end)?;
+    head.set("break_corner_word", V::from(word));
+    head.set("dims", V::from(dims));
+    head.set("corner_objects", V::from(objects));
+    head.set("corner_objects_complete", V::Bool(complete));
+    Ok(head)
 }
+
+const BREAK_CORNER_CLASSES: &[&str] = &[
+    "moLengthParameter_c",
+    "moAngleParameter_c",
+    "moScalerParameter_c",
+    "moIntegerParameter_c",
+    "moCompEdge_c",
+    "moEdgeRef_c",
+    "moSurfaceIdRep_c",
+    "moFilletSurfIdRep_c",
+    "suObArray",
+];
 
 /// A sheet-metal corner feature of class `class`, called `label` in refusals: the feature, the tail of
 /// [`corner_feature_tail`], the display objects and the objects that the next named object within `window` bytes of the
@@ -2084,15 +2114,19 @@ const ENDTAG: &[u8] = &[
     0, b'_', 0,
 ];
 
+/// The class name of the object at `at`, from its declaration or its tag.
+pub(crate) fn class_name_at(r: &Reader<'_>, at: usize) -> Res<Option<String>> {
+    Ok(if r.pu16(at)? == 0xffff {
+        let n = usize::from(r.pu16(at + 4)?);
+        Some(r.slice(at + 6, n).iter().map(|&b| char::from(b)).collect())
+    } else {
+        r.tagged_class_at(at).map(std::string::ToString::to_string)
+    })
+}
+
 /// `endtag_next`.
 pub(crate) fn endtag_next(r: &Reader<'_>) -> Res<bool> {
-    let w = r.pu16(r.p)?;
-    let c: String = if w == 0xffff {
-        let n = usize::from(r.pu16(r.p + 4)?);
-        r.slice(r.p + 6, n).iter().map(|&b| char::from(b)).collect()
-    } else if let Some(class) = r.tagged_class_at(r.p) {
-        class.to_string()
-    } else {
+    let Some(c) = class_name_at(r, r.p)? else {
         return Ok(false);
     };
     let window = r.slice(r.p, 120);
@@ -2614,21 +2648,7 @@ pub(crate) fn oldgeo(reader: &mut Reader<'_>) -> Res<bool> {
 /// `GEO_END.search(r.b, start, end) is not None` (the search core's
 /// `geo_frame` makes).
 pub(crate) fn geo_end_found(r: &Reader<'_>, start: usize, end: usize) -> bool {
-    let end = end.min(r.len());
-    let b = r.b;
-    let head = [0, 0, 0, 0, 0, 0, 0xf0, 0x3f];
-    let tail = |at: usize| {
-        let Some(&kind) = b.get(at) else {
-            return false;
-        };
-        at + 12 <= end && matches!(kind, 2..=4) && geo_tail_words(&b[at + 1..at + 12])
-    };
-    (start..end).any(|s| {
-        s + 8 <= end
-            && b[s..s + 8] == head
-            && ((s + 9 <= end && b[s + 8] == 0 && tail(s + 9))
-                || (s + 11 <= end && b[s + 8..s + 11] == [0, 0, 0] && tail(s + 11)))
-    })
+    geo_end(r, start, end).is_some()
 }
 
 /// `x[1]` of a pointer tuple: an object's class, a reference's index; a null
@@ -3382,7 +3402,7 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
     if cls == "moSketchBlockDef_c" {
         sketch::planeframe(r, false)?;
         if r.zeros(r.p + 20, 8) && objat(r, r.p + 28) && !r.zeros(r.p, 16) {
-            let guid = super::super::reader::hex(r.slice(r.p, 16));
+            let guid = cadmpeg_core::text::lower_hex(r.slice(r.p, 16));
             n.set("guid", V::from(guid));
             r.skip(28);
         }
@@ -4159,22 +4179,25 @@ const CHOOSER_PAD: usize = 8;
 /// The step of those zero bytes.
 const CHOOSER_PAD_STEP: usize = 2;
 
-/// `zrun_to`: the length of the zero run at `q` when an object of
-/// class `cls` follows it, else 0.
-pub(crate) fn zrun_to(r: &Reader<'_>, q: usize, cls: &str) -> Res<usize> {
+/// The count of zero bytes at `q`, at most 4096.
+fn zero_run(r: &Reader<'_>, q: usize) -> Res<usize> {
     let mut z = 0;
     while q + z < r.len() && r.byte(q + z)? == 0 && z < 4096 {
         z += 1;
     }
+    Ok(z)
+}
+
+/// `zrun_to`: the length of the zero run at `q` when an object of
+/// class `cls` follows it, else 0.
+pub(crate) fn zrun_to(r: &Reader<'_>, q: usize, cls: &str) -> Res<usize> {
+    let z = zero_run(r, q)?;
     Ok(if isclass(r, q + z, &[cls])? { z } else { 0 })
 }
 
 /// The length of the zero run at `q` when an object follows it, else 0.
 fn zrun_object(r: &Reader<'_>, q: usize) -> Res<usize> {
-    let mut z = 0;
-    while q + z < r.len() && r.byte(q + z)? == 0 && z < 4096 {
-        z += 1;
-    }
+    let z = zero_run(r, q)?;
     Ok(if objat(r, q + z) { z } else { 0 })
 }
 
@@ -7043,11 +7066,7 @@ pub(crate) fn featurestate(r: &mut Reader<'_>) -> Res<V> {
     } else {
         Ptr::Null
     };
-    let Some(next) = next_object_within(r, r.p, FEATURE_STATE_REACH)? else {
-        return Err(bad(format!("feature state end at +{}", r.p)));
-    };
-    let bytes = r.slice(r.p, next - r.p).to_vec();
-    r.p = next;
+    let bytes = bytes_to_next_object(r, FEATURE_STATE_REACH, "feature state")?;
     Ok(V::map([
         ("words", list(words)),
         ("child", V::from(child)),
@@ -7063,11 +7082,7 @@ const FIXED_FACE_REACH: usize = 256;
 pub(crate) fn fixedface(r: &mut Reader<'_>) -> Res<V> {
     let words = u32s(r, 2)?;
     let face = r.ptr(None)?;
-    let Some(next) = next_object_within(r, r.p, FIXED_FACE_REACH)? else {
-        return Err(bad(format!("fixed face end at +{}", r.p)));
-    };
-    let bytes = r.slice(r.p, next - r.p).to_vec();
-    r.p = next;
+    let bytes = bytes_to_next_object(r, FIXED_FACE_REACH, "fixed face")?;
     Ok(V::map([
         ("words", list(words)),
         ("face", V::from(face)),
@@ -7891,13 +7906,20 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
 /// The most bytes of an extend surface's id keeper or of its data's tail.
 const EXTEND_KEEPER_REACH: usize = 1024;
 
-/// `moExtendRefSurfIdKeeper_c`: its bytes up to the next object.
-pub(crate) fn extendkeeper(r: &mut Reader<'_>) -> Res<V> {
-    let Some(next) = next_object_within(r, r.p, EXTEND_KEEPER_REACH)? else {
-        return Err(bad(format!("extend keeper end at +{}", r.p)));
+/// The bytes from the cursor to the next object within `reach`. `what` names
+/// the record in the error.
+fn bytes_to_next_object(r: &mut Reader<'_>, reach: usize, what: &str) -> Res<Vec<u8>> {
+    let Some(next) = next_object_within(r, r.p, reach)? else {
+        return Err(bad(format!("{what} end at +{}", r.p)));
     };
     let bytes = r.slice(r.p, next - r.p).to_vec();
     r.p = next;
+    Ok(bytes)
+}
+
+/// `moExtendRefSurfIdKeeper_c`: its bytes up to the next object.
+pub(crate) fn extendkeeper(r: &mut Reader<'_>) -> Res<V> {
+    let bytes = bytes_to_next_object(r, EXTEND_KEEPER_REACH, "extend keeper")?;
     Ok(V::Bytes(bytes))
 }
 
@@ -7906,11 +7928,7 @@ pub(crate) fn extendkeeper(r: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn extenddata(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u16()?;
     let edges = ptrs(r, usize::from(n))?;
-    let Some(next) = next_object_within(r, r.p, EXTEND_KEEPER_REACH)? else {
-        return Err(bad(format!("extend data end at +{}", r.p)));
-    };
-    let bytes = r.slice(r.p, next - r.p).to_vec();
-    r.p = next;
+    let bytes = bytes_to_next_object(r, EXTEND_KEEPER_REACH, "extend data")?;
     Ok(V::map([
         ("edges", V::from(edges)),
         ("tail", V::Bytes(bytes)),

@@ -93,7 +93,13 @@ pub(crate) fn project(
     let parameters = records.parameters;
     let has_rules = !features.sheet_metal_styles.is_empty();
     project_history(ctx, ir, reads, has_rules, losses)?;
-    parameters::project(ctx, ir, reads.parameters, records)?;
+    parameters::project(
+        ctx,
+        ir,
+        reads.parameters,
+        records,
+        &parameters::count_parameters(reads.nodes),
+    )?;
     losses.extend(sketches::project(ctx, ir, reads)?);
     sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;
     finish(
@@ -515,13 +521,10 @@ fn timeline_of<'ir>(ir: &'ir CadIr, at: &Position) -> Option<&'ir Container> {
 }
 
 fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("inventor"), kind)
+    Ok(FeatureOperation::native(
+        cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("inventor"), kind)
             .ok_or_else(|| CodecError::malformed("Inventor v11 operation kind is blank"))?,
-        marker: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })
+    ))
 }
 
 /// The native options that state the folder holding a work-geometry datum
