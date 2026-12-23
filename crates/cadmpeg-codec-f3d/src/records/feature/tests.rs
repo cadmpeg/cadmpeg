@@ -1710,7 +1710,7 @@ fn thickness_copy_requires_a_positive_finite_value() {
             "edge_wrapper_record_index": 1, "edge_group_record_index": 2,
             "edge_operand_record_index": 5, "aggregate_group_record_index": 6,
             "aggregate_operand_record_index": 9,
-            "parameter_owners": {"gap": 10, "length": 11}, "form": "flat",
+            "parameter_owners": {"gap": 10, "length": 11}, "form": "flat", "frame": "version_seven",
             "settings_record_index": 12, "thickness_copy": radius, "thickness_copy_offset": 100,
             "bend_position": "adjacent", "flipped": false
         });
