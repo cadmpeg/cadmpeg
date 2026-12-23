@@ -15,8 +15,9 @@ fn reverse_normal_body_pick(
 }
 
 /// The pick of a body operand that selects body 1 and whose other identity
-/// names the body `disputed`, or that selects the face `face` alone. `native` keeps the reversal in the terms of the
-/// source, as for a scope that is not read.
+/// names the body `disputed`, or that selects the face `face` of the entering
+/// state alone. `native` keeps the reversal in the terms of the source, as for a
+/// scope that is not read.
 fn reverse_normal_body_case(
     entering_slot: Option<i64>,
     existing: Option<BodyId>,
@@ -67,6 +68,11 @@ fn reverse_normal_body_case(
             .remove(0);
         body.id = BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
         topology.bodies.push(body);
+    }
+    if let Some(slot) = face {
+        topology
+            .faces
+            .push(bare_face(&format!("f3d:brep:entity#{slot}")));
     }
     let base_id = base.id.clone();
     let (mut ir, definition) = base_ir(
@@ -174,14 +180,16 @@ fn reverse_normal_keeps_native_body_without_matching_entering_state() {
 /// to nothing. The option of the native form takes any entity.
 #[test]
 fn a_reversal_resolves_no_face() {
-    let (pick, marks, _) = reverse_normal_body_case(Some(1), None, None, Some(1), false);
+    let (pick, marks, _) = reverse_normal_body_case(Some(1), None, None, Some(5), false);
     assert_eq!(pick.resolved, None);
     assert!(marks.is_empty());
-    let (pick, _, _) = reverse_normal_body_case(Some(1), None, None, Some(1), true);
-    assert!(matches!(
-        pick.resolved.as_deref(),
-        Some([EntityRef::Face(_)])
-    ));
+    let (pick, _, _) = reverse_normal_body_case(Some(1), None, None, Some(5), true);
+    assert_eq!(
+        pick.resolved,
+        Some(vec![EntityRef::Face(
+            FaceId::mint("f3d:brep:entity#5").unwrap()
+        )])
+    );
 }
 
 #[test]
