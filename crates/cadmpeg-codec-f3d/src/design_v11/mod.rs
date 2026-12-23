@@ -523,6 +523,7 @@ pub(crate) fn project_with_states(
             &hosted_prefixes,
             &features,
             &scoped_parameters,
+            &ir.model.product_definitions,
             losses,
         );
     }
