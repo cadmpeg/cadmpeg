@@ -21,6 +21,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, SketchInputEntity,
     SketchInputKind, SketchRelationKind,
 };
+use crate::test_support::put_f64_fields;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -108,19 +109,21 @@ fn compact_line_reference_rejects_conflicting_eight_and_nine_scalar_directions()
     let mut payload = vec![0; 112];
     payload[..8].copy_from_slice(&HANDLES);
     payload[12..16].copy_from_slice(&7000u32.to_le_bytes());
-    for (offset, value) in [
-        (24, 0.1f64),
-        (32, 0.2),
-        (40, 0.3),
-        (48, 0.4),
-        (56, 0.5),
-        (64, 1.0),
-        (72, 0.0),
-        (80, 0.0),
-        (88, 1.0),
-    ] {
-        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        0,
+        &[
+            (24, 0.1f64),
+            (32, 0.2),
+            (40, 0.3),
+            (48, 0.4),
+            (56, 0.5),
+            (64, 1.0),
+            (72, 0.0),
+            (80, 0.0),
+            (88, 1.0),
+        ],
+    );
 
     assert!(compact_line_reference_directions_test(&payload, 0, payload.len(), &[]).is_empty());
 }
@@ -131,15 +134,17 @@ fn compact_line_reference_rejects_conflicting_layout_candidates() {
     let handles = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     payload[..8].copy_from_slice(&handles);
     payload[12..16].copy_from_slice(&7000u32.to_le_bytes());
-    for (offset, value) in [
-        (56, 1.0f64),
-        (64, 0.0),
-        (72, 0.0),
-        (80, 0.0),
-        (88, f64::from_bits(0x3ff0_0000_0000_0001)),
-    ] {
-        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        0,
+        &[
+            (56, 1.0f64),
+            (64, 0.0),
+            (72, 0.0),
+            (80, 0.0),
+            (88, f64::from_bits(0x3ff0_0000_0000_0001)),
+        ],
+    );
     payload[96..104].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
     payload[116..118].copy_from_slice(&0x8200u16.to_le_bytes());
     payload[134..136].copy_from_slice(&[0xff; 2]);

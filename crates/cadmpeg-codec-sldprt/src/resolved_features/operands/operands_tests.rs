@@ -8,9 +8,57 @@ use super::{
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity, SketchInputKind,
-    SketchInputLink, SketchRelationKind,
+    SketchInputLink, SketchInputLinks, SketchRelationKind,
 };
+use crate::test_support::sketch_records::marker_links;
 use std::collections::HashMap;
+
+/// The marker `id` of the feature `"feature"` whose ordinal and offset are both
+/// `position`, with the native `(object_index, local_id)` identity `identity` and
+/// no state value.
+fn operand_marker(
+    id: &str,
+    position: u32,
+    (object_index, local_id): (Option<u32>, Option<u32>),
+    kind: SketchInputKind,
+    coordinates_m: Option<[f64; 2]>,
+) -> SketchInputEntity {
+    let mut marker = SketchInputEntity::new(id, "lane", position, u64::from(position), kind)
+        .with_test_identity(object_index, local_id);
+    marker.feature_ref = Some("feature".into());
+    marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+    marker
+}
+
+/// The links of selector `selector` to `targets` by their local identifiers.
+fn links_to(selector: u16, targets: &[SketchInputEntity]) -> Option<SketchInputLinks> {
+    let links = targets
+        .iter()
+        .map(|target| {
+            let local_id = target.local_id().expect("local identity");
+            (
+                u16::try_from(local_id).expect("u16 local identity"),
+                target.id(),
+            )
+        })
+        .collect::<Vec<_>>();
+    marker_links(selector, &links)
+}
+
+/// A point marker whose local id is its position and that has no object index.
+fn point_operand_marker(
+    id: &str,
+    position: u32,
+    coordinates_m: Option<[f64; 2]>,
+) -> SketchInputEntity {
+    operand_marker(
+        id,
+        position,
+        (None, Some(position)),
+        SketchInputKind::Point,
+        coordinates_m,
+    )
+}
 
 #[test]
 fn qualified_operand_falls_back_to_marker_family_ordinal() {
@@ -48,45 +96,20 @@ fn qualified_operand_falls_back_to_marker_family_ordinal() {
 
 #[test]
 fn line_distance_operand_selects_a_point_coded_linked_line_handle() {
-    let endpoint = |id: &str, local_id, u| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            local_id,
-            u64::from(local_id),
-            SketchInputKind::Point,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, Some(local_id));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([u, 0.0]);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let endpoints = [endpoint("first", 2, 1.0), endpoint("second", 3, 2.0)];
+    let endpoints = [
+        point_operand_marker("first", 2, Some([1.0, 0.0])),
+        point_operand_marker("second", 3, Some([2.0, 0.0])),
+    ];
     let handle = {
-        let marker_id: String = "line-handle".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 16, 16, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, Some(16));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([9.0, 9.0]);
-        constructed_marker.links = crate::records::SketchInputLinks::new(
-            0x8386,
-            endpoints
-                .iter()
-                .map(|endpoint| SketchInputLink {
-                    local_id: u16::try_from(endpoint.local_id().expect("local identity"))
-                        .expect("u16 local identity"),
-                    entity_ref: endpoint.id().to_string(),
-                })
-                .collect(),
+        let mut marker = operand_marker(
+            "line-handle",
+            16,
+            (None, Some(16)),
+            SketchInputKind::Point,
+            Some([9.0, 9.0]),
         );
-        constructed_marker
+        marker.links = links_to(0x8386, &endpoints);
+        marker
     };
     let markers = [&endpoints[0], &endpoints[1], &handle];
 
@@ -110,17 +133,13 @@ fn line_distance_operand_selects_a_point_coded_linked_line_handle() {
 #[test]
 fn qualified_operand_selects_one_coordinate_marker_in_a_reused_local_id() {
     let marker = |id: &str, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, 0, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, Some(7));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        operand_marker(
+            id,
+            0,
+            (None, Some(7)),
+            SketchInputKind::Point,
+            coordinates_m,
+        )
     };
     let markers = [
         marker("reference", None),
@@ -139,23 +158,13 @@ fn qualified_operand_selects_one_coordinate_marker_in_a_reused_local_id() {
 
 #[test]
 fn qualified_point_operand_selects_a_curve_marker_locus() {
-    let marker = {
-        let marker_id: String = "line-locus".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            0,
-            0,
-            SketchInputKind::LineOrCircle,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, Some(16));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]);
-        constructed_marker.links = None;
-        constructed_marker
-    };
+    let marker = operand_marker(
+        "line-locus",
+        0,
+        (None, Some(16)),
+        SketchInputKind::LineOrCircle,
+        Some([1.0, 2.0]),
+    );
     for tag in [0x837b, 0xbc7c] {
         assert_eq!(
             resolve_operand_marker(
@@ -201,25 +210,16 @@ fn qualified_point_operand_selects_a_curve_marker_locus() {
 #[test]
 fn object_indexed_bc_operands_precede_local_and_ordinal_fallbacks() {
     let marker = |id: &str, offset, object_index, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
+        operand_marker(
+            id,
             u32::try_from(offset).expect("offset fits u32"),
-            offset,
+            (
+                object_index,
+                Some(100 + u32::try_from(offset).expect("offset fits u32")),
+            ),
             kind,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(
-            object_index,
-            Some(100 + u32::try_from(offset).expect("offset fits u32")),
-        );
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+            coordinates_m,
+        )
     };
     let markers = [
         marker(
@@ -429,16 +429,13 @@ fn relation_point_operands_use_object_index_before_local_identifier() {
 #[test]
 fn relation_point_operand_rejects_ambiguous_indexed_points() {
     let marker = |id: &str| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, 0, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(7), None);
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]);
-        constructed_marker.links = None;
-        constructed_marker
+        operand_marker(
+            id,
+            0,
+            (Some(7), None),
+            SketchInputKind::Point,
+            Some([1.0, 2.0]),
+        )
     };
     let first = marker("first");
     let second = marker("second");
@@ -454,14 +451,8 @@ fn relation_point_operand_rejects_ambiguous_indexed_points() {
 #[test]
 fn point_operand_follows_relation_handle_graph_and_excludes_its_sibling() {
     let marker = |id: &str, local_id, kind, links: &[&str]| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(marker_id, marker_parent, 0, 0, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, local_id);
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = crate::records::SketchInputLinks::new(
+        let mut marker = operand_marker(id, 0, (None, local_id), kind, None);
+        marker.links = crate::records::SketchInputLinks::new(
             0,
             links
                 .iter()
@@ -471,7 +462,7 @@ fn point_operand_follows_relation_handle_graph_and_excludes_its_sibling() {
                 })
                 .collect(),
         );
-        constructed_marker
+        marker
     };
     let markers = [
         marker("first", Some(5), SketchInputKind::Point, &[]),
@@ -539,35 +530,20 @@ fn point_operand_follows_relation_handle_graph_and_excludes_its_sibling() {
 #[test]
 fn curve_operand_selects_an_arc_by_local_identifier() {
     let markers = [
-        {
-            let marker_id: String = "line-11".into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker = SketchInputEntity::new(
-                marker_id,
-                marker_parent,
-                0,
-                0,
-                SketchInputKind::LineOrCircle,
-            );
-            constructed_marker.feature_ref = Some("feature".into());
-            constructed_marker = constructed_marker.with_test_identity(None, Some(11));
-            constructed_marker.state_value = None;
-            constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
-            constructed_marker.links = None;
-            constructed_marker
-        },
-        {
-            let marker_id: String = "arc-3".into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker =
-                SketchInputEntity::new(marker_id, marker_parent, 1, 1, SketchInputKind::Arc);
-            constructed_marker.feature_ref = Some("feature".into());
-            constructed_marker = constructed_marker.with_test_identity(None, Some(3));
-            constructed_marker.state_value = None;
-            constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 1.0]);
-            constructed_marker.links = None;
-            constructed_marker
-        },
+        operand_marker(
+            "line-11",
+            0,
+            (None, Some(11)),
+            SketchInputKind::LineOrCircle,
+            Some([0.0, 0.0]),
+        ),
+        operand_marker(
+            "arc-3",
+            1,
+            (None, Some(3)),
+            SketchInputKind::Arc,
+            Some([1.0, 1.0]),
+        ),
     ];
     assert_eq!(
         resolve_operand_marker(
@@ -583,57 +559,30 @@ fn curve_operand_selects_an_arc_by_local_identifier() {
 #[test]
 fn curve_operand_follows_a_unique_local_reference_handle() {
     let markers = [
+        operand_marker(
+            "line-11",
+            0,
+            (None, Some(11)),
+            SketchInputKind::LineOrCircle,
+            Some([0.0, 0.0]),
+        ),
+        operand_marker(
+            "arc-8",
+            1,
+            (None, Some(8)),
+            SketchInputKind::Arc,
+            Some([1.0, 1.0]),
+        ),
         {
-            let marker_id: String = "line-11".into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker = SketchInputEntity::new(
-                marker_id,
-                marker_parent,
-                0,
-                0,
-                SketchInputKind::LineOrCircle,
-            );
-            constructed_marker.feature_ref = Some("feature".into());
-            constructed_marker = constructed_marker.with_test_identity(None, Some(11));
-            constructed_marker.state_value = None;
-            constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
-            constructed_marker.links = None;
-            constructed_marker
-        },
-        {
-            let marker_id: String = "arc-8".into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker =
-                SketchInputEntity::new(marker_id, marker_parent, 1, 1, SketchInputKind::Arc);
-            constructed_marker.feature_ref = Some("feature".into());
-            constructed_marker = constructed_marker.with_test_identity(None, Some(8));
-            constructed_marker.state_value = None;
-            constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 1.0]);
-            constructed_marker.links = None;
-            constructed_marker
-        },
-        {
-            let marker_id: String = "reference-3".into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker = SketchInputEntity::new(
-                marker_id,
-                marker_parent,
+            let mut marker = operand_marker(
+                "reference-3",
                 2,
-                2,
+                (None, Some(3)),
                 SketchInputKind::Relation(SketchRelationKind::Angle),
+                None,
             );
-            constructed_marker.feature_ref = Some("feature".into());
-            constructed_marker = constructed_marker.with_test_identity(None, Some(3));
-            constructed_marker.state_value = None;
-            constructed_marker.coordinates_m = None;
-            constructed_marker.links = crate::records::SketchInputLinks::new(
-                0,
-                vec![crate::records::SketchInputLink {
-                    local_id: 8,
-                    entity_ref: "arc-8".into(),
-                }],
-            );
-            constructed_marker
+            marker.links = marker_links(0, &[(8, "arc-8")]);
+            marker
         },
     ];
     assert_eq!(
@@ -650,53 +599,27 @@ fn curve_operand_follows_a_unique_local_reference_handle() {
 #[test]
 fn curve_operand_excludes_an_already_resolved_sibling_from_a_reference_handle() {
     let curve = |id: &str, local_id, offset| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
+        operand_marker(
+            id,
             u32::try_from(offset).expect("offset fits u32"),
-            offset,
+            (None, Some(local_id)),
             SketchInputKind::LineOrCircle,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, Some(local_id));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([
-            cadmpeg_core::convert::f64_from_u64(offset).expect("offset is exact in f64"),
-            0.0,
-        ]);
-        constructed_marker.links = None;
-        constructed_marker
+            Some([
+                cadmpeg_core::convert::f64_from_u64(offset).expect("offset is exact in f64"),
+                0.0,
+            ]),
+        )
     };
     let markers = [curve("curve-7", 7, 0), curve("curve-5", 5, 1), {
-        let marker_id: String = "reference-10".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
+        let mut marker = operand_marker(
+            "reference-10",
             2,
-            2,
+            (None, Some(10)),
             SketchInputKind::Relation(SketchRelationKind::Distance),
+            None,
         );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, Some(10));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = crate::records::SketchInputLinks::new(
-            0,
-            vec![
-                crate::records::SketchInputLink {
-                    local_id: 7,
-                    entity_ref: "curve-7".into(),
-                },
-                crate::records::SketchInputLink {
-                    local_id: 5,
-                    entity_ref: "curve-5".into(),
-                },
-            ],
-        );
-        constructed_marker
+        marker.links = marker_links(0, &[(7, "curve-7"), (5, "curve-5")]);
+        marker
     }];
     assert!(resolve_operand_marker(
         &markers,
@@ -719,24 +642,16 @@ fn curve_operand_excludes_an_already_resolved_sibling_from_a_reference_handle() 
 #[test]
 fn exact_local_operand_excludes_an_already_resolved_sibling() {
     let point = |id: &str, offset| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
+        operand_marker(
+            id,
             u32::try_from(offset).expect("offset fits u32"),
-            offset,
+            (None, Some(3)),
             SketchInputKind::Point,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, Some(3));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([
-            cadmpeg_core::convert::f64_from_u64(offset).expect("offset is exact in f64"),
-            0.0,
-        ]);
-        constructed_marker.links = None;
-        constructed_marker
+            Some([
+                cadmpeg_core::convert::f64_from_u64(offset).expect("offset is exact in f64"),
+                0.0,
+            ]),
+        )
     };
     let markers = [point("first", 0), point("second", 1)];
     assert_eq!(
@@ -753,18 +668,7 @@ fn exact_local_operand_excludes_an_already_resolved_sibling() {
 
 #[test]
 fn e1_operand_uses_unique_native_object_index_when_local_address_is_absent() {
-    let curve = {
-        let marker_id: String = "curve".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, 0, SketchInputKind::Arc);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(13), None);
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = None;
-        constructed_marker
-    };
+    let curve = operand_marker("curve", 0, (Some(13), None), SketchInputKind::Arc, None);
     assert_eq!(
         resolve_operand_marker(
             std::slice::from_ref(&curve),
@@ -788,16 +692,7 @@ fn e1_operand_uses_unique_native_object_index_when_local_address_is_absent() {
 #[test]
 fn line_distance_810f_operand_uses_only_a_unique_line_handle() {
     let marker = |id: &str, object_index, local_id, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(marker_id, marker_parent, 0, 0, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, local_id);
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        operand_marker(id, 0, (object_index, local_id), kind, coordinates_m)
     };
     let line = marker("line", Some(7), None, SketchInputKind::LineOrCircle, None);
     let colliding_point = marker(
@@ -862,54 +757,20 @@ fn line_distance_810f_operand_uses_only_a_unique_line_handle() {
 
 #[test]
 fn line_distance_operand_uses_an_object_indexed_relation_line_handle() {
-    let endpoint = |id: &str, offset, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            offset,
-            u64::from(offset),
-            SketchInputKind::Point,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(None, Some(offset));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
-    };
     let endpoints = [
-        endpoint("first", 1, Some([0.0, 0.0])),
-        endpoint("second", 2, Some([1.0, 0.0])),
+        point_operand_marker("first", 1, Some([0.0, 0.0])),
+        point_operand_marker("second", 2, Some([1.0, 0.0])),
     ];
     let handle = {
-        let marker_id: String = "relation-line-handle".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
+        let mut marker = operand_marker(
+            "relation-line-handle",
             16,
-            16,
+            (Some(5), Some(6)),
             SketchInputKind::Relation(SketchRelationKind::Radius),
+            None,
         );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(5), Some(6));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = crate::records::SketchInputLinks::new(
-            0,
-            endpoints
-                .iter()
-                .map(|endpoint| SketchInputLink {
-                    local_id: u16::try_from(endpoint.local_id().expect("local identity"))
-                        .expect("u16 local identity"),
-                    entity_ref: endpoint.id().to_string(),
-                })
-                .collect(),
-        );
-        constructed_marker
+        marker.links = links_to(0, &endpoints);
+        marker
     };
     let markers = [&endpoints[0], &endpoints[1], &handle];
 
@@ -926,58 +787,30 @@ fn line_distance_operand_uses_an_object_indexed_relation_line_handle() {
 
 #[test]
 fn coordinate_line_handle_uses_its_own_coordinate_and_one_point_link() {
-    let point = {
-        let marker_id: String = "point".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 1, 1, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(2), Some(2));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([2.0, 0.0]);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let relation = {
-        let marker_id: String = "relation".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            2,
-            2,
-            SketchInputKind::Relation(SketchRelationKind::Angle),
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(3), Some(3));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = None;
-        constructed_marker
-    };
+    let point = operand_marker(
+        "point",
+        1,
+        (Some(2), Some(2)),
+        SketchInputKind::Point,
+        Some([2.0, 0.0]),
+    );
+    let relation = operand_marker(
+        "relation",
+        2,
+        (Some(3), Some(3)),
+        SketchInputKind::Relation(SketchRelationKind::Angle),
+        None,
+    );
     let marker = {
-        let marker_id: String = "line-handle".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, 0, SketchInputKind::Arc);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(1), Some(1));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 0.0]);
-        constructed_marker.links = crate::records::SketchInputLinks::new(
+        let mut marker = operand_marker(
+            "line-handle",
             0,
-            vec![
-                SketchInputLink {
-                    local_id: 3,
-                    entity_ref: relation.id().to_string(),
-                },
-                SketchInputLink {
-                    local_id: 2,
-                    entity_ref: point.id().to_string(),
-                },
-            ],
+            (Some(1), Some(1)),
+            SketchInputKind::Arc,
+            Some([1.0, 0.0]),
         );
-        constructed_marker
+        marker.links = marker_links(0, &[(3, relation.id()), (2, point.id())]);
+        marker
     };
     let markers = HashMap::from([
         (marker.id(), &marker),

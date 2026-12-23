@@ -711,13 +711,7 @@ mod tests {
     fn helix_fit_preserves_small_model_units() {
         const RELATIVE_ERROR: f64 = 1e-10;
 
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         for scale in [1e-8, 1.0, 1e8] {
             let points = (0..=16)
                 .map(|index| {
@@ -744,13 +738,7 @@ mod tests {
 
     #[test]
     fn helix_polyline_fit_recovers_axis_radius_and_rise() {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let points = (0..=64)
             .map(|index| {
                 let t = f64::from(index) / 64.0;
@@ -778,13 +766,7 @@ mod tests {
 
     #[test]
     fn helix_fit_does_not_snap_axis_to_mesh_residual() {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let axis_x: f64 = 4.0e-5;
         let axis_y = -(1.0 - axis_x * axis_x).sqrt();
         let points = (0..=64)

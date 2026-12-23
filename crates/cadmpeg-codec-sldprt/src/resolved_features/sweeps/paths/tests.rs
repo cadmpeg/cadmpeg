@@ -196,7 +196,7 @@ fn an_unadmitted_selected_marker_retains_the_path() {
     let mut lane = sketch(false);
     assert!(planar(&lane, "source", None).is_some());
     let mut record = Vec::new();
-    crate::resolved_features::sweeps::tests::head(&mut record);
+    crate::test_support::sketch_records::sketch_record_head(&mut record);
     record.extend_from_slice(&[0; 40]);
     append_selected_record(&mut lane, &record);
     let offset = usize::try_from(lane.sketch_entities.last().unwrap().offset()).unwrap();
@@ -236,7 +236,7 @@ fn a_selected_spatial_curve_in_a_later_list_retains_the_path() {
     let line = lane.native_payload[first..second].to_vec();
     // A record that is neither a curve nor external ends the first curve list.
     let mut separator = Vec::new();
-    crate::resolved_features::sweeps::tests::head(&mut separator);
+    crate::test_support::sketch_records::sketch_record_head(&mut separator);
     separator.extend_from_slice(&[0; 40]);
     let mut bytes = lane.native_payload.to_vec();
     bytes.extend_from_slice(&separator);
@@ -255,7 +255,7 @@ fn a_selected_spatial_curve_in_a_later_list_retains_the_path() {
 fn a_selected_unlisted_spatial_record_retains_the_path() {
     let mut lane = sketch(true);
     let mut record = Vec::new();
-    crate::resolved_features::sweeps::tests::head(&mut record);
+    crate::test_support::sketch_records::sketch_record_head(&mut record);
     record.extend_from_slice(&[0; 40]);
     // A selector other than the point selector `4` leaves a selected record unread.
     record[head::SELECTOR..head::SELECTOR + 2].copy_from_slice(&2u16.to_le_bytes());
@@ -357,7 +357,7 @@ fn a_selected_planar_curve_in_a_later_list_is_no_path_member() {
     let second = usize::try_from(lane.sketch_entities[1].offset()).unwrap();
     let line = lane.native_payload[first..second].to_vec();
     let mut bytes = lane.native_payload.to_vec();
-    crate::resolved_features::sweeps::tests::head(&mut bytes);
+    crate::test_support::sketch_records::sketch_record_head(&mut bytes);
     bytes.extend_from_slice(&[0; 40]);
     lane.native_payload = bytes.into();
     append_selected_record(&mut lane, &line);
@@ -376,7 +376,7 @@ fn a_selected_planar_curve_in_a_later_list_is_no_path_member() {
 fn a_selector_bit_0_record_is_not_a_path_member() {
     let mut lane = sketch(false);
     let mut record = Vec::new();
-    crate::resolved_features::sweeps::tests::head(&mut record);
+    crate::test_support::sketch_records::sketch_record_head(&mut record);
     record.extend_from_slice(&[0; 40]);
     record[head::SELECTOR..head::SELECTOR + 2].copy_from_slice(&5u16.to_le_bytes());
     append_selected_record(&mut lane, &record);

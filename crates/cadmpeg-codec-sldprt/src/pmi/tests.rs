@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::records::feature_node;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -110,15 +111,12 @@ fn dimension(subtype: &str, value: f64) -> PmiDimension {
 }
 
 fn named_feature(id: &str, name: &str) -> Node {
-    Node {
-        id: FeatureId::mint(id).expect("identity grammar"),
-        name: Some(name.into()),
-        suppressed: false,
-        native_ref: String::new(),
-        role: Role::Other,
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(
+        FeatureId::mint(id).expect("identity grammar"),
+        Some(name),
+        "",
+        Role::Other,
+    )
 }
 
 #[test]

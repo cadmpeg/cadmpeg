@@ -6,6 +6,7 @@ use crate::resolved_features::markers::marker_is_geometry_locus;
 use crate::resolved_features::selections::coordinate_marker_local_links;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::SKETCH_MARKER;
+use crate::test_support::sketch_records::marker_payload;
 
 use super::super::raw2;
 #[test]
@@ -74,10 +75,7 @@ fn indexed_profile_framing_distinguishes_vertices_lines_and_arcs() {
 
 #[test]
 fn selector44_terminal_indexed_curve_is_a_line() {
-    let mut curve = vec![0; 170];
-    curve[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    curve[5..13].fill(0xff);
-    curve[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut curve = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 170);
     curve[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
     curve[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x44, 0x00]);
     curve[48..56].copy_from_slice(&1.0f64.to_le_bytes());

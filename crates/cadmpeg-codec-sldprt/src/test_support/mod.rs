@@ -31,6 +31,28 @@ pub(crate) fn put_cstring(bytes: &mut Vec<u8>, text: &str) {
     bytes.extend(cstring(text));
 }
 
+/// Writes each little-endian f64 `value` of `fields` at `base + offset`.
+pub(crate) fn put_f64_fields(bytes: &mut [u8], base: usize, fields: &[(usize, f64)]) {
+    for &(offset, value) in fields {
+        bytes[base + offset..base + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+/// Appends a class declaration: `ff ff`, the u16 `schema`, the u16 length of
+/// `class` and its bytes. Returns the declaration's offset.
+pub(crate) fn put_class_declaration(bytes: &mut Vec<u8>, schema: u16, class: &str) -> usize {
+    let offset = bytes.len();
+    bytes.extend([0xff, 0xff]);
+    bytes.extend(schema.to_le_bytes());
+    bytes.extend(
+        u16::try_from(class.len())
+            .expect("a class name")
+            .to_le_bytes(),
+    );
+    bytes.extend(class.as_bytes());
+    offset
+}
+
 /// The desktop policy with the nesting limit `max_recursion_depth`.
 pub(crate) fn recursion_depth_policy(max_recursion_depth: u64) -> DecodePolicy {
     DecodePolicy {
@@ -433,6 +455,7 @@ pub(crate) mod nist;
 pub(crate) mod parasolid;
 pub(crate) mod plane_records;
 pub(crate) mod pmi;
+pub(crate) mod records;
 pub(crate) mod sketch_records;
 pub(crate) mod swift;
 pub(crate) mod tessellation;

@@ -10,11 +10,12 @@ use crate::layout::constructed_reference_plane_fixed_frame as fixed_plane;
 use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
 use crate::layout::constructed_reference_plane_minimal_frame as minimal_plane;
 use crate::records::{
-    Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureSource,
-    ObjectId,
+    Feature, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
+use crate::test_support::datums::history;
+use crate::test_support::put_f64_fields;
+use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::BTreeMap;
 
 /// The frame of the token-written plane-data object of `lane` in
 /// `start..end`, however it is read.
@@ -27,25 +28,27 @@ fn offset_plane_frame_pair_accepts_complete_matrix_frames() {
     let cosine = 0.920_504_853_452_440_5_f64;
     let frame = |distance: f64| {
         let mut bytes = [0; 121];
-        for (offset, value) in [
-            (0, -sine * distance / 1000.0),
-            (8, 0.0),
-            (16, cosine * distance / 1000.0),
-            (24, -sine),
-            (32, 0.0),
-            (40, cosine),
-            (49, cosine),
-            (57, 0.0),
-            (65, -sine),
-            (73, 0.0),
-            (81, 1.0),
-            (89, 0.0),
-            (97, sine),
-            (105, 0.0),
-            (113, cosine),
-        ] {
-            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
+        put_f64_fields(
+            &mut bytes,
+            0,
+            &[
+                (0, -sine * distance / 1000.0),
+                (8, 0.0),
+                (16, cosine * distance / 1000.0),
+                (24, -sine),
+                (32, 0.0),
+                (40, cosine),
+                (49, cosine),
+                (57, 0.0),
+                (65, -sine),
+                (73, 0.0),
+                (81, 1.0),
+                (89, 0.0),
+                (97, sine),
+                (105, 0.0),
+                (113, cosine),
+            ],
+        );
         bytes[48] = 1;
         bytes
     };
@@ -69,19 +72,21 @@ fn minimal_reference_plane_validates_its_redundant_offset_tail() {
     let root = 13;
     let mut payload = vec![0; root + 81];
     let distance = -0.052_f64;
-    for (relative, value) in [
-        (0, 0.0_f64),
-        (8, 0.0),
-        (16, distance),
-        (24, 0.0),
-        (32, 0.0),
-        (40, 1.0),
-        (57, -0.0),
-        (65, -distance),
-        (73, 1.0),
-    ] {
-        payload[root + relative..root + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        root,
+        &[
+            (0, 0.0_f64),
+            (8, 0.0),
+            (16, distance),
+            (24, 0.0),
+            (32, 0.0),
+            (40, 1.0),
+            (57, -0.0),
+            (65, -distance),
+            (73, 1.0),
+        ],
+    );
     payload[root + 56] = 0x80;
     assert_eq!(
         minimal_reference_plane_frame(&payload),
@@ -108,9 +113,11 @@ fn class_payload(class: &str, frame: &[u8]) -> (Vec<u8>, usize) {
 
 fn matrix_frame(marker: u8) -> [u8; matrix_plane::LEN] {
     let mut frame = [0; matrix_plane::LEN];
-    for (offset, value) in [(0, 0.0125_f64), (24, 1.0), (65, 1.0), (73, 1.0), (105, 1.0)] {
-        frame[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut frame,
+        0,
+        &[(0, 0.0125_f64), (24, 1.0), (65, 1.0), (73, 1.0), (105, 1.0)],
+    );
     frame[48] = marker;
     frame
 }
@@ -147,15 +154,17 @@ fn a_face_point_plane_reads_its_matrix_frame_before_its_fixed_frame() {
     // first two rows also read as a pairwise-orthogonal fixed frame, with
     // another u-axis.
     let mut frame = [0; matrix_plane::LEN];
-    for (offset, value) in [
-        (0, 0.0125_f64),
-        (40, 1.0),
-        (57, -1.0),
-        (73, 1.0),
-        (113, 1.0),
-    ] {
-        frame[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut frame,
+        0,
+        &[
+            (0, 0.0125_f64),
+            (40, 1.0),
+            (57, -1.0),
+            (73, 1.0),
+            (113, 1.0),
+        ],
+    );
     frame[48] = 1;
     let (payload, root) = class_payload(class, &frame);
     assert_eq!(
@@ -336,30 +345,10 @@ fn plane_lane(id: &str, payload: Vec<u8>) -> FeatureInputLane {
 
 /// What a plane named `Plane3` stores in `lanes`.
 fn plane(lanes: &[FeatureInputLane]) -> Plane {
-    let histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "plane".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(2080),
-            ordinal: 0,
-            name: "Plane3".into(),
-            kind: "Plane".into(),
-            input_class: None,
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }];
+    let histories = vec![history(vec![Feature {
+        source_id: FeatureSource::from_value(2080),
+        ..history_feature("plane", "Plane3", "Plane", None)
+    }])];
     reference_planes(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &histories,
@@ -519,9 +508,11 @@ fn a_frame_another_lane_reads_without_a_token_precedes_a_tagged_frame() {
 /// `+z`, u-axis `+x` at `+49` and the normal repeated at `+73`.
 fn repeated_normal() -> [u8; fixed_plane::LEN] {
     let mut frame = [0; fixed_plane::LEN];
-    for (offset, value) in [(0, 0.0125_f64), (40, 1.0), (49, 1.0), (89, 1.0)] {
-        frame[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut frame,
+        0,
+        &[(0, 0.0125_f64), (40, 1.0), (49, 1.0), (89, 1.0)],
+    );
     frame[48] = 1;
     frame
 }

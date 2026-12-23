@@ -7,29 +7,21 @@ use crate::records::{SketchInputEntity, SketchInputKind};
 use crate::resolved_features::relation_loci::marker_accepts_locus;
 use crate::resolved_features::relation_loci::qualified_point_marker_key;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
+use crate::test_support::sketch_records::unstated_marker;
 use cadmpeg_ir::math::Point2;
 
 pub(in crate::resolved_features) fn marker(
     id: &str,
     coordinates_m: Option<[f64; 2]>,
 ) -> SketchInputEntity {
-    {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = crate::records::SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            0,
-            0,
-            SketchInputKind::Point,
-        );
-        constructed_marker.feature_ref = Some("feature-native".into());
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
-    }
+    unstated_marker(
+        id,
+        "feature-native",
+        0,
+        0,
+        SketchInputKind::Point,
+        coordinates_m,
+    )
 }
 
 fn sketch_node(

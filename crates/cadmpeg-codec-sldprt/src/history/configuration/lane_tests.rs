@@ -9,6 +9,7 @@ use crate::history::tests::feature;
 use crate::history::tests::feature_input_lane;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
+use crate::test_support::records::feature_node;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::scalar::Length;
@@ -40,15 +41,7 @@ fn node(
     native: &str,
     role: crate::design_read::nodes::Role,
 ) -> crate::design_read::nodes::Node {
-    crate::design_read::nodes::Node {
-        id,
-        name: Some(native.into()),
-        suppressed: false,
-        native_ref: native.into(),
-        role,
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(id, Some(native), native, role)
 }
 
 fn sketch_states(

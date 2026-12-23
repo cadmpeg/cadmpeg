@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::records::{Feature, FeatureInputName, ObjectId};
+use crate::test_support::records::input_name;
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -315,12 +316,14 @@ fn history(id: &str, features: Vec<Feature>) -> FeatureHistory {
 
 fn name(ordinal: u32, offset: usize, value: &str) -> FeatureInputName {
     FeatureInputName {
-        id: format!("name-{ordinal}"),
-        parent: "lane".into(),
         ordinal,
-        offset: u64::try_from(offset).unwrap(),
         object_id: ObjectId::from_value(100 + ordinal),
-        value: value.into(),
+        ..input_name(
+            &format!("name-{ordinal}"),
+            "lane",
+            u64::try_from(offset).unwrap(),
+            value,
+        )
     }
 }
 

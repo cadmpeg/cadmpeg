@@ -10,6 +10,7 @@ use crate::records::{
     FeatureContent, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputScalar, FeatureInputScalarRole,
 };
+use crate::test_support::records::history_feature;
 use std::collections::BTreeMap;
 
 #[test]
@@ -251,25 +252,13 @@ fn fillet_dimensions_are_lengths() {
 #[test]
 fn thin_cut_native_dimensions_are_lengths() {
     let feature = crate::records::Feature {
-        id: "feature".into(),
-        parent: "history".into(),
         xml_tag: "Extrusion".into(),
-        tree_parent: None,
-        source_id: None,
-        ordinal: 0,
-        name: "Thin cut".into(),
-        kind: "Cut-Extrude-Thin".into(),
-        input_class: None,
-        suppressed: false,
         parameters: BTreeMap::from([
             (cadmpeg_core::nonblank_literal!("D5"), "0.3".into()),
             (cadmpeg_core::nonblank_literal!("D6"), "0.1".into()),
             (cadmpeg_core::nonblank_literal!("D7"), "0.2".into()),
         ]),
-        dimension_properties: BTreeMap::default(),
-        properties: BTreeMap::default(),
-        text: None,
-        content: Vec::new(),
+        ..history_feature("feature", "Thin cut", "Cut-Extrude-Thin", None)
     };
 
     for name in ["D5", "D6", "D7"] {
@@ -426,28 +415,17 @@ fn thin_cut_revolve_keeps_small_and_unlisted_wall_lengths() {
 #[test]
 fn sketch_source_dimension_establishes_scalar_unit() {
     let feature = crate::records::Feature {
-        id: "feature".into(),
-        parent: "history".into(),
         xml_tag: "Sketch".into(),
-        tree_parent: None,
-        source_id: None,
-        ordinal: 0,
-        name: "Sketch".into(),
-        kind: "Sketch".into(),
-        input_class: Some("moProfileFeature_c".into()),
-        suppressed: false,
         parameters: BTreeMap::from([
             (cadmpeg_core::nonblank_literal!("depth"), "0.75".into()),
             (cadmpeg_core::nonblank_literal!("angle"), "90°".into()),
             (cadmpeg_core::nonblank_literal!("unowned"), "1".into()),
         ]),
-        dimension_properties: BTreeMap::default(),
-        properties: BTreeMap::default(),
-        text: None,
         content: vec![
             FeatureContent::Dimension("depth".into()),
             FeatureContent::Dimension("angle".into()),
         ],
+        ..history_feature("feature", "Sketch", "Sketch", Some("moProfileFeature_c"))
     };
 
     assert_eq!(

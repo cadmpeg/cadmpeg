@@ -26,6 +26,7 @@ use crate::resolved_features::endpoints::packed_legacy_curve_endpoint_indices;
 use crate::resolved_features::endpoints::relation_reference_curve_record;
 use crate::resolved_features::endpoints::roster_curve_endpoint_markers;
 use crate::resolved_features::typed_relations::marker_curve_endpoint_markers;
+use crate::test_support::sketch_records::{lane_marker, marker_links, marker_payload};
 use std::collections::HashMap;
 
 #[test]
@@ -224,69 +225,34 @@ fn one_ended_line_accepts_a_direct_radius_relation_link_only_when_unique() {
 
 #[test]
 fn coordinate_profile_line_uses_its_own_coordinate_and_one_point_link() {
-    let point = {
-        let marker_id: String = "point".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = crate::records::SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            1,
-            1,
-            SketchInputKind::Point,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(2), Some(2));
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]);
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let relation = {
-        let marker_id: String = "relation".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = crate::records::SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            2,
-            2,
-            SketchInputKind::Relation(SketchRelationKind::Horizontal),
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(3), Some(3));
-        constructed_marker.state_value = None;
-        constructed_marker.coordinates_m = None;
-        constructed_marker.links = None;
-        constructed_marker
-    };
-    let curve = {
-        let marker_id: String = "curve".into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = crate::records::SketchInputEntity::new(
-            marker_id,
-            marker_parent,
-            0,
-            0,
-            SketchInputKind::LineOrCircle,
-        );
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(Some(1), Some(1));
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 0.0]);
-        constructed_marker.links = crate::records::SketchInputLinks::new(
-            0,
-            vec![
-                SketchInputLink {
-                    local_id: 3,
-                    entity_ref: relation.id().to_string(),
-                },
-                SketchInputLink {
-                    local_id: 2,
-                    entity_ref: point.id().to_string(),
-                },
-            ],
-        );
-        constructed_marker
-    };
+    let point = lane_marker(
+        "point",
+        "feature",
+        1,
+        SketchInputKind::Point,
+        Some([0.0, 1.0]),
+    )
+    .with_test_identity(Some(2), Some(2))
+    .with_test_position(1, 1);
+    let mut relation = lane_marker(
+        "relation",
+        "feature",
+        2,
+        SketchInputKind::Relation(SketchRelationKind::Horizontal),
+        None,
+    )
+    .with_test_identity(Some(3), Some(3))
+    .with_test_position(2, 2);
+    relation.state_value = None;
+    let mut curve = lane_marker(
+        "curve",
+        "feature",
+        0,
+        SketchInputKind::LineOrCircle,
+        Some([1.0, 0.0]),
+    )
+    .with_test_identity(Some(1), Some(1));
+    curve.links = marker_links(0, &[(3, relation.id()), (2, point.id())]);
     let markers = [&curve, &point, &relation];
     let markers_by_id = markers
         .iter()
@@ -928,10 +894,7 @@ fn alternate_current_curve_roster_distinguishes_the_selected_axis() {
 
 #[test]
 fn current_compact_selected_axis_indexes_the_zero_based_coordinate_roster() {
-    let mut payload = vec![0; 84 + SKETCH_MARKER.len()];
-    payload[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0d, 0x00]);
     payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
@@ -955,10 +918,7 @@ fn current_compact_selected_axis_indexes_the_zero_based_coordinate_roster() {
 
 #[test]
 fn unrecognized_role_two_records_are_auxiliary() {
-    let mut payload = vec![0; 112 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);

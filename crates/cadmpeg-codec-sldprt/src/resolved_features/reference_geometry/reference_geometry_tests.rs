@@ -21,6 +21,10 @@ use crate::records::ObjectId;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
+use crate::test_support::datums::history;
+use crate::test_support::put_class_declaration;
+use crate::test_support::put_f64_fields;
+use crate::test_support::records::{feature_lane, history_feature, input_class, input_name};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
 
@@ -70,30 +74,10 @@ fn reference_point_lane(layout: usize, form: u16, point: [f64; 3]) -> FeatureInp
 }
 
 fn reference_point_history() -> FeatureHistory {
-    FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "point".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(2080),
-            ordinal: 0,
-            name: "Point1".into(),
-            kind: "3DPoint".into(),
-            input_class: Some("moRefPoint_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }
+    history(vec![Feature {
+        source_id: FeatureSource::from_value(2080),
+        ..history_feature("point", "Point1", "3DPoint", Some("moRefPoint_c"))
+    }])
 }
 
 #[test]
@@ -379,21 +363,23 @@ fn plane_intersection_axis_uses_the_closest_point_to_the_origin() {
 #[test]
 fn explicit_reference_axis_requires_redundant_collinear_witnesses() {
     let mut record = vec![0; 88];
-    for (offset, value) in [
-        (0, 0.25_f64),
-        (8, -0.4),
-        (16, 0.1),
-        (24, 0.25),
-        (32, 0.6),
-        (40, 0.1),
-        (48, 0.0),
-        (56, -0.5),
-        (64, 0.0),
-        (72, 1.0),
-        (80, 0.0),
-    ] {
-        record[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut record,
+        0,
+        &[
+            (0, 0.25_f64),
+            (8, -0.4),
+            (16, 0.1),
+            (24, 0.25),
+            (32, 0.6),
+            (40, 0.1),
+            (48, 0.0),
+            (56, -0.5),
+            (64, 0.0),
+            (72, 1.0),
+            (80, 0.0),
+        ],
+    );
     let mut payload = vec![0xaa; 17];
     payload.extend_from_slice(&record);
     payload.extend_from_slice(&[0xbb; 11]);
@@ -427,21 +413,23 @@ fn explicit_reference_axis_ignores_shifted_window_of_axis_along_z() {
 fn explicit_reference_axis_does_not_rank_unanchored_candidates() {
     let frame = |origin_x: f64, first_scalar: f64, second_scalar: f64| {
         let mut record = vec![0; 88];
-        for (offset, value) in [
-            (0, origin_x),
-            (8, -0.4),
-            (16, 0.1),
-            (24, origin_x),
-            (32, 0.6),
-            (40, 0.1),
-            (48, first_scalar),
-            (56, second_scalar),
-            (64, 0.0),
-            (72, 1.0),
-            (80, 0.0),
-        ] {
-            record[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
+        put_f64_fields(
+            &mut record,
+            0,
+            &[
+                (0, origin_x),
+                (8, -0.4),
+                (16, 0.1),
+                (24, origin_x),
+                (32, 0.6),
+                (40, 0.1),
+                (48, first_scalar),
+                (56, second_scalar),
+                (64, 0.0),
+                (72, 1.0),
+                (80, 0.0),
+            ],
+        );
         record
     };
     let mut payload = frame(0.25, 0.0, -0.5);
@@ -450,84 +438,62 @@ fn explicit_reference_axis_does_not_rank_unanchored_candidates() {
     assert_eq!(explicit_reference_axis_frame(&payload), None);
 }
 
+/// A payload that declares `class` at offset `16`, followed by `body_len` zero
+/// bytes, and the offset of those bytes.
+fn classed_payload(class: &str, body_len: usize) -> (Vec<u8>, usize) {
+    let mut payload = vec![0; 16];
+    put_class_declaration(&mut payload, 1, class);
+    let body = payload.len();
+    payload.resize(body + body_len, 0);
+    (payload, body)
+}
+
 #[test]
 fn two_points_axis_data_frame_is_anchored_after_class_name() {
-    let class_name = b"moTwoPtsAxisData_c";
-    let class_offset = 16;
-    let body = class_offset + CLASS_MARKER.len() + 2 + class_name.len();
-    let mut payload = vec![0; body + 88];
-    payload[class_offset..class_offset + CLASS_MARKER.len()].copy_from_slice(CLASS_MARKER);
-    payload[class_offset + CLASS_MARKER.len()..class_offset + CLASS_MARKER.len() + 2]
-        .copy_from_slice(&u16::try_from(class_name.len()).unwrap().to_le_bytes());
-    payload[class_offset + CLASS_MARKER.len() + 2..body].copy_from_slice(class_name);
-    for (offset, value) in [
-        (0, 0.25_f64),
-        (8, -0.4),
-        (16, 0.1),
-        (24, 0.25),
-        (32, 0.6),
-        (40, 0.1),
-        (48, 0.0),
-        (56, 1.0),
-        (64, 0.0),
-        (72, 1.0),
-        (80, 0.0),
-    ] {
-        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    const CLASS: &str = "moTwoPtsAxisData_c";
+    let (mut payload, body) = classed_payload(CLASS, 88);
+    put_f64_fields(
+        &mut payload,
+        body,
+        &[
+            (0, 0.25_f64),
+            (8, -0.4),
+            (16, 0.1),
+            (24, 0.25),
+            (32, 0.6),
+            (40, 0.1),
+            (48, 0.0),
+            (56, 1.0),
+            (64, 0.0),
+            (72, 1.0),
+            (80, 0.0),
+        ],
+    );
 
-    let histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
+    let histories = vec![history(vec![Feature {
+        id: "axis".into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(2080),
+        ordinal: 0,
+        name: "Axis1".into(),
+        kind: String::new(),
+        input_class: Some("moRefAxis_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
         properties: BTreeMap::new(),
+        text: None,
         content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "axis".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(2080),
-            ordinal: 0,
-            name: "Axis1".into(),
-            kind: String::new(),
-            input_class: Some("moRefAxis_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }];
+    }])];
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: cadmpeg_core::decode::u64_from_index(class_offset),
-            name: String::from_utf8(class_name.to_vec()).unwrap(),
-        }],
+        classes: vec![input_class("class", "lane", 16, CLASS)],
         names: vec![FeatureInputName {
-            id: "name".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
             object_id: ObjectId::from_value(2080),
-            value: "Axis1".into(),
+            ..input_name("name", "lane", 0, "Axis1")
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload)
     };
 
     let axes = super::reference_axes(&histories, &[lane], &HashMap::new());
@@ -541,7 +507,7 @@ fn two_points_axis_data_frame_is_anchored_after_class_name() {
 #[test]
 fn line_axis_data_frame_is_anchored_after_class_name() {
     let mut payload = vec![0; 16];
-    let class = declare(&mut payload, "moLineAxisData_c");
+    let class = put_class_declaration(&mut payload, 1, "moLineAxisData_c");
     payload.extend(line_axis_frame(-1.0));
     for value in [0.0_f64, 0.35, 0.055] {
         payload.extend(value.to_le_bytes());
@@ -635,15 +601,6 @@ fn axis_lines(
         .collect()
 }
 
-/// Appends a class declaration for `class_name` to `payload` and returns its offset.
-fn declare(payload: &mut Vec<u8>, class_name: &str) -> usize {
-    let offset = payload.len();
-    payload.extend(CLASS_MARKER);
-    payload.extend(u16::try_from(class_name.len()).unwrap().to_le_bytes());
-    payload.extend(class_name.as_bytes());
-    offset
-}
-
 fn line_axis_frame(direction_z: f64) -> Vec<u8> {
     [
         0.0_f64,
@@ -666,7 +623,7 @@ fn line_axis_frame(direction_z: f64) -> Vec<u8> {
 #[test]
 fn a_line_axis_whose_own_frame_does_not_read_keeps_the_interval_scan() {
     let mut payload = vec![0; 16];
-    let class = declare(&mut payload, "moLineAxisData_c");
+    let class = put_class_declaration(&mut payload, 1, "moLineAxisData_c");
     payload.extend(line_axis_frame(1.0));
     payload.extend([0xff; 8]);
     payload.extend(line_axis_frame(-1.0));
@@ -680,7 +637,7 @@ fn a_line_axis_whose_own_frame_does_not_read_keeps_the_interval_scan() {
 #[test]
 fn an_axis_data_frame_is_read_within_its_axis_interval() {
     let mut payload = vec![0; 16];
-    let class = declare(&mut payload, "moTwoPtsAxisData_c");
+    let class = put_class_declaration(&mut payload, 1, "moTwoPtsAxisData_c");
     let next = payload.len() + 40;
     payload.extend(line_axis_frame(-1.0));
     let axes = axis_lines(
@@ -722,22 +679,24 @@ fn skew_reference_axes_do_not_complete_legacy_triad() {
 #[test]
 fn fixed_reference_plane_uses_all_three_stored_basis_vectors() {
     let mut frame = [0; fixed_plane::LEN];
-    for (offset, value) in [
-        (0, 0.374_f64),
-        (8, -0.25),
-        (16, 0.125),
-        (24, 1.0),
-        (32, 0.0),
-        (40, 0.0),
-        (49, 0.0),
-        (57, 0.0),
-        (65, 1.0),
-        (73, 0.0),
-        (81, 1.0),
-        (89, 0.0),
-    ] {
-        frame[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut frame,
+        0,
+        &[
+            (0, 0.374_f64),
+            (8, -0.25),
+            (16, 0.125),
+            (24, 1.0),
+            (32, 0.0),
+            (40, 0.0),
+            (49, 0.0),
+            (57, 0.0),
+            (65, 1.0),
+            (73, 0.0),
+            (81, 1.0),
+            (89, 0.0),
+        ],
+    );
     frame[48] = 1;
     assert_eq!(
         fixed_reference_plane_frame(&frame),
@@ -787,22 +746,24 @@ fn reference_plane_frame_identity_canonicalizes_signed_zero() {
 fn offset_plane_frame_pair_stores_result_before_reference() {
     let frame = |origin_x: f64| {
         let mut bytes = [0; fixed_plane::LEN];
-        for (offset, value) in [
-            (0, origin_x / 1000.0),
-            (8, 0.0),
-            (16, 0.0),
-            (24, 1.0),
-            (32, 0.0),
-            (40, 0.0),
-            (49, 0.0),
-            (57, 0.0),
-            (65, 1.0),
-            (73, 0.0),
-            (81, 1.0),
-            (89, 0.0),
-        ] {
-            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
+        put_f64_fields(
+            &mut bytes,
+            0,
+            &[
+                (0, origin_x / 1000.0),
+                (8, 0.0),
+                (16, 0.0),
+                (24, 1.0),
+                (32, 0.0),
+                (40, 0.0),
+                (49, 0.0),
+                (57, 0.0),
+                (65, 1.0),
+                (73, 0.0),
+                (81, 1.0),
+                (89, 0.0),
+            ],
+        );
         bytes[48] = 1;
         bytes
     };
@@ -851,21 +812,23 @@ fn offset_plane_frame_pair_stores_result_before_reference() {
 fn offset_plane_frame_pair_uses_matrix_axes_instead_of_fixed_prefixes() {
     let frame = |origin_x: f64| {
         let mut bytes = [0; matrix_plane::LEN];
-        for (offset, value) in [
-            (0, origin_x),
-            (24, 1.0),
-            (49, 0.0),
-            (57, 0.0),
-            (65, 1.0),
-            (73, 0.0),
-            (81, 1.0),
-            (89, 0.0),
-            (97, -1.0),
-            (105, 0.0),
-            (113, 0.0),
-        ] {
-            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
+        put_f64_fields(
+            &mut bytes,
+            0,
+            &[
+                (0, origin_x),
+                (24, 1.0),
+                (49, 0.0),
+                (57, 0.0),
+                (65, 1.0),
+                (73, 0.0),
+                (81, 1.0),
+                (89, 0.0),
+                (97, -1.0),
+                (105, 0.0),
+                (113, 0.0),
+            ],
+        );
         bytes[48] = 1;
         bytes
     };
@@ -893,35 +856,39 @@ fn offset_plane_frame_pair_uses_matrix_axes_instead_of_fixed_prefixes() {
 #[test]
 fn offset_plane_frame_pair_accepts_ordered_mixed_frame_layouts() {
     let mut result = [0; MINIMAL_REFERENCE_PLANE_FRAME_LEN];
-    for (offset, value) in [
-        (0, 0.0_f64),
-        (8, 0.0),
-        (16, 0.210),
-        (24, 0.0),
-        (32, 0.0),
-        (40, 1.0),
-        (57, -0.0),
-        (65, -0.210),
-        (73, 1.0),
-    ] {
-        result[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut result,
+        0,
+        &[
+            (0, 0.0_f64),
+            (8, 0.0),
+            (16, 0.210),
+            (24, 0.0),
+            (32, 0.0),
+            (40, 1.0),
+            (57, -0.0),
+            (65, -0.210),
+            (73, 1.0),
+        ],
+    );
     result[56] = 0x80;
     let mut reference = [0; 82];
-    for (offset, value) in [
-        (0, 0.0_f64),
-        (8, 0.0),
-        (16, 0.235),
-        (24, 0.0),
-        (32, 0.0),
-        (40, 1.0),
-        (48, 0.0),
-        (56, 0.0),
-        (65, 0.0),
-        (73, 1.0),
-    ] {
-        reference[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut reference,
+        0,
+        &[
+            (0, 0.0_f64),
+            (8, 0.0),
+            (16, 0.235),
+            (24, 0.0),
+            (32, 0.0),
+            (40, 1.0),
+            (48, 0.0),
+            (56, 0.0),
+            (65, 0.0),
+            (73, 1.0),
+        ],
+    );
     let mut payload = result.to_vec();
     payload.extend([0xff; 19]);
     payload.extend(reference);
@@ -953,18 +920,20 @@ fn tangent_plane_frame_is_anchored_to_its_constraint_class() {
     payload.extend(CLASS.as_bytes());
     let body = payload.len();
     payload.resize(body + fixed_plane::LEN, 0);
-    for (relative, value) in [
-        (0, 0.0125_f64),
-        (24, 1.0),
-        (49, 0.0),
-        (57, 0.0),
-        (65, 1.0),
-        (73, 0.0),
-        (81, 1.0),
-        (89, 0.0),
-    ] {
-        payload[body + relative..body + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        body,
+        &[
+            (0, 0.0125_f64),
+            (24, 1.0),
+            (49, 0.0),
+            (57, 0.0),
+            (65, 1.0),
+            (73, 0.0),
+            (81, 1.0),
+            (89, 0.0),
+        ],
+    );
     payload[body + 48] = 1;
 
     assert_eq!(
@@ -1058,9 +1027,11 @@ fn fixed_reference_plane_accepts_repeated_normal_axis_form() {
         payload.extend(CLASS.as_bytes());
         let body = payload.len();
         payload.resize(body + fixed_plane::LEN, 0);
-        for (offset, value) in [(0, 0.0025_f64), (24, 0.0), (32, 1.0), (40, 0.0)] {
-            payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
+        put_f64_fields(
+            &mut payload,
+            body,
+            &[(0, 0.0025_f64), (24, 0.0), (32, 1.0), (40, 0.0)],
+        );
         for (axis_offset, axis) in [
             (fixed_plane::U_AXIS, first_axis),
             (fixed_plane::V_AXIS, second_axis),
@@ -1111,18 +1082,20 @@ fn named_reference_plane_data_classes_anchor_frame_lengths() {
     };
 
     let mut fixed = [0; fixed_plane::LEN];
-    for (offset, value) in [
-        (0, 0.0125_f64),
-        (24, 1.0),
-        (49, 0.0),
-        (57, 0.0),
-        (65, 1.0),
-        (73, 0.0),
-        (81, 1.0),
-        (89, 0.0),
-    ] {
-        fixed[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut fixed,
+        0,
+        &[
+            (0, 0.0125_f64),
+            (24, 1.0),
+            (49, 0.0),
+            (57, 0.0),
+            (65, 1.0),
+            (73, 0.0),
+            (81, 1.0),
+            (89, 0.0),
+        ],
+    );
     fixed[48] = 1;
     for class in [
         "moConstraintCoincLineParallelPlaneRefplaneData_c",
@@ -1142,21 +1115,23 @@ fn named_reference_plane_data_classes_anchor_frame_lengths() {
     }
 
     let mut matrix = [0; 121];
-    for (offset, value) in [
-        (0, 0.0125_f64),
-        (24, 1.0),
-        (49, 0.0),
-        (57, 0.0),
-        (65, 1.0),
-        (73, 1.0),
-        (81, 0.0),
-        (89, 0.0),
-        (97, 0.0),
-        (105, 1.0),
-        (113, 0.0),
-    ] {
-        matrix[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut matrix,
+        0,
+        &[
+            (0, 0.0125_f64),
+            (24, 1.0),
+            (49, 0.0),
+            (57, 0.0),
+            (65, 1.0),
+            (73, 1.0),
+            (81, 0.0),
+            (89, 0.0),
+            (97, 0.0),
+            (105, 1.0),
+            (113, 0.0),
+        ],
+    );
     matrix[48] = 1;
     let class = "moConstraintCoincLineAtAnglePlaneRefplaneData_c";
     let (payload, root) = payload_for(class, &matrix);
@@ -1170,20 +1145,22 @@ fn named_reference_plane_data_classes_anchor_frame_lengths() {
     );
 
     let mut minimal = [0; MINIMAL_REFERENCE_PLANE_FRAME_LEN];
-    for (offset, value) in [
-        (0, 0.0125_f64),
-        (8, -0.002),
-        (16, 0.003),
-        (24, 0.0),
-        (32, 0.0),
-        (40, 1.0),
-        (49, -0.0125),
-        (57, 0.002),
-        (65, -0.003),
-        (73, 1.0),
-    ] {
-        minimal[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut minimal,
+        0,
+        &[
+            (0, 0.0125_f64),
+            (8, -0.002),
+            (16, 0.003),
+            (24, 0.0),
+            (32, 0.0),
+            (40, 1.0),
+            (49, -0.0125),
+            (57, 0.002),
+            (65, -0.003),
+            (73, 1.0),
+        ],
+    );
     let (payload, root) = payload_for("moDefaultRefPlnData_c", &minimal);
     assert_eq!(
         constraint_reference_plane_frame(&payload, root, "moDefaultRefPlnData_c"),
@@ -1247,69 +1224,29 @@ fn constraint_midplane_uses_its_normal_form_with_opaque_prefix() {
 
 #[test]
 fn a_classless_reference_plane_marks_a_constructed_midplane_axis() {
-    const CLASS: &[u8] = b"moConstraintMidPlaneRefplaneData_c";
-    let class_offset = 16;
-    let body = class_offset + CLASS_MARKER.len() + 2 + CLASS.len();
-    let mut payload = vec![0; body + 48 + 16];
-    payload[class_offset..class_offset + CLASS_MARKER.len()].copy_from_slice(CLASS_MARKER);
-    payload[class_offset + CLASS_MARKER.len()..class_offset + CLASS_MARKER.len() + 2]
-        .copy_from_slice(&u16::try_from(CLASS.len()).unwrap().to_le_bytes());
-    payload[class_offset + CLASS_MARKER.len() + 2..body].copy_from_slice(CLASS);
-    for (relative, value) in [
-        (8, 1.0e-16_f64),
-        (16, 0.145),
-        (24, 0.0),
-        (32, 0.0),
-        (40, 1.0),
-    ] {
-        payload[body + relative..body + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    let histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "plane".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(2080),
-            ordinal: 0,
-            name: "MidPlane".into(),
-            kind: "Plane".into(),
-            input_class: None,
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }];
+    const CLASS: &str = "moConstraintMidPlaneRefplaneData_c";
+    let (mut payload, body) = classed_payload(CLASS, 48 + 16);
+    put_f64_fields(
+        &mut payload,
+        body,
+        &[
+            (8, 1.0e-16_f64),
+            (16, 0.145),
+            (24, 0.0),
+            (32, 0.0),
+            (40, 1.0),
+        ],
+    );
+    let histories = vec![history(vec![Feature {
+        source_id: FeatureSource::from_value(2080),
+        ..history_feature("plane", "MidPlane", "Plane", None)
+    }])];
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
-            id: "name".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
             object_id: ObjectId::from_value(2080),
-            value: "MidPlane".into(),
+            ..input_name("name", "lane", 0, "MidPlane")
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload)
     };
 
     let planes = super::reference_planes(
@@ -1389,22 +1326,24 @@ fn angled_reference_plane_requires_its_redundant_normal_and_basis() {
     let root = 11;
     let mut payload = vec![0; root + 121];
     let inverse_sqrt_two = std::f64::consts::FRAC_1_SQRT_2;
-    for (relative, value) in [
-        (0, inverse_sqrt_two),
-        (8, inverse_sqrt_two),
-        (17, 1.0),
-        (25, 0.0),
-        (33, 0.0),
-        (41, 0.0),
-        (49, inverse_sqrt_two),
-        (57, inverse_sqrt_two),
-        (65, 0.0),
-        (73, -inverse_sqrt_two),
-        (81, inverse_sqrt_two),
-        (113, 1.0),
-    ] {
-        payload[root + relative..root + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        root,
+        &[
+            (0, inverse_sqrt_two),
+            (8, inverse_sqrt_two),
+            (17, 1.0),
+            (25, 0.0),
+            (33, 0.0),
+            (41, 0.0),
+            (49, inverse_sqrt_two),
+            (57, inverse_sqrt_two),
+            (65, 0.0),
+            (73, -inverse_sqrt_two),
+            (81, inverse_sqrt_two),
+            (113, 1.0),
+        ],
+    );
     payload[root + 16] = 1;
     assert_eq!(
         angled_reference_plane_frame_candidates(&payload)
@@ -1427,23 +1366,25 @@ fn angled_reference_plane_requires_its_redundant_normal_and_basis() {
 #[test]
 fn angled_reference_plane_does_not_reinterpret_a_complete_fixed_frame() {
     let mut payload = vec![0; 153];
-    for (offset, value) in [
-        (24, 0.0_f64),
-        (32, -1.0),
-        (40, 0.0),
-        (49, -1.0),
-        (57, 0.0),
-        (65, 0.0),
-        (73, 0.0),
-        (81, 0.0),
-        (89, -1.0),
-        (97, 0.0),
-        (105, -1.0),
-        (113, 0.0),
-        (145, 1.0),
-    ] {
-        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        0,
+        &[
+            (24, 0.0_f64),
+            (32, -1.0),
+            (40, 0.0),
+            (49, -1.0),
+            (57, 0.0),
+            (65, 0.0),
+            (73, 0.0),
+            (81, 0.0),
+            (89, -1.0),
+            (97, 0.0),
+            (105, -1.0),
+            (113, 0.0),
+            (145, 1.0),
+        ],
+    );
     payload[48] = 1;
     assert!(fixed_reference_plane_frame(&payload[..97]).is_some());
     assert!(angled_reference_plane_frame_candidates(&payload)
@@ -1457,25 +1398,27 @@ fn matrix_reference_plane_uses_basis_columns() {
     let mut payload = vec![0; root + 121];
     let sine = 0.390_731_128_489_273_27_f64;
     let cosine = 0.920_504_853_452_440_5_f64;
-    for (relative, value) in [
-        (0, 0.008_400_719_262_519_38),
-        (8, 0.019_790_854_349_227_484),
-        (16, 0.0),
-        (24, sine),
-        (32, cosine),
-        (40, 0.0),
-        (49, cosine),
-        (57, 0.0),
-        (65, sine),
-        (73, -sine),
-        (81, 0.0),
-        (89, cosine),
-        (97, 0.0),
-        (105, -1.0),
-        (113, 0.0),
-    ] {
-        payload[root + relative..root + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        root,
+        &[
+            (0, 0.008_400_719_262_519_38),
+            (8, 0.019_790_854_349_227_484),
+            (16, 0.0),
+            (24, sine),
+            (32, cosine),
+            (40, 0.0),
+            (49, cosine),
+            (57, 0.0),
+            (65, sine),
+            (73, -sine),
+            (81, 0.0),
+            (89, cosine),
+            (97, 0.0),
+            (105, -1.0),
+            (113, 0.0),
+        ],
+    );
     payload[root + 48] = 1;
     assert_eq!(
         matrix_reference_plane_frame(&payload),
@@ -1498,20 +1441,22 @@ fn matrix_reference_plane_uses_basis_columns() {
 fn matrix_reference_plane_owns_its_fixed_frame_prefix() {
     let root = 9;
     let mut payload = vec![0; root + matrix_plane::LEN];
-    for (relative, value) in [
-        (24, 1.0_f64),
-        (49, 0.0),
-        (57, 0.0),
-        (65, 1.0),
-        (73, 0.0),
-        (81, 1.0),
-        (89, 0.0),
-        (97, -1.0),
-        (105, 0.0),
-        (113, 0.0),
-    ] {
-        payload[root + relative..root + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        root,
+        &[
+            (24, 1.0_f64),
+            (49, 0.0),
+            (57, 0.0),
+            (65, 1.0),
+            (73, 0.0),
+            (81, 1.0),
+            (89, 0.0),
+            (97, -1.0),
+            (105, 0.0),
+            (113, 0.0),
+        ],
+    );
     payload[root + 48] = 1;
 
     assert_eq!(
@@ -1536,42 +1481,46 @@ fn matrix_reference_plane_owns_its_fixed_frame_prefix() {
 fn ambiguous_reference_plane_frame_encodings_are_withheld() {
     let mut payload = vec![0; 260];
     let matrix = 3;
-    for (relative, value) in [
-        (0, 0.035_f64),
-        (8, 0.0),
-        (16, 0.0),
-        (24, 1.0),
-        (32, 0.0),
-        (40, 0.0),
-        (49, 0.0),
-        (57, 0.0),
-        (65, 1.0),
-        (73, 0.0),
-        (81, 1.0),
-        (89, 0.0),
-        (97, -1.0),
-        (105, 0.0),
-        (113, 0.0),
-    ] {
-        payload[matrix + relative..matrix + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        matrix,
+        &[
+            (0, 0.035_f64),
+            (8, 0.0),
+            (16, 0.0),
+            (24, 1.0),
+            (32, 0.0),
+            (40, 0.0),
+            (49, 0.0),
+            (57, 0.0),
+            (65, 1.0),
+            (73, 0.0),
+            (81, 1.0),
+            (89, 0.0),
+            (97, -1.0),
+            (105, 0.0),
+            (113, 0.0),
+        ],
+    );
     payload[matrix + 48] = 1;
 
     let compact = 165;
-    for (relative, value) in [
-        (0, 0.0_f64),
-        (8, 0.0),
-        (16, 0.0),
-        (24, 0.0),
-        (32, 0.0),
-        (40, 1.0),
-        (48, 0.0),
-        (56, 0.0),
-        (65, 0.0),
-        (73, 1.0),
-    ] {
-        payload[compact + relative..compact + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        compact,
+        &[
+            (0, 0.0_f64),
+            (8, 0.0),
+            (16, 0.0),
+            (24, 0.0),
+            (32, 0.0),
+            (40, 1.0),
+            (48, 0.0),
+            (56, 0.0),
+            (65, 0.0),
+            (73, 1.0),
+        ],
+    );
     payload[compact + 64] = 0;
     payload[compact + 81] = 0;
 
@@ -1583,20 +1532,22 @@ fn ambiguous_reference_plane_frame_encodings_are_withheld() {
 fn compact_reference_plane_solves_omitted_basis_components() {
     let root = 7;
     let mut payload = vec![0xaa; root + 82];
-    for (relative, value) in [
-        (0, 0.001_f64),
-        (8, -0.002),
-        (16, 0.003),
-        (24, 0.0),
-        (32, 0.0),
-        (40, 1.0),
-        (48, 0.0),
-        (56, 0.0),
-        (65, 0.0),
-        (73, 1.0),
-    ] {
-        payload[root + relative..root + relative + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        root,
+        &[
+            (0, 0.001_f64),
+            (8, -0.002),
+            (16, 0.003),
+            (24, 0.0),
+            (32, 0.0),
+            (40, 1.0),
+            (48, 0.0),
+            (56, 0.0),
+            (65, 0.0),
+            (73, 1.0),
+        ],
+    );
     payload[root + 64] = 0;
     payload[root + 81] = 0;
     assert_eq!(
