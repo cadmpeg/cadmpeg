@@ -146,8 +146,8 @@ pub(crate) enum F3dLossCode {
     WorkPlaneOffsetParentUnread,
     /// An offset plane's parent is derived with the solved plane's orientation.
     WorkPlaneOffsetParentInferred,
-    /// A work plane states the roles of its inputs from its placement rule
-    /// without resolving the inputs.
+    /// A work plane states the roles of its inputs from its placement rule, and
+    /// no check of those inputs against the solved frame proves the rule.
     WorkPlaneInputRolesUnchecked,
     /// A cylinder primitive has no unique checked solved placement.
     CylinderPlacementUnbound,
