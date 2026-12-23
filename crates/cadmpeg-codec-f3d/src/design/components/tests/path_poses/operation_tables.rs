@@ -114,6 +114,7 @@ fn decide(
                     table_version: Some(2),
                     record: None,
                     overruled: false,
+                    container_unconfirmed: false,
                 }),
             )
         })
@@ -379,4 +380,65 @@ fn a_record_that_agrees_with_the_table_holds_against_a_later_move_of_the_contain
     }
     assert_close(decided.world(&leaf), millimetres(expected));
     assert!(carried(&decided));
+}
+
+/// The three-element record 902 of the sub-module in the module.
+fn longer_sub_module_record(rows: [[f64; 4]; 4]) -> DesignComponentPath {
+    let elements = [
+        (MODULE, Kind::Occurrence),
+        (SUB_COMPONENT, Kind::Component),
+        (SUB_MODULE, Kind::Occurrence),
+    ];
+    closing_frame(path(902, &elements, rows), &LEAF_CHAIN[..2]).0
+}
+
+/// The notes on an occurrence inside a container that stands at its record.
+fn container_notes(decided: &Decided) -> usize {
+    decided
+        .notes(F3dLossCode::OperationPoseFrameAssumed)
+        .iter()
+        .filter(|note| note.contains("stands at its component-path record"))
+        .count()
+}
+
+#[test]
+fn a_container_at_a_longer_record_without_a_table_leaves_the_table_pose_assumed() {
+    let sub_pose = pose(EYE, [1.0, 2.0, 8.0]);
+    // The leaf is stored at the origin of the sub-module.
+    for (rows, assumed) in [(sub_pose, 0), (recorded(), 1)] {
+        // The module has no record, or a record that its table confirms.
+        for module_at_record in [false, true] {
+            let (mut carriers, components) = fixture(1);
+            let mut paths = vec![longer_sub_module_record(sub_pose)];
+            let mut tables = vec![(&LEAF_CHAIN[..], rows)];
+            if module_at_record {
+                paths.push(module_record(&mut carriers, tabled()));
+                tables.push((&LEAF_CHAIN[..1], tabled()));
+            }
+            let decided = decide(&carriers, &components, &paths, &tables);
+            assert_close(
+                decided.world(&instance(&carriers, &[100, 500])),
+                millimetres(sub_pose),
+            );
+            assert_close(
+                decided.world(&instance(&carriers, &[100, 500, 600])),
+                millimetres(rows),
+            );
+            assert_eq!(container_notes(&decided), assumed);
+        }
+    }
+}
+
+#[test]
+fn the_usable_table_of_a_container_at_a_longer_record_confirms_its_captured_pose() {
+    let (carriers, components) = fixture(1);
+    let sub_pose = pose(EYE, [1.0, 2.0, 8.0]);
+    let tables = [(&LEAF_CHAIN[..2], sub_pose), (&LEAF_CHAIN[..], recorded())];
+    let paths = [longer_sub_module_record(sub_pose)];
+    let decided = decide(&carriers, &components, &paths, &tables);
+    assert_close(
+        decided.world(&instance(&carriers, &[100, 500, 600])),
+        millimetres(recorded()),
+    );
+    assert_eq!(container_notes(&decided), 0);
 }

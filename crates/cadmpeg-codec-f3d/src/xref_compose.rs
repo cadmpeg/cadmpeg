@@ -470,6 +470,43 @@ pub(crate) mod operation_pose {
             Ok(pose)
         }
 
+        /// The occurrences with a table in `tables` for which, in one instance, the
+        /// innermost containing occurrence that stands at a record has no usable table.
+        fn unconfirmed_containers(
+            &self,
+            tables: &BTreeMap<String, OperationPose>,
+            records: &BTreeMap<String, Transform>,
+        ) -> BTreeSet<String> {
+            let followed = self.followed_chains.iter().collect::<BTreeSet<_>>();
+            let mut unconfirmed = BTreeSet::new();
+            for ((stream, chain), (id, _)) in &self.instances {
+                if !tables.contains_key(id) {
+                    continue;
+                }
+                for depth in (1..chain.len()).rev() {
+                    let key = (stream.clone(), chain[..depth].to_vec());
+                    let Some((container, world)) = self.instances.get(&key) else {
+                        continue;
+                    };
+                    let recorded = followed.contains(&key)
+                        || records
+                            .get(container)
+                            .is_some_and(|record| agree(*record, *world));
+                    if !recorded {
+                        continue;
+                    }
+                    if tables
+                        .get(container)
+                        .is_none_or(|table| !key.1.ends_with(&table.path_record_indices))
+                    {
+                        unconfirmed.insert(id.clone());
+                    }
+                    break;
+                }
+            }
+            unconfirmed
+        }
+
         /// The number of instances that stand at a record, have no table by
         /// `has_table`, and lie below an occurrence that `tables` moves.
         fn moved_away(
@@ -754,6 +791,11 @@ pub(crate) mod operation_pose {
                 if let Some(pose) = path_records.decide(&r.id, pose, instances, losses)? {
                     result.insert(r.id, pose);
                 }
+            }
+        }
+        for id in path_records.unconfirmed_containers(&result, &records) {
+            if let Some(pose) = result.get_mut(&id) {
+                pose.container_unconfirmed = true;
             }
         }
         let moved = path_records.moved_away(&result, &records, |target| {
@@ -1214,6 +1256,9 @@ pub(crate) mod operation_pose {
             groups.entry(key).or_default().push(i);
             let matrix = neutral_transform(pose.matrix)?;
             let mut candidate = (boundary, matrix);
+            if pose.record.is_none() && pose.container_unconfirmed {
+                unconfirmed.insert(i);
+            }
             if let Some(record) = pose.record {
                 if record.overrules {
                     candidate = (boundary, record.pose);
@@ -1499,6 +1544,7 @@ pub(crate) mod operation_pose {
                 table_version: Some(1),
                 record: None,
                 overruled: false,
+                container_unconfirmed: false,
             }
         }
 

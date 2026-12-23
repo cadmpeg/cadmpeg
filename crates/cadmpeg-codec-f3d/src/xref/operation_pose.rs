@@ -38,6 +38,9 @@ pub(crate) struct OperationPose {
     /// precedence. The table then places nothing and states the last captured pose
     /// alone.
     pub(crate) overruled: bool,
+    /// Whether the innermost containing occurrence that stands at a component-path
+    /// record has no usable table to confirm its captured pose.
+    pub(crate) container_unconfirmed: bool,
 }
 
 /// A component-path record of an occurrence with an operation table.
@@ -554,6 +557,7 @@ fn register(
                 table_version: version,
                 record: None,
                 overruled: false,
+                container_unconfirmed: false,
             }));
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {
