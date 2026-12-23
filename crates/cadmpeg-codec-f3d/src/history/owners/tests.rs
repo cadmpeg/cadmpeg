@@ -1241,6 +1241,30 @@ fn a_feature_that_changes_a_consumed_body_does_not_follow_its_consumer() {
     }
 }
 
+/// The owner that a scope names outranks the owner of the history that the
+/// feature changes. A kind without a settled owner is charged where they differ.
+#[test]
+fn a_stated_owner_outranks_the_owner_of_a_changed_history() {
+    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
+    for (kind, holder, codes) in [
+        (DesignFeatureKind::Extrude, 1, vec![]),
+        (DesignFeatureKind::Web, 1, vec![assumed]),
+        (DesignFeatureKind::Web, 0, vec![]),
+    ] {
+        let mut document = Document::new([(20, kind.clone())]);
+        let id = document.scope(20).id.clone();
+        document.components.insert(id.clone(), Some(10));
+        let holder = HistoryOwner {
+            definition: document.definitions[holder].id.clone(),
+            clustered: true,
+        };
+        document.changed.insert(id, holder);
+        assert_eq!(document.owner(20), Some(0), "{kind:?}");
+        let losses = document.read().1;
+        assert_eq!(crate::test_support::loss_codes(&losses), codes, "{kind:?}");
+    }
+}
+
 /// The owner that the scope of a joint names outranks the owner of a history
 /// that the joint changes.
 #[test]

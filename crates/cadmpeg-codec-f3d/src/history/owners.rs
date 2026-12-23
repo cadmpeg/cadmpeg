@@ -682,8 +682,8 @@ fn follow_consumed_inputs(
 
 /// Charge the scopes of `owners` whose kind has no settled owner, where the owner
 /// collection names another component than the last one stored before the scope,
-/// or than the one of an output body. `bodies_of` gives the bodies of a
-/// definition.
+/// the one of an output body, or the one that owns the history that the feature
+/// changes. `bodies_of` gives the bodies of a definition.
 fn charge_kinds<'a>(
     native: &F3dNative,
     sources: &Sources<'_>,
@@ -713,7 +713,12 @@ fn charge_kinds<'a>(
             feature.consumed.as_ref() != Some(body)
                 && bodies.is_none_or(|bodies| !bodies.contains(body))
         });
-        if (elsewhere || outside) && !component_context::owner_is_settled(scope) {
+        let changed = feature.outputs.is_empty()
+            && sources
+                .changed
+                .get(&scope.id)
+                .is_some_and(|holder| holder.definition != *owner);
+        if (elsewhere || outside || changed) && !component_context::owner_is_settled(scope) {
             *kinds.entry(scope.kind_name()).or_default() += 1;
         }
     }
